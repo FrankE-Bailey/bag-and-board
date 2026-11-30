@@ -3,6 +3,11 @@ import re
 from dataclasses import dataclass, field
 
 EXTENSIONS = ("cbr", "cbz", "cb7", "pdf")
+# Big enough that a digital release beats a far better-seeded scan (sources add at most +20),
+# and an Empire digital beats another group's digital with many more sources.
+DIGITAL_BONUS = 30
+EMPIRE_BONUS = 25
+TRADE_PENALTY = 150  # a collected edition must rank below any single issue, whatever its tags
 _TRADE = re.compile(r"\b(?:tpb|volume|omnibus|collection|trade)\b|\bvol\.", re.I)
 _VOLSUFFIX = re.compile(r"\s+(v|vol|volume)\s*\d+$")
 
@@ -87,20 +92,21 @@ def score(parsed, want_series: str, want_issue: str, want_year, sources: int, fr
     pts = 0
     if parsed.year is not None and want_year is not None:
         pts += 20 if abs(parsed.year - want_year) <= 1 else -30
-    other = False
-    for t in parsed.tags:
-        tl = t.lower()
-        if tl == "c2c" or tl == "digital":
-            pts += 5
-        else:
-            other = True
-    if other:
+    # Frank prefers digital releases, and among those the Empire group ("digital-Empire", "Son of Ultron-Empire")
+    tags = [t.lower() for t in parsed.tags]
+    if any("digital" in t for t in tags):
+        pts += DIGITAL_BONUS
+    if any(re.search(r"\bempire\b", t) for t in tags):
+        pts += EMPIRE_BONUS
+    if "c2c" in tags:
         pts += 5
+    if any(t not in ("c2c", "digital") for t in tags):
+        pts += 5  # a scanner/group tag at all
     pts += min(2 * max(sources, 0), 20)
     if free_slots > 0:
         pts += 10
     if _TRADE.search(parsed.raw):
-        pts -= 50
+        pts -= TRADE_PENALTY
     return pts
 
 

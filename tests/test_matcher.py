@@ -72,6 +72,23 @@ class TestScore(unittest.TestCase):
         self.assertLess(self.s("Terra Obscura Vol. 1 003.cbr"), plain)
         self.assertGreater(self.s("Terra Obscura 003.cbr", sources=5, slots=2), plain)
 
+    def test_digital_preferred_over_better_seeded_scan(self):
+        digital = self.s("Terra Obscura 003 (2003) (digital) (Minutemen-Faessla).cbz", sources=1)
+        scan = self.s("Terra Obscura 003 (2003) (c2c) (Zone).cbr", sources=10)
+        self.assertGreater(digital, scan)
+        self.assertGreater(self.s("Terra Obscura 003 (2003) (Digital-HD) (Monafekk).cbz", sources=1), scan)
+
+    def test_empire_preferred_among_digital(self):
+        empire = self.s("Terra Obscura 003 (2003) (digital) (Son of Ultron-Empire).cbr", sources=1)
+        self.assertGreater(empire, self.s("Terra Obscura 003 (2003) (digital) (Minutemen-Faessla).cbz", sources=10))
+        self.assertGreater(empire, self.s("Terra Obscura 003 (2003) (digital) (Glorith-HD).cbz", sources=10))
+        combined = self.s("Terra Obscura 003 (2003) (digital-Empire).cbz", sources=1)
+        self.assertEqual(combined, empire)
+
+    def test_digital_empire_trade_still_below_plain_issue(self):
+        self.assertLess(self.s("Terra Obscura 003 TPB (2004) (digital-Empire).cbr", sources=10, slots=5),
+                        self.s("Terra Obscura 003.cbr", sources=1))
+
     def test_query_name(self):
         self.assertEqual(query_name("The Dark Knight: Strikes Again!"), "Dark Knight Strikes Again")
 
