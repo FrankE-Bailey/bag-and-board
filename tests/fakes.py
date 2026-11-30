@@ -9,7 +9,8 @@ def make_fixture_db(path: str) -> None:
     create table issues (IssueID text, ComicID text, ComicName text, Issue_Number text, Int_IssueNumber int,
                          Status text, Location text, IssueDate text, ReleaseDate text);
     create table annuals (IssueID text, ComicID text, ComicName text, Issue_Number text, Int_IssueNumber int,
-                          Status text, Location text, IssueDate text, ReleaseDate text, Deleted int);
+                          Status text, Location text, IssueDate text, ReleaseDate text, Deleted int,
+                          ReleaseComicName text);
     insert into comics values ('A','Series A','2020','Pub A',1,6), ('B','Series B','2019','Pub B',2,2);
     insert into issues values
       ('a1','A','Series A','1',1000,'Downloaded','Series A 001.cbz','2019-12-01','2019-12-01'),
@@ -21,8 +22,8 @@ def make_fixture_db(path: str) -> None:
       ('b1','B','Series B','1',1000,'Downloaded','b1.cbz','2019-01-01',''),
       ('b2','B','Series B','2',2000,'Downloaded','b2.cbz','2019-02-01','');
     insert into annuals values
-      ('aa1','A','Series A Annual','1',1000,'Wanted',null,'2020-06-01','',0),
-      ('aa2','A','Series A Annual','2',2000,'Wanted',null,'2020-07-01','',1);
+      ('aa1','A','Series A','1',1000,'Wanted',null,'2020-06-01','',0,'Series A Annual'),
+      ('aa2','A','Series A','2',2000,'Wanted',null,'2020-07-01','',1,'Series A Annual');
     """)
     c.commit()
     c.close()

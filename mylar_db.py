@@ -39,7 +39,11 @@ def _rows(c, comic_id, annuals_on):
     if annuals_on:
         acols = [x[1] for x in c.execute("pragma table_info(annuals)")]
         aw = where + (" and (Deleted is null or Deleted = 0 or Deleted = '')" if "Deleted" in acols else "")
-        out += [(r, True) for r in c.execute("select %s from annuals where %s order by Int_IssueNumber" % (cols, aw), args)]
+        # Mylar keeps the parent series in ComicName and the annual's own title ("JLA Annual") in ReleaseComicName
+        name = ("coalesce(nullif(ReleaseComicName, ''), ComicName || ' Annual')" if "ReleaseComicName" in acols
+                else "ComicName || ' Annual'")
+        acols_sql = cols.replace("ComicName", name, 1)
+        out += [(r, True) for r in c.execute("select %s from annuals where %s order by Int_IssueNumber" % (acols_sql, aw), args)]
     return out
 
 
