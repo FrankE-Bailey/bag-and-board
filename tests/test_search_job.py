@@ -147,6 +147,13 @@ class TestSearchJob(unittest.TestCase):
         r.run_pending()
         self.assertEqual(r.get(j2)["state"], "done")
 
+    def test_unexpected_error_marks_job(self):
+        r = self.make(fail=ValueError("bad JSON"))
+        j1 = r.submit("C1", "Terra Obscura", [issue(1)])
+        r.run_pending()
+        self.assertEqual(r.get(j1)["state"], "error")
+        self.assertIn("bad JSON", r.get(j1)["error"])
+
     def test_lookup(self):
         r = self.make(answers={"Terra Obscura 003": [R("a", "Terra Obscura 003.cbr")]})
         jid = r.submit("C1", "Terra Obscura", [issue(3)])

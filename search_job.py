@@ -128,9 +128,11 @@ class JobRunner:
                     job["state"] = "done"
             if job["cancel"]:
                 self._drop_instances(job)
-        except AirDCError as e:
+        except Exception as e:  # AirDCError or anything unexpected: never leave a job "running"
+            if not isinstance(e, AirDCError):
+                log.exception("search job %s failed", jid)
             with self.lock:
-                job["state"], job["error"] = "error", str(e)
+                job["state"], job["error"] = "error", str(e) or type(e).__name__
 
     def _search_issue(self, job, slot):
         iss = slot["issue"]

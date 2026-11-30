@@ -49,6 +49,14 @@ class TestParse(unittest.TestCase):
         self.assertIn("digital", p.tags)
         self.assertIsNone(parse_filename("readme.txt"))
 
+    def test_parse_underscore_and_dot_names(self):
+        for name in ("Batman_001_(2016).cbz", "Batman.001.(2016).cbz", "Batman.001.2016.cbz"):
+            with self.subTest(name=name):
+                p = parse_filename(name)
+                self.assertEqual((p.series, p.issue, p.year), ("Batman", "1", 2016))
+        p = parse_filename("Terra_Obscura_1.5.cbr")
+        self.assertEqual((p.series, p.issue), ("Terra Obscura", "1.5"))
+
 
 class TestScore(unittest.TestCase):
     def s(self, name, year=2003, sources=1, slots=0, issue="3"):

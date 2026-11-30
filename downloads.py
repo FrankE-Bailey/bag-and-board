@@ -42,6 +42,13 @@ class DownloadManager:
                 out.append(dict(rid=rid, issue_id=None, ok=False, error="Result not found — search this series again."))
                 continue
             iid = iss["issue_id"]
+            with self.lock:
+                cur = self.items_by_issue.get(iid)
+                busy = cur is not None and not cur["filed"] and cur["state"] != "failed"
+            if busy:
+                out.append(dict(rid=rid, issue_id=iid, ok=False,
+                                error="#%s is already queued — one download per issue." % iss["number"]))
+                continue
             try:
                 os.makedirs(self._sub(iid), exist_ok=True)
                 self.airdc.download(inst, res, self._sub(iid) + os.sep)
@@ -115,7 +122,10 @@ class DownloadManager:
                 item.update(filed=True, mylar_msg=msg)
         except MylarApiError as e:
             with self.lock:
-                item["mylar_msg"] = "%s — will retry" % e
+                if e.unreachable:
+                    item["mylar_msg"] = "%s — will retry" % e
+                else:
+                    item.update(state="failed", error="Mylar refused it: %s" % e, mylar_msg=None)
 
     def _orphans(self, by_folder):
         try:

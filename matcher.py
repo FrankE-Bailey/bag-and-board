@@ -49,6 +49,9 @@ def parse_filename(filename: str):
     base, dot, ext = filename.rpartition(".")
     if not dot or ext.lower() not in EXTENSIONS:
         return None
+    base = base.replace("_", " ")
+    base = re.sub(r"(\d)\.((?:19[3-9]|20[0-3])\d)(?!\d)", r"\1 \2", base)  # "001.2016" is issue + year
+    base = re.sub(r"(?<!\d)\.|\.(?!\d)", " ", base)  # dots as separators, but keep "1.5"
     year, tags = None, []
     for g in re.findall(r"[\(\[]([^\)\]]*)[\)\]]", base):
         g = g.strip()
@@ -61,12 +64,16 @@ def parse_filename(filename: str):
     text = re.sub(r"[\(\[][^\)\]]*[\)\]]", " ", base)
     text = re.sub(r"\s+of\s+\d+", " ", text, flags=re.I)
     text = re.sub(r"\s+", " ", text).strip()
-    issue, series = None, text
+    cands = []
     for m in _ISSUE_TOKEN.finditer(text):
         before = text[: m.start()].rstrip()
         if re.search(r"(?:^|\s)(v|vol\.?|volume)$", before, re.I):
             continue
-        issue, series = normalise_issue(m.group(1)), before
+        cands.append((m.group(1), before))
+    # "Batman.001.2016" — a bare trailing year after an issue number is the year, not the issue
+    if year is None and len(cands) >= 2 and re.fullmatch(r"19[3-9]\d|20[0-3]\d", cands[-1][0]):
+        year = int(cands.pop()[0])
+    issue, series = (normalise_issue(cands[-1][0]), cands[-1][1]) if cands else (None, text)
     return Parsed(series=series.strip(" -#"), issue=issue, year=year, ext=ext.lower(), tags=tags, raw=filename)
 
 

@@ -6,7 +6,9 @@ import urllib.request
 
 
 class MylarApiError(Exception):
-    pass
+    def __init__(self, message: str, unreachable: bool = False):
+        super().__init__(message)
+        self.unreachable = unreachable  # True: worth retrying; False: Mylar refused the request
 
 
 class MylarApi:
@@ -19,7 +21,7 @@ class MylarApi:
             with urllib.request.urlopen(url, timeout=self.timeout) as r:
                 body = r.read().decode("utf-8", "replace")
         except (urllib.error.URLError, OSError) as e:
-            raise MylarApiError("Mylar not reachable: %s" % getattr(e, "reason", e)) from e
+            raise MylarApiError("Mylar not reachable: %s" % getattr(e, "reason", e), unreachable=True) from e
         try:
             data = json.loads(body)
         except ValueError:

@@ -30,12 +30,14 @@ class TestMylarApi(unittest.TestCase):
 
     def test_failure_body_raises(self):
         self.fake = FakeHttp(lambda m, p, q, b: (200, {"success": False, "error": {"message": "x"}}))
-        with self.assertRaises(MylarApiError):
+        with self.assertRaises(MylarApiError) as cm:
             MylarApi(self.fake.url, "KEY").force_process("f", "n", "1", "2")
+        self.assertFalse(cm.exception.unreachable)
 
     def test_connection_failure_raises(self):
-        with self.assertRaises(MylarApiError):
+        with self.assertRaises(MylarApiError) as cm:
             MylarApi(unused_port_url(), "KEY", timeout=2).force_process("f", "n", "1", "2")
+        self.assertTrue(cm.exception.unreachable)
 
 
 if __name__ == "__main__":

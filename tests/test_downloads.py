@@ -29,9 +29,11 @@ class FakeMylar:
         self.fail_times = 0
 
     def force_process(self, folder, filename, issue_id, comic_id):
+        if getattr(self, "reject", False):
+            raise MylarApiError("Issue not found", unreachable=False)
         if self.fail_times:
             self.fail_times -= 1
-            raise MylarApiError("Mylar not reachable")
+            raise MylarApiError("Mylar not reachable", unreachable=True)
         self.calls.append((folder, filename, issue_id, comic_id))
         return "Successfully submitted request for post-processing for " + filename
 
@@ -40,7 +42,7 @@ class FakeRunner:
     def __init__(self):
         self.issue = dict(issue_id="a2", comic_id="A", series="Series A", number="2", year=2020,
                           status="Wanted", annual=False)
-        self.names = {"1:R1": "Series A 002 (2020).cbz"}
+        self.names = {"1:R1": "Series A 002 (2020).cbz", "1:R2": "Series A 002 (2020) (alt).cbz"}
 
     def lookup(self, job, rid):
         if rid not in self.names:
@@ -137,6 +139,31 @@ class TestDownloads(unittest.TestCase):
         res = self.dm.queue("j1", ["1:R1"])
         self.assertEqual(res[0]["ok"], False)
         self.assertEqual(res[0]["error"], "Search expired — search this series again.")
+
+    def test_one_pick_per_issue(self):
+        res = self.dm.queue("j1", ["1:R1", "1:R2"])
+        self.assertEqual([r["ok"] for r in res], [True, False])
+        self.assertIn("already queued", res[1]["error"])
+        self.assertEqual(len(self.air.downloads), 1)
+        res = self.dm.queue("j1", ["1:R2"])
+        self.assertFalse(res[0]["ok"])
+
+    def test_requeue_after_failure_allowed(self):
+        self.dm.queue("j1", ["1:R1"])
+        self.finish(state="failed", error="Disk full")
+        self.dm.tick()
+        self.assertTrue(self.dm.queue("j1", ["1:R2"])[0]["ok"])
+
+    def test_mylar_rejection_not_retried(self):
+        self.dm.queue("j1", ["1:R1"])
+        self.finish()
+        self.mylar.reject = True
+        self.dm.tick()
+        self.dm.tick()
+        item = self.dm.items()[0]
+        self.assertEqual(item["state"], "failed")
+        self.assertIn("Issue not found", item["error"])
+        self.assertFalse(item["filed"])
 
     def test_unknown_pick(self):
         res = self.dm.queue("j1", ["1:nope"])
