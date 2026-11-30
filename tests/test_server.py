@@ -1,0 +1,162 @@
+import json
+import os
+import tempfile
+import threading
+import unittest
+import urllib.error
+import urllib.request
+
+import config
+import server
+from tests.fakes import make_fixture_db
+
+
+class FakeAir:
+    def __init__(self, st="ok"):
+        self.st = st
+
+    def status(self):
+        return self.st
+
+
+class FakeMylar:
+    def ping(self):
+        return True
+
+
+class FakeRunner:
+    def __init__(self):
+        self.submitted = []
+
+    def submit(self, comic_id, series, issues):
+        self.submitted.append((comic_id, series, issues))
+        return "j1"
+
+    def get(self, jid):
+        return {"id": "j1", "state": "done", "issues": []} if jid == "j1" else None
+
+
+class FakeDownloads:
+    def __init__(self):
+        self.queued = []
+
+    def queue(self, job, picks):
+        self.queued.append((job, picks))
+        return [dict(rid=p, issue_id="a2", ok=True, error=None) for p in picks]
+
+    def items(self):
+        return []
+
+
+class TestServer(unittest.TestCase):
+    def start(self, airdc_status="ok"):
+        self.tmp = tempfile.TemporaryDirectory()
+        db = os.path.join(self.tmp.name, "mylar.db")
+        make_fixture_db(db)
+        self.cfg = config.Config(port=0, mylar_db=db, mylar_base="http://x", mylar_api_key="SECRETKEY",
+                                 annuals_on=True, airdc_url="http://127.0.0.1:5600", airdc_user="u",
+                                 airdc_pass="SECRETPASS", staging_dir=self.tmp.name, search_gap=10, collect_wait=5)
+        self.runner, self.dl = FakeRunner(), FakeDownloads()
+        self.srv = server.make_server(self.cfg, FakeAir(airdc_status), FakeMylar(), self.runner, self.dl, port=0)
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        self.base = "http://127.0.0.1:%d" % self.srv.server_address[1]
+        self.bodies = []
+
+    def tearDown(self):
+        self.srv.shutdown()
+        self.srv.server_close()
+        self.tmp.cleanup()
+
+    def call(self, path, body=None):
+        req = urllib.request.Request(self.base + path, data=json.dumps(body).encode() if body is not None else None,
+                                     method="POST" if body is not None else "GET")
+        req.add_header("Content-Type", "application/json")
+        try:
+            with urllib.request.urlopen(req, timeout=10) as r:
+                raw = r.read().decode()
+                status = r.status
+        except urllib.error.HTTPError as e:
+            raw, status = e.read().decode(), e.code
+        self.bodies.append(raw)
+        try:
+            return status, json.loads(raw)
+        except ValueError:
+            return status, raw
+
+    def test_series_wanted_and_all(self):
+        self.start()
+        st, b = self.call("/api/series?mode=wanted")
+        self.assertEqual((st, [s["wanted"] for s in b["series"]]), (200, [2]))
+        st, b = self.call("/api/series?mode=all")
+        self.assertEqual([s["missing"] for s in b["series"]], [4])
+        st, b = self.call("/api/series/A/issues?mode=all")
+        self.assertEqual([i["number"] for i in b["issues"]], ["2", "3", "6", "1"])
+
+    def test_health_airdcpp_down(self):
+        self.start("unreachable")
+        st, b = self.call("/api/health")
+        self.assertEqual(b["airdcpp"], "unreachable")
+        self.assertEqual(b["mylar_db"], "ok")
+        st, _ = self.call("/api/series?mode=wanted")
+        self.assertEqual(st, 200)
+        st, b = self.call("/api/series/A/search", {"mode": "wanted"})
+        self.assertEqual(st, 409)
+        self.assertEqual(b["error"], "AirDC++ isn't reachable at http://127.0.0.1:5600")
+        self.assertEqual(self.runner.submitted, [])
+
+    def test_search_subset(self):
+        self.start()
+        st, b = self.call("/api/series/A/search", {"mode": "all", "issue_ids": ["a3", "aa1"]})
+        self.assertEqual((st, b), (200, {"job": "j1"}))
+        cid, series, issues = self.runner.submitted[0]
+        self.assertEqual((cid, series, [i["issue_id"] for i in issues]), ("A", "Series A", ["a3", "aa1"]))
+
+    def test_jobs_and_download_and_queue(self):
+        self.start()
+        self.assertEqual(self.call("/api/jobs/j1")[1]["state"], "done")
+        self.assertEqual(self.call("/api/jobs/nope")[0], 404)
+        st, b = self.call("/api/download", {"job": "j1", "picks": ["1:R1"]})
+        self.assertEqual((st, b["results"][0]["ok"]), (200, True))
+        self.assertEqual(self.dl.queued, [("j1", ["1:R1"])])
+        self.assertEqual(self.call("/api/queue"), (200, {"items": []}))
+
+    def test_bad_requests(self):
+        self.start()
+        self.assertEqual(self.call("/api/series?mode=bogus")[0], 400)
+        self.assertEqual(self.call("/api/download", {"picks": "x"})[0], 400)
+        self.assertEqual(self.call("/api/nope")[0], 404)
+
+    def test_db_error_503(self):
+        self.start()
+        os.remove(self.cfg.mylar_db)
+        st, b = self.call("/api/series?mode=wanted")
+        self.assertEqual(st, 503)
+        self.assertIn("error", b)
+
+    def test_no_secrets(self):
+        self.start()
+        for p in ("/api/health", "/api/series?mode=all", "/api/series/A/issues?mode=all", "/api/jobs/j1", "/api/queue", "/"):
+            self.call(p)
+        self.call("/api/series/A/search", {"mode": "all"})
+        for body in self.bodies:
+            self.assertNotIn("SECRETPASS", body)
+            self.assertNotIn("SECRETKEY", body)
+
+    def test_index_served(self):
+        self.start()
+        st, b = self.call("/")
+        self.assertEqual(st, 200)
+        self.assertIn("<html", b.lower())
+
+    def test_static_traversal(self):
+        self.start()
+        self.assertEqual(self.call("/static/../config.ini")[0], 404)
+        self.assertEqual(self.call("/static/..%5Cconfig.ini")[0], 404)
+
+    def test_binds_localhost(self):
+        self.start()
+        self.assertEqual(self.srv.server_address[0], "127.0.0.1")
+
+
+if __name__ == "__main__":
+    unittest.main()
