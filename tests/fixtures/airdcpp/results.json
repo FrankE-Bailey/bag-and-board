@@ -1,0 +1,5 @@
+[
+ {"id": "R1", "name": "Hellblazer 001 (1988) (c2c).cbr", "size": 20000000, "tth": "TTH1", "type": {"id": "file", "str": "CBR"}, "users": {"count": 3, "user": {"nicks": "a"}}, "slots": {"free": 2, "total": 5, "str": "2/5"}, "path": "/Comics/Hellblazer/"},
+ {"id": "R2", "name": "Hellblazer", "size": 900000000, "tth": "", "type": {"id": "directory", "str": "Directory"}, "users": {"count": 1, "user": {"nicks": "b"}}, "slots": {"free": 0, "total": 2, "str": "0/2"}, "path": "/Comics/"},
+ {"id": "R3", "name": "Hellblazer 001.cbz", "size": 18000000, "tth": "TTH2", "type": {"id": "file", "str": "CBZ"}, "users": {"count": 1, "user": {"nicks": "c"}}, "slots": {"free": 0, "total": 3, "str": "0/3"}, "path": "/x/"}
+]

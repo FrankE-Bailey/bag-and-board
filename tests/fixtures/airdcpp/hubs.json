@@ -1,0 +1,1 @@
+[{"id": 1, "identity": {"name": "Hub One"}, "connect_state": {"id": "connected", "str": "Connected"}}, {"id": 2, "identity": {"name": "Hub Two"}, "connect_state": {"id": "disconnected", "str": "Disconnected"}}]

@@ -1,0 +1,8 @@
+[
+ {"id": 1, "name": "a.cbr", "target": "q:\\Media\\mylar_airdc\\111\\a.cbr", "size": 100, "downloaded_bytes": 0, "status": {"id": "queued", "failed": false, "str": "Queued"}},
+ {"id": 2, "name": "b.cbr", "target": "q:\\Media\\mylar_airdc\\222\\b.cbr", "size": 100, "downloaded_bytes": 40, "status": {"id": "queued", "failed": false, "str": "Running"}},
+ {"id": 3, "name": "c.cbr", "target": "q:\\Media\\mylar_airdc\\333\\c.cbr", "size": 100, "downloaded_bytes": 100, "status": {"id": "completed", "failed": false, "str": "Completed"}},
+ {"id": 4, "name": "d.cbr", "target": "q:\\Media\\mylar_airdc\\444\\d.cbr", "size": 100, "downloaded_bytes": 100, "status": {"id": "shared", "failed": false, "str": "Shared"}},
+ {"id": 5, "name": "e.cbr", "target": "q:\\Media\\mylar_airdc\\555\\e.cbr", "size": 100, "downloaded_bytes": 10, "status": {"id": "download_failed", "failed": true, "str": "Disk full"}},
+ {"id": 6, "name": "f.cbr", "target": "q:\\Media\\mylar_airdc\\666\\f.cbr", "size": 100, "downloaded_bytes": 100, "status": {"id": "validation_error", "failed": true, "str": "Hash mismatch"}}
+]
