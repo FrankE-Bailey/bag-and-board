@@ -152,7 +152,7 @@ class TestSearchJob(unittest.TestCase):
         jid = r.submit("C1", "Terra Obscura", [issue(3)])
         r.run_pending()
         inst, rid, iss = r.lookup(jid, "1:a")
-        self.assertEqual((inst, rid, iss["issue_id"]), (1, "a", "i3"))
+        self.assertEqual((inst, rid, iss["issue_id"], iss["result_name"]), (1, "a", "i3", "Terra Obscura 003.cbr"))
         with self.assertRaises(KeyError):
             r.lookup(jid, "1:zzz")
 

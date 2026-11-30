@@ -50,6 +50,11 @@ class TestMylarDb(unittest.TestCase):
         with self.assertRaises(mylar_db.MylarDbError):
             mylar_db.list_series(os.path.join(self.tmp.name, "nope.db"), "all", True, TODAY)
 
+    def test_comic_for_issue(self):
+        self.assertEqual(mylar_db.comic_for_issue(self.db, "a3"), "A")
+        self.assertEqual(mylar_db.comic_for_issue(self.db, "aa1"), "A")
+        self.assertIsNone(mylar_db.comic_for_issue(self.db, "zzz"))
+
     def test_config_load(self):
         mi = os.path.join(self.tmp.name, "mylar.ini")
         ti = os.path.join(self.tmp.name, "tool.ini")

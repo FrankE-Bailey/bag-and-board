@@ -89,3 +89,17 @@ def missing_issues(db_path: str, comic_id: str, mode: str, annuals_on: bool, tod
         raise MylarDbError(str(e)) from e
     finally:
         c.close()
+
+
+def comic_for_issue(db_path: str, issue_id: str):
+    c = _connect(db_path)
+    try:
+        for table in ("issues", "annuals"):
+            r = c.execute("select ComicID from %s where IssueID = ?" % table, (issue_id,)).fetchone()
+            if r:
+                return str(r[0])
+        return None
+    except sqlite3.Error as e:
+        raise MylarDbError(str(e)) from e
+    finally:
+        c.close()

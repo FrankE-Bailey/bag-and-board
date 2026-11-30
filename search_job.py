@@ -70,7 +70,7 @@ class JobRunner:
             for x in j["issues"]:
                 if rid in x["rows"]:
                     inst, res = rid.split(":", 1)
-                    return int(inst), res, dict(x["issue"])
+                    return int(inst), res, dict(x["issue"], result_name=x["rows"][rid]["name"])
         raise KeyError(rid)
 
     def run_pending(self):
