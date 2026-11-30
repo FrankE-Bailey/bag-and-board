@@ -102,7 +102,7 @@ class AirDC:
         return "ok" if ok else "no_hubs"
 
     def create_instance(self, expiry_min: int = 120) -> int:
-        return int(self._call("POST", "/search", {"expiration_minutes": expiry_min})["id"])
+        return int(self._call("POST", "/search", {"expiration": expiry_min})["id"])
 
     def delete_instance(self, instance_id: int) -> None:
         try:

@@ -62,7 +62,7 @@ class TestAirDC(unittest.TestCase):
         self.assertEqual(auth["path"], "/api/v1/sessions/authorize")
         self.assertEqual(auth["body"], {"username": "u", "password": "p"})
         self.assertEqual(self.fake.requests[1]["headers"].get("Authorization"), "X")
-        self.assertEqual(self.fake.requests[1]["body"], {"expiration_minutes": 120})
+        self.assertEqual(self.fake.requests[1]["body"], {"expiration": 120})
 
     def test_reauth_on_401(self):
         self.c.create_instance()
