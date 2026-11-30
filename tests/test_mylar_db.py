@@ -1,0 +1,71 @@
+import os
+import tempfile
+import unittest
+
+import config
+import mylar_db
+from tests.fakes import make_fixture_db
+
+TODAY = "2026-11-30"
+
+
+class TestMylarDb(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.db = os.path.join(self.tmp.name, "mylar.db")
+        make_fixture_db(self.db)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_list_series_wanted(self):
+        rows = mylar_db.list_series(self.db, "wanted", True, TODAY)
+        self.assertEqual([r["comic_id"] for r in rows], ["A"])
+        self.assertEqual(rows[0]["wanted"], 2)
+        self.assertEqual(set(rows[0]), {"comic_id", "name", "year", "publisher", "have", "total", "missing", "wanted"})
+
+    def test_list_series_all(self):
+        rows = mylar_db.list_series(self.db, "all", True, TODAY)
+        self.assertEqual([r["comic_id"] for r in rows], ["A"])
+        self.assertEqual(rows[0]["missing"], 4)
+
+    def test_annuals_off(self):
+        rows = mylar_db.list_series(self.db, "all", False, TODAY)
+        self.assertEqual(rows[0]["missing"], 3)
+        self.assertEqual(rows[0]["wanted"], 1)
+
+    def test_missing_issues_order_and_fields(self):
+        iss = mylar_db.missing_issues(self.db, "A", "all", True, TODAY)
+        self.assertEqual([i["number"] for i in iss], ["2", "3", "6", "1"])
+        self.assertTrue(iss[-1]["annual"])
+        self.assertEqual(iss[-1]["series"], "Series A Annual")
+        self.assertEqual(iss[0]["year"], 2020)
+        self.assertEqual(iss[0]["series"], "Series A")
+        self.assertEqual(iss[0]["issue_id"], "a2")
+        self.assertEqual(iss[0]["comic_id"], "A")
+        wanted = mylar_db.missing_issues(self.db, "A", "wanted", True, TODAY)
+        self.assertEqual([i["issue_id"] for i in wanted], ["a2", "aa1"])
+
+    def test_locked_db_raises(self):
+        with self.assertRaises(mylar_db.MylarDbError):
+            mylar_db.list_series(os.path.join(self.tmp.name, "nope.db"), "all", True, TODAY)
+
+    def test_config_load(self):
+        mi = os.path.join(self.tmp.name, "mylar.ini")
+        ti = os.path.join(self.tmp.name, "tool.ini")
+        with open(mi, "w") as f:
+            f.write("[General]\nhttp_host = 192.168.1.9\nhttp_port = 8090\n[API]\napi_key = KEY\n[Annuals]\nannuals_on = True\n")
+        with open(ti, "w") as f:
+            f.write("[app]\nport = 8095\n[airdcpp]\nurl = http://127.0.0.1:5600\nuser = u\npassword = p\n"
+                    "[mylar]\nconfig_ini = %s\ndb = %s\n" % (mi, self.db))
+        c = config.load(ti, None)
+        self.assertEqual(c.mylar_base, "http://192.168.1.9:8090")
+        self.assertEqual(c.mylar_api_key, "KEY")
+        self.assertTrue(c.annuals_on)
+        self.assertEqual((c.port, c.airdc_user, c.airdc_pass, c.mylar_db), (8095, "u", "p", self.db))
+        self.assertEqual(c.staging_dir, r"q:\Media\mylar_airdc")
+        self.assertEqual((c.search_gap, c.collect_wait), (10.0, 5.0))
+
+
+if __name__ == "__main__":
+    unittest.main()

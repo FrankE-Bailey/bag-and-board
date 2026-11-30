@@ -1,0 +1,54 @@
+"""Load the tool's config.ini plus the values it needs from Mylar's config.ini."""
+import configparser
+import os
+from dataclasses import dataclass
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+@dataclass(frozen=True)
+class Config:
+    port: int
+    mylar_db: str
+    mylar_base: str
+    mylar_api_key: str
+    annuals_on: bool
+    airdc_url: str
+    airdc_user: str
+    airdc_pass: str
+    staging_dir: str
+    search_gap: float
+    collect_wait: float
+
+
+def _read_mylar_ini(path: str) -> dict:
+    # Mylar's ini is read line by line: values may contain '%' and sections are irrelevant here.
+    out = {}
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            if "=" in line and not line.lstrip().startswith(("[", "#", ";")):
+                k, v = line.split("=", 1)
+                out.setdefault(k.strip().lower(), v.strip())
+    return out
+
+
+def load(tool_ini: str = os.path.join(HERE, "config.ini"), mylar_ini: str | None = None) -> Config:
+    cp = configparser.RawConfigParser()
+    if not cp.read(tool_ini, encoding="utf-8"):
+        raise FileNotFoundError(tool_ini)
+    g = lambda s, k, d=None: cp.get(s, k, fallback=d)
+    mylar_ini = mylar_ini or g("mylar", "config_ini", r"Q:\Mylar3\config.ini")
+    m = _read_mylar_ini(mylar_ini)
+    return Config(
+        port=int(g("app", "port", "8095")),
+        mylar_db=g("mylar", "db", r"Q:\Mylar3\mylar.db"),
+        mylar_base="http://%s:%s" % (m.get("http_host", "127.0.0.1"), m.get("http_port", "8090")),
+        mylar_api_key=m.get("api_key", ""),
+        annuals_on=m.get("annuals_on", "false").lower() in ("true", "1", "yes"),
+        airdc_url=g("airdcpp", "url", "http://127.0.0.1:5600").rstrip("/"),
+        airdc_user=g("airdcpp", "user", ""),
+        airdc_pass=g("airdcpp", "password", ""),
+        staging_dir=g("app", "staging_dir", r"q:\Media\mylar_airdc"),
+        search_gap=float(g("app", "search_gap_seconds", "10")),
+        collect_wait=float(g("app", "collect_wait_seconds", "5")),
+    )

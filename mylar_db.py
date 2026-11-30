@@ -1,0 +1,91 @@
+"""Read-only access to Mylar's database: series with missing issues."""
+import re
+import sqlite3
+
+EXCLUDED = ("Archived", "Ignored")
+_DATE = re.compile(r"\d{4}-\d{2}-\d{2}$")
+
+
+class MylarDbError(Exception):
+    pass
+
+
+def _connect(db_path: str):
+    try:
+        return sqlite3.connect("file:%s?mode=ro" % db_path.replace("\\", "/"), uri=True, timeout=30)
+    except sqlite3.Error as e:
+        raise MylarDbError(str(e)) from e
+
+
+def _valid(d) -> bool:
+    return bool(d) and bool(_DATE.match(d)) and d != "0000-00-00"
+
+
+def _effective_date(release, issue):
+    if _valid(release):
+        return release
+    return issue if _valid(issue) else None
+
+
+def _rows(c, comic_id, annuals_on):
+    """All candidate (not-have) issues, as dicts, issues first then annuals."""
+    where = "(Location is null or Location = '') and Status not in (?, ?)"
+    args = list(EXCLUDED)
+    if comic_id is not None:
+        where += " and ComicID = ?"
+        args.append(comic_id)
+    cols = "IssueID, ComicID, ComicName, Issue_Number, Int_IssueNumber, Status, IssueDate, ReleaseDate"
+    out = [(r, False) for r in c.execute("select %s from issues where %s order by Int_IssueNumber" % (cols, where), args)]
+    if annuals_on:
+        acols = [x[1] for x in c.execute("pragma table_info(annuals)")]
+        aw = where + (" and (Deleted is null or Deleted = 0 or Deleted = '')" if "Deleted" in acols else "")
+        out += [(r, True) for r in c.execute("select %s from annuals where %s order by Int_IssueNumber" % (cols, aw), args)]
+    return out
+
+
+def _missing(c, comic_id, mode, annuals_on, today):
+    res = []
+    for r, annual in _rows(c, comic_id, annuals_on):
+        iid, cid, name, num, _, status, idate, rdate = r
+        d = _effective_date(rdate, idate)
+        if d is not None and d > today:
+            continue
+        if mode == "wanted" and status != "Wanted":
+            continue
+        year = int(d[:4]) if d else None
+        res.append(dict(issue_id=str(iid), comic_id=str(cid), series=name, number=str(num),
+                        year=year, status=status, annual=annual))
+    return res
+
+
+def list_series(db_path: str, mode: str, annuals_on: bool, today: str) -> list:
+    c = _connect(db_path)
+    try:
+        allm = _missing(c, None, "all", annuals_on, today)
+        counts = {}
+        for i in allm:
+            m = counts.setdefault(i["comic_id"], [0, 0])
+            m[0] += 1
+            m[1] += i["status"] == "Wanted"
+        out = []
+        for cid, name, year, pub, have, total in c.execute(
+                "select ComicID, ComicName, ComicYear, ComicPublisher, Have, Total from comics"):
+            missing, wanted = counts.get(str(cid), (0, 0))
+            if (wanted if mode == "wanted" else missing) > 0:
+                out.append(dict(comic_id=str(cid), name=name, year=year, publisher=pub,
+                                have=have, total=total, missing=missing, wanted=wanted))
+        return out
+    except sqlite3.Error as e:
+        raise MylarDbError(str(e)) from e
+    finally:
+        c.close()
+
+
+def missing_issues(db_path: str, comic_id: str, mode: str, annuals_on: bool, today: str) -> list:
+    c = _connect(db_path)
+    try:
+        return _missing(c, comic_id, mode, annuals_on, today)
+    except sqlite3.Error as e:
+        raise MylarDbError(str(e)) from e
+    finally:
+        c.close()

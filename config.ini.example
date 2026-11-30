@@ -1,0 +1,14 @@
+[app]
+port = 8095
+staging_dir = q:\Media\mylar_airdc
+search_gap_seconds = 10
+collect_wait_seconds = 5
+
+[airdcpp]
+url = http://127.0.0.1:5600
+user = mylar-airdcpp
+password = CHANGE-ME
+
+[mylar]
+config_ini = Q:\Mylar3\config.ini
+db = Q:\Mylar3\mylar.db
