@@ -75,9 +75,13 @@ def parse_filename(filename: str):
         if re.search(r"(?:^|\s)(v|vol\.?|volume)$", before, re.I):
             continue
         cands.append((m.group(1), before))
-    # "Batman.001.2016" — a bare trailing year after an issue number is the year, not the issue
-    if year is None and len(cands) >= 2 and re.fullmatch(r"19[3-9]\d|20[0-3]\d", cands[-1][0]):
-        year = int(cands.pop()[0])
+    # "Batman.001.2016" / "Screw 003 - 200611": a bare trailing year, or YYYYMM(DD) date, after an issue number
+    # is the release date, not the issue
+    if len(cands) >= 2:
+        m = re.fullmatch(r"(19[3-9]\d|20[0-3]\d)(?:(?:0[1-9]|1[0-2])(?:[0-3]\d)?)?", cands[-1][0])
+        if m and (year is None or len(cands[-1][0]) > 4):
+            cands.pop()
+            year = year or int(m.group(1))
     issue, series = (normalise_issue(cands[-1][0]), cands[-1][1]) if cands else (None, text)
     return Parsed(series=series.strip(" -#"), issue=issue, year=year, ext=ext.lower(), tags=tags, raw=filename)
 

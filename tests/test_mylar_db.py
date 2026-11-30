@@ -55,6 +55,17 @@ class TestMylarDb(unittest.TestCase):
         self.assertEqual(mylar_db.comic_for_issue(self.db, "aa1"), "A")
         self.assertIsNone(mylar_db.comic_for_issue(self.db, "zzz"))
 
+    def test_comic_location(self):
+        self.assertIsNone(mylar_db.comic_location(self.db, "A"))
+        self.assertEqual(mylar_db.comic_location(self.db, "B"), "q:\B")
+        self.assertIsNone(mylar_db.comic_location(self.db, "zzz"))
+
+    def test_issue_status(self):
+        self.assertEqual(mylar_db.issue_status(self.db, "a2"), "Wanted")
+        self.assertEqual(mylar_db.issue_status(self.db, "b1"), "Downloaded")
+        self.assertEqual(mylar_db.issue_status(self.db, "aa1"), "Wanted")  # annuals too
+        self.assertIsNone(mylar_db.issue_status(self.db, "zzz"))
+
     def test_config_load(self):
         mi = os.path.join(self.tmp.name, "mylar.ini")
         ti = os.path.join(self.tmp.name, "tool.ini")

@@ -7,6 +7,7 @@ import urllib.error
 import urllib.request
 
 import config
+from activity import Activity
 import server
 from tests.fakes import make_fixture_db
 
@@ -57,7 +58,9 @@ class TestServer(unittest.TestCase):
                                  annuals_on=True, airdc_url="http://127.0.0.1:5600", airdc_user="u",
                                  airdc_pass="SECRETPASS", staging_dir=self.tmp.name, search_gap=10, collect_wait=5)
         self.runner, self.dl = FakeRunner(), FakeDownloads()
-        self.srv = server.make_server(self.cfg, FakeAir(airdc_status), FakeMylar(), self.runner, self.dl, port=0)
+        self.feed = Activity()
+        self.srv = server.make_server(self.cfg, FakeAir(airdc_status), FakeMylar(), self.runner, self.dl, port=0,
+                                      feed=self.feed)
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
         self.base = "http://127.0.0.1:%d" % self.srv.server_address[1]
         self.bodies = []
@@ -92,6 +95,15 @@ class TestServer(unittest.TestCase):
         st, b = self.call("/api/series/A/issues?mode=all")
         self.assertEqual([i["number"] for i in b["issues"]], ["2", "3", "6", "1"])
 
+    def test_health_reports_run_id(self):
+        self.start()
+        first = self.call("/api/health")[1]["run"]
+        self.assertTrue(first)
+        self.assertEqual(self.call("/api/health")[1]["run"], first)
+        self.tearDown()
+        self.start()
+        self.assertNotEqual(self.call("/api/health")[1]["run"], first)
+
     def test_health_airdcpp_down(self):
         self.start("unreachable")
         st, b = self.call("/api/health")
@@ -119,6 +131,16 @@ class TestServer(unittest.TestCase):
         self.assertEqual((st, b["results"][0]["ok"]), (200, True))
         self.assertEqual(self.dl.queued, [("j1", ["1:R1"])])
         self.assertEqual(self.call("/api/queue"), (200, {"items": []}))
+
+    def test_activity_feed(self):
+        self.start()
+        self.feed.add("airdc", "one")
+        n = self.feed.add("search", "two", ["detail line"])
+        st, b = self.call("/api/activity")
+        self.assertEqual((st, [e["msg"] for e in b["entries"]]), (200, ["one", "two"]))
+        st, b = self.call("/api/activity?after=%d" % (n - 1))
+        self.assertEqual([(e["msg"], e["detail"]) for e in b["entries"]], [("two", ["detail line"])])
+        self.assertEqual(self.call("/api/activity?after=x")[0], 400)
 
     def test_bad_requests(self):
         self.start()

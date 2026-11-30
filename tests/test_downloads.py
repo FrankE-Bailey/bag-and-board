@@ -1,4 +1,5 @@
 import os
+import sqlite3
 import tempfile
 import unittest
 
@@ -27,6 +28,11 @@ class FakeMylar:
     def __init__(self):
         self.calls = []
         self.fail_times = 0
+        self.rechecks = []
+
+    def recheck_files(self, comic_id):
+        self.rechecks.append(comic_id)
+        return "null"
 
     def force_process(self, folder, filename, issue_id, comic_id):
         if getattr(self, "reject", False):
@@ -59,7 +65,9 @@ class TestDownloads(unittest.TestCase):
         self.db = os.path.join(self.tmp.name, "mylar.db")
         make_fixture_db(self.db)
         self.air, self.mylar, self.runner = FakeAir(), FakeMylar(), FakeRunner()
-        self.dm = DownloadManager(self.air, self.mylar, self.runner, self.staging, self.db, poll=0.01)
+        self.now = 1000.0
+        self.dm = DownloadManager(self.air, self.mylar, self.runner, self.staging, self.db, poll=0.01,
+                                  clock=lambda: self.now)
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -178,6 +186,108 @@ class TestDownloads(unittest.TestCase):
         self.air.bundles = boom
         self.dm.tick()
         self.assertEqual(len(self.dm.items()), 1)
+
+
+    def file_it(self):
+        """Queue #2, let it finish and be handed to Mylar, then Mylar moves the file out of staging."""
+        self.dm.queue("j1", ["1:R1"])
+        self.finish()
+        self.dm.tick()
+        self.assertTrue(self.dm.items()[0]["filed"])
+        os.remove(os.path.join(self.sub(), "Series A 002 (2020).cbz"))
+        self.air.bundle_list = []  # AirDC++ drops a finished bundle from its queue
+
+    def test_filed_item_cleared_after_five_minutes(self):
+        self.file_it()
+        self.now += 299
+        self.dm.tick()
+        self.assertEqual(len(self.dm.items()), 1)
+        self.now += 2
+        self.dm.tick()
+        self.assertEqual(self.dm.items(), [])
+        self.assertFalse(os.path.exists(self.sub()))  # the empty staging folder goes too
+        self.assertEqual(self.mylar.calls, [(self.sub(), "Series A 002 (2020).cbz", "a2", "A")])  # not re-filed
+
+    def test_filed_item_kept_while_file_still_in_staging(self):
+        # Mylar didn't move it: keep the row so the problem stays visible, and don't hand it over again
+        self.dm.queue("j1", ["1:R1"])
+        self.finish()
+        self.dm.tick()
+        self.now += 600
+        self.dm.tick()
+        self.assertEqual(len(self.dm.items()), 1)
+        self.assertEqual(len(self.mylar.calls), 1)
+
+    def test_failed_item_not_cleared(self):
+        self.dm.queue("j1", ["1:R1"])
+        self.finish(state="failed", error="Disk full")
+        self.dm.tick()
+        self.now += 600
+        self.dm.tick()
+        self.assertEqual([i["state"] for i in self.dm.items()], ["failed"])
+
+
+    # --- workarounds for files Mylar won't take --------------------------
+    def set_db(self, sql, *args):
+        c = sqlite3.connect(self.db)
+        c.execute(sql, args)
+        c.commit()
+        c.close()
+
+    def test_dotted_date_tidied_before_handoff(self):
+        # Mylar reads "(1990.06)" as the issue number; hand it "(1990)" instead
+        self.dm.queue("j1", ["1:R1"])
+        self.finish(name="Series A 002 (2020.06) (c2c).cbr")
+        self.dm.tick()
+        self.assertEqual(self.mylar.calls, [(self.sub(), "Series A 002 (2020) (c2c).cbr", "a2", "A")])
+        self.assertEqual(os.listdir(self.sub()), ["Series A 002 (2020) (c2c).cbr"])
+
+    def handed_over_but_not_taken(self):
+        self.library = os.path.join(self.tmp.name, "library", "Series A")
+        self.set_db("update comics set ComicLocation=? where ComicID='A'", self.library)
+        self.dm.queue("j1", ["1:R1"])
+        self.finish()
+        self.dm.tick()
+        self.air.bundle_list = []
+
+    def test_rescan_fallback_when_mylar_leaves_the_file(self):
+        self.handed_over_but_not_taken()
+        self.now += 599
+        self.dm.tick()
+        self.assertEqual(self.mylar.rechecks, [])
+        self.now += 2
+        self.dm.tick()
+        self.assertEqual(os.listdir(self.library), ["Series A 002 (2020).cbz"])
+        self.assertEqual(self.mylar.rechecks, ["A"])
+        self.assertFalse(os.path.exists(self.sub()))
+        self.dm.tick()
+        self.assertEqual(self.mylar.rechecks, ["A"])  # only once
+        self.set_db("update issues set Status='Downloaded' where IssueID='a2'")
+        self.now += 61
+        self.dm.tick()
+        self.assertEqual(self.dm.items(), [])  # filed by the rescan, so it clears
+
+    def test_rescan_fallback_not_recognised_shows_failed(self):
+        self.handed_over_but_not_taken()
+        self.now += 601
+        self.dm.tick()
+        self.now += 61
+        self.dm.tick()
+        item = self.dm.items()[0]
+        self.assertEqual(item["state"], "failed")
+        self.assertIn("rescan", item["error"])
+
+    def test_rescan_fallback_never_overwrites(self):
+        self.handed_over_but_not_taken()
+        os.makedirs(self.library)
+        open(os.path.join(self.library, "Series A 002 (2020).cbz"), "wb").close()
+        self.now += 601
+        self.dm.tick()
+        self.assertEqual(self.mylar.rechecks, [])
+        self.assertEqual(os.listdir(self.sub()), ["Series A 002 (2020).cbz"])
+        item = self.dm.items()[0]
+        self.assertEqual(item["state"], "failed")
+        self.assertIn("already", item["error"])
 
 
 if __name__ == "__main__":

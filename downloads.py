@@ -1,9 +1,12 @@
 """Queue picked results in AirDC++, watch their bundles, and hand finished files to Mylar."""
 import logging
 import os
+import re
+import shutil
 import threading
 import time
 
+import activity
 import matcher
 import mylar_db
 from airdcpp import AirDCError
@@ -11,6 +14,22 @@ from mylar_api import MylarApiError
 
 log = logging.getLogger(__name__)
 ACTIVE = ("queued", "downloading")
+KEEP_DONE = 300  # seconds a filed download stays in the queue panel
+RESCAN_AFTER = 600  # Mylar left the file in staging this long after the hand-off: file it ourselves and rescan
+VERIFY_AFTER = 60  # then give Mylar's rescan this long before checking it worked
+_DOTTED_DATE = re.compile(r"([\(\[])((?:19|20)\d\d)\.\d\d([\)\]])")
+
+
+def _tidy(folder, name):
+    """Mylar reads "(1990.06)" as the issue number: rename the file to "(1990)". Returns the name to use."""
+    new = _DOTTED_DATE.sub(lambda m: m.group(1) + m.group(2) + m.group(3), name)
+    if new == name or os.path.exists(os.path.join(folder, new)):
+        return name
+    try:
+        os.rename(os.path.join(folder, name), os.path.join(folder, new))
+    except OSError:
+        return name
+    return new
 
 
 def _comic_files(folder):
@@ -23,7 +42,12 @@ def _comic_files(folder):
 
 
 class DownloadManager:
-    def __init__(self, airdc, mylar_api, runner, staging_dir: str, db_path: str, poll: float = 10):
+    def __init__(self, airdc, mylar_api, runner, staging_dir: str, db_path: str, poll: float = 10, feed=None,
+                 clock=time.monotonic, keep_done: float = KEEP_DONE, rescan_after: float = RESCAN_AFTER,
+                 verify_after: float = VERIFY_AFTER):
+        self.clock, self.keep_done = clock, keep_done
+        self.rescan_after, self.verify_after = rescan_after, verify_after
+        self.feed = feed or activity.FEED
         self.airdc, self.mylar, self.runner = airdc, mylar_api, runner
         self.staging, self.db, self.poll = staging_dir, db_path, poll
         self.items_by_issue = {}
@@ -55,6 +79,7 @@ class DownloadManager:
             except AirDCError as e:
                 msg = "Search expired — search this series again." if e.kind == "expired" else str(e)
                 out.append(dict(rid=rid, issue_id=iid, ok=False, error=msg))
+                self.feed.add("download", "Couldn't queue %s: %s" % (iss.get("result_name", rid), msg), level="error")
                 continue
             except OSError as e:
                 out.append(dict(rid=rid, issue_id=iid, ok=False, error="Can't create staging folder: %s" % e))
@@ -64,6 +89,8 @@ class DownloadManager:
                                                 number=iss["number"], name=iss.get("result_name", ""),
                                                 state="queued", progress=0.0, error=None, filed=False, mylar_msg=None)
             out.append(dict(rid=rid, issue_id=iid, ok=True, error=None))
+            self.feed.add("download", "Queued %s #%s: %s → %s" % (iss["series"], iss["number"],
+                                                                 iss.get("result_name", ""), self._sub(iid)))
         return out
 
     def items(self) -> list:
@@ -93,15 +120,101 @@ class DownloadManager:
             if bs:
                 b = bs[0]
                 with self.lock:
+                    was = item["state"]
                     item.update(state=b.state, progress=b.progress, error=b.error)
+                if was != b.state:
+                    self._said(item, "%s%s" % (b.state, ": " + b.error if b.error else ""))
             elif _comic_files(sub):
                 with self.lock:
+                    was = item["state"]
                     item.update(state="finished", progress=1.0)
+                if was != "finished":
+                    self._said(item, "finished (file is in the staging folder)")
             if item["state"] == "finished":
                 self._file(item)
         self._orphans(by_folder)
+        self._rescan_stuck()
+        self._clear_done()
 
     # --- internals -------------------------------------------------------
+    def _said(self, item, what, level="info"):
+        who = ("%s #%s" % (item["series"], item["number"])) if item["series"] else "issue %s" % item["issue_id"]
+        self.feed.add("download", "%s: %s" % (who, what), level=level)
+
+    def _rescan_stuck(self):
+        """Mylar accepted the hand-off but never filed it (it skips any series named "...Special" while annuals
+        are on): move the file into the series folder and ask Mylar to rescan that series instead."""
+        now = self.clock()
+        with self.lock:
+            stuck = [i for i in self.items_by_issue.values() if i["filed"] and not i.get("rescanned_at")
+                     and i["state"] != "failed" and now - i.get("filed_at", now) >= self.rescan_after]
+        for item in stuck:
+            sub = self._sub(item["issue_id"])
+            files = _comic_files(sub)
+            if not files:
+                continue
+            try:
+                dest = mylar_db.comic_location(self.db, item["comic_id"])
+            except mylar_db.MylarDbError:
+                continue
+            if not dest:
+                self._fail(item, "Mylar didn't file it and has no folder for this series")
+                continue
+            clash = [f for f in files if os.path.exists(os.path.join(dest, f))]
+            if clash:
+                self._fail(item, "Mylar didn't file it, and %s is already in the series folder" % clash[0])
+                continue
+            try:
+                os.makedirs(dest, exist_ok=True)
+                for f in files:
+                    shutil.move(os.path.join(sub, f), os.path.join(dest, f))
+                os.rmdir(sub)
+            except OSError as e:
+                self._fail(item, "Couldn't move it into the series folder: %s" % e)
+                continue
+            try:
+                self.mylar.recheck_files(item["comic_id"])
+            except MylarApiError as e:
+                self._said(item, "moved into %s, but the Mylar rescan failed: %s" % (dest, e), "error")
+            with self.lock:
+                item.update(rescanned_at=now, mylar_msg="Mylar didn't file it; moved into the series folder and rescanned")
+            self._said(item, "Mylar didn't file it after %d min; moved %s into %s and asked Mylar to rescan the series"
+                       % (self.rescan_after // 60, files[0], dest))
+
+    def _fail(self, item, why):
+        with self.lock:
+            item.update(state="failed", error=why, mylar_msg=None)
+        self._said(item, why, "error")
+
+    def _clear_done(self):
+        """Drop rows filed more than keep_done ago, once Mylar has moved the file out of staging."""
+        now = self.clock()
+        with self.lock:
+            old = [i for i in self.items_by_issue.values()
+                   if i["filed"] and i["state"] != "failed" and now - i.get("filed_at", now) >= self.keep_done]
+        for item in old:
+            if item.get("rescanned_at"):
+                if now - item["rescanned_at"] < self.verify_after:
+                    continue
+                try:
+                    status = mylar_db.issue_status(self.db, item["issue_id"])
+                except mylar_db.MylarDbError:
+                    continue
+                if status not in ("Downloaded", "Archived"):
+                    self._fail(item, "Mylar's rescan didn't recognise the file in the series folder (issue is %s)"
+                               % (status or "missing"))
+                    continue
+            sub = self._sub(item["issue_id"])
+            if _comic_files(sub):
+                continue  # Mylar hasn't taken it: keep the row so that shows
+            try:
+                os.rmdir(sub)  # only succeeds when empty
+            except OSError:
+                pass
+            with self.lock:
+                self.items_by_issue.pop(item["issue_id"], None)
+            self._said(item, "cleared from the queue")
+
     def _loop(self):
         while True:
             try:
@@ -117,15 +230,18 @@ class DownloadManager:
             return
         try:
             for f in files:
+                f = _tidy(sub, f)
                 msg = self.mylar.force_process(sub, f, item["issue_id"], item["comic_id"])
             with self.lock:
-                item.update(filed=True, mylar_msg=msg)
+                item.update(filed=True, mylar_msg=msg, filed_at=self.clock())
+            self._said(item, "handed to Mylar for filing")
         except MylarApiError as e:
             with self.lock:
                 if e.unreachable:
                     item["mylar_msg"] = "%s — will retry" % e
                 else:
                     item.update(state="failed", error="Mylar refused it: %s" % e, mylar_msg=None)
+            self._said(item, "Mylar %s" % ("unreachable, will retry" if e.unreachable else "refused it: %s" % e), "error")
 
     def _orphans(self, by_folder):
         try:
@@ -152,4 +268,5 @@ class DownloadManager:
                         progress=1.0, error=None, filed=False, mylar_msg=None)
             with self.lock:
                 self.items_by_issue[iid] = item
+            self._said(item, "found %s left in the staging folder" % files[0])
             self._file(item)

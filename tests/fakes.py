@@ -5,13 +5,14 @@ import sqlite3
 def make_fixture_db(path: str) -> None:
     c = sqlite3.connect(path)
     c.executescript("""
-    create table comics (ComicID text, ComicName text, ComicYear text, ComicPublisher text, Have int, Total int);
+    create table comics (ComicID text, ComicName text, ComicYear text, ComicPublisher text, Have int, Total int,
+                         ComicLocation text);
     create table issues (IssueID text, ComicID text, ComicName text, Issue_Number text, Int_IssueNumber int,
                          Status text, Location text, IssueDate text, ReleaseDate text);
     create table annuals (IssueID text, ComicID text, ComicName text, Issue_Number text, Int_IssueNumber int,
                           Status text, Location text, IssueDate text, ReleaseDate text, Deleted int,
                           ReleaseComicName text);
-    insert into comics values ('A','Series A','2020','Pub A',1,6), ('B','Series B','2019','Pub B',2,2);
+    insert into comics values ('A','Series A','2020','Pub A',1,6,null), ('B','Series B','2019','Pub B',2,2,'q:\B');
     insert into issues values
       ('a1','A','Series A','1',1000,'Downloaded','Series A 001.cbz','2019-12-01','2019-12-01'),
       ('a2','A','Series A','2',2000,'Wanted',null,'2020-01-01','2020-01-01'),

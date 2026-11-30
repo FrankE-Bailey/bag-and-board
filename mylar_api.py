@@ -4,6 +4,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+import activity
+
 
 class MylarApiError(Exception):
     def __init__(self, message: str, unreachable: bool = False):
@@ -12,10 +14,22 @@ class MylarApiError(Exception):
 
 
 class MylarApi:
-    def __init__(self, base: str, api_key: str, timeout: float = 30):
+    def __init__(self, base: str, api_key: str, timeout: float = 30, feed=None):
         self.base, self.key, self.timeout = base.rstrip("/"), api_key, timeout
+        self.feed = feed or activity.FEED
 
     def _call(self, cmd: str, **params) -> str:
+        shown = "%s %s" % (cmd, " ".join("%s=%s" % kv for kv in params.items())) if params else cmd
+        try:
+            body = self._call_raw(cmd, **params)
+        except MylarApiError as e:
+            self.feed.add("mylar", "%s → %s" % (shown, e), level="error", poll=cmd == "getVersion")
+            raise
+        self.feed.add("mylar", "%s → %s" % (shown, activity.brief(body)), activity.pretty(body),
+                      poll=cmd == "getVersion")
+        return body
+
+    def _call_raw(self, cmd: str, **params) -> str:
         url = self.base + "/api?" + urllib.parse.urlencode(dict(apikey=self.key, cmd=cmd, **params))
         try:
             with urllib.request.urlopen(url, timeout=self.timeout) as r:
@@ -37,6 +51,10 @@ class MylarApi:
             return True
         except MylarApiError:
             return False
+
+    def recheck_files(self, comic_id: str) -> str:
+        """Ask Mylar to rescan a series folder and mark the issues it finds there."""
+        return self._call("recheckFiles", id=comic_id)
 
     def force_process(self, folder: str, filename: str, issue_id: str, comic_id: str) -> str:
         return self._call("forceProcess", nzb_name=filename, nzb_folder=folder, issueid=issue_id, comicid=comic_id)

@@ -2,9 +2,12 @@
 import json
 import re
 import threading
+import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
+
+import activity
 
 
 class AirDCError(Exception):
@@ -43,14 +46,35 @@ def _bundle_state(b: dict) -> str:
 
 
 class AirDC:
-    def __init__(self, url: str, user: str, password: str, timeout: float = 15):
+    def __init__(self, url: str, user: str, password: str, timeout: float = 15, feed=None):
         self.base = url.rstrip("/") + "/api/v1"
+        self.feed = feed or activity.FEED
         self.user, self.password, self.timeout = user, password, timeout
         self.token = None
         self._lock = threading.Lock()
 
     # --- transport -------------------------------------------------------
     def _raw(self, method, path, body=None, auth=True):
+        t0 = time.monotonic()
+        poll = method == "GET" and (path == "/hubs" or path.startswith("/queue/bundles"))
+        try:
+            st, out = self._send(method, path, body, auth)
+        except AirDCError as e:
+            self.feed.add("airdc", "%s %s → unreachable" % (method, path), [str(e)], poll=poll, level="error")
+            raise
+        self._log(method, path, body, st, out, time.monotonic() - t0, poll)
+        return st, out
+
+    def _log(self, method, path, body, st, out, secs, poll):
+        if path == "/sessions/authorize":
+            summary, detail = ("logged in" if st == 200 else "login refused"), []
+        else:
+            summary = activity.brief(out)
+            detail = (["request:"] + activity.pretty(body) + ["response:"] if body is not None else []) + activity.pretty(out)
+        self.feed.add("airdc", "%s %s → %s · %d ms · %s" % (method, path, st, secs * 1000, summary), detail,
+                      poll=poll, level="error" if st >= 400 else "info")
+
+    def _send(self, method, path, body, auth):
         data = json.dumps(body).encode() if body is not None else None
         req = urllib.request.Request(self.base + path, data=data, method=method)
         req.add_header("Content-Type", "application/json")

@@ -107,3 +107,30 @@ def comic_for_issue(db_path: str, issue_id: str):
         raise MylarDbError(str(e)) from e
     finally:
         c.close()
+
+
+def comic_location(db_path: str, comic_id: str):
+    """The series folder Mylar files into, or None."""
+    c = _connect(db_path)
+    try:
+        r = c.execute("select ComicLocation from comics where ComicID = ?", (comic_id,)).fetchone()
+        return str(r[0]) if r and r[0] else None
+    except sqlite3.Error as e:
+        raise MylarDbError(str(e)) from e
+    finally:
+        c.close()
+
+
+def issue_status(db_path: str, issue_id: str):
+    """Mylar's status for an issue or annual (Wanted, Downloaded, ...), or None."""
+    c = _connect(db_path)
+    try:
+        for table in ("issues", "annuals"):
+            r = c.execute("select Status from %s where IssueID = ?" % table, (issue_id,)).fetchone()
+            if r:
+                return r[0]
+        return None
+    except sqlite3.Error as e:
+        raise MylarDbError(str(e)) from e
+    finally:
+        c.close()

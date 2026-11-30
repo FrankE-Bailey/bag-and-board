@@ -97,6 +97,26 @@ class TestSearchJob(unittest.TestCase):
         times = [t for t, _, _ in self.air.searches]
         self.assertTrue(all(b - a >= 15 for a, b in zip(times, times[1:])), times)
 
+    def test_waits_for_queued_search_before_collecting(self):
+        # AirDC++ holds a search back by queue_time; results only arrive once it has actually gone out
+        r = self.make(queue_time=6.0, answers={"Terra Obscura 003": [R("a", "Terra Obscura 003 (2003).cbr")]})
+        air, clock = self.air, self.clock
+        plain_results = air.results
+
+        def results(i, count=200):
+            sent = [t for t, inst, _ in air.searches if inst == i][-1] + air.queue_time
+            return plain_results(i, count) if clock.now() >= sent + 1 else []
+        air.results = results
+        jid = r.submit("C1", "Terra Obscura", [issue(3)])
+        r.run_pending()
+        self.assertEqual([x["name"] for x in r.get(jid)["issues"][0]["results"]], ["Terra Obscura 003 (2003).cbr"])
+
+    def test_job_ids_unique_across_runs(self):
+        # a page left open across a restart must never match a new run's search by accident
+        a = self.make().submit("C1", "Terra Obscura", [issue(1)])
+        b = self.make().submit("C1", "Terra Obscura", [issue(1)])
+        self.assertNotEqual(a, b)
+
     def test_dedupe_by_tth(self):
         r = self.make(answers={"Terra Obscura 003": [
             R("a", "Terra Obscura 003.cbr", tth="T", sources=2),
@@ -127,14 +147,37 @@ class TestSearchJob(unittest.TestCase):
         r.run_pending()
         self.assertEqual(r.get(j2)["state"], "done")
 
-    def test_queued_jobs_run_in_order(self):
+    def test_new_search_replaces_unfinished_search_of_another_series(self):
+        # the page follows one search at a time, so an unfinished one for another series only blocks the queue
         r = self.make()
         j1 = r.submit("C1", "Terra Obscura", [issue(1)])
         j2 = r.submit("C2", "Top 10", [issue(1, series="Top 10")])
-        self.assertEqual(r.get(j2)["state"], "queued")
+        self.assertEqual(r.get(j1)["state"], "cancelled")
         r.run_pending()
-        self.assertEqual([r.get(j1)["state"], r.get(j2)["state"]], ["done", "done"])
-        self.assertEqual(self.air.searches[-1][2], "Top 10 #1")
+        self.assertEqual(r.get(j2)["state"], "done")
+        self.assertTrue(all(p.startswith("Top 10") for _, _, p in self.air.searches))
+
+    def test_new_search_stops_running_search_of_another_series(self):
+        r = self.make()
+        j1 = r.submit("C1", "Terra Obscura", [issue(1), issue(2), issue(3)])
+        orig, box = self.air.hub_search, {}
+
+        def hub_search(i, pattern, ext):
+            if not box:
+                box["j2"] = r.submit("C2", "Top 10", [issue(1, series="Top 10")])
+            return orig(i, pattern, ext)
+        self.air.hub_search = hub_search
+        r.run_pending()
+        self.assertEqual(r.get(j1)["state"], "cancelled")
+        self.assertEqual(r.get(box["j2"])["state"], "done")
+        self.assertEqual(len([p for _, _, p in self.air.searches if p.startswith("Terra")]), 1)
+
+    def test_finished_search_of_another_series_is_kept(self):
+        r = self.make()
+        j1 = r.submit("C1", "Terra Obscura", [issue(1)])
+        r.run_pending()
+        r.submit("C2", "Top 10", [issue(1, series="Top 10")])
+        self.assertEqual(r.get(j1)["state"], "done")  # its results can still be downloaded
 
     def test_airdc_error_marks_job(self):
         r = self.make(fail=AirDCError("unreachable", "AirDC++ isn't reachable"))

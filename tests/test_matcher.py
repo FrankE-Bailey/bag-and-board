@@ -57,6 +57,13 @@ class TestParse(unittest.TestCase):
         p = parse_filename("Terra_Obscura_1.5.cbr")
         self.assertEqual((p.series, p.issue), ("Terra Obscura", "1.5"))
 
+    def test_trailing_yyyymm_date_is_not_the_issue(self):
+        for name in ("Buckaroo Banzai - Return Of The Screw 003 - 200611.cbr",
+                     "Buckaroo Banzai - Return Of The Screw 003 - 20061105.cbr"):
+            with self.subTest(name=name):
+                p = parse_filename(name)
+                self.assertEqual((p.series, p.issue, p.year), ("Buckaroo Banzai - Return Of The Screw", "3", 2006))
+
 
 class TestScore(unittest.TestCase):
     def s(self, name, year=2003, sources=1, slots=0, issue="3"):

@@ -5,12 +5,14 @@ import logging
 import mimetypes
 import os
 import re
+import secrets
 import sys
 import threading
 import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import activity
 import mylar_db
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -30,7 +32,9 @@ class ApiError(Exception):
         self.status = status
 
 
-def make_server(cfg, airdc, mylar_api, runner, downloads, host="127.0.0.1", port=None):
+def make_server(cfg, airdc, mylar_api, runner, downloads, host="127.0.0.1", port=None, feed=None):
+    feed = feed or activity.FEED
+    run_id = secrets.token_hex(4)  # changes on every start, so an open page can tell the finder restarted
     health_cache = {"t": 0.0, "v": None}
     health_lock = threading.Lock()
 
@@ -65,7 +69,7 @@ def make_server(cfg, airdc, mylar_api, runner, downloads, host="127.0.0.1", port
 
     def route(method, path, q, body):
         if method == "GET" and path == "/api/health":
-            return health()
+            return dict(health(), run=run_id)
         if method == "GET" and path == "/api/series":
             return {"series": db_call(mylar_db.list_series, mode_of(q), cfg.annuals_on, today())}
         m = re.fullmatch(r"/api/series/([^/]+)/issues", path)
@@ -100,6 +104,12 @@ def make_server(cfg, airdc, mylar_api, runner, downloads, host="127.0.0.1", port
             return {"results": downloads.queue(str(body["job"]), [str(p) for p in body["picks"]])}
         if method == "GET" and path == "/api/queue":
             return {"items": downloads.items()}
+        if method == "GET" and path == "/api/activity":
+            try:
+                after = int(q.get("after") or 0)
+            except ValueError:
+                raise ApiError(400, "after must be a number")
+            return {"entries": feed.since(after)}
         raise ApiError(404, "Not found")
 
     class Handler(BaseHTTPRequestHandler):
@@ -138,7 +148,8 @@ def make_server(cfg, airdc, mylar_api, runner, downloads, host="127.0.0.1", port
             try:
                 out = route(method, path, q, body)
                 self._send(200, out)
-                log.info("%s %s 200", method, path)
+                if path != "/api/activity":  # the Activity pane polls this every couple of seconds
+                    log.info("%s %s 200", method, path)
             except ApiError as e:
                 log.info("%s %s %d %s", method, path, e.status, e)
                 self._send(e.status, {"error": str(e)})
