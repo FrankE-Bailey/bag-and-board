@@ -242,6 +242,20 @@ class TestDownloads(unittest.TestCase):
         self.assertEqual(self.mylar.calls, [(self.sub(), "Series A 002 (2020) (c2c).cbr", "a2", "A")])
         self.assertEqual(os.listdir(self.sub()), ["Series A 002 (2020) (c2c).cbr"])
 
+    def test_bare_date_tidied_before_handoff(self):
+        # "Series A 002 - 202006" is read as series "Series A 002", issue #202006; hand it "(2020)" instead
+        self.dm.queue("j1", ["1:R1"])
+        self.finish(name="Series A 002 - 202006.cbz")
+        self.dm.tick()
+        self.assertEqual(self.mylar.calls, [(self.sub(), "Series A 002 (2020).cbz", "a2", "A")])
+        self.assertEqual(os.listdir(self.sub()), ["Series A 002 (2020).cbz"])
+
+    def test_bare_year_month_not_mistaken_inside_other_numbers(self):
+        from downloads import _tidy
+        for name in ("Series A 202006.cbz", "Series A 002 - 2020061.cbz", "2000 AD 002 - 198713.cbz"):
+            open(os.path.join(self.tmp.name, name), "w").close()
+            self.assertEqual(_tidy(self.tmp.name, name), name)
+
     def handed_over_but_not_taken(self):
         self.library = os.path.join(self.tmp.name, "library", "Series A")
         self.set_db("update comics set ComicLocation=? where ComicID='A'", self.library)

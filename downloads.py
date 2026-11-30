@@ -18,11 +18,14 @@ KEEP_DONE = 300  # seconds a filed download stays in the queue panel
 RESCAN_AFTER = 600  # Mylar left the file in staging this long after the hand-off: file it ourselves and rescan
 VERIFY_AFTER = 60  # then give Mylar's rescan this long before checking it worked
 _DOTTED_DATE = re.compile(r"([\(\[])((?:19|20)\d\d)\.\d\d([\)\]])")
+_BARE_DATE = re.compile(r"\s+-\s+((?:19|20)\d\d)(?:0[1-9]|1[0-2])(?=\s|\.[^.\s]+$)")
 
 
 def _tidy(folder, name):
-    """Mylar reads "(1990.06)" as the issue number: rename the file to "(1990)". Returns the name to use."""
+    """Mylar reads "(1990.06)" as the issue number, and "Concrete 002 - 198705" as series "Concrete 002",
+    issue #198705: rename the file to "(1990)" / "Concrete 002 (1987)". Returns the name to use."""
     new = _DOTTED_DATE.sub(lambda m: m.group(1) + m.group(2) + m.group(3), name)
+    new = _BARE_DATE.sub(lambda m: " (%s)" % m.group(1), new)
     if new == name or os.path.exists(os.path.join(folder, new)):
         return name
     try:
