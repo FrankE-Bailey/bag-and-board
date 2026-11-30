@@ -1,0 +1,46 @@
+# Mylar AirDC++ Finder
+
+This is a small local web page that sits beside Mylar. It lists your Mylar series with missing issues and searches the DC++ hubs through AirDC++ for one series at a time. The results you tick are downloaded and handed to Mylar, which files them.
+
+## Setup (one-off)
+
+1. **AirDC++:** turn on the Web Server and have a web user for this tool, with search, download and queue permissions. Admin also works.
+2. **Config:** copy `config.ini.example` to `config.ini` and fill in the `[airdcpp]` section:
+   - `url`: the Web Server's address, for example `http://192.168.1.9:5600`
+   - `user` and `password`: the web user's login
+
+   `config.ini` is git-ignored.
+3. **Mylar settings:** these are read from `Q:\Mylar3\config.ini`. Nothing needs changing there.
+
+## Run
+
+Double-click `start.bat`, then open <http://localhost:8095>. The page is only reachable from this PC.
+
+To start it with Windows:
+1. Press Win+R and run `shell:startup`.
+2. Put a shortcut to `start.bat` in the folder that opens.
+
+## Using it
+
+1. **Choose a mode.** **Wanted only** shows issues Mylar has marked Wanted. **All missing** shows every issue you don't have, except future ones and those marked Archived or Ignored.
+2. **Click a series** to search for each of its missing issues.
+   - Searches are spaced at least 10 s apart so the hubs don't ban you.
+   - A series with more than 40 missing issues asks how many to search first.
+3. **Download what you want.** Tick the results you want and press **Download ticked**.
+   - Each file goes to `q:\Media\mylar_airdc\<IssueID>\`, a folder Mylar doesn't watch.
+   - When a file finishes, the tool asks Mylar to post-process it against that exact issue.
+   - The Queue panel shows progress and when the file has been handed to Mylar.
+
+If the tool is closed while downloads finish, it hands those files to Mylar the next time it starts.
+
+## Tests
+
+```
+D:\Programs\Python310\python.exe -m unittest discover -s tests -v
+```
+
+To capture real AirDC++ API responses into `tests/fixtures/airdcpp/live/` (tokens redacted), run:
+
+```
+D:\Programs\Python310\python.exe tools\probe_airdcpp.py
+```
