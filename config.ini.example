@@ -4,6 +4,13 @@ staging_dir = q:\Media\mylar_airdc
 search_gap_seconds = 10
 collect_wait_seconds = 5
 
+[scoring]
+; Points for the "Auto-download best" pick: each issue's highest total is downloaded (ties go to the match score).
+; largest = the biggest file among that issue's matches. Trades/TPBs are never auto-picked.
+digital = 10
+empire = 10
+largest = 10
+
 [airdcpp]
 url = http://127.0.0.1:5600
 user = mylar-airdcpp

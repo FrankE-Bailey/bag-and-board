@@ -1,9 +1,11 @@
 """Load the tool's config.ini plus the values it needs from Mylar's config.ini."""
 import configparser
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+# Points for the auto-download pick: the highest total per issue is the one downloaded
+SCORING_DEFAULTS = {"digital": 10, "empire": 10, "largest": 10}
 
 
 @dataclass(frozen=True)
@@ -19,6 +21,7 @@ class Config:
     staging_dir: str
     search_gap: float
     collect_wait: float
+    scoring: dict = field(default_factory=lambda: dict(SCORING_DEFAULTS))
 
 
 def _read_mylar_ini(path: str) -> dict:
@@ -51,4 +54,5 @@ def load(tool_ini: str = os.path.join(HERE, "config.ini"), mylar_ini: str | None
         staging_dir=g("app", "staging_dir", r"q:\Media\mylar_airdc"),
         search_gap=float(g("app", "search_gap_seconds", "10")),
         collect_wait=float(g("app", "collect_wait_seconds", "5")),
+        scoring={k: int(g("scoring", k, str(v))) for k, v in SCORING_DEFAULTS.items()},
     )

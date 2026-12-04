@@ -30,6 +30,9 @@ To start it with Windows:
    - Each file goes to `q:\Media\mylar_airdc\<IssueID>\`, a folder Mylar doesn't watch.
    - When a file finishes, the tool asks Mylar to post-process it against that exact issue.
    - The Queue panel shows progress and when the file has been handed to Mylar.
+4. **Or let it pick.** Tick **Auto-download best** before clicking a series. When the search finishes, each issue's best pick (marked ★) is queued for you.
+   - The pick score is the sum of points from the `[scoring]` section of `config.ini`: `digital`, `empire` and `largest` (the biggest matching file). Each defaults to 10.
+   - Ties go to the higher match score. Trades/TPBs are never auto-picked. The Activity pane lists what was queued and anything that was refused.
 
 If the tool is closed while downloads finish, it hands those files to Mylar the next time it starts.
 

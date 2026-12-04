@@ -1,6 +1,6 @@
 import unittest
 
-from matcher import normalise_series, normalise_issue, parse_filename, score, query_name
+from matcher import normalise_series, normalise_issue, parse_filename, score, query_name, pick_points, is_trade
 
 
 class TestSeries(unittest.TestCase):
@@ -95,6 +95,18 @@ class TestScore(unittest.TestCase):
     def test_digital_empire_trade_still_below_plain_issue(self):
         self.assertLess(self.s("Terra Obscura 003 TPB (2004) (digital-Empire).cbr", sources=10, slots=5),
                         self.s("Terra Obscura 003.cbr", sources=1))
+
+    def test_pick_points(self):
+        w = dict(digital=10, empire=7)
+        pp = lambda n: pick_points(parse_filename(n), w)
+        self.assertEqual(pp("Terra Obscura 003 (2003) (c2c) (Zone).cbr"), 0)
+        self.assertEqual(pp("Terra Obscura 003 (2003) (digital) (Minutemen-Faessla).cbz"), 10)
+        self.assertEqual(pp("Terra Obscura 003 (2003) (Son of Ultron-Empire).cbz"), 7)
+        self.assertEqual(pp("Terra Obscura 003 (2003) (digital-Empire).cbz"), 17)
+
+    def test_is_trade(self):
+        self.assertTrue(is_trade("Terra Obscura Vol. 1 TPB (2004).cbr"))
+        self.assertFalse(is_trade("Terra Obscura 003 (2003).cbr"))
 
     def test_query_name(self):
         self.assertEqual(query_name("The Dark Knight: Strikes Again!"), "Dark Knight Strikes Again")

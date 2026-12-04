@@ -91,7 +91,7 @@ def make_server(cfg, airdc, mylar_api, runner, downloads, host="127.0.0.1", port
             if not issues:
                 raise ApiError(400, "No missing issues to search for")
             main = [i for i in issues if not i["annual"]] or issues
-            return {"job": runner.submit(m.group(1), main[0]["series"], issues)}
+            return {"job": runner.submit(m.group(1), main[0]["series"], issues, auto=body.get("auto") is True)}
         m = re.fullmatch(r"/api/jobs/([^/]+)", path)
         if method == "GET" and m:
             j = runner.get(m.group(1))
@@ -180,10 +180,11 @@ def main():
     cfg = config.load()
     airdc = AirDC(cfg.airdc_url, cfg.airdc_user, cfg.airdc_pass)
     mylar = MylarApi(cfg.mylar_base, cfg.mylar_api_key)
-    runner = JobRunner(airdc, cfg.search_gap, cfg.collect_wait)
-    runner.start()
+    runner = JobRunner(airdc, cfg.search_gap, cfg.collect_wait, weights=cfg.scoring)
     os.makedirs(cfg.staging_dir, exist_ok=True)
     dl = DownloadManager(airdc, mylar, runner, cfg.staging_dir, cfg.mylar_db)
+    runner.autopick = dl.queue
+    runner.start()
     dl.start()
     srv = make_server(cfg, airdc, mylar, runner, dl)
     log.info("Serving on http://localhost:%d", cfg.port)

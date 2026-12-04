@@ -98,9 +98,9 @@ def score(parsed, want_series: str, want_issue: str, want_year, sources: int, fr
         pts += 20 if abs(parsed.year - want_year) <= 1 else -30
     # Frank prefers digital releases, and among those the Empire group ("digital-Empire", "Son of Ultron-Empire")
     tags = [t.lower() for t in parsed.tags]
-    if any("digital" in t for t in tags):
+    if _digital(tags):
         pts += DIGITAL_BONUS
-    if any(re.search(r"\bempire\b", t) for t in tags):
+    if _empire(tags):
         pts += EMPIRE_BONUS
     if "c2c" in tags:
         pts += 5
@@ -109,9 +109,28 @@ def score(parsed, want_series: str, want_issue: str, want_year, sources: int, fr
     pts += min(2 * max(sources, 0), 20)
     if free_slots > 0:
         pts += 10
-    if _TRADE.search(parsed.raw):
+    if is_trade(parsed.raw):
         pts -= TRADE_PENALTY
     return pts
+
+
+def _digital(tags) -> bool:
+    return any("digital" in t for t in tags)
+
+
+def _empire(tags) -> bool:
+    return any(re.search(r"\bempire\b", t) for t in tags)
+
+
+def is_trade(name: str) -> bool:
+    return bool(_TRADE.search(name))
+
+
+def pick_points(parsed, weights: dict) -> int:
+    """The auto-download "pick" score's per-file part: points for a digital release and for Empire.
+    ("largest file" is relative to the other results, so the search job adds it.)"""
+    tags = [t.lower() for t in parsed.tags]
+    return (weights.get("digital", 0) if _digital(tags) else 0) + (weights.get("empire", 0) if _empire(tags) else 0)
 
 
 def query_name(series: str) -> str:

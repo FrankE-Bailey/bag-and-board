@@ -8,6 +8,7 @@ import threading
 import time
 
 import activity
+import config
 import matcher
 from airdcpp import AirDCError
 
@@ -24,8 +25,11 @@ def patterns(series: str, number: str) -> list:
 
 
 class JobRunner:
-    def __init__(self, airdc, gap: float, collect_wait: float, sleep=time.sleep, clock=time.monotonic, feed=None):
+    def __init__(self, airdc, gap: float, collect_wait: float, sleep=time.sleep, clock=time.monotonic, feed=None,
+                 weights=None):
         self.feed = feed or activity.FEED
+        self.weights = dict(config.SCORING_DEFAULTS, **(weights or {}))
+        self.autopick = None  # (job_id, rids) -> results, set to DownloadManager.queue once that exists
         self.airdc, self.gap, self.collect_wait = airdc, gap, collect_wait
         self.sleep, self.clock = sleep, clock
         self.jobs = {}
@@ -41,9 +45,9 @@ class JobRunner:
         self.thread = threading.Thread(target=self._loop, daemon=True, name="search-jobs")
         self.thread.start()
 
-    def submit(self, comic_id: str, series: str, issues: list) -> str:
+    def submit(self, comic_id: str, series: str, issues: list, auto: bool = False) -> str:
         jid = "j%d-%s" % (next(self.ids), self.run)
-        job = dict(id=jid, comic_id=comic_id, series=series, state="queued", error=None, cancel=False,
+        job = dict(id=jid, comic_id=comic_id, series=series, state="queued", error=None, cancel=False, auto=auto,
                    progress=dict(done=0, total=len(issues), current=None), instances=[],
                    issues=[dict(issue=i, query=None, results=[], hidden=0, rows={}) for i in issues])
         with self.lock:
@@ -70,8 +74,11 @@ class JobRunner:
             j = self.jobs.get(job_id)
             if j is None:
                 return None
+            progress = dict(j["progress"])
+            held_until = progress.pop("held_until", None)
+            progress["held"] = max(0, round(held_until - self.clock())) if held_until else 0
             return dict(
-                id=j["id"], comic_id=j["comic_id"], state=j["state"], error=j["error"], progress=dict(j["progress"]),
+                id=j["id"], comic_id=j["comic_id"], state=j["state"], error=j["error"], progress=progress,
                 issues=[dict(issue_id=x["issue"]["issue_id"], number=x["issue"]["number"],
                              status=x["issue"]["status"], annual=x["issue"]["annual"], query=x["query"],
                              results=[dict(r) for r in x["results"]], hidden=x["hidden"]) for x in j["issues"]])
@@ -111,11 +118,20 @@ class JobRunner:
                 log.warning("could not delete search instance %s", i)
         job["instances"] = []
 
-    def _wait_turn(self):
+    def _pause(self, job, seconds):
+        """Sleep, but stop as soon as the job is replaced (AirDC++ can hold a search back for minutes)."""
+        end = self.clock() + seconds
+        while not job["cancel"]:
+            left = end - self.clock()
+            if left <= 0:
+                return
+            self.sleep(min(left, 1.0))
+
+    def _wait_turn(self, job):
         if self.next_allowed is not None:
             delay = self.next_allowed - self.clock()
             if delay > 0:
-                self.sleep(delay)
+                self._pause(job, delay)
 
     def _run(self, jid):
         with self.lock:
@@ -143,12 +159,39 @@ class JobRunner:
             found = sum(1 for x in job["issues"] if x["results"])
             self.feed.add("search", "Search %s %s: %s — %d of %d issues have matches"
                           % (jid, job["state"], job["series"], found, len(job["issues"])))
+            if job["state"] == "done" and job["auto"]:
+                self._auto_download(job)
         except Exception as e:  # AirDCError or anything unexpected: never leave a job "running"
             if not isinstance(e, AirDCError):
                 log.exception("search job %s failed", jid)
             with self.lock:
                 job["state"], job["error"] = "error", str(e) or type(e).__name__
             self.feed.add("search", "Search %s failed: %s" % (jid, job["error"]), level="error")
+
+    def _auto_download(self, job):
+        with self.lock:
+            rids = [r["rid"] for x in job["issues"] for r in x["results"] if r["best"]]
+        if not rids or self.autopick is None:
+            return
+        out = self.autopick(job["id"], rids)
+        bad = [x for x in out if not x["ok"]]
+        names = {r["rid"]: r["name"] for x in job["issues"] for r in x["results"] if r["best"]}
+        self.feed.add("download", "Auto-download %s: queued %d of %d best picks" % (job["series"], len(out) - len(bad), len(rids)),
+                      ["%s %s%s" % ("✓" if x["ok"] else "✗", names.get(x["rid"], x["rid"]), "" if x["ok"] else " — " + x["error"])
+                       for x in out], level="error" if bad else "info")
+
+    def _mark_pick(self, rows):
+        """Pick score = digital/Empire points plus "largest" for the biggest file; the best non-trade result,
+        ties going to the match score, is the one auto-download takes. Trades/TPBs are never the pick."""
+        singles = [x for x in rows if not x["trade"]]
+        biggest = max((x["size"] or 0 for x in singles), default=0)
+        for x in rows:
+            x["pick"] = x.pop("pick_base") + (self.weights["largest"] if not x["trade"] and biggest and x["size"] == biggest else 0)
+            x["best"] = False
+        if singles:
+            max(singles, key=lambda x: (x["pick"], x["score"]))["best"] = True
+        for x in rows:
+            del x["trade"]
 
     def _search_issue(self, job, slot):
         iss = slot["issue"]
@@ -158,19 +201,29 @@ class JobRunner:
         for pat in patterns(iss["series"], iss["number"]):
             if job["cancel"]:
                 return
-            self._wait_turn()
+            self._wait_turn(job)
+            if job["cancel"]:
+                return
             self.feed.add("search", "#%s: searching hubs for \"%s\"" % (iss["number"], pat))
             qt = self.airdc.hub_search(inst, pat, list(matcher.EXTENSIONS))
             # AirDC++ holds a search back by queue_time to avoid flooding hubs: collect only once it has gone out
             self.next_allowed = self.clock() + qt + self.gap
             if qt:
                 self.feed.add("search", "#%s: AirDC++ queued the search, sending in %.1f s" % (iss["number"], qt))
-            self.sleep(qt + self.collect_wait)
+                with self.lock:
+                    job["progress"]["held_until"] = self.clock() + qt
+            self._pause(job, qt + self.collect_wait)
+            with self.lock:
+                job["progress"].pop("held_until", None)
+            if job["cancel"]:
+                # a replaced search's hold says nothing about the next one: AirDC++ reports that one's own
+                self.next_allowed = self.clock() + self.gap
+                return
             rows, hidden, lines = {}, 0, []
             got = self.airdc.results(inst)
             for r in got:
-                s = matcher.score(matcher.parse_filename(r.name), iss["series"], iss["number"], iss.get("year"),
-                                  r.sources, r.free_slots)
+                parsed = matcher.parse_filename(r.name)
+                s = matcher.score(parsed, iss["series"], iss["number"], iss.get("year"), r.sources, r.free_slots)
                 lines.append((float("-inf"), "✗ %s" % r.name) if s is None
                              else (s, "✓ %4d  %s  (%d src)" % (s, r.name, r.sources)))
                 if s is None:
@@ -181,7 +234,9 @@ class JobRunner:
                     rows[key]["sources"] += r.sources
                     continue
                 rows[key] = dict(rid="%d:%s" % (inst, r.id), name=r.name, size=r.size, sources=r.sources,
-                                 free_slots=r.free_slots, score=s)
+                                 free_slots=r.free_slots, score=s, pick_base=matcher.pick_points(parsed, self.weights),
+                                 trade=matcher.is_trade(r.name))
+            self._mark_pick(rows.values())
             ordered = sorted(rows.values(), key=lambda x: -x["score"])
             self.feed.add("search", "#%s \"%s\" → %d results, %d match%s"
                           % (iss["number"], pat, len(got), len(ordered), "" if len(ordered) == 1 else "es"),

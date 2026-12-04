@@ -81,6 +81,10 @@ class TestMylarDb(unittest.TestCase):
         self.assertEqual((c.port, c.airdc_user, c.airdc_pass, c.mylar_db), (8095, "u", "p", self.db))
         self.assertEqual(c.staging_dir, r"q:\Media\mylar_airdc")
         self.assertEqual((c.search_gap, c.collect_wait), (10.0, 5.0))
+        self.assertEqual(c.scoring, {"digital": 10, "empire": 10, "largest": 10})  # defaults without [scoring]
+        with open(ti, "a") as f:
+            f.write("[scoring]\ndigital = 3\nlargest = 0\n")
+        self.assertEqual(config.load(ti, None).scoring, {"digital": 3, "empire": 10, "largest": 0})
 
 
 if __name__ == "__main__":

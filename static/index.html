@@ -43,7 +43,8 @@ tbody tr{cursor:pointer} tbody tr:hover,tbody tr.cur{background:var(--sel)}
 .empty{padding:24px;color:var(--muted)}
 .issue{border-bottom:1px solid var(--line);padding:8px 12px}
 .issue h3{margin:0 0 4px;font-size:14px;display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}
-.res{display:grid;grid-template-columns:22px 1fr auto auto auto auto;gap:4px 10px;align-items:center;font-size:13px}
+.res .best{font-weight:600}
+.res{display:grid;grid-template-columns:22px 1fr auto auto auto auto auto;gap:4px 10px;align-items:center;font-size:13px}
 .res .name{overflow-wrap:anywhere}
 .res .num{font-variant-numeric:tabular-nums;color:var(--muted);text-align:right}
 .linkish{background:none;border:0;color:var(--accent);padding:2px 0;cursor:pointer}
@@ -87,6 +88,7 @@ main{padding-bottom:350px}
         <button id="m-all" type="button">All missing</button>
       </div>
       <input id="filter" type="search" placeholder="Filter series or publisher" aria-label="Filter">
+      <label class="small" title="When a search finishes, queue each issue's highest pick-score result (digital, Empire, largest file — points set in config.ini). Trades are never picked."><input type="checkbox" id="auto-dl"> Auto-download best</label>
       <span id="count" class="muted small"></span>
     </div>
     <div class="scroll">
@@ -150,7 +152,7 @@ const store = {
 
 const S = {mode: store.get("mad.mode", "wanted"), series: [], sort: "name", dir: 1, filter: "",
            current: null, job: null, jobTimer: null, lastJob: null, picks: new Set(), airdcOk: false,
-           filed: new Set(), expanded: new Set()};
+           filed: new Set(), expanded: new Set(), auto: store.get("mad.auto", "") === "1"};
 
 /* ---------- health ---------- */
 const AIRDC_MSG = {unreachable: "AirDC++ isn't reachable — is it running with the Web Server on?",
@@ -247,8 +249,8 @@ async function startSearch(head, ids, n) {
   }
   detail(head, el("div", {class: "empty", text: "Starting search…"}));
   try {
-    const r = await api("/api/series/" + encodeURIComponent(S.current.comic_id) + "/search", {mode: S.mode, issue_ids: ids});
-    S.job = {id: r.job, head};
+    const r = await api("/api/series/" + encodeURIComponent(S.current.comic_id) + "/search", {mode: S.mode, issue_ids: ids, auto: S.auto});
+    S.job = {id: r.job, head, auto: S.auto};
     pollJob();
   } catch (e) { detail(head, el("div", {class: "empty", text: e.message})); }
 }
@@ -279,8 +281,11 @@ function renderJob(j) {
   const p = j.progress || {};
   let status;
   if (j.state === "queued") status = "Waiting for the previous search to finish…";
-  else if (j.state === "running") status = "Searching #" + (p.current || "") + " (" + Math.min(p.done + 1, p.total) + " of " + p.total + ")";
-  else if (j.state === "done") status = "Searched " + p.total + " issue" + (p.total === 1 ? "" : "s") + ". Tick what you want, then Download.";
+  else if (j.state === "running") status = "Searching #" + (p.current || "") + " (" + Math.min(p.done + 1, p.total) + " of " + p.total + ")" +
+    (p.held > 15 ? " — AirDC++ is holding searches back for " + (p.held >= 90 ? Math.round(p.held / 60) + " min" : p.held + " s") +
+      " (its hub search queue is busy, usually while new downloads look for sources)" : "");
+  else if (j.state === "done") status = "Searched " + p.total + " issue" + (p.total === 1 ? "" : "s") + ". " +
+    (S.job.auto ? "The best pick (★) for each issue was sent to the queue — see Activity for details." : "Tick what you want, then Download.");
   else if (j.state === "cancelled") status = "This search was replaced by a newer one.";
   else if (j.state === "lost") status = "This search stopped because the finder was restarted. Click the series again to search.";
   else status = "Search failed: " + (j.error || "unknown error");
@@ -303,9 +308,11 @@ function renderJob(j) {
           if (e.target.checked) S.picks.add(r.rid); else S.picks.delete(r.rid);
           dlBtn.textContent = "Download ticked (" + S.picks.size + ")"; dlBtn.disabled = !S.picks.size || !S.airdcOk;
         }});
-        grid.append(cb, el("span", {class: "name", text: r.name}), el("span", {class: "num", text: size(r.size)}),
+        grid.append(cb, el("span", {class: "name" + (r.best ? " best" : ""), title: r.best ? "best pick — auto-download takes this one" : null,
+            text: (r.best ? "★ " : "") + r.name}), el("span", {class: "num", text: size(r.size)}),
           el("span", {class: "num", title: "users sharing it", text: r.sources + " src"}),
           el("span", {class: "num", title: "free upload slots", text: r.free_slots + " slots"}),
+          el("span", {class: "num", title: "pick score: digital + Empire + largest file (config.ini [scoring])", text: r.pick + " pick"}),
           el("span", {class: "num", title: "match score", text: r.score}));
       }
       box.append(grid);
@@ -368,6 +375,8 @@ async function loadQueue() {
 $("#m-wanted").onclick = () => setMode("wanted");
 $("#m-all").onclick = () => setMode("all");
 $("#filter").oninput = (e) => { S.filter = e.target.value; renderSeries(); };
+$("#auto-dl").checked = S.auto;
+$("#auto-dl").onchange = (e) => { S.auto = e.target.checked; store.set("mad.auto", S.auto ? "1" : ""); };
 document.querySelectorAll("th[data-sort]").forEach(th => th.onclick = () => {
   const k = th.dataset.sort;
   if (S.sort === k) S.dir = -S.dir; else { S.sort = k; S.dir = (k === "missing" || k === "wanted") ? -1 : 1; }

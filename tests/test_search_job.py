@@ -1,5 +1,6 @@
 import unittest
 
+from activity import Activity
 from airdcpp import AirDCError, Result
 from search_job import JobRunner
 
@@ -42,8 +43,8 @@ class FakeAirDC:
         return list(self.answers.get(self.current.get(i), []))
 
 
-def R(id, name, tth="", sources=1, slots=0):
-    return Result(id=id, name=name, size=1000, tth=tth or id, sources=sources, free_slots=slots)
+def R(id, name, tth="", sources=1, slots=0, size=1000):
+    return Result(id=id, name=name, size=size, tth=tth or id, sources=sources, free_slots=slots)
 
 
 def issue(n, iid=None, year=2003, series="Terra Obscura"):
@@ -72,7 +73,7 @@ class TestSearchJob(unittest.TestCase):
         self.assertEqual([x["name"] for x in iss["results"]], ["Terra Obscura 003 (2003).cbr"])
         self.assertEqual(iss["hidden"], 1)
         self.assertEqual(iss["results"][0]["rid"], "1:a")
-        self.assertEqual(j["progress"], {"done": 1, "total": 1, "current": "3"})
+        self.assertEqual(j["progress"], {"done": 1, "total": 1, "current": "3", "held": 0})
 
     def test_all_three_patterns_when_nothing_found(self):
         r = self.make()
@@ -171,6 +172,99 @@ class TestSearchJob(unittest.TestCase):
         self.assertEqual(r.get(j1)["state"], "cancelled")
         self.assertEqual(r.get(box["j2"])["state"], "done")
         self.assertEqual(len([p for _, _, p in self.air.searches if p.startswith("Terra")]), 1)
+
+    def test_replaced_search_stops_waiting_out_a_long_airdc_hold(self):
+        # AirDC++ can hold a search back for minutes (its hub search queue is busy); a newer search must not
+        # sit behind the replaced one for all that time
+        r = self.make(queue_time=500.0)
+        r.submit("C1", "Terra Obscura", [issue(1), issue(2)])
+        orig, box = self.air.hub_search, {}
+
+        def hub_search(i, pattern, ext):
+            qt = orig(i, pattern, ext)
+            if not box:
+                box["j2"] = r.submit("C2", "Top 10", [issue(1, series="Top 10")])
+                self.air.queue_time = 0.0
+            return qt
+        self.air.hub_search = hub_search
+        r.run_pending()
+        self.assertEqual(r.get(box["j2"])["state"], "done")
+        top10 = [t for t, _, p in self.air.searches if p.startswith("Top 10")]
+        self.assertLess(top10[0] - 1000.0, 30, self.air.searches)
+
+    def test_hold_reported_while_airdc_holds_the_search(self):
+        r = self.make(queue_time=120.0)
+        jid = r.submit("C1", "Terra Obscura", [issue(1)])
+        seen = []
+        plain_sleep = self.clock.sleep
+
+        def sleep(s):
+            seen.append(r.get(jid)["progress"].get("held", 0))
+            plain_sleep(s)
+        r.sleep = sleep
+        r.run_pending()
+        self.assertGreaterEqual(max(seen), 100)
+        self.assertEqual(r.get(jid)["progress"].get("held", 0), 0)
+
+    def pick_answers(self):
+        return {"Terra Obscura 003": [
+            R("scan", "Terra Obscura 003 (2003) (c2c) (Zone).cbr", sources=10, size=5000),
+            R("dig", "Terra Obscura 003 (2003) (digital) (Minutemen).cbz", size=1000),
+            R("emp", "Terra Obscura 003 (2003) (digital-Empire).cbz", size=2000),
+            R("tpb", "Terra Obscura 003 TPB (2004) (digital-Empire).cbr", size=90000),
+        ]}
+
+    def test_pick_score_and_best(self):
+        r = self.make(answers=self.pick_answers())
+        jid = r.submit("C1", "Terra Obscura", [issue(3)])
+        r.run_pending()
+        res = {x["rid"].split(":")[1]: x for x in r.get(jid)["issues"][0]["results"]}
+        # largest goes to the biggest non-trade file; the trade is never the pick
+        self.assertEqual({k: v["pick"] for k, v in res.items()}, {"scan": 10, "dig": 10, "emp": 20, "tpb": 20})
+        self.assertEqual([k for k, v in res.items() if v["best"]], ["emp"])
+
+    def test_pick_tie_goes_to_match_score(self):
+        r = self.make(answers={"Terra Obscura 003": [
+            R("few", "Terra Obscura 003 (2003) (digital) (A).cbz", sources=1),
+            R("many", "Terra Obscura 003 (2003) (digital) (B).cbz", sources=8)]})
+        jid = r.submit("C1", "Terra Obscura", [issue(3)])
+        r.run_pending()
+        best = [x["rid"] for x in r.get(jid)["issues"][0]["results"] if x["best"]]
+        self.assertEqual(best, ["1:many"])
+
+    def test_pick_weights_come_from_config(self):
+        r = JobRunner(FakeAirDC(Clock(), answers=self.pick_answers()), gap=0, collect_wait=0, sleep=lambda s: None,
+                      weights={"digital": 0, "empire": 0, "largest": 50})
+        jid = r.submit("C1", "Terra Obscura", [issue(3)])
+        r.run_pending()
+        best = [x["rid"] for x in r.get(jid)["issues"][0]["results"] if x["best"]]
+        self.assertEqual(best, ["1:scan"])
+
+    def test_auto_download_queues_best_per_issue(self):
+        answers = self.pick_answers()
+        r = self.make(answers=answers)
+        calls = []
+        r.autopick = lambda job, rids: calls.append((job, rids)) or [dict(rid=x, ok=True, error=None) for x in rids]
+        jid = r.submit("C1", "Terra Obscura", [issue(3), issue(4)], auto=True)  # #4 finds nothing
+        r.run_pending()
+        self.assertEqual(calls, [(jid, ["1:emp"])])
+
+    def test_no_auto_download_unless_asked(self):
+        r = self.make(answers=self.pick_answers())
+        calls = []
+        r.autopick = lambda job, rids: calls.append(rids) or []
+        r.submit("C1", "Terra Obscura", [issue(3)])
+        r.run_pending()
+        self.assertEqual(calls, [])
+
+    def test_auto_download_refusal_reported(self):
+        r = self.make(answers=self.pick_answers())
+        r.feed = Activity()
+        r.autopick = lambda job, rids: [dict(rid=x, ok=False, error="#3 is already queued") for x in rids]
+        r.submit("C1", "Terra Obscura", [issue(3)], auto=True)
+        r.run_pending()
+        msgs = [e["msg"] + " " + " ".join(e["detail"]) for e in r.feed.since(0)]
+        self.assertTrue(any("already queued" in m for m in msgs), msgs)
 
     def test_finished_search_of_another_series_is_kept(self):
         r = self.make()
