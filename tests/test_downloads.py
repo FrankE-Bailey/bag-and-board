@@ -1,6 +1,7 @@
 import os
 import sqlite3
 import tempfile
+import threading
 import unittest
 
 from airdcpp import AirDCError, Bundle
@@ -302,6 +303,54 @@ class TestDownloads(unittest.TestCase):
         item = self.dm.items()[0]
         self.assertEqual(item["state"], "failed")
         self.assertIn("already", item["error"])
+
+
+class TestWatchdog(unittest.TestCase):
+    def setUp(self):
+        self.now = 1000.0
+        self.dm = DownloadManager(FakeAir(), FakeMylar(), FakeRunner(), "unused", "unused", clock=lambda: self.now,
+                                  stall_after=120)
+        self.release = threading.Event()
+
+    def tearDown(self):
+        self.release.set()
+
+    def watcher(self, target):
+        t = threading.Thread(target=target, daemon=True)
+        t.start()
+        self.dm._watcher = t
+        self.dm.last_tick = self.now
+        return t
+
+    def test_quiet_while_passes_keep_finishing(self):
+        def stuck_here():
+            self.release.wait()
+        self.watcher(stuck_here)
+        self.now += 100
+        self.assertIsNone(self.dm.check_stall())
+
+    def test_stall_reports_watcher_stack_once_then_recovery(self):
+        def stuck_here():
+            self.release.wait()
+        self.watcher(stuck_here)
+        self.now += 200
+        level, text = self.dm.check_stall()
+        self.assertEqual(level, "error")
+        self.assertIn("200 s", text)
+        self.assertIn("stuck_here", text)  # the stack shows where it's stuck
+        self.assertIsNone(self.dm.check_stall())  # once per stall
+        self.dm.last_tick = self.now
+        level, text = self.dm.check_stall()
+        self.assertEqual(level, "info")
+        self.assertIn("running again", text)
+
+    def test_dead_watcher_reported(self):
+        t = self.watcher(lambda: None)
+        t.join()
+        level, text = self.dm.check_stall()
+        self.assertEqual(level, "error")
+        self.assertIn("stopped", text)
+        self.assertIsNone(self.dm.check_stall())
 
 
 if __name__ == "__main__":

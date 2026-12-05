@@ -3,8 +3,10 @@ import logging
 import os
 import re
 import shutil
+import sys
 import threading
 import time
+import traceback
 
 import activity
 import matcher
@@ -17,6 +19,8 @@ ACTIVE = ("queued", "downloading")
 KEEP_DONE = 300  # seconds a filed download stays in the queue panel
 RESCAN_AFTER = 600  # Mylar left the file in staging this long after the hand-off: file it ourselves and rescan
 VERIFY_AFTER = 60  # then give Mylar's rescan this long before checking it worked
+STALL_AFTER = 120  # no finished watcher pass for this long: log where the watcher thread is stuck
+WATCHDOG_EVERY = 30
 _DOTTED_DATE = re.compile(r"([\(\[])((?:19|20)\d\d)\.\d\d([\)\]])")
 _BARE_DATE = re.compile(r"\s+-\s+((?:19|20)\d\d)(?:0[1-9]|1[0-2])(?=\s|\.[^.\s]+$)")
 
@@ -47,8 +51,9 @@ def _comic_files(folder):
 class DownloadManager:
     def __init__(self, airdc, mylar_api, runner, staging_dir: str, db_path: str, poll: float = 10, feed=None,
                  clock=time.monotonic, keep_done: float = KEEP_DONE, rescan_after: float = RESCAN_AFTER,
-                 verify_after: float = VERIFY_AFTER):
+                 verify_after: float = VERIFY_AFTER, stall_after: float = STALL_AFTER):
         self.clock, self.keep_done = clock, keep_done
+        self.stall_after, self.last_tick, self._watcher, self._stalled = stall_after, None, None, False
         self.rescan_after, self.verify_after = rescan_after, verify_after
         self.feed = feed or activity.FEED
         self.airdc, self.mylar, self.runner = airdc, mylar_api, runner
@@ -101,7 +106,48 @@ class DownloadManager:
             return [dict(i) for i in self.items_by_issue.values()]
 
     def start(self):
-        threading.Thread(target=self._loop, daemon=True, name="downloads").start()
+        self.last_tick = self.clock()
+        self._watcher = threading.Thread(target=self._loop, daemon=True, name="downloads")
+        self._watcher.start()
+        threading.Thread(target=self._watchdog, daemon=True, name="downloads-watchdog").start()
+
+    def check_stall(self):
+        """(level, message) when the watcher thread has stopped or gone quiet — with its stack, so the log shows
+        where it's stuck — and once more when it recovers; None otherwise."""
+        t = self._watcher
+        if t is None:
+            return None
+        if not t.is_alive():
+            if self._stalled:
+                return None
+            self._stalled = True
+            return "error", "Download watcher thread has stopped — finished downloads won't reach Mylar until the finder is restarted"
+        age = self.clock() - (self.last_tick or 0)
+        if age < self.stall_after:
+            if self._stalled:
+                self._stalled = False
+                return "info", "Download watcher is running again"
+            return None
+        if self._stalled:
+            return None
+        self._stalled = True
+        frame = sys._current_frames().get(t.ident)
+        stack = "".join(traceback.format_stack(frame)) if frame else "(no stack available)"
+        return "error", "Download watcher hasn't finished a pass for %d s — it's stuck here:\n%s" % (age, stack)
+
+    def _watchdog(self):
+        while True:
+            time.sleep(WATCHDOG_EVERY)
+            try:
+                found = self.check_stall()
+            except Exception:
+                log.exception("watchdog check failed")
+                continue
+            if found:
+                level, text = found
+                log.log(logging.ERROR if level == "error" else logging.INFO, text)
+                first, _, rest = text.partition("\n")
+                self.feed.add("download", first, rest.splitlines(), level=level)
 
     def tick(self):
         try:
@@ -224,6 +270,7 @@ class DownloadManager:
                 self.tick()
             except Exception:
                 log.exception("download watcher pass failed")
+            self.last_tick = self.clock()
             time.sleep(self.poll)
 
     def _file(self, item):

@@ -1,10 +1,12 @@
 """In-memory feed of what the backend is doing, for the page's Activity pane."""
 import collections
 import json
+import logging
 import re
 import threading
 import time
 
+log = logging.getLogger("activity")
 _SECRET_KEY = re.compile(r"token|password|passwd|apikey|api_key|secret", re.I)
 
 
@@ -49,7 +51,14 @@ class Activity:
             self._seq += 1
             self._items.append(dict(seq=self._seq, t=time.time(), src=src, msg=msg,
                                     detail=list(detail or []), poll=poll, level=level))
-            return self._seq
+            seq = self._seq
+        # the pane only keeps the last few hundred entries (mostly polling): keep everything else in the log file
+        if not poll:
+            if level == "error":
+                log.error("[%s] %s%s", src, msg, "".join("\n    " + d for d in (detail or [])[:40]))
+            else:
+                log.info("[%s] %s", src, msg)
+        return seq
 
     def since(self, after: int = 0) -> list:
         with self._lock:

@@ -2,3 +2,4 @@
 config.ini
 __pycache__/
 tests/fixtures/airdcpp/live/
+logs/

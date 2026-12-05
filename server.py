@@ -148,7 +148,9 @@ def make_server(cfg, airdc, mylar_api, runner, downloads, host="127.0.0.1", port
             try:
                 out = route(method, path, q, body)
                 self._send(200, out)
-                if path != "/api/activity":  # the Activity pane polls this every couple of seconds
+                # the open page polls these every few seconds: logging them would rotate real history out of the log
+                if not (method == "GET" and (path in ("/api/activity", "/api/queue", "/api/health")
+                                             or path.startswith("/api/jobs/"))):
                     log.info("%s %s 200", method, path)
             except ApiError as e:
                 log.info("%s %s %d %s", method, path, e.status, e)
@@ -169,6 +171,25 @@ def make_server(cfg, airdc, mylar_api, runner, downloads, host="127.0.0.1", port
     return ThreadingHTTPServer((host, cfg.port if port is None else port), Handler)
 
 
+def setup_logging(folder=os.path.join(HERE, "logs")):
+    """Console plus logs\\mylar-airdcpp.log (rotated at 2 MB, 5 kept), and logs\\crash.log for a hard crash."""
+    import faulthandler
+    from logging.handlers import RotatingFileHandler
+
+    os.makedirs(folder, exist_ok=True)
+    fmt = logging.Formatter("%(asctime)s %(levelname)s %(threadName)s %(name)s: %(message)s")
+    root = logging.getLogger()
+    root.setLevel(logging.INFO)
+    for h in (logging.StreamHandler(),
+              RotatingFileHandler(os.path.join(folder, "mylar-airdcpp.log"), maxBytes=2_000_000, backupCount=5,
+                                  encoding="utf-8")):
+        h.setFormatter(fmt)
+        root.addHandler(h)
+    # a crash below Python (no traceback otherwise) writes every thread's stack here; the file must stay open
+    faulthandler.enable(open(os.path.join(folder, "crash.log"), "a", encoding="utf-8"), all_threads=True)
+    logging.getLogger("mylar-airdcpp").info("Starting (log folder %s)", folder)
+
+
 def main():
     import config
     from airdcpp import AirDC
@@ -176,7 +197,7 @@ def main():
     from mylar_api import MylarApi
     from search_job import JobRunner
 
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    setup_logging()
     cfg = config.load()
     airdc = AirDC(cfg.airdc_url, cfg.airdc_user, cfg.airdc_pass)
     mylar = MylarApi(cfg.mylar_base, cfg.mylar_api_key)
