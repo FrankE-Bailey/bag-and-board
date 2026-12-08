@@ -10,6 +10,9 @@ EMPIRE_BONUS = 25
 TRADE_PENALTY = 150  # a collected edition must rank below any single issue, whatever its tags
 _TRADE = re.compile(r"\b(?:tpb|volume|omnibus|collection|trade)\b|\bvol\.", re.I)
 _VOLSUFFIX = re.compile(r"\s+(v|vol|volume)\s*\d+$")
+# A file dated further than this from the issue's cover date is the same number in another run of the
+# series (Batman 026 (2014) is Batman (2011) #26, not Batman (1940) #26), however good its tags.
+YEAR_TOLERANCE = 2
 
 
 @dataclass
@@ -95,7 +98,10 @@ def score(parsed, want_series: str, want_issue: str, want_year, sources: int, fr
         return None
     pts = 0
     if parsed.year is not None and want_year is not None:
-        pts += 20 if abs(parsed.year - want_year) <= 1 else -30
+        off = abs(parsed.year - want_year)
+        if off > YEAR_TOLERANCE:
+            return None
+        pts += 20 if off <= 1 else 0
     # Frank prefers digital releases, and among those the Empire group ("digital-Empire", "Son of Ultron-Empire")
     tags = [t.lower() for t in parsed.tags]
     if _digital(tags):

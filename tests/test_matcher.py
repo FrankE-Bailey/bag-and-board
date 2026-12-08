@@ -74,10 +74,20 @@ class TestScore(unittest.TestCase):
         self.assertIsNone(self.s("Terra Obscura 004 (2003).cbr"))
         plain = self.s("Terra Obscura 003.cbr")
         self.assertGreater(self.s("Terra Obscura 003 (2003).cbr"), plain)
-        self.assertLess(self.s("Terra Obscura 003 (1987).cbr"), plain)
+        self.assertIsNone(self.s("Terra Obscura 003 (1987).cbr"))  # another series with the same name and number
         self.assertLess(self.s("Terra Obscura 003 TPB (2004).cbr"), plain)
         self.assertLess(self.s("Terra Obscura Vol. 1 003.cbr"), plain)
         self.assertGreater(self.s("Terra Obscura 003.cbr", sources=5, slots=2), plain)
+
+    def test_wrong_year_is_another_series_even_when_digital_empire(self):
+        # Batman (1940) #26 is from 1944: "Batman 026 (2014) (Digital) (Zone-Empire)" is Batman (2011) #26
+        batman = lambda n: score(parse_filename(n), "Batman", "26", 1944, 5, 2)
+        self.assertIsNone(batman("Batman 026 (2014) (Digital) (Zone-Empire).cbr"))
+        self.assertIsNone(batman("Batman 026 (2026) (digital) (Son of Ultron-Empire).cbr"))
+        self.assertIsNotNone(batman("Batman 026 (1944).cbz"))
+        self.assertIsNotNone(batman("Batman 026 (1945) (Digital) (Bean-Empire).cbz"))  # cover year runs ahead
+        self.assertIsNotNone(batman("Batman 026 (1946).cbz"))
+        self.assertIsNotNone(batman("Batman 026.cbz"))  # no year to go on
 
     def test_digital_preferred_over_better_seeded_scan(self):
         digital = self.s("Terra Obscura 003 (2003) (digital) (Minutemen-Faessla).cbz", sources=1)
