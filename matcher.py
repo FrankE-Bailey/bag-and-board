@@ -108,7 +108,11 @@ def score(parsed, want_series: str, want_issue: str, want_year, sources: int, fr
     if parsed.issue != normalise_issue(want_issue):
         return None
     if parsed.volume is not None and want_volume is not None and parsed.volume != want_volume:
-        return None  # "Superman v2 206" is another run of Superman, whatever its tags
+        # "Superman v2 206" is another run of Superman, unless its year says otherwise: sharers number some runs
+        # across a wider family ("Sensational She-Hulk V2" follows The Savage She-Hulk)
+        dated = parsed.year is not None and want_year is not None and abs(parsed.year - want_year) <= YEAR_TOLERANCE
+        if not dated:
+            return None
     pts = 0
     if parsed.year is not None and want_year is not None:
         off = abs(parsed.year - want_year)

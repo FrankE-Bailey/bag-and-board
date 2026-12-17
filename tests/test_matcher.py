@@ -120,6 +120,13 @@ class TestScore(unittest.TestCase):
         self.assertIsNone(p.volume)
         self.assertIsNotNone(sup("Superman V1939 206 (June, 1968).cbr", 1))
 
+    def test_matching_year_overrides_volume_marker(self):
+        # sharers call The Sensational She-Hulk (1989) "She-Hulk V2"; Mylar has it as a first run
+        hulk = lambda n: score(parse_filename(n), "The Sensational She-Hulk", "9", 1989, 1, 0, 1)
+        self.assertIsNotNone(hulk("Sensational She-Hulk V2 #009 (1989).cbz"))
+        self.assertIsNotNone(hulk("Sensational She-Hulk V2 #009 (Jan 1990).cbz"))
+        self.assertIsNone(hulk("Sensational She-Hulk V2 #009.cbz"))  # no year to vouch for it
+
     def test_digital_preferred_over_better_seeded_scan(self):
         digital = self.s("Terra Obscura 003 (2003) (digital) (Minutemen-Faessla).cbz", sources=1)
         scan = self.s("Terra Obscura 003 (2003) (c2c) (Zone).cbr", sources=10)
