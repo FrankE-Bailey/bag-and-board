@@ -13,6 +13,8 @@ _VOLSUFFIX = re.compile(r"\s+(v|vol|volume)\s*\d+$")
 # A file dated further than this from the issue's cover date is the same number in another run of the
 # series (Batman 026 (2014) is Batman (2011) #26, not Batman (1940) #26), however good its tags.
 YEAR_TOLERANCE = 2
+_MONTH = (r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?"
+          r"|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?\s+")
 
 
 @dataclass
@@ -23,6 +25,12 @@ class Parsed:
     ext: str
     tags: list = field(default_factory=list)
     raw: str = ""
+    volume: int | None = None  # "Superman v2 206" -> 2; "Superman V1939 206" names a start year, not a volume
+
+
+def _volume(series: str):
+    m = re.search(r"(?:^|\s)(?:v|vol|volume)\s*(\d+)$", series.strip(" -#"), re.I)
+    return int(m.group(1)) if m and int(m.group(1)) < 100 else None
 
 
 def normalise_series(name: str) -> str:
@@ -63,8 +71,10 @@ def parse_filename(filename: str):
     year, tags = None, []
     for g in re.findall(r"[\(\[]([^\)\]]*)[\)\]]", base):
         g = g.strip()
-        if re.fullmatch(r"(19[3-9]\d|20[0-3]\d)", g) and year is None:
-            year = int(g)
+        # "(2002)", "(2002-02)", "(2002.02.15)", "(February 2002)": all the release date
+        d = re.fullmatch(r"(?:%s)?(19[3-9]\d|20[0-3]\d)(?:[-.](?:0?[1-9]|1[0-2])(?:[-.][0-3]?\d)?)?" % _MONTH, g, re.I)
+        if d and year is None:
+            year = int(d.group(1))
         elif re.fullmatch(r"\d+", g):
             continue  # "(6)" count suffix
         elif g:
@@ -86,16 +96,19 @@ def parse_filename(filename: str):
             cands.pop()
             year = year or int(m.group(1))
     issue, series = (normalise_issue(cands[-1][0]), cands[-1][1]) if cands else (None, text)
-    return Parsed(series=series.strip(" -#"), issue=issue, year=year, ext=ext.lower(), tags=tags, raw=filename)
+    return Parsed(series=series.strip(" -#"), issue=issue, year=year, ext=ext.lower(), tags=tags, raw=filename,
+                  volume=_volume(series))
 
 
-def score(parsed, want_series: str, want_issue: str, want_year, sources: int, free_slots: int):
+def score(parsed, want_series: str, want_issue: str, want_year, sources: int, free_slots: int, want_volume=None):
     if parsed is None or parsed.issue is None:
         return None
     if normalise_series(parsed.series) != normalise_series(want_series):
         return None
     if parsed.issue != normalise_issue(want_issue):
         return None
+    if parsed.volume is not None and want_volume is not None and parsed.volume != want_volume:
+        return None  # "Superman v2 206" is another run of Superman, whatever its tags
     pts = 0
     if parsed.year is not None and want_year is not None:
         off = abs(parsed.year - want_year)

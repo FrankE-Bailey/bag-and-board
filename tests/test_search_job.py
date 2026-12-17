@@ -118,6 +118,15 @@ class TestSearchJob(unittest.TestCase):
         b = self.make().submit("C1", "Terra Obscura", [issue(1)])
         self.assertNotEqual(a, b)
 
+    def test_other_volume_hidden(self):
+        r = self.make(answers={"Terra Obscura 003": [R("a", "Terra Obscura v2 003.cbr"),
+                                                     R("b", "Terra Obscura 003 (2003).cbr")]})
+        jid = r.submit("C1", "Terra Obscura", [dict(issue(3), volume=1)])
+        r.run_pending()
+        res = r.get(jid)["issues"][0]
+        self.assertEqual([x["name"] for x in res["results"]], ["Terra Obscura 003 (2003).cbr"])
+        self.assertEqual(res["hidden"], 1)
+
     def test_dedupe_by_tth(self):
         r = self.make(answers={"Terra Obscura 003": [
             R("a", "Terra Obscura 003.cbr", tth="T", sources=2),

@@ -29,7 +29,8 @@ def _effective_date(release, issue):
 
 def _rows(c, comic_id, annuals_on):
     """All candidate (not-have) issues, as dicts, issues first then annuals."""
-    where = "(Location is null or Location = '') and Status not in (?, ?)"
+    # Wanted means Mylar doesn't have it, even if an old file name is left on the row
+    where = "(Location is null or Location = '' or Status = 'Wanted') and Status not in (?, ?)"
     args = list(EXCLUDED)
     if comic_id is not None:
         where += " and ComicID = ?"
@@ -85,10 +86,44 @@ def list_series(db_path: str, mode: str, annuals_on: bool, today: str) -> list:
         c.close()
 
 
+def _volume(c, comic_id):
+    """Which run of its name a series is: Mylar's "v2"/"v3"... when it has one; 1 when no older series of the same
+    name is in Mylar (a first run has no version recorded); otherwise unknown (None)."""
+    if "ComicVersion" not in [x[1] for x in c.execute("pragma table_info(comics)")]:
+        ver = None
+        row = c.execute("select ComicName, ComicYear from comics where ComicID = ?", (comic_id,)).fetchone()
+    else:
+        row = c.execute("select ComicName, ComicYear, ComicVersion from comics where ComicID = ?", (comic_id,)).fetchone()
+        ver = row[2] if row else None
+    if row is None:
+        return None
+    m = re.fullmatch(r"\s*v(\d+)\s*", ver or "", re.I)
+    if m:
+        return int(m.group(1))
+    name, year = row[0], row[1]
+    older = c.execute("select count(*) from comics where ComicName = ? and ComicID != ? and ComicYear < ?",
+                      (name, comic_id, year)).fetchone()[0]
+    return None if older else 1
+
+
+def series_volume(db_path: str, comic_id: str):
+    c = _connect(db_path)
+    try:
+        return _volume(c, comic_id)
+    except sqlite3.Error as e:
+        raise MylarDbError(str(e)) from e
+    finally:
+        c.close()
+
+
 def missing_issues(db_path: str, comic_id: str, mode: str, annuals_on: bool, today: str) -> list:
     c = _connect(db_path)
     try:
-        return _missing(c, comic_id, mode, annuals_on, today)
+        out = _missing(c, comic_id, mode, annuals_on, today)
+        vol = _volume(c, comic_id)
+        for i in out:
+            i["volume"] = None if i["annual"] else vol  # an annual's run is numbered on its own
+        return out
     except sqlite3.Error as e:
         raise MylarDbError(str(e)) from e
     finally:

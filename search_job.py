@@ -223,7 +223,8 @@ class JobRunner:
             got = self.airdc.results(inst)
             for r in got:
                 parsed = matcher.parse_filename(r.name)
-                s = matcher.score(parsed, iss["series"], iss["number"], iss.get("year"), r.sources, r.free_slots)
+                s = matcher.score(parsed, iss["series"], iss["number"], iss.get("year"), r.sources, r.free_slots,
+                                  iss.get("volume"))
                 lines.append((float("-inf"), "✗ %s" % r.name) if s is None
                              else (s, "✓ %4d  %s  (%d src)" % (s, r.name, r.sources)))
                 if s is None:

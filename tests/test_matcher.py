@@ -64,6 +64,22 @@ class TestParse(unittest.TestCase):
                 p = parse_filename(name)
                 self.assertEqual((p.series, p.issue, p.year), ("Buckaroo Banzai - Return Of The Screw", "3", 2006))
 
+    def test_bracketed_year_month_dates(self):
+        # "Superman (2002-02) 177" is Superman (1987) #177, not Superman (1939) #177 from 1965
+        for name, year in (("Superman (2002-02) 177 (hybrid) (DreamGirl-Novus-HD).cbz", 2002),
+                           ("Superman 177 (2002.02).cbz", 2002),
+                           ("Superman 177 (2002-02-15).cbz", 2002),
+                           ("Superman 177 (February 2002).cbz", 2002),
+                           ("Superman 177 (Feb 2002).cbz", 2002)):
+            with self.subTest(name=name):
+                p = parse_filename(name)
+                self.assertEqual((p.series, p.issue, p.year), ("Superman", "177", year))
+                self.assertFalse(any("2002" in t for t in p.tags), p.tags)
+        p = parse_filename("Superman 177 (Digital 2016) (Zone-Empire).cbz")
+        self.assertIn("Digital 2016", p.tags)  # a tag with a year in it is not a date
+        self.assertIsNone(score(parse_filename("Superman (2002-02) 177 (hybrid) (DreamGirl-Novus-HD).cbz"),
+                                "Superman", "177", 1965, 5, 2))
+
 
 class TestScore(unittest.TestCase):
     def s(self, name, year=2003, sources=1, slots=0, issue="3"):
@@ -88,6 +104,21 @@ class TestScore(unittest.TestCase):
         self.assertIsNotNone(batman("Batman 026 (1945) (Digital) (Bean-Empire).cbz"))  # cover year runs ahead
         self.assertIsNotNone(batman("Batman 026 (1946).cbz"))
         self.assertIsNotNone(batman("Batman 026.cbz"))  # no year to go on
+
+    def test_other_volume_rejected(self):
+        # "Superman v2 206" is Superman (1987) #206, not Superman (1939) #206
+        sup = lambda n, vol: score(parse_filename(n), "Superman", "206", 1968, 5, 2, vol)
+        self.assertEqual(parse_filename("Superman v2 206.cbr").volume, 2)
+        self.assertIsNone(sup("Superman v2 206.cbr", 1))
+        self.assertIsNone(sup("Superman Vol. 2 #206 (c2c).cbr", 1))
+        self.assertIsNotNone(sup("Superman v1 206 [DC] (Jun 1968) c2c.cbr", 1))
+        self.assertIsNotNone(sup("Superman 206 (1968).cbr", 1))  # no volume in the name
+        self.assertIsNotNone(sup("Superman v2 206.cbr", None))  # series' volume unknown
+        self.assertIsNone(score(parse_filename("Batman v2 026.cbr"), "Batman", "26", 2016, 1, 0, 3))
+        # "V1939" is the series' start year, not a volume
+        p = parse_filename("Superman V1939 206 (June, 1968).cbr")
+        self.assertIsNone(p.volume)
+        self.assertIsNotNone(sup("Superman V1939 206 (June, 1968).cbr", 1))
 
     def test_digital_preferred_over_better_seeded_scan(self):
         digital = self.s("Terra Obscura 003 (2003) (digital) (Minutemen-Faessla).cbz", sources=1)

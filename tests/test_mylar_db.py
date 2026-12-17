@@ -46,6 +46,40 @@ class TestMylarDb(unittest.TestCase):
         wanted = mylar_db.missing_issues(self.db, "A", "wanted", True, TODAY)
         self.assertEqual([i["issue_id"] for i in wanted], ["a2", "aa1"])
 
+    def test_series_volume(self):
+        # Mylar records "v2", "v3"... for later runs and nothing for a first run
+        c = __import__("sqlite3").connect(self.db)
+        c.executescript("""
+        alter table comics add column ComicVersion text;
+        insert into comics (ComicID, ComicName, ComicYear, ComicVersion) values
+          ('S39','Superman','1939',null), ('B40','Batman','1940',null), ('B16','Batman','2016','v3'),
+          ('B25','Batman','2025',null), ('W','Wolf','2020','None');
+        insert into issues values ('s1','S39','Superman','206',206000,'Wanted',null,'1968-06-01','1968-06-01');
+        """)
+        c.commit()
+        c.close()
+        vol = lambda cid: mylar_db.series_volume(self.db, cid)
+        self.assertEqual(vol("S39"), 1)  # no older Superman: the first run
+        self.assertEqual(vol("B40"), 1)
+        self.assertEqual(vol("B16"), 3)
+        self.assertIsNone(vol("B25"))  # newer than another Batman and no volume recorded: unknown
+        self.assertEqual(vol("W"), 1)
+        iss = mylar_db.missing_issues(self.db, "S39", "all", True, TODAY)
+        self.assertEqual([i["volume"] for i in iss], [1])
+
+    def test_wanted_issue_with_stale_location_is_missing(self):
+        # setting a wrongly filed issue back to Wanted leaves Mylar's old file name on it
+        c = __import__("sqlite3").connect(self.db)
+        c.execute("update issues set Status='Wanted', Location='Series A 001 (2025).cbz' where IssueID='a1'")
+        c.commit()
+        c.close()
+        wanted = mylar_db.missing_issues(self.db, "A", "wanted", True, TODAY)
+        self.assertIn("a1", [i["issue_id"] for i in wanted])
+
+    def test_series_volume_without_version_column(self):
+        self.assertEqual(mylar_db.series_volume(self.db, "A"), 1)
+        self.assertEqual(mylar_db.missing_issues(self.db, "A", "all", True, TODAY)[0]["volume"], 1)
+
     def test_locked_db_raises(self):
         with self.assertRaises(mylar_db.MylarDbError):
             mylar_db.list_series(os.path.join(self.tmp.name, "nope.db"), "all", True, TODAY)
