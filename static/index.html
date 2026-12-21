@@ -156,7 +156,7 @@ const store = {
 const S = {mode: store.get("mad.mode", "wanted"), series: [], sort: "name", dir: 1, filter: "",
            current: null, job: null, jobTimer: null, lastJob: null, picks: new Set(), airdcOk: false,
            filed: new Set(), expanded: new Set(), auto: store.get("mad.auto", "") === "1",
-           smart: store.get("mad.smart", "") === "1"};
+           smart: store.get("mad.smart", "1") === "1"};
 
 /* ---------- health ---------- */
 const AIRDC_MSG = {unreachable: "AirDC++ isn't reachable — is it running with the Web Server on?",
@@ -401,7 +401,7 @@ $("#filter").oninput = (e) => { S.filter = e.target.value; renderSeries(); };
 $("#auto-dl").checked = S.auto;
 $("#auto-dl").onchange = (e) => { S.auto = e.target.checked; store.set("mad.auto", S.auto ? "1" : ""); };
 $("#smart").checked = S.smart;
-$("#smart").onchange = (e) => { S.smart = e.target.checked; store.set("mad.smart", S.smart ? "1" : ""); };
+$("#smart").onchange = (e) => { S.smart = e.target.checked; store.set("mad.smart", S.smart ? "1" : "0"); };
 document.querySelectorAll("th[data-sort]").forEach(th => th.onclick = () => {
   const k = th.dataset.sort;
   if (S.sort === k) S.dir = -S.dir; else { S.sort = k; S.dir = (k === "missing" || k === "wanted") ? -1 : 1; }
