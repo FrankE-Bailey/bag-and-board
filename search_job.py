@@ -24,6 +24,15 @@ def patterns(series: str, number: str) -> list:
     return list(dict.fromkeys(out))
 
 
+def seed_patterns(series: str, year: int) -> list:
+    """Smart Search seeds: one search for a whole cover year, official digital releases first."""
+    q = matcher.query_name(series)
+    return ["%s %d digital empire" % (q, year), "%s %d" % (q, year)]
+
+
+SEED_RESULTS = 500  # a busy series in a busy year can pass the usual 200
+
+
 class JobRunner:
     def __init__(self, airdc, gap: float, collect_wait: float, sleep=time.sleep, clock=time.monotonic, feed=None,
                  weights=None):
@@ -144,6 +153,8 @@ class JobRunner:
                 return
             job["state"] = "running"
         try:
+            if job.get("smart"):
+                self._seed(job)
             for n, slot in enumerate(job["issues"]):
                 if job["cancel"]:
                     break
@@ -220,11 +231,11 @@ class JobRunner:
         self._mark_pick(rows.values())
         return sorted(rows.values(), key=lambda x: -x["score"]), hidden, lines
 
-    def _fill_later(self, job, slot, got, inst, pat):
+    def _fill_later(self, job, got, inst, pat) -> list:
         """Smart Search: give each issue of this job not yet searched any of these results that match it."""
         filled = []
         for other in job["issues"]:
-            if other is slot or other["query"] is not None:
+            if other["query"] is not None:
                 continue
             ordered, hidden, _ = self._match(got, other["issue"], inst)
             if not ordered:
@@ -233,37 +244,71 @@ class JobRunner:
                 other.update(query='from "%s"' % pat, results=ordered, hidden=hidden,
                              rows={x["rid"]: x for x in ordered})
             filled.append("#%s: %d match%s" % (other["issue"]["number"], len(ordered), "" if len(ordered) == 1 else "es"))
-        if filled:
-            self.feed.add("search", "Smart Search: \"%s\" also covered %d more issue%s — skipping their searches"
-                          % (pat, len(filled), "" if len(filled) == 1 else "s"), filled)
+        return filled
 
-    def _search_issue(self, job, slot):
-        iss = slot["issue"]
+    def _seed(self, job):
+        """Smart Search seeds: before the per-issue searches, one search per cover year with two or more missing
+        issues; the plain-year search runs too when the digital one covers under half of that year."""
+        years = {}
+        for slot in job["issues"]:
+            if slot["issue"].get("year"):
+                years.setdefault(slot["issue"]["year"], []).append(slot)
+        for year in sorted(years):
+            slots = years[year]
+            if len(slots) < 2:
+                continue
+            for pat in seed_patterns(job["series"], year):
+                if job["cancel"]:
+                    return
+                self.feed.add("search", "Seed %d: searching hubs for \"%s\"" % (year, pat))
+                inst = self._new_instance(job)
+                got = self._hub(job, inst, pat, "Seed %d" % year, SEED_RESULTS)
+                if got is None:
+                    return
+                filled = self._fill_later(job, got, inst, pat)
+                covered = sum(1 for x in slots if x["query"] is not None)
+                self.feed.add("search", "Seed %d \"%s\" → %d results, covered %d of %d missing that year"
+                              % (year, pat, len(got), covered, len(slots)), filled)
+                if covered * 2 >= len(slots):
+                    break
+
+    def _new_instance(self, job):
         inst = self.airdc.create_instance(120)
         with self.lock:
             job["instances"].append(inst)
+        return inst
+
+    def _hub(self, job, inst, pat, label, count=200):
+        """One paced hub search; its results, or None if the job was replaced meanwhile."""
+        self._wait_turn(job)
+        if job["cancel"]:
+            return None
+        qt = self.airdc.hub_search(inst, pat, list(matcher.EXTENSIONS))
+        # AirDC++ holds a search back by queue_time to avoid flooding hubs: collect only once it has gone out
+        self.next_allowed = self.clock() + qt + self.gap
+        if qt:
+            self.feed.add("search", "%s: AirDC++ queued the search, sending in %.1f s" % (label, qt))
+            with self.lock:
+                job["progress"]["held_until"] = self.clock() + qt
+        self._pause(job, qt + self.collect_wait)
+        with self.lock:
+            job["progress"].pop("held_until", None)
+        if job["cancel"]:
+            # a replaced search's hold says nothing about the next one: AirDC++ reports that one's own
+            self.next_allowed = self.clock() + self.gap
+            return None
+        return self.airdc.results(inst, count)
+
+    def _search_issue(self, job, slot):
+        iss = slot["issue"]
+        inst = self._new_instance(job)
         for pat in patterns(iss["series"], iss["number"]):
             if job["cancel"]:
                 return
-            self._wait_turn(job)
-            if job["cancel"]:
-                return
             self.feed.add("search", "#%s: searching hubs for \"%s\"" % (iss["number"], pat))
-            qt = self.airdc.hub_search(inst, pat, list(matcher.EXTENSIONS))
-            # AirDC++ holds a search back by queue_time to avoid flooding hubs: collect only once it has gone out
-            self.next_allowed = self.clock() + qt + self.gap
-            if qt:
-                self.feed.add("search", "#%s: AirDC++ queued the search, sending in %.1f s" % (iss["number"], qt))
-                with self.lock:
-                    job["progress"]["held_until"] = self.clock() + qt
-            self._pause(job, qt + self.collect_wait)
-            with self.lock:
-                job["progress"].pop("held_until", None)
-            if job["cancel"]:
-                # a replaced search's hold says nothing about the next one: AirDC++ reports that one's own
-                self.next_allowed = self.clock() + self.gap
+            got = self._hub(job, inst, pat, "#%s" % iss["number"])
+            if got is None:
                 return
-            got = self.airdc.results(inst)
             ordered, hidden, lines = self._match(got, iss, inst)
             self.feed.add("search", "#%s \"%s\" → %d results, %d match%s"
                           % (iss["number"], pat, len(got), len(ordered), "" if len(ordered) == 1 else "es"),
@@ -271,6 +316,11 @@ class JobRunner:
             with self.lock:
                 slot.update(query=pat, results=ordered, hidden=hidden, rows={x["rid"]: x for x in ordered})
             if job.get("smart"):
-                self._fill_later(job, slot, got, inst, pat)
+                filled = self._fill_later(job, got, inst, pat)
+                if filled:
+                    self.feed.add("search", "Smart Search: \"%s\" also covered %d more issue%s — skipping their searches"
+                                  % (pat, len(filled), "" if len(filled) == 1 else "s"), filled)
+                    if not ordered:  # a new query here would replace the results those issues' picks point to
+                        inst = self._new_instance(job)
             if ordered:
                 return

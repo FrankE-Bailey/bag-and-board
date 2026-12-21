@@ -23,6 +23,7 @@ class FakeAirDC:
         self.deleted = []
         self.next_id = 1
         self.current = {}
+        self.counts = {}  # pattern -> how many results were asked for
 
     def create_instance(self, expiry_min=120):
         if self.fail:
@@ -40,6 +41,7 @@ class FakeAirDC:
         return self.queue_time
 
     def results(self, i, count=200):
+        self.counts[self.current.get(i)] = count
         return list(self.answers.get(self.current.get(i), []))
 
 
@@ -313,7 +315,7 @@ class TestSearchJob(unittest.TestCase):
         r = self.make(answers={"Terra Obscura 003": [R("a", "Terra Obscura 003 (2003).cbr"),
                                                      R("b", "Terra Obscura 004 (2003).cbr"),
                                                      R("c", "Top 10 004.cbr")]})
-        jid = r.submit("C1", "Terra Obscura", [issue(3), issue(4), issue(5)], smart=True)
+        jid = r.submit("C1", "Terra Obscura", [issue(3), issue(4, year=2004), issue(5, year=2005)], smart=True)  # no seeds
         r.run_pending()
         j = r.get(jid)
         pats = [p for _, _, p in self.air.searches]
@@ -338,9 +340,53 @@ class TestSearchJob(unittest.TestCase):
         r = self.make(answers={"Terra Obscura 003": [R("a", "Terra Obscura 003 (2003).cbr")],
                                "Terra Obscura 004": [R("b", "Terra Obscura 004 (2003).cbr"),
                                                      R("c", "Terra Obscura 003 (2003) (other).cbr")]})
-        jid = r.submit("C1", "Terra Obscura", [issue(3), issue(4)], smart=True)
+        jid = r.submit("C1", "Terra Obscura", [issue(3), issue(4, year=2004)], smart=True)
         r.run_pending()
         self.assertEqual([x["name"] for x in r.get(jid)["issues"][0]["results"]], ["Terra Obscura 003 (2003).cbr"])
+
+    def test_smart_search_keeps_filled_results_when_trying_the_next_query(self):
+        # "003" finds only #4: #4's pick must still be downloadable after #3 moves on to its "3" query
+        r = self.make(answers={"Terra Obscura 003": [R("b", "Terra Obscura 004 (2003).cbr")],
+                               "Terra Obscura 3": [R("a", "Terra Obscura 003 (2003).cbr")]})
+        jid = r.submit("C1", "Terra Obscura", [issue(3, year=2003), issue(4, year=2004)], smart=True)
+        r.run_pending()
+        j = r.get(jid)
+        three, four = (x["results"][0]["rid"].split(":")[0] for x in j["issues"])
+        self.assertNotEqual(three, four)
+
+    def test_seed_search_covers_a_year_before_issue_searches(self):
+        r = self.make(answers={"Terra Obscura 2003 digital empire": [
+            R("a", "Terra Obscura 003 (2003) (Digital) (Zone-Empire).cbr"),
+            R("b", "Terra Obscura 004 (2003) (Digital) (Zone-Empire).cbr"),
+            R("c", "Terra Obscura 005 (2003) (Digital) (Zone-Empire).cbr")]})
+        jid = r.submit("C1", "Terra Obscura", [issue(3), issue(4), issue(5), issue(6, year=2004)], smart=True)
+        r.run_pending()
+        pats = [p for _, _, p in self.air.searches]
+        self.assertEqual(pats[0], "Terra Obscura 2003 digital empire")
+        self.assertNotIn("Terra Obscura 2003", pats)  # digital covered at least half: no plain-year seed
+        self.assertNotIn("Terra Obscura 2004 digital empire", pats)  # one missing issue isn't worth a seed
+        self.assertEqual([p for p in pats if p != pats[0]][0], "Terra Obscura 006")
+        self.assertEqual(self.air.counts["Terra Obscura 2003 digital empire"], 500)
+        j = r.get(jid)
+        self.assertEqual([len(x["results"]) for x in j["issues"][:3]], [1, 1, 1])
+        self.assertEqual(j["issues"][0]["query"], 'from "Terra Obscura 2003 digital empire"')
+        self.assertEqual(j["state"], "done")
+
+    def test_seed_falls_back_to_plain_year_when_digital_covers_under_half(self):
+        r = self.make(answers={
+            "Terra Obscura 2003 digital empire": [R("a", "Terra Obscura 003 (2003) (Digital) (Zone-Empire).cbr")],
+            "Terra Obscura 2003": [R("b", "Terra Obscura 004 (2003).cbr"), R("c", "Terra Obscura 005 (2003).cbr")]})
+        jid = r.submit("C1", "Terra Obscura", [issue(3), issue(4), issue(5), issue(6)], smart=True)
+        r.run_pending()
+        pats = [p for _, _, p in self.air.searches]
+        self.assertEqual(pats[:3], ["Terra Obscura 2003 digital empire", "Terra Obscura 2003", "Terra Obscura 006"])
+        self.assertEqual([len(x["results"]) for x in r.get(jid)["issues"][:3]], [1, 1, 1])
+
+    def test_no_seed_search_without_smart_search(self):
+        r = self.make()
+        r.submit("C1", "Terra Obscura", [issue(3), issue(4)])
+        r.run_pending()
+        self.assertNotIn("Terra Obscura 2003 digital empire", [p for _, _, p in self.air.searches])
 
     def test_get_unknown(self):
         self.assertIsNone(self.make().get("nope"))
