@@ -1,4 +1,5 @@
 """Queue picked results in AirDC++, watch their bundles, and hand finished files to Mylar."""
+import filecmp
 import logging
 import os
 import re
@@ -51,8 +52,8 @@ def _comic_files(folder):
 class DownloadManager:
     def __init__(self, airdc, mylar_api, runner, staging_dir: str, db_path: str, poll: float = 10, feed=None,
                  clock=time.monotonic, keep_done: float = KEEP_DONE, rescan_after: float = RESCAN_AFTER,
-                 verify_after: float = VERIFY_AFTER, stall_after: float = STALL_AFTER):
-        self.clock, self.keep_done = clock, keep_done
+                 verify_after: float = VERIFY_AFTER, stall_after: float = STALL_AFTER, wall=time.time):
+        self.clock, self.keep_done, self.wall = clock, keep_done, wall  # wall: epoch time the page shows as "2 min ago"
         self.stall_after, self.last_tick, self._watcher, self._stalled = stall_after, None, None, False
         self.rescan_after, self.verify_after = rescan_after, verify_after
         self.feed = feed or activity.FEED
@@ -95,7 +96,8 @@ class DownloadManager:
             with self.lock:
                 self.items_by_issue[iid] = dict(issue_id=iid, comic_id=iss["comic_id"], series=iss["series"],
                                                 number=iss["number"], name=iss.get("result_name", ""),
-                                                state="queued", progress=0.0, error=None, filed=False, mylar_msg=None)
+                                                state="queued", progress=0.0, error=None, filed=False, mylar_msg=None,
+                                                since=self.wall())
             out.append(dict(rid=rid, issue_id=iid, ok=True, error=None))
             self.feed.add("download", "Queued %s #%s: %s → %s" % (iss["series"], iss["number"],
                                                                  iss.get("result_name", ""), self._sub(iid)))
@@ -187,6 +189,7 @@ class DownloadManager:
 
     # --- internals -------------------------------------------------------
     def _said(self, item, what, level="info"):
+        item["since"] = self.wall()  # every change to a row is said, so this is when it last changed
         who = ("%s #%s" % (item["series"], item["number"])) if item["series"] else "issue %s" % item["issue_id"]
         self.feed.add("download", "%s: %s" % (who, what), level=level)
 
@@ -210,6 +213,19 @@ class DownloadManager:
                 self._fail(item, "Mylar didn't file it and has no folder for this series")
                 continue
             clash = [f for f in files if os.path.exists(os.path.join(dest, f))]
+            same = [f for f in clash if filecmp.cmp(os.path.join(sub, f), os.path.join(dest, f), shallow=False)]
+            if clash and same == clash:
+                # downloaded again, and the series folder already holds it byte for byte: drop the staged copy
+                try:
+                    for f in same:
+                        os.remove(os.path.join(sub, f))
+                    files = [f for f in files if f not in same]
+                except OSError as e:
+                    self._fail(item, "%s is already in the series folder, and the duplicate couldn't be removed: %s"
+                               % (same[0], e))
+                    continue
+                clash = []
+                self._said(item, "%s was already in %s; removed the duplicate download" % (same[0], dest))
             if clash:
                 self._fail(item, "Mylar didn't file it, and %s is already in the series folder" % clash[0])
                 continue
@@ -226,9 +242,13 @@ class DownloadManager:
             except MylarApiError as e:
                 self._said(item, "moved into %s, but the Mylar rescan failed: %s" % (dest, e), "error")
             with self.lock:
-                item.update(rescanned_at=now, mylar_msg="Mylar didn't file it; moved into the series folder and rescanned")
-            self._said(item, "Mylar didn't file it after %d min; moved %s into %s and asked Mylar to rescan the series"
-                       % (self.rescan_after // 60, files[0], dest))
+                item.update(rescanned_at=now, mylar_msg="Mylar didn't file it; %s the series folder and rescanned"
+                            % ("moved into" if files else "already in"))
+            if files:
+                self._said(item, "Mylar didn't file it after %d min; moved %s into %s and asked Mylar to rescan the series"
+                           % (self.rescan_after // 60, files[0], dest))
+            else:
+                self._said(item, "asked Mylar to rescan the series")
 
     def _fail(self, item, why):
         with self.lock:
@@ -315,7 +335,7 @@ class DownloadManager:
             if cid is None:
                 continue
             item = dict(issue_id=iid, comic_id=cid, series="", number="", name=files[0], state="finished",
-                        progress=1.0, error=None, filed=False, mylar_msg=None)
+                        progress=1.0, error=None, filed=False, mylar_msg=None, since=self.wall())
             with self.lock:
                 self.items_by_issue[iid] = item
             self._said(item, "found %s left in the staging folder" % files[0])

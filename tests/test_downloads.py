@@ -105,6 +105,18 @@ class TestDownloads(unittest.TestCase):
         self.assertTrue(item["filed"])
         self.assertEqual(item["state"], "finished")
 
+    def test_row_records_when_it_last_changed(self):
+        self.wall = 1_766_000_000.0
+        self.dm.wall = lambda: self.wall
+        self.dm.queue("j1", ["1:R1"])
+        self.assertEqual(self.dm.items()[0]["since"], 1_766_000_000.0)
+        self.wall += 90
+        self.dm.tick()  # nothing changed: the time stays
+        self.assertEqual(self.dm.items()[0]["since"], 1_766_000_000.0)
+        self.finish()
+        self.dm.tick()  # finished, then handed to Mylar
+        self.assertEqual(self.dm.items()[0]["since"], 1_766_000_090.0)
+
     def test_failed_bundle_reports_error(self):
         self.dm.queue("j1", ["1:R1"])
         self.finish(state="failed", error="Disk full")
@@ -295,7 +307,8 @@ class TestDownloads(unittest.TestCase):
     def test_rescan_fallback_never_overwrites(self):
         self.handed_over_but_not_taken()
         os.makedirs(self.library)
-        open(os.path.join(self.library, "Series A 002 (2020).cbz"), "wb").close()
+        with open(os.path.join(self.library, "Series A 002 (2020).cbz"), "wb") as f:
+            f.write(b"a different scan")
         self.now += 601
         self.dm.tick()
         self.assertEqual(self.mylar.rechecks, [])
@@ -303,6 +316,22 @@ class TestDownloads(unittest.TestCase):
         item = self.dm.items()[0]
         self.assertEqual(item["state"], "failed")
         self.assertIn("already", item["error"])
+
+    def test_rescan_fallback_drops_an_identical_duplicate(self):
+        # the same file was downloaded again; the series folder already holds it byte for byte
+        self.handed_over_but_not_taken()
+        os.makedirs(self.library)
+        open(os.path.join(self.library, "Series A 002 (2020).cbz"), "wb").close()
+        self.now += 601
+        self.dm.tick()
+        self.assertFalse(os.path.exists(self.sub()))  # staged copy removed
+        self.assertEqual(os.listdir(self.library), ["Series A 002 (2020).cbz"])
+        self.assertEqual(self.mylar.rechecks, ["A"])
+        self.assertNotEqual(self.dm.items()[0]["state"], "failed")
+        self.set_db("update issues set Status='Downloaded' where IssueID='a2'")
+        self.now += 61
+        self.dm.tick()
+        self.assertEqual(self.dm.items(), [])
 
 
 class TestWatchdog(unittest.TestCase):
