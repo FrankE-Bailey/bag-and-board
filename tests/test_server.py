@@ -27,11 +27,12 @@ class FakeMylar:
 
 class FakeRunner:
     def __init__(self):
-        self.submitted, self.auto = [], []
+        self.submitted, self.auto, self.smart = [], [], []
 
-    def submit(self, comic_id, series, issues, auto=False):
+    def submit(self, comic_id, series, issues, auto=False, smart=False):
         self.submitted.append((comic_id, series, issues))
         self.auto.append(auto)
+        self.smart.append(smart)
         return "j1"
 
     def get(self, jid):
@@ -125,6 +126,8 @@ class TestServer(unittest.TestCase):
         self.assertEqual((cid, series, [i["issue_id"] for i in issues]), ("A", "Series A", ["a3", "aa1"]))
         self.call("/api/series/A/search", {"mode": "all", "auto": True})
         self.assertEqual(self.runner.auto, [False, True])
+        self.call("/api/series/A/search", {"mode": "all", "smart": True})
+        self.assertEqual(self.runner.smart, [False, False, True])
 
     def test_jobs_and_download_and_queue(self):
         self.start()

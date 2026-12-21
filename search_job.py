@@ -45,9 +45,12 @@ class JobRunner:
         self.thread = threading.Thread(target=self._loop, daemon=True, name="search-jobs")
         self.thread.start()
 
-    def submit(self, comic_id: str, series: str, issues: list, auto: bool = False) -> str:
+    def submit(self, comic_id: str, series: str, issues: list, auto: bool = False, smart: bool = False) -> str:
+        """smart: Smart Search — results that also match a later issue of this job fill that issue in,
+        and it skips its own search."""
         jid = "j%d-%s" % (next(self.ids), self.run)
         job = dict(id=jid, comic_id=comic_id, series=series, state="queued", error=None, cancel=False, auto=auto,
+                   smart=smart,
                    progress=dict(done=0, total=len(issues), current=None), instances=[],
                    issues=[dict(issue=i, query=None, results=[], hidden=0, rows={}) for i in issues])
         with self.lock:
@@ -64,7 +67,8 @@ class JobRunner:
                         old["state"] = "cancelled"
                         self._drop_instances(old)
             self.jobs[jid] = job
-        self.feed.add("search", "Queued search %s: %s, %d issue%s" % (jid, series, len(issues), "" if len(issues) == 1 else "s"),
+        self.feed.add("search", "Queued %ssearch %s: %s, %d issue%s" % ("Smart " if smart else "", jid, series, len(issues),
+                                                                       "" if len(issues) == 1 else "s"),
                       ["#%s %s" % (i["number"], i["status"]) for i in issues])
         self.q.put(jid)
         return jid
@@ -146,7 +150,8 @@ class JobRunner:
                 iss = slot["issue"]
                 with self.lock:
                     job["progress"].update(current=iss["number"])
-                self._search_issue(job, slot)
+                if slot["query"] is None:  # Smart Search may already have filled it from an earlier issue's results
+                    self._search_issue(job, slot)
                 with self.lock:
                     job["progress"]["done"] = n + 1
             with self.lock:
@@ -193,6 +198,45 @@ class JobRunner:
         for x in rows:
             del x["trade"]
 
+    def _match(self, got, iss, inst):
+        """Score search results against one issue: (matching rows best first, hidden count, activity lines)."""
+        rows, hidden, lines = {}, 0, []
+        for r in got:
+            parsed = matcher.parse_filename(r.name)
+            s = matcher.score(parsed, iss["series"], iss["number"], iss.get("year"), r.sources, r.free_slots,
+                              iss.get("volume"))
+            lines.append((float("-inf"), "✗ %s" % r.name) if s is None
+                         else (s, "✓ %4d  %s  (%d src)" % (s, r.name, r.sources)))
+            if s is None:
+                hidden += 1
+                continue
+            key = r.tth or r.id
+            if key in rows:
+                rows[key]["sources"] += r.sources
+                continue
+            rows[key] = dict(rid="%d:%s" % (inst, r.id), name=r.name, size=r.size, sources=r.sources,
+                             free_slots=r.free_slots, score=s, pick_base=matcher.pick_points(parsed, self.weights),
+                             trade=matcher.is_trade(r.name))
+        self._mark_pick(rows.values())
+        return sorted(rows.values(), key=lambda x: -x["score"]), hidden, lines
+
+    def _fill_later(self, job, slot, got, inst, pat):
+        """Smart Search: give each issue of this job not yet searched any of these results that match it."""
+        filled = []
+        for other in job["issues"]:
+            if other is slot or other["query"] is not None:
+                continue
+            ordered, hidden, _ = self._match(got, other["issue"], inst)
+            if not ordered:
+                continue
+            with self.lock:
+                other.update(query='from "%s"' % pat, results=ordered, hidden=hidden,
+                             rows={x["rid"]: x for x in ordered})
+            filled.append("#%s: %d match%s" % (other["issue"]["number"], len(ordered), "" if len(ordered) == 1 else "es"))
+        if filled:
+            self.feed.add("search", "Smart Search: \"%s\" also covered %d more issue%s — skipping their searches"
+                          % (pat, len(filled), "" if len(filled) == 1 else "s"), filled)
+
     def _search_issue(self, job, slot):
         iss = slot["issue"]
         inst = self.airdc.create_instance(120)
@@ -219,30 +263,14 @@ class JobRunner:
                 # a replaced search's hold says nothing about the next one: AirDC++ reports that one's own
                 self.next_allowed = self.clock() + self.gap
                 return
-            rows, hidden, lines = {}, 0, []
             got = self.airdc.results(inst)
-            for r in got:
-                parsed = matcher.parse_filename(r.name)
-                s = matcher.score(parsed, iss["series"], iss["number"], iss.get("year"), r.sources, r.free_slots,
-                                  iss.get("volume"))
-                lines.append((float("-inf"), "✗ %s" % r.name) if s is None
-                             else (s, "✓ %4d  %s  (%d src)" % (s, r.name, r.sources)))
-                if s is None:
-                    hidden += 1
-                    continue
-                key = r.tth or r.id
-                if key in rows:
-                    rows[key]["sources"] += r.sources
-                    continue
-                rows[key] = dict(rid="%d:%s" % (inst, r.id), name=r.name, size=r.size, sources=r.sources,
-                                 free_slots=r.free_slots, score=s, pick_base=matcher.pick_points(parsed, self.weights),
-                                 trade=matcher.is_trade(r.name))
-            self._mark_pick(rows.values())
-            ordered = sorted(rows.values(), key=lambda x: -x["score"])
+            ordered, hidden, lines = self._match(got, iss, inst)
             self.feed.add("search", "#%s \"%s\" → %d results, %d match%s"
                           % (iss["number"], pat, len(got), len(ordered), "" if len(ordered) == 1 else "es"),
                           [text for _, text in sorted(lines, key=lambda x: (-x[0], x[1]))])  # best match first
             with self.lock:
                 slot.update(query=pat, results=ordered, hidden=hidden, rows={x["rid"]: x for x in ordered})
+            if job.get("smart"):
+                self._fill_later(job, slot, got, inst, pat)
             if ordered:
                 return

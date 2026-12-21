@@ -91,6 +91,7 @@ main{padding-bottom:350px}
       </div>
       <input id="filter" type="search" placeholder="Filter series or publisher" aria-label="Filter">
       <label class="small" title="When a search finishes, queue each issue's highest pick-score result (digital, Empire, largest file — points set in config.ini). Trades are never picked."><input type="checkbox" id="auto-dl"> Auto-download best</label>
+      <label class="small" title="Smart Search: when a search's results also match other issues in this search, use them and skip those issues' own searches. Far fewer searches, but an issue filled this way only sees what came back for another issue's search."><input type="checkbox" id="smart"> Smart Search</label>
       <span id="count" class="muted small"></span>
     </div>
     <div class="scroll">
@@ -154,7 +155,8 @@ const store = {
 
 const S = {mode: store.get("mad.mode", "wanted"), series: [], sort: "name", dir: 1, filter: "",
            current: null, job: null, jobTimer: null, lastJob: null, picks: new Set(), airdcOk: false,
-           filed: new Set(), expanded: new Set(), auto: store.get("mad.auto", "") === "1"};
+           filed: new Set(), expanded: new Set(), auto: store.get("mad.auto", "") === "1",
+           smart: store.get("mad.smart", "") === "1"};
 
 /* ---------- health ---------- */
 const AIRDC_MSG = {unreachable: "AirDC++ isn't reachable — is it running with the Web Server on?",
@@ -251,7 +253,7 @@ async function startSearch(head, ids, n) {
   }
   detail(head, el("div", {class: "empty", text: "Starting search…"}));
   try {
-    const r = await api("/api/series/" + encodeURIComponent(S.current.comic_id) + "/search", {mode: S.mode, issue_ids: ids, auto: S.auto});
+    const r = await api("/api/series/" + encodeURIComponent(S.current.comic_id) + "/search", {mode: S.mode, issue_ids: ids, auto: S.auto, smart: S.smart});
     S.job = {id: r.job, head, auto: S.auto};
     pollJob();
   } catch (e) { detail(head, el("div", {class: "empty", text: e.message})); }
@@ -299,7 +301,7 @@ function renderJob(j) {
     if (!iss.query) continue;
     const box = el("div", {class: "issue"});
     box.append(el("h3", {}, el("span", {text: (iss.annual ? "Annual #" : "#") + iss.number}),
-      el("span", {class: "muted small", text: iss.status + " · searched “" + iss.query + "”"})));
+      el("span", {class: "muted small", text: iss.status + (iss.query.startsWith('from "') ? " · Smart Search: found in the “" + iss.query.slice(6, -1) + "” results" : " · searched “" + iss.query + "”")})));
     if (!iss.results.length) {
       box.append(el("div", {class: "muted small", text: "Nothing found" + (iss.hidden ? " (" + iss.hidden + " non-matching hidden)" : "")}));
     } else {
@@ -398,6 +400,8 @@ $("#m-all").onclick = () => setMode("all");
 $("#filter").oninput = (e) => { S.filter = e.target.value; renderSeries(); };
 $("#auto-dl").checked = S.auto;
 $("#auto-dl").onchange = (e) => { S.auto = e.target.checked; store.set("mad.auto", S.auto ? "1" : ""); };
+$("#smart").checked = S.smart;
+$("#smart").onchange = (e) => { S.smart = e.target.checked; store.set("mad.smart", S.smart ? "1" : ""); };
 document.querySelectorAll("th[data-sort]").forEach(th => th.onclick = () => {
   const k = th.dataset.sort;
   if (S.sort === k) S.dir = -S.dir; else { S.sort = k; S.dir = (k === "missing" || k === "wanted") ? -1 : 1; }

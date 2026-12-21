@@ -309,6 +309,39 @@ class TestSearchJob(unittest.TestCase):
         with self.assertRaises(KeyError):
             r.lookup(jid, "1:zzz")
 
+    def test_smart_search_takes_later_issues_from_earlier_results(self):
+        r = self.make(answers={"Terra Obscura 003": [R("a", "Terra Obscura 003 (2003).cbr"),
+                                                     R("b", "Terra Obscura 004 (2003).cbr"),
+                                                     R("c", "Top 10 004.cbr")]})
+        jid = r.submit("C1", "Terra Obscura", [issue(3), issue(4), issue(5)], smart=True)
+        r.run_pending()
+        j = r.get(jid)
+        pats = [p for _, _, p in self.air.searches]
+        self.assertNotIn("Terra Obscura 004", pats)
+        self.assertNotIn("Terra Obscura 4", pats)
+        self.assertIn("Terra Obscura 005", pats)  # nothing for #5 came back, so it still gets its own search
+        four = j["issues"][1]
+        self.assertEqual([x["name"] for x in four["results"]], ["Terra Obscura 004 (2003).cbr"])
+        self.assertTrue(four["results"][0]["best"])
+        self.assertEqual(four["query"], 'from "Terra Obscura 003"')
+        self.assertEqual(r.lookup(jid, "1:b")[2]["issue_id"], "i4")
+        self.assertEqual(j["progress"]["done"], 3)
+
+    def test_smart_search_is_off_unless_asked(self):
+        r = self.make(answers={"Terra Obscura 003": [R("a", "Terra Obscura 003 (2003).cbr"),
+                                                     R("b", "Terra Obscura 004 (2003).cbr")]})
+        r.submit("C1", "Terra Obscura", [issue(3), issue(4)])
+        r.run_pending()
+        self.assertIn("Terra Obscura 004", [p for _, _, p in self.air.searches])
+
+    def test_smart_search_never_replaces_an_issue_already_searched(self):
+        r = self.make(answers={"Terra Obscura 003": [R("a", "Terra Obscura 003 (2003).cbr")],
+                               "Terra Obscura 004": [R("b", "Terra Obscura 004 (2003).cbr"),
+                                                     R("c", "Terra Obscura 003 (2003) (other).cbr")]})
+        jid = r.submit("C1", "Terra Obscura", [issue(3), issue(4)], smart=True)
+        r.run_pending()
+        self.assertEqual([x["name"] for x in r.get(jid)["issues"][0]["results"]], ["Terra Obscura 003 (2003).cbr"])
+
     def test_get_unknown(self):
         self.assertIsNone(self.make().get("nope"))
 

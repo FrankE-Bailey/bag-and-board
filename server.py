@@ -91,7 +91,8 @@ def make_server(cfg, airdc, mylar_api, runner, downloads, host="127.0.0.1", port
             if not issues:
                 raise ApiError(400, "No missing issues to search for")
             main = [i for i in issues if not i["annual"]] or issues
-            return {"job": runner.submit(m.group(1), main[0]["series"], issues, auto=body.get("auto") is True)}
+            return {"job": runner.submit(m.group(1), main[0]["series"], issues, auto=body.get("auto") is True,
+                                     smart=body.get("smart") is True)}
         m = re.fullmatch(r"/api/jobs/([^/]+)", path)
         if method == "GET" and m:
             j = runner.get(m.group(1))
