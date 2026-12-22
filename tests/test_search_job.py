@@ -388,6 +388,30 @@ class TestSearchJob(unittest.TestCase):
         r.run_pending()
         self.assertNotIn("Terra Obscura 2003 digital empire", [p for _, _, p in self.air.searches])
 
+    def test_upgrade_search_only_takes_digital_releases(self):
+        r = self.make(answers={"Terra Obscura 003": [
+            R("a", "Terra Obscura 003 (2003).cbr"), R("b", "Terra Obscura 003 (2003) (hybrid) (Marika-Empire).cbz"),
+            R("c", "Terra Obscura 003 (2003) (digital) (Zone-Empire).cbr")]})
+        jid = r.submit("C1", "Terra Obscura", [issue(3)], upgrade=True)
+        r.run_pending()
+        self.assertEqual([x["name"] for x in r.get(jid)["issues"][0]["results"]],
+                         ["Terra Obscura 003 (2003) (digital) (Zone-Empire).cbr"])
+
+    def test_upgrade_seeds_skip_the_plain_year_search(self):
+        r = self.make()
+        r.submit("C1", "Terra Obscura", [issue(3), issue(4)], smart=True, upgrade=True)
+        r.run_pending()
+        pats = [p for _, _, p in self.air.searches]
+        self.assertIn("Terra Obscura 2003 digital empire", pats)
+        self.assertNotIn("Terra Obscura 2003", pats)
+
+    def test_lookup_carries_the_file_an_upgrade_replaces(self):
+        r = self.make(answers={"Terra Obscura 003": [R("a", "Terra Obscura 003 (2003) (digital) (Zone-Empire).cbr")]})
+        jid = r.submit("C1", "Terra Obscura", [dict(issue(3), upgrade_from=r"q:\T\Terra Obscura 003 (2003).cbr")],
+                       upgrade=True)
+        r.run_pending()
+        self.assertEqual(r.lookup(jid, "1:a")[2]["upgrade_from"], r"q:\T\Terra Obscura 003 (2003).cbr")
+
     def test_get_unknown(self):
         self.assertIsNone(self.make().get("nope"))
 

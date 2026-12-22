@@ -27,10 +27,11 @@ class FakeMylar:
 
 class FakeRunner:
     def __init__(self):
-        self.submitted, self.auto, self.smart = [], [], []
+        self.submitted, self.auto, self.smart, self.upgrade = [], [], [], []
 
-    def submit(self, comic_id, series, issues, auto=False, smart=False):
+    def submit(self, comic_id, series, issues, auto=False, smart=False, upgrade=False):
         self.submitted.append((comic_id, series, issues))
+        self.upgrade.append(upgrade)
         self.auto.append(auto)
         self.smart.append(smart)
         return "j1"
@@ -51,8 +52,18 @@ class FakeDownloads:
         return []
 
 
+class FakeLibrary:
+    def scans(self, comic_id=None):
+        out = [dict(issue_id="b1", comic_id="B", series="Series B", number="1", year=2019, annual=False,
+                    status="Downloaded", path="q:\\B\\b1.cbz", height=1400)]
+        return [i for i in out if comic_id in (None, i["comic_id"])]
+
+    def status(self):
+        return dict(state="running", done=5, total=10, scans=1, digital=3, unknown=1, finished_at=None, error=None)
+
+
 class TestServer(unittest.TestCase):
-    def start(self, airdc_status="ok"):
+    def start(self, airdc_status="ok", library=None):
         self.tmp = tempfile.TemporaryDirectory()
         db = os.path.join(self.tmp.name, "mylar.db")
         make_fixture_db(db)
@@ -62,7 +73,7 @@ class TestServer(unittest.TestCase):
         self.runner, self.dl = FakeRunner(), FakeDownloads()
         self.feed = Activity()
         self.srv = server.make_server(self.cfg, FakeAir(airdc_status), FakeMylar(), self.runner, self.dl, port=0,
-                                      feed=self.feed)
+                                      feed=self.feed, library=library)
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
         self.base = "http://127.0.0.1:%d" % self.srv.server_address[1]
         self.bodies = []
@@ -96,6 +107,25 @@ class TestServer(unittest.TestCase):
         self.assertEqual([s["missing"] for s in b["series"]], [4])
         st, b = self.call("/api/series/A/issues?mode=all")
         self.assertEqual([i["number"] for i in b["issues"]], ["2", "3", "6", "1"])
+
+    def test_upgrade_mode(self):
+        self.start(library=FakeLibrary())
+        st, b = self.call("/api/series?mode=upgrade")
+        self.assertEqual(st, 200)
+        self.assertEqual([(s["comic_id"], s["name"], s["missing"]) for s in b["series"]], [("B", "Series B", 1)])
+        st, b = self.call("/api/series/B/issues?mode=upgrade")
+        self.assertEqual([(i["number"], i["status"], i["upgrade_from"]) for i in b["issues"]],
+                         [("1", "Scan · 1400 px", "q:\\B\\b1.cbz")])
+        st, b = self.call("/api/series/B/search", {"mode": "upgrade"})
+        self.assertEqual(st, 200)
+        self.assertEqual(self.runner.upgrade, [True])
+        self.assertEqual(self.runner.submitted[0][2][0]["upgrade_from"], "q:\\B\\b1.cbz")
+        st, b = self.call("/api/library")
+        self.assertEqual((st, b["done"], b["total"]), (200, 5, 10))
+
+    def test_upgrade_mode_needs_the_library_check(self):
+        self.start()
+        self.assertEqual(self.call("/api/series?mode=upgrade")[0], 503)
 
     def test_health_reports_run_id(self):
         self.start()

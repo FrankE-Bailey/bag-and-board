@@ -54,12 +54,13 @@ class JobRunner:
         self.thread = threading.Thread(target=self._loop, daemon=True, name="search-jobs")
         self.thread.start()
 
-    def submit(self, comic_id: str, series: str, issues: list, auto: bool = False, smart: bool = False) -> str:
+    def submit(self, comic_id: str, series: str, issues: list, auto: bool = False, smart: bool = False,
+               upgrade: bool = False) -> str:
         """smart: Smart Search — results that also match a later issue of this job fill that issue in,
-        and it skips its own search."""
+        and it skips its own search. upgrade: Upgrade mode — only digital releases count as matches."""
         jid = "j%d-%s" % (next(self.ids), self.run)
         job = dict(id=jid, comic_id=comic_id, series=series, state="queued", error=None, cancel=False, auto=auto,
-                   smart=smart,
+                   smart=smart, upgrade=upgrade,
                    progress=dict(done=0, total=len(issues), current=None), instances=[],
                    issues=[dict(issue=i, query=None, results=[], hidden=0, rows={}) for i in issues])
         with self.lock:
@@ -209,13 +210,15 @@ class JobRunner:
         for x in rows:
             del x["trade"]
 
-    def _match(self, got, iss, inst):
+    def _match(self, got, iss, inst, digital_only=False):
         """Score search results against one issue: (matching rows best first, hidden count, activity lines)."""
         rows, hidden, lines = {}, 0, []
         for r in got:
             parsed = matcher.parse_filename(r.name)
             s = matcher.score(parsed, iss["series"], iss["number"], iss.get("year"), r.sources, r.free_slots,
                               iss.get("volume"))
+            if digital_only and not matcher.is_digital(r.name):
+                s = None
             lines.append((float("-inf"), "✗ %s" % r.name) if s is None
                          else (s, "✓ %4d  %s  (%d src)" % (s, r.name, r.sources)))
             if s is None:
@@ -237,7 +240,7 @@ class JobRunner:
         for other in job["issues"]:
             if other["query"] is not None:
                 continue
-            ordered, hidden, _ = self._match(got, other["issue"], inst)
+            ordered, hidden, _ = self._match(got, other["issue"], inst, job.get("upgrade"))
             if not ordered:
                 continue
             with self.lock:
@@ -257,7 +260,8 @@ class JobRunner:
             slots = years[year]
             if len(slots) < 2:
                 continue
-            for pat in seed_patterns(job["series"], year):
+            # an upgrade only wants digital releases: the plain-year fallback would only bring scans
+            for pat in seed_patterns(job["series"], year)[:1 if job.get("upgrade") else None]:
                 if job["cancel"]:
                     return
                 self.feed.add("search", "Seed %d: searching hubs for \"%s\"" % (year, pat))
@@ -309,7 +313,7 @@ class JobRunner:
             got = self._hub(job, inst, pat, "#%s" % iss["number"])
             if got is None:
                 return
-            ordered, hidden, lines = self._match(got, iss, inst)
+            ordered, hidden, lines = self._match(got, iss, inst, job.get("upgrade"))
             self.feed.add("search", "#%s \"%s\" → %d results, %d match%s"
                           % (iss["number"], pat, len(got), len(ordered), "" if len(ordered) == 1 else "es"),
                           [text for _, text in sorted(lines, key=lambda x: (-x[0], x[1]))])  # best match first

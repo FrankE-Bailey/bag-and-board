@@ -3,6 +3,16 @@ import unittest
 from matcher import normalise_series, normalise_issue, parse_filename, score, query_name, pick_points, is_trade
 
 
+class TestIsDigital(unittest.TestCase):
+    def test_is_digital(self):
+        import matcher
+        self.assertTrue(matcher.is_digital("Batman 402 (1986) (digital) (Marika-Empire).cbz"))
+        self.assertTrue(matcher.is_digital("Batman 686 (2009) (2 covers) (digital-Empire).cbr"))
+        self.assertFalse(matcher.is_digital("Batman 293 (1977) (hybrid) (Marika-Empire).cbz"))
+        self.assertFalse(matcher.is_digital("Batman 450 (1990) (c2c) (Scanner).cbr"))
+        self.assertFalse(matcher.is_digital("Batman 450 (1990).cbr"))
+
+
 class TestSeries(unittest.TestCase):
     def test_series_name_normalisation(self):
         same = [

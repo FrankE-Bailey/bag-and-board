@@ -4,12 +4,14 @@ import logging
 import os
 import re
 import shutil
+import subprocess
 import sys
 import threading
 import time
 import traceback
 
 import activity
+import library
 import matcher
 import mylar_db
 from airdcpp import AirDCError
@@ -22,6 +24,18 @@ RESCAN_AFTER = 600  # Mylar left the file in staging this long after the hand-of
 VERIFY_AFTER = 60  # then give Mylar's rescan this long before checking it worked
 STALL_AFTER = 120  # no finished watcher pass for this long: log where the watcher thread is stuck
 WATCHDOG_EVERY = 30
+UPGRADE_MARK = ".upgrade"  # in a staging folder: the scan this download replaces (survives a restart)
+
+
+def recycle(path):
+    """Send a file to the Windows Recycle Bin, so a replaced scan can still be restored."""
+    ps = ("Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile("
+          "$env:RECYCLE_PATH, 'OnlyErrorDialogs', 'SendToRecycleBin')")
+    subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps], check=True, timeout=120,
+                   capture_output=True, env=dict(os.environ, RECYCLE_PATH=path),
+                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    if os.path.exists(path):
+        raise OSError("%s is still there" % path)
 _DOTTED_DATE = re.compile(r"([\(\[])((?:19|20)\d\d)\.\d\d([\)\]])")
 _BARE_DATE = re.compile(r"\s+-\s+((?:19|20)\d\d)(?:0[1-9]|1[0-2])(?=\s|\.[^.\s]+$)")
 
@@ -52,7 +66,11 @@ def _comic_files(folder):
 class DownloadManager:
     def __init__(self, airdc, mylar_api, runner, staging_dir: str, db_path: str, poll: float = 10, feed=None,
                  clock=time.monotonic, keep_done: float = KEEP_DONE, rescan_after: float = RESCAN_AFTER,
-                 verify_after: float = VERIFY_AFTER, stall_after: float = STALL_AFTER, wall=time.time):
+                 verify_after: float = VERIFY_AFTER, stall_after: float = STALL_AFTER, wall=time.time,
+                 measure=library.page_height, recycle=recycle, on_upgrade=None):
+        # Upgrade mode: measure(path) -> page height; recycle(path) bins the replaced scan;
+        # on_upgrade(issue_id, new_path, height) tells the library check about the new file
+        self.measure, self.recycle, self.on_upgrade = measure, recycle, on_upgrade
         self.clock, self.keep_done, self.wall = clock, keep_done, wall  # wall: epoch time the page shows as "2 min ago"
         self.stall_after, self.last_tick, self._watcher, self._stalled = stall_after, None, None, False
         self.rescan_after, self.verify_after = rescan_after, verify_after
@@ -84,6 +102,9 @@ class DownloadManager:
                 continue
             try:
                 os.makedirs(self._sub(iid), exist_ok=True)
+                if iss.get("upgrade_from"):
+                    with open(os.path.join(self._sub(iid), UPGRADE_MARK), "w", encoding="utf-8") as f:
+                        f.write(iss["upgrade_from"])
                 self.airdc.download(inst, res, self._sub(iid) + os.sep)
             except AirDCError as e:
                 msg = "Search expired — search this series again." if e.kind == "expired" else str(e)
@@ -97,7 +118,7 @@ class DownloadManager:
                 self.items_by_issue[iid] = dict(issue_id=iid, comic_id=iss["comic_id"], series=iss["series"],
                                                 number=iss["number"], name=iss.get("result_name", ""),
                                                 state="queued", progress=0.0, error=None, filed=False, mylar_msg=None,
-                                                since=self.wall())
+                                                since=self.wall(), upgrade_from=iss.get("upgrade_from"))
             out.append(dict(rid=rid, issue_id=iid, ok=True, error=None))
             self.feed.add("download", "Queued %s #%s: %s → %s" % (iss["series"], iss["number"],
                                                                  iss.get("result_name", ""), self._sub(iid)))
@@ -182,7 +203,7 @@ class DownloadManager:
                 if was != "finished":
                     self._said(item, "finished (file is in the staging folder)")
             if item["state"] == "finished":
-                self._file(item)
+                (self._upgrade if item.get("upgrade_from") else self._file)(item)
         self._orphans(by_folder)
         self._rescan_stuck()
         self._clear_done()
@@ -250,9 +271,11 @@ class DownloadManager:
             else:
                 self._said(item, "asked Mylar to rescan the series")
 
-    def _fail(self, item, why):
+    def _fail(self, item, why, filed=None):
         with self.lock:
             item.update(state="failed", error=why, mylar_msg=None)
+            if filed is not None:
+                item["filed"] = filed  # nothing more for the watcher to do with it
         self._said(item, why, "error")
 
     def _clear_done(self):
@@ -313,6 +336,55 @@ class DownloadManager:
                     item.update(state="failed", error="Mylar refused it: %s" % e, mylar_msg=None)
             self._said(item, "Mylar %s" % ("unreachable, will retry" if e.unreachable else "refused it: %s" % e), "error")
 
+    def _upgrade(self, item):
+        """Upgrade mode: check the download really is digital, bin the scan it replaces, move it into the
+        scan's folder and ask Mylar to rescan the series. Not handed to Mylar: its duplicate check keeps the
+        bigger file, which can be the scan."""
+        sub = self._sub(item["issue_id"])
+        files = _comic_files(sub)
+        if not files:
+            return
+        staged = os.path.join(sub, files[0])
+        old = item["upgrade_from"]
+        h = self.measure(staged)
+        if h is None or library.is_scan(h):
+            self._fail(item, "the download isn't digital (%s); kept the scan, and the download is in %s"
+                       % ("pages only %d px tall" % h if h else "pages couldn't be measured", sub), filed=True)
+            return
+        dest = os.path.dirname(old)
+        target = os.path.join(dest, files[0])
+        if os.path.exists(target) and os.path.normcase(target) != os.path.normcase(old):
+            self._fail(item, "%s is already in %s" % (files[0], dest), filed=True)
+            return
+        try:
+            if os.path.exists(old):
+                self.recycle(old)
+        except (OSError, subprocess.SubprocessError) as e:
+            self._fail(item, "couldn't move the scan to the Recycle Bin: %s" % e, filed=True)
+            return
+        try:
+            os.makedirs(dest, exist_ok=True)
+            shutil.move(staged, target)
+            for f in os.listdir(sub):
+                os.remove(os.path.join(sub, f))
+            os.rmdir(sub)
+        except OSError as e:
+            self._fail(item, "couldn't move the digital copy into %s: %s (the scan is in the Recycle Bin)"
+                       % (dest, e), filed=True)
+            return
+        if self.on_upgrade:
+            self.on_upgrade(item["issue_id"], target, h)
+        try:
+            self.mylar.recheck_files(item["comic_id"])
+        except MylarApiError as e:
+            self._said(item, "upgraded, but the Mylar rescan failed: %s" % e, "error")
+        now = self.clock()
+        with self.lock:
+            item.update(filed=True, filed_at=now, rescanned_at=now,
+                        mylar_msg="upgraded: replaced %s" % os.path.basename(old))
+        self._said(item, "scan → digital: replaced %s with %s (%d px pages) and asked Mylar to rescan"
+                   % (os.path.basename(old), files[0], h))
+
     def _orphans(self, by_folder):
         try:
             subs = sorted(os.listdir(self.staging))
@@ -335,8 +407,13 @@ class DownloadManager:
             if cid is None:
                 continue
             item = dict(issue_id=iid, comic_id=cid, series="", number="", name=files[0], state="finished",
-                        progress=1.0, error=None, filed=False, mylar_msg=None, since=self.wall())
+                        progress=1.0, error=None, filed=False, mylar_msg=None, since=self.wall(), upgrade_from=None)
+            try:
+                with open(os.path.join(sub, UPGRADE_MARK), encoding="utf-8") as f:
+                    item["upgrade_from"] = f.read().strip() or None
+            except OSError:
+                pass
             with self.lock:
                 self.items_by_issue[iid] = item
             self._said(item, "found %s left in the staging folder" % files[0])
-            self._file(item)
+            (self._upgrade if item["upgrade_from"] else self._file)(item)

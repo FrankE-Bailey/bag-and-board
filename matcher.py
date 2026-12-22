@@ -145,6 +145,13 @@ def _empire(tags) -> bool:
     return any(re.search(r"\bempire\b", t) for t in tags)
 
 
+def is_digital(name: str) -> bool:
+    """A digital release by its name: tagged "digital", and not a "hybrid" (digital pages mixed with scans)."""
+    p = parse_filename(name)
+    tags = [t.lower() for t in (p.tags if p else [])]
+    return _digital(tags) and not any("hybrid" in t for t in tags)
+
+
 def is_trade(name: str) -> bool:
     return bool(_TRADE.search(name))
 

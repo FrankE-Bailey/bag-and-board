@@ -334,6 +334,95 @@ class TestDownloads(unittest.TestCase):
         self.assertEqual(self.dm.items(), [])
 
 
+class TestUpgrade(unittest.TestCase):
+    """Upgrade mode: a digital download replaces the scan in the series folder."""
+    NEW = "Series A 002 (2020) (digital) (Zone-Empire).cbz"
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.staging = os.path.join(self.tmp.name, "staging")
+        self.library = os.path.join(self.tmp.name, "lib")
+        os.makedirs(self.staging)
+        os.makedirs(self.library)
+        self.old = os.path.join(self.library, "Series A 002 (2020).cbz")
+        with open(self.old, "wb") as f:
+            f.write(b"the old scan")
+        self.db = os.path.join(self.tmp.name, "mylar.db")
+        make_fixture_db(self.db)
+        self.air, self.mylar, self.runner = FakeAir(), FakeMylar(), FakeRunner()
+        self.runner.issue = dict(self.runner.issue, status="Scan · 1400 px", upgrade_from=self.old)
+        self.now, self.height, self.recycled, self.noted = 1000.0, 3056, [], []
+        self.dm = self.manager()
+
+    def manager(self):
+        def recycle(path):
+            self.recycled.append(path)
+            os.remove(path)
+        return DownloadManager(self.air, self.mylar, self.runner, self.staging, self.db, clock=lambda: self.now,
+                               measure=lambda path: self.height, recycle=recycle,
+                               on_upgrade=lambda *a: self.noted.append(a))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def sub(self):
+        return os.path.join(self.staging, "a2")
+
+    def finish(self):
+        with open(os.path.join(self.sub(), self.NEW), "wb") as f:
+            f.write(b"digital pages")
+        self.air.bundle_list = [Bundle(id=1, name=self.NEW, target=os.path.join(self.sub(), self.NEW),
+                                       state="finished", progress=1.0, error=None)]
+
+    def test_digital_download_replaces_the_scan(self):
+        self.dm.queue("j1", ["1:R1"])
+        self.finish()
+        self.dm.tick()
+        new = os.path.join(self.library, self.NEW)
+        self.assertEqual(self.recycled, [self.old])
+        self.assertEqual(sorted(os.listdir(self.library)), [self.NEW])
+        self.assertFalse(os.path.exists(self.sub()))
+        self.assertEqual(self.mylar.calls, [])  # not handed to Mylar: its duplicate check could keep the scan
+        self.assertEqual(self.mylar.rechecks, ["A"])
+        self.assertEqual(self.noted, [("a2", new, 3056)])
+        item = self.dm.items()[0]
+        self.assertTrue(item["filed"])
+        self.assertIn("replaced Series A 002 (2020).cbz", item["mylar_msg"])
+        self.dm._clear_done()
+        self.assertEqual(len(self.dm.items()), 1)  # waits for Mylar's rescan to be checked
+        c = sqlite3.connect(self.db)
+        c.execute("update issues set Status='Downloaded' where IssueID='a2'")
+        c.commit()
+        c.close()
+        self.now += 301
+        self.dm.tick()
+        self.assertEqual(self.dm.items(), [])
+
+    def test_a_download_that_is_not_digital_keeps_the_scan(self):
+        self.height = 1437
+        self.dm.queue("j1", ["1:R1"])
+        self.finish()
+        self.dm.tick()
+        self.dm.tick()
+        self.assertEqual(self.recycled, [])
+        self.assertTrue(os.path.exists(self.old))
+        self.assertTrue(os.path.exists(os.path.join(self.sub(), self.NEW)))  # kept to look at
+        item = self.dm.items()[0]
+        self.assertEqual(item["state"], "failed")
+        self.assertIn("1437 px", item["error"])
+        self.assertEqual((self.mylar.calls, self.mylar.rechecks), ([], []))
+
+    def test_an_upgrade_left_in_staging_is_still_an_upgrade_after_a_restart(self):
+        self.dm.queue("j1", ["1:R1"])
+        self.finish()
+        self.air.bundle_list = []
+        self.dm = self.manager()  # the finder restarted: the queue is gone, the staging folder isn't
+        self.dm.tick()
+        self.assertEqual(self.recycled, [self.old])
+        self.assertEqual(self.mylar.calls, [])
+        self.assertEqual(sorted(os.listdir(self.library)), [self.NEW])
+
+
 class TestWatchdog(unittest.TestCase):
     def setUp(self):
         self.now = 1000.0

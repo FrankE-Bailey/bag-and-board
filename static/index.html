@@ -88,11 +88,13 @@ main{padding-bottom:350px}
       <div class="toggle" role="group" aria-label="Which issues count as missing">
         <button id="m-wanted" type="button">Wanted only</button>
         <button id="m-all" type="button">All missing</button>
+        <button id="m-upgrade" type="button" title="Issues you have as scans (pages under 2000 px tall) that a digital release could replace. The replaced scan goes to the Recycle Bin.">Upgrade to digital</button>
       </div>
       <input id="filter" type="search" placeholder="Filter series or publisher" aria-label="Filter">
       <label class="small" title="When a search finishes, queue each issue's highest pick-score result (digital, Empire, largest file — points set in config.ini). Trades are never picked."><input type="checkbox" id="auto-dl"> Auto-download best</label>
       <label class="small" title="Smart Search: when a search's results also match other issues in this search, use them and skip those issues' own searches. Far fewer searches, but an issue filled this way only sees what came back for another issue's search."><input type="checkbox" id="smart"> Smart Search</label>
       <span id="count" class="muted small"></span>
+      <span id="libstat" class="muted small" title="Upgrade mode's library check: one page from each downloaded issue is measured; digital pages are about 3056 px tall"></span>
     </div>
     <div class="scroll">
       <table>
@@ -184,9 +186,31 @@ async function health() {
 }
 
 /* ---------- series list ---------- */
+function what() { return S.mode === "upgrade" ? "scans to upgrade" : "missing issues"; }
+async function libStatus() {
+  let wait = 60000;
+  try {
+    const l = await api("/api/library");
+    const n = (x) => Number(x).toLocaleString();
+    if (l.state === "running") {
+      $("#libstat").textContent = "Library check: " + n(l.done) + " of " + n(l.total) + " · " + n(l.scans) + " scans so far";
+      wait = 5000;
+      if (S.mode === "upgrade" && Date.now() - (S.libLoaded || 0) > 30000) { S.libLoaded = Date.now(); loadSeries(); }
+    } else if (l.state === "done") {
+      $("#libstat").textContent = n(l.scans) + " scans could be upgraded";
+      if (S.libWas === "running" && S.mode === "upgrade") loadSeries();
+    } else {
+      $("#libstat").textContent = l.error ? "Library check failed: " + l.error : "";
+    }
+    S.libWas = l.state;
+  } catch (e) { $("#libstat").textContent = ""; }
+  setTimeout(libStatus, wait);
+}
 function setMode(m) {
   S.mode = m; store.set("mad.mode", m);
-  $("#m-wanted").classList.toggle("on", m === "wanted"); $("#m-all").classList.toggle("on", m === "all");
+  for (const k of ["wanted", "all", "upgrade"]) $("#m-" + k).classList.toggle("on", m === k);
+  $("th[data-sort=missing]").textContent = m === "upgrade" ? "Scans" : "Missing";
+  $("th[data-sort=wanted]").textContent = m === "upgrade" ? "" : "Wanted";
   loadSeries();
 }
 async function loadSeries() {
@@ -210,7 +234,7 @@ function renderSeries(err) {
       el("td", {class: "muted", text: s.publisher || ""}),
       el("td", {class: "n muted", text: s.have + "/" + s.total}),
       el("td", {class: "n", text: s.missing}),
-      el("td", {class: "n", text: s.wanted})));
+      el("td", {class: "n", text: S.mode === "upgrade" ? "" : s.wanted})));
   }
   if (!err) $("#count").textContent = rows.length + " series";
 }
@@ -220,12 +244,12 @@ function detail(...kids) { $("#detail").replaceChildren(...kids); }
 async function openSeries(s) {
   S.current = s; S.picks.clear(); S.expanded.clear(); stopJob(); renderSeries();
   const head = el("div", {class: "bar"}, el("strong", {text: s.name}), el("span", {class: "muted small", text: s.year ? "(" + s.year + ")" : ""}));
-  detail(head, el("div", {class: "empty", text: "Loading missing issues…"}));
+  detail(head, el("div", {class: "empty", text: "Loading " + what() + "…"}));
   let issues;
   try { issues = (await api("/api/series/" + encodeURIComponent(s.comic_id) + "/issues?mode=" + S.mode)).issues; }
   catch (e) { return detail(head, el("div", {class: "empty", text: e.message})); }
   if (S.current !== s) return;
-  if (!issues.length) return detail(head, el("div", {class: "empty", text: "Nothing missing in this mode."}));
+  if (!issues.length) return detail(head, el("div", {class: "empty", text: S.mode === "upgrade" ? "No scans in this series." : "Nothing missing in this mode."}));
   if (issues.length > 40) return askRange(head, issues);
   startSearch(head, issues.map(i => i.issue_id), issues.length);
 }
@@ -236,7 +260,7 @@ function askRange(head, issues) {
   const mins = (n) => "about " + Math.ceil(n * 15 / 60) + "–" + Math.ceil(n * 45 / 60) + " min";
   const btn = (text, cls, fn) => el("button", {type: "button", class: cls, "data-needs-airdc": true, disabled: !S.airdcOk, onclick: fn, text});
   detail(head, el("div", {class: "prompt"},
-    el("span", {text: issues.length + " missing issues. Searches are paced to protect the hubs."}),
+    el("span", {text: issues.length + " " + what() + ". Searches are paced to protect the hubs."}),
     btn("All (" + mins(issues.length) + ")", "", () => go(issues.map(i => i.issue_id))),
     btn("First 40", "primary", () => go(issues.slice(0, 40).map(i => i.issue_id))),
     el("span", {text: "Range"}), from, el("span", {text: "to"}), to,
@@ -244,11 +268,11 @@ function askRange(head, issues) {
       const a = Math.max(1, +from.value | 0), b = Math.min(issues.length, +to.value | 0);
       if (b >= a) go(issues.slice(a - 1, b).map(i => i.issue_id));
     }),
-    el("span", {class: "muted small", text: "Positions in the missing list: issue #" + issues[0].number + " is 1."})));
+    el("span", {class: "muted small", text: "Positions in the list: issue #" + issues[0].number + " is 1."})));
 }
 async function startSearch(head, ids, n) {
   if (!S.airdcOk) {
-    return detail(head, el("div", {class: "empty"}, el("span", {text: n + " missing. Search is off until AirDC++ is reachable. "}),
+    return detail(head, el("div", {class: "empty"}, el("span", {text: n + " " + what() + ". Search is off until AirDC++ is reachable. "}),
       el("button", {type: "button", onclick: () => health().then(() => openSeries(S.current)), text: "Retry"})));
   }
   detail(head, el("div", {class: "empty", text: "Starting search…"}));
@@ -397,6 +421,7 @@ async function loadQueue() {
 /* ---------- wiring ---------- */
 $("#m-wanted").onclick = () => setMode("wanted");
 $("#m-all").onclick = () => setMode("all");
+$("#m-upgrade").onclick = () => setMode("upgrade");
 $("#filter").oninput = (e) => { S.filter = e.target.value; renderSeries(); };
 $("#auto-dl").checked = S.auto;
 $("#auto-dl").onchange = (e) => { S.auto = e.target.checked; store.set("mad.auto", S.auto ? "1" : ""); };
@@ -407,7 +432,8 @@ document.querySelectorAll("th[data-sort]").forEach(th => th.onclick = () => {
   if (S.sort === k) S.dir = -S.dir; else { S.sort = k; S.dir = (k === "missing" || k === "wanted") ? -1 : 1; }
   renderSeries();
 });
-setMode(S.mode === "all" ? "all" : "wanted");
+setMode(["all", "upgrade"].includes(S.mode) ? S.mode : "wanted");
+libStatus();
 health(); setInterval(health, 15000);
 loadQueue(); setInterval(loadQueue, 5000);
 // ---- Activity pane: what the backend is doing, as it happens ----------

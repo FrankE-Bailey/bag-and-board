@@ -32,7 +32,7 @@ class ApiError(Exception):
         self.status = status
 
 
-def make_server(cfg, airdc, mylar_api, runner, downloads, host="127.0.0.1", port=None, feed=None):
+def make_server(cfg, airdc, mylar_api, runner, downloads, host="127.0.0.1", port=None, feed=None, library=None):
     feed = feed or activity.FEED
     run_id = secrets.token_hex(4)  # changes on every start, so an open page can tell the finder restarted
     health_cache = {"t": 0.0, "v": None}
@@ -57,9 +57,30 @@ def make_server(cfg, airdc, mylar_api, runner, downloads, host="127.0.0.1", port
 
     def mode_of(q):
         m = q.get("mode", "wanted")
-        if m not in ("wanted", "all"):
-            raise ApiError(400, "mode must be 'wanted' or 'all'")
+        if m not in ("wanted", "all", "upgrade"):
+            raise ApiError(400, "mode must be 'wanted', 'all' or 'upgrade'")
+        if m == "upgrade" and library is None:
+            raise ApiError(503, "The library check isn't running")
         return m
+
+    def upgrade_series():
+        info = db_call(mylar_db.comics_info)
+        counts = {}
+        for i in library.scans():
+            counts[i["comic_id"]] = counts.get(i["comic_id"], 0) + 1
+        return [dict(info[cid], missing=n, wanted=n) for cid, n in counts.items() if cid in info]
+
+    def upgrade_issues(comic_id):
+        vol = db_call(mylar_db.series_volume, comic_id)
+        return [dict(issue_id=i["issue_id"], comic_id=i["comic_id"], series=i["series"], number=i["number"],
+                     year=i["year"], annual=i["annual"], volume=None if i["annual"] else vol,
+                     status="Scan · %d px" % i["height"], height=i["height"], upgrade_from=i["path"])
+                for i in library.scans(comic_id)]
+
+    def issues_for(comic_id, mode):
+        if mode == "upgrade":
+            return upgrade_issues(comic_id)
+        return db_call(mylar_db.missing_issues, comic_id, mode, cfg.annuals_on, today())
 
     def db_call(fn, *a):
         try:
@@ -71,17 +92,25 @@ def make_server(cfg, airdc, mylar_api, runner, downloads, host="127.0.0.1", port
         if method == "GET" and path == "/api/health":
             return dict(health(), run=run_id)
         if method == "GET" and path == "/api/series":
-            return {"series": db_call(mylar_db.list_series, mode_of(q), cfg.annuals_on, today())}
+            mode = mode_of(q)
+            if mode == "upgrade":
+                return {"series": upgrade_series()}
+            return {"series": db_call(mylar_db.list_series, mode, cfg.annuals_on, today())}
+        if method == "GET" and path == "/api/library":
+            if library is None:
+                raise ApiError(503, "The library check isn't running")
+            return library.status()
         m = re.fullmatch(r"/api/series/([^/]+)/issues", path)
         if method == "GET" and m:
-            return {"issues": db_call(mylar_db.missing_issues, m.group(1), mode_of(q), cfg.annuals_on, today())}
+            return {"issues": issues_for(m.group(1), mode_of(q))}
         m = re.fullmatch(r"/api/series/([^/]+)/search", path)
         if method == "POST" and m:
             body = body if isinstance(body, dict) else {}
             st = health(force=True)["airdcpp"]
             if st != "ok":
                 raise ApiError(409, AIRDC_MESSAGES.get(st, "AirDC++: %s" % st).format(url=cfg.airdc_url))
-            issues = db_call(mylar_db.missing_issues, m.group(1), mode_of(body), cfg.annuals_on, today())
+            mode = mode_of(body)
+            issues = issues_for(m.group(1), mode)
             ids = body.get("issue_ids")
             if ids is not None:
                 if not isinstance(ids, list):
@@ -89,10 +118,10 @@ def make_server(cfg, airdc, mylar_api, runner, downloads, host="127.0.0.1", port
                 wanted = set(map(str, ids))
                 issues = [i for i in issues if i["issue_id"] in wanted]
             if not issues:
-                raise ApiError(400, "No missing issues to search for")
+                raise ApiError(400, "No scans to upgrade" if mode == "upgrade" else "No missing issues to search for")
             main = [i for i in issues if not i["annual"]] or issues
             return {"job": runner.submit(m.group(1), main[0]["series"], issues, auto=body.get("auto") is True,
-                                     smart=body.get("smart") is True)}
+                                     smart=body.get("smart") is True, upgrade=mode == "upgrade")}
         m = re.fullmatch(r"/api/jobs/([^/]+)", path)
         if method == "GET" and m:
             j = runner.get(m.group(1))
@@ -195,6 +224,7 @@ def main():
     import config
     from airdcpp import AirDC
     from downloads import DownloadManager
+    from library import LibraryScan
     from mylar_api import MylarApi
     from search_job import JobRunner
 
@@ -204,11 +234,16 @@ def main():
     mylar = MylarApi(cfg.mylar_base, cfg.mylar_api_key)
     runner = JobRunner(airdc, cfg.search_gap, cfg.collect_wait, weights=cfg.scoring)
     os.makedirs(cfg.staging_dir, exist_ok=True)
-    dl = DownloadManager(airdc, mylar, runner, cfg.staging_dir, cfg.mylar_db)
+    # Upgrade mode's library check: measures each downloaded issue's pages, cached between runs
+    lib = LibraryScan(lambda: mylar_db.downloaded_issues(cfg.mylar_db, None, cfg.annuals_on),
+                      os.path.join(HERE, "data", "library-cache.json"))
+    os.makedirs(os.path.join(HERE, "data"), exist_ok=True)
+    dl = DownloadManager(airdc, mylar, runner, cfg.staging_dir, cfg.mylar_db, on_upgrade=lib.note)
     runner.autopick = dl.queue
     runner.start()
     dl.start()
-    srv = make_server(cfg, airdc, mylar, runner, dl)
+    lib.start()
+    srv = make_server(cfg, airdc, mylar, runner, dl, library=lib)
     log.info("Serving on http://localhost:%d", cfg.port)
     try:
         srv.serve_forever()

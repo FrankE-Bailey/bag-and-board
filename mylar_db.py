@@ -1,4 +1,5 @@
 """Read-only access to Mylar's database: series with missing issues."""
+import os
 import re
 import sqlite3
 
@@ -124,6 +125,57 @@ def missing_issues(db_path: str, comic_id: str, mode: str, annuals_on: bool, tod
         for i in out:
             i["volume"] = None if i["annual"] else vol  # an annual's run is numbered on its own
         return out
+    except sqlite3.Error as e:
+        raise MylarDbError(str(e)) from e
+    finally:
+        c.close()
+
+
+def downloaded_issues(db_path: str, comic_id, annuals_on: bool) -> list:
+    """Issues Mylar has a file for, with the file's full path (None when Mylar has no folder for the series).
+    Given a comic_id, only that series, with its volume as in missing_issues."""
+    c = _connect(db_path)
+    try:
+        folders = {str(cid): loc for cid, loc in c.execute("select ComicID, ComicLocation from comics")}
+        where = "Location is not null and Location != '' and Status in ('Downloaded', 'Archived')"
+        args = []
+        if comic_id is not None:
+            where += " and ComicID = ?"
+            args.append(comic_id)
+        cols = "IssueID, ComicID, ComicName, Issue_Number, IssueDate, ReleaseDate, Status, Location"
+        rows = [(r, False) for r in c.execute("select %s from issues where %s order by ComicID, Int_IssueNumber"
+                                              % (cols, where), args)]
+        if annuals_on:
+            acols = [x[1] for x in c.execute("pragma table_info(annuals)")]
+            aw = where + (" and (Deleted is null or Deleted = 0 or Deleted = '')" if "Deleted" in acols else "")
+            name = ("coalesce(nullif(ReleaseComicName, ''), ComicName || ' Annual')" if "ReleaseComicName" in acols
+                    else "ComicName || ' Annual'")
+            rows += [(r, True) for r in c.execute("select %s from annuals where %s order by ComicID, Int_IssueNumber"
+                                                  % (cols.replace("ComicName", name, 1), aw), args)]
+        vol = _volume(c, comic_id) if comic_id is not None else None
+        out = []
+        for (iid, cid, name, num, idate, rdate, status, loc), annual in rows:
+            d = _effective_date(rdate, idate)
+            folder = folders.get(str(cid))
+            i = dict(issue_id=str(iid), comic_id=str(cid), series=name, number=str(num),
+                     year=int(d[:4]) if d else None, status=status, annual=annual,
+                     path=os.path.join(folder, loc) if folder else None)
+            if comic_id is not None:
+                i["volume"] = None if annual else vol
+            out.append(i)
+        return out
+    except sqlite3.Error as e:
+        raise MylarDbError(str(e)) from e
+    finally:
+        c.close()
+
+
+def comics_info(db_path: str) -> dict:
+    c = _connect(db_path)
+    try:
+        return {str(cid): dict(comic_id=str(cid), name=name, year=year, publisher=pub, have=have, total=total)
+                for cid, name, year, pub, have, total in
+                c.execute("select ComicID, ComicName, ComicYear, ComicPublisher, Have, Total from comics")}
     except sqlite3.Error as e:
         raise MylarDbError(str(e)) from e
     finally:

@@ -84,6 +84,21 @@ class TestMylarDb(unittest.TestCase):
         with self.assertRaises(mylar_db.MylarDbError):
             mylar_db.list_series(os.path.join(self.tmp.name, "nope.db"), "all", True, TODAY)
 
+    def test_downloaded_issues(self):
+        by = {i["issue_id"]: i for i in mylar_db.downloaded_issues(self.db, None, True)}
+        self.assertEqual(set(by), {"a1", "b1", "b2"})
+        self.assertEqual(by["b1"]["path"], os.path.join("q:\\B", "b1.cbz"))
+        self.assertIsNone(by["a1"]["path"])  # Mylar has no folder for series A
+        self.assertEqual((by["b2"]["series"], by["b2"]["number"], by["b2"]["year"], by["b2"]["annual"]),
+                         ("Series B", "2", 2019, False))
+        one = mylar_db.downloaded_issues(self.db, "B", True)
+        self.assertEqual([i["issue_id"] for i in one], ["b1", "b2"])
+        self.assertEqual(one[0]["volume"], 1)
+
+    def test_comics_info(self):
+        info = mylar_db.comics_info(self.db)
+        self.assertEqual(info["B"], dict(comic_id="B", name="Series B", year="2019", publisher="Pub B", have=2, total=2))
+
     def test_comic_for_issue(self):
         self.assertEqual(mylar_db.comic_for_issue(self.db, "a3"), "A")
         self.assertEqual(mylar_db.comic_for_issue(self.db, "aa1"), "A")
