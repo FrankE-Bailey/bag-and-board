@@ -294,6 +294,24 @@ class TestDownloads(unittest.TestCase):
         self.dm.tick()
         self.assertEqual(self.dm.items(), [])  # filed by the rescan, so it clears
 
+    def test_rescan_fallback_reads_folder_from_store(self):
+        # with the app's catalogue, the series folder comes from it, not from a fresh look at Mylar's DB
+        import catalogue
+        self.library = os.path.join(self.tmp.name, "library", "Series A")
+        self.set_db("update comics set ComicLocation=? where ComicID='A'", self.library)
+        cat = catalogue.Catalogue(os.path.join(self.tmp.name, "app.db"))
+        cat.sync_from_mylar(self.db)
+        self.set_db("update comics set ComicLocation=? where ComicID='A'", os.path.join(self.tmp.name, "elsewhere"))
+        self.dm = DownloadManager(self.air, self.mylar, self.runner, self.staging, self.db, poll=0.01,
+                                  clock=lambda: self.now, store=cat)
+        self.dm.queue("j1", ["1:R1"])
+        self.finish()
+        self.dm.tick()
+        self.air.bundle_list = []
+        self.now += 601
+        self.dm.tick()
+        self.assertEqual(os.listdir(self.library), ["Series A 002 (2020).cbz"])
+
     def test_rescan_fallback_not_recognised_shows_failed(self):
         self.handed_over_but_not_taken()
         self.now += 601

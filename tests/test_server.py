@@ -6,6 +6,7 @@ import unittest
 import urllib.error
 import urllib.request
 
+import catalogue
 import config
 from activity import Activity
 import server
@@ -62,18 +63,31 @@ class FakeLibrary:
         return dict(state="running", done=5, total=10, scans=1, digital=3, unknown=1, finished_at=None, error=None)
 
 
+class FakeRefresh:
+    def __init__(self, st):
+        self.st = st
+
+    def status(self):
+        return dict(self.st)
+
+
+REFRESH_OK = {"synced_at": 1.0, "sync_error": None, "series": 2, "issues": 10, "cv": "off", "cv_due": 0, "cv_added": 0}
+
+
 class TestServer(unittest.TestCase):
-    def start(self, airdc_status="ok", library=None):
+    def start(self, airdc_status="ok", library=None, refresh=None):
         self.tmp = tempfile.TemporaryDirectory()
         db = os.path.join(self.tmp.name, "mylar.db")
         make_fixture_db(db)
+        self.cat = catalogue.Catalogue(os.path.join(self.tmp.name, "app.db"))
+        self.cat.sync_from_mylar(db)
         self.cfg = config.Config(port=0, mylar_db=db, mylar_base="http://x", mylar_api_key="SECRETKEY",
                                  annuals_on=True, airdc_url="http://127.0.0.1:5600", airdc_user="u",
                                  airdc_pass="SECRETPASS", staging_dir=self.tmp.name, search_gap=10, collect_wait=5)
         self.runner, self.dl = FakeRunner(), FakeDownloads()
         self.feed = Activity()
         self.srv = server.make_server(self.cfg, FakeAir(airdc_status), FakeMylar(), self.runner, self.dl, port=0,
-                                      feed=self.feed, library=library)
+                                      feed=self.feed, library=library, catalogue=self.cat, refresh=refresh)
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
         self.base = "http://127.0.0.1:%d" % self.srv.server_address[1]
         self.bodies = []
@@ -140,7 +154,7 @@ class TestServer(unittest.TestCase):
         self.start("unreachable")
         st, b = self.call("/api/health")
         self.assertEqual(b["airdcpp"], "unreachable")
-        self.assertEqual(b["mylar_db"], "ok")
+        self.assertEqual(b["catalogue"], "ok")
         st, _ = self.call("/api/series?mode=wanted")
         self.assertEqual(st, 200)
         st, b = self.call("/api/series/A/search", {"mode": "wanted"})
@@ -186,10 +200,41 @@ class TestServer(unittest.TestCase):
 
     def test_db_error_503(self):
         self.start()
-        os.remove(self.cfg.mylar_db)
+        for suffix in ("-wal", "-shm"):
+            if os.path.exists(self.cat.path + suffix):
+                os.remove(self.cat.path + suffix)
+        with open(self.cat.path, "wb") as f:
+            f.write(b"not a database" * 100)
         st, b = self.call("/api/series?mode=wanted")
         self.assertEqual(st, 503)
-        self.assertIn("error", b)
+        self.assertTrue(b["error"].startswith("Catalogue unreadable"))
+
+    def test_health_reports_catalogue(self):
+        self.start()
+        b = self.call("/api/health")[1]
+        self.assertEqual(b["catalogue"], "ok")
+        self.assertNotIn("mylar_db", b)
+
+    def test_health_reports_a_failed_sync(self):
+        self.start(refresh=FakeRefresh(dict(REFRESH_OK, sync_error="database is locked")))
+        self.assertEqual(self.call("/api/health")[1]["catalogue"], "Mylar sync failed: database is locked")
+
+    def test_catalogue_status(self):
+        self.start(refresh=FakeRefresh(REFRESH_OK))
+        st, b = self.call("/api/catalogue")
+        self.assertEqual((st, b["series"], b["cv"]), (200, 2, "off"))
+
+    def test_catalogue_status_without_refresh(self):
+        self.start()
+        self.assertEqual(self.call("/api/catalogue")[0], 503)
+
+    def test_series_read_from_catalogue_not_mylar(self):
+        self.start()
+        os.remove(self.cfg.mylar_db)  # the Mylar DB is gone, the catalogue still answers
+        st, b = self.call("/api/series?mode=wanted")
+        self.assertEqual((st, [s["comic_id"] for s in b["series"]]), (200, ["A"]))
+        st, b = self.call("/api/series/A/issues?mode=all")
+        self.assertEqual([i["number"] for i in b["issues"]], ["2", "3", "6", "1"])
 
     def test_no_secrets(self):
         self.start()

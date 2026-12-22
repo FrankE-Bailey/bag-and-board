@@ -13,7 +13,7 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import activity
-import mylar_db
+from catalogue import CatalogueError
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATIC = os.path.join(HERE, "static")
@@ -32,7 +32,8 @@ class ApiError(Exception):
         self.status = status
 
 
-def make_server(cfg, airdc, mylar_api, runner, downloads, host="127.0.0.1", port=None, feed=None, library=None):
+def make_server(cfg, airdc, mylar_api, runner, downloads, host="127.0.0.1", port=None, feed=None, library=None,
+                catalogue=None, refresh=None):
     feed = feed or activity.FEED
     run_id = secrets.token_hex(4)  # changes on every start, so an open page can tell the finder restarted
     health_cache = {"t": 0.0, "v": None}
@@ -45,12 +46,16 @@ def make_server(cfg, airdc, mylar_api, runner, downloads, host="127.0.0.1", port
         with health_lock:
             if not force and health_cache["v"] and time.monotonic() - health_cache["t"] < 15:
                 return health_cache["v"]
-        try:
-            mylar_db.list_series(cfg.mylar_db, "wanted", cfg.annuals_on, today())
-            dbs = "ok"
-        except mylar_db.MylarDbError as e:
-            dbs = "Mylar database unreadable: %s" % e
-        v = {"mylar_db": dbs, "mylar_api": "ok" if mylar_api.ping() else "unreachable", "airdcpp": airdc.status()}
+        err = refresh.status().get("sync_error") if refresh is not None else None
+        if err:
+            cat = "Mylar sync failed: %s" % err
+        else:
+            try:
+                cat_call("list_series", "wanted", cfg.annuals_on, today())
+                cat = "ok"
+            except ApiError as e:
+                cat = str(e)
+        v = {"catalogue": cat, "mylar_api": "ok" if mylar_api.ping() else "unreachable", "airdcpp": airdc.status()}
         with health_lock:
             health_cache.update(t=time.monotonic(), v=v)
         return v
@@ -64,14 +69,14 @@ def make_server(cfg, airdc, mylar_api, runner, downloads, host="127.0.0.1", port
         return m
 
     def upgrade_series():
-        info = db_call(mylar_db.comics_info)
+        info = cat_call("comics_info")
         counts = {}
         for i in library.scans():
             counts[i["comic_id"]] = counts.get(i["comic_id"], 0) + 1
         return [dict(info[cid], missing=n, wanted=n) for cid, n in counts.items() if cid in info]
 
     def upgrade_issues(comic_id):
-        vol = db_call(mylar_db.series_volume, comic_id)
+        vol = cat_call("series_volume", comic_id)
         return [dict(issue_id=i["issue_id"], comic_id=i["comic_id"], series=i["series"], number=i["number"],
                      year=i["year"], annual=i["annual"], volume=None if i["annual"] else vol,
                      status="Scan · %d px" % i["height"], height=i["height"], upgrade_from=i["path"])
@@ -80,13 +85,15 @@ def make_server(cfg, airdc, mylar_api, runner, downloads, host="127.0.0.1", port
     def issues_for(comic_id, mode):
         if mode == "upgrade":
             return upgrade_issues(comic_id)
-        return db_call(mylar_db.missing_issues, comic_id, mode, cfg.annuals_on, today())
+        return cat_call("missing_issues", comic_id, mode, cfg.annuals_on, today())
 
-    def db_call(fn, *a):
+    def cat_call(name, *a):
+        if catalogue is None:
+            raise ApiError(503, "The catalogue isn't loaded")
         try:
-            return fn(cfg.mylar_db, *a)
-        except mylar_db.MylarDbError as e:
-            raise ApiError(503, "Mylar database unreadable: %s" % e)
+            return getattr(catalogue, name)(*a)
+        except CatalogueError as e:
+            raise ApiError(503, "Catalogue unreadable: %s" % e)
 
     def route(method, path, q, body):
         if method == "GET" and path == "/api/health":
@@ -95,7 +102,11 @@ def make_server(cfg, airdc, mylar_api, runner, downloads, host="127.0.0.1", port
             mode = mode_of(q)
             if mode == "upgrade":
                 return {"series": upgrade_series()}
-            return {"series": db_call(mylar_db.list_series, mode, cfg.annuals_on, today())}
+            return {"series": cat_call("list_series", mode, cfg.annuals_on, today())}
+        if method == "GET" and path == "/api/catalogue":
+            if refresh is None:
+                raise ApiError(503, "The catalogue refresh isn't running")
+            return refresh.status()
         if method == "GET" and path == "/api/library":
             if library is None:
                 raise ApiError(503, "The library check isn't running")
@@ -223,6 +234,8 @@ def setup_logging(folder=os.path.join(HERE, "logs")):
 def main():
     import config
     from airdcpp import AirDC
+    from catalogue import Catalogue, CatalogueRefresh
+    from comicvine import ComicVine
     from downloads import DownloadManager
     from library import LibraryScan
     from mylar_api import MylarApi
@@ -235,15 +248,25 @@ def main():
     runner = JobRunner(airdc, cfg.search_gap, cfg.collect_wait, weights=cfg.scoring)
     os.makedirs(cfg.staging_dir, exist_ok=True)
     # Upgrade mode's library check: measures each downloaded issue's pages, cached between runs
-    lib = LibraryScan(lambda: mylar_db.downloaded_issues(cfg.mylar_db, None, cfg.annuals_on),
+    # The app's own catalogue: copied from Mylar now and every 2 minutes, topped up from ComicVine
+    cat = Catalogue(cfg.app_db)
+    try:
+        n = cat.sync_from_mylar(cfg.mylar_db)
+        log.info("Catalogue synced from Mylar: %d series, %d issues", n["series"], n["issues"])
+    except CatalogueError as e:
+        log.error("First catalogue sync failed (serving the last copy): %s", e)
+    cv = ComicVine(cfg.comicvine_key) if cfg.comicvine_key else None
+    refresh = CatalogueRefresh(cat, cfg.mylar_db, cv, activity.FEED)
+    lib = LibraryScan(lambda: cat.downloaded_issues(None, cfg.annuals_on),
                       os.path.join(HERE, "data", "library-cache.json"))
     os.makedirs(os.path.join(HERE, "data"), exist_ok=True)
-    dl = DownloadManager(airdc, mylar, runner, cfg.staging_dir, cfg.mylar_db, on_upgrade=lib.note)
+    dl = DownloadManager(airdc, mylar, runner, cfg.staging_dir, cfg.mylar_db, on_upgrade=lib.note, store=cat)
     runner.autopick = dl.queue
     runner.start()
     dl.start()
     lib.start()
-    srv = make_server(cfg, airdc, mylar, runner, dl, library=lib)
+    refresh.start()
+    srv = make_server(cfg, airdc, mylar, runner, dl, library=lib, catalogue=cat, refresh=refresh)
     log.info("Serving on http://localhost:%d", cfg.port)
     try:
         srv.serve_forever()

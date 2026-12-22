@@ -14,6 +14,7 @@ import activity
 import library
 import matcher
 import mylar_db
+from catalogue import CatalogueError
 from airdcpp import AirDCError
 from mylar_api import MylarApiError
 
@@ -67,7 +68,7 @@ class DownloadManager:
     def __init__(self, airdc, mylar_api, runner, staging_dir: str, db_path: str, poll: float = 10, feed=None,
                  clock=time.monotonic, keep_done: float = KEEP_DONE, rescan_after: float = RESCAN_AFTER,
                  verify_after: float = VERIFY_AFTER, stall_after: float = STALL_AFTER, wall=time.time,
-                 measure=library.page_height, recycle=recycle, on_upgrade=None):
+                 measure=library.page_height, recycle=recycle, on_upgrade=None, store=None):
         # Upgrade mode: measure(path) -> page height; recycle(path) bins the replaced scan;
         # on_upgrade(issue_id, new_path, height) tells the library check about the new file
         self.measure, self.recycle, self.on_upgrade = measure, recycle, on_upgrade
@@ -77,8 +78,21 @@ class DownloadManager:
         self.feed = feed or activity.FEED
         self.airdc, self.mylar, self.runner = airdc, mylar_api, runner
         self.staging, self.db, self.poll = staging_dir, db_path, poll
+        # store: the app's catalogue, for series folders and issue lookups. Whether Mylar has filed an issue is
+        # always asked of Mylar's own DB (self.db), because only Mylar knows that while it does the filing
+        self.store = store
         self.items_by_issue = {}
         self.lock = threading.Lock()
+
+    def _comic_location(self, comic_id):
+        if self.store is not None:
+            return self.store.comic_location(comic_id)
+        return mylar_db.comic_location(self.db, comic_id)
+
+    def _comic_for_issue(self, issue_id):
+        if self.store is not None:
+            return self.store.comic_for_issue(issue_id)
+        return mylar_db.comic_for_issue(self.db, issue_id)
 
     def _sub(self, issue_id):
         return os.path.join(self.staging, issue_id)
@@ -227,8 +241,8 @@ class DownloadManager:
             if not files:
                 continue
             try:
-                dest = mylar_db.comic_location(self.db, item["comic_id"])
-            except mylar_db.MylarDbError:
+                dest = self._comic_location(item["comic_id"])
+            except (mylar_db.MylarDbError, CatalogueError):
                 continue
             if not dest:
                 self._fail(item, "Mylar didn't file it and has no folder for this series")
@@ -401,8 +415,8 @@ class DownloadManager:
             if not files:
                 continue
             try:
-                cid = mylar_db.comic_for_issue(self.db, iid)
-            except mylar_db.MylarDbError:
+                cid = self._comic_for_issue(iid)
+            except (mylar_db.MylarDbError, CatalogueError):
                 continue
             if cid is None:
                 continue
