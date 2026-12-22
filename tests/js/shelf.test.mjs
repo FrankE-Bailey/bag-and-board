@@ -1,0 +1,60 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {filterSeries, sortSeries, countLine, SORTS, fold} from "../../static/js/shelf.js";
+
+const rows = [
+  {comic_id: "1", name: "Batman", year: "1940", publisher: "DC Comics", total: 744, have: 545, digital: 224, wanted: 172, scans: 310, ongoing: false},
+  {comic_id: "2", name: "Élektra", year: "1996", publisher: "Marvel", total: 19, have: 19, digital: 19, wanted: 0, scans: 0, ongoing: false},
+  {comic_id: "3", name: "Absolute Wonder Woman", year: "2024", publisher: "DC Comics", total: 27, have: 26, digital: 26, wanted: 1, scans: 0, ongoing: true},
+  {comic_id: "4", name: "Kid Colt Outlaw", year: "1949", publisher: null, total: 229, have: 7, digital: 0, wanted: 222, scans: 7, ongoing: false},
+];
+const ids = (r) => r.map((x) => x.comic_id);
+const ANY = {q: "", publisher: "", run: "any", wanted: false, scans: false};
+
+test("each filter", () => {
+  assert.deepEqual(ids(filterSeries(rows, ANY)), ["1", "2", "3", "4"]);
+  assert.deepEqual(ids(filterSeries(rows, {...ANY, q: "bat"})), ["1"]);
+  assert.deepEqual(ids(filterSeries(rows, {...ANY, q: "dc com"})), ["1", "3"]);  // publisher too
+  assert.deepEqual(ids(filterSeries(rows, {...ANY, publisher: "Marvel"})), ["2"]);
+  assert.deepEqual(ids(filterSeries(rows, {...ANY, run: "ongoing"})), ["3"]);
+  assert.deepEqual(ids(filterSeries(rows, {...ANY, run: "ended"})), ["1", "2", "4"]);
+  assert.deepEqual(ids(filterSeries(rows, {...ANY, wanted: true})), ["1", "3", "4"]);
+  assert.deepEqual(ids(filterSeries(rows, {...ANY, scans: true})), ["1", "4"]);
+});
+
+test("filters combine", () => {
+  assert.deepEqual(ids(filterSeries(rows, {...ANY, publisher: "DC Comics", wanted: true, run: "ended"})), ["1"]);
+  assert.deepEqual(ids(filterSeries(rows, {...ANY, q: "colt", scans: true, wanted: true})), ["4"]);
+  assert.deepEqual(ids(filterSeries(rows, {...ANY, q: "zzz"})), []);
+  assert.deepEqual(ids(filterSeries(rows, {})), ["1", "2", "3", "4"]);  // missing keys mean no filter
+});
+
+test("search ignores case and accents", () => {
+  assert.deepEqual(ids(filterSeries(rows, {...ANY, q: "ELEKTRA"})), ["2"]);
+  assert.deepEqual(ids(filterSeries(rows, {...ANY, q: "élek"})), ["2"]);
+  assert.equal(fold("Ça Ñu"), "ca nu");
+});
+
+test("every sort key", () => {
+  const by = (k, d = 1) => ids(sortSeries(rows, k, d));
+  assert.deepEqual(by("name"), ["3", "1", "2", "4"]);  // Élektra sorts as Elektra
+  assert.deepEqual(by("name", -1), ["4", "2", "1", "3"]);
+  assert.deepEqual(by("year"), ["1", "4", "2", "3"]);
+  assert.deepEqual(by("publisher"), ["3", "1", "2", "4"]);  // no publisher sorts last, then by name
+  assert.deepEqual(by("total", -1), ["1", "4", "3", "2"]);
+  assert.deepEqual(by("have", -1), ["2", "3", "1", "4"]);  // share of the series had: 100%, 96%, 73%, 3%
+  assert.deepEqual(by("wanted", -1), ["4", "1", "3", "2"]);
+  assert.deepEqual(by("scans", -1), ["1", "4", "3", "2"]);  // ties by name
+  assert.deepEqual(by("digital", -1), ["3", "2", "1", "4"]);  // 100% twice (by name), 41%, 0%
+  assert.deepEqual(new Set(SORTS), new Set(["name", "year", "publisher", "total", "have", "wanted", "scans", "digital"]));
+  assert.deepEqual(ids(rows), ["1", "2", "3", "4"]);  // sorting doesn't change its input
+});
+
+test("count line", () => {
+  assert.equal(countLine({have: 412, total: 850, digital: 252}), "412/850 · 61% digital");
+  assert.equal(countLine({have: 0, total: 12, digital: 0}), "0/12");
+  assert.equal(countLine({have: 12, total: 12, digital: 12}), "12/12 · 100% digital");
+  assert.equal(countLine({have: 250, total: 250, digital: 249}), "250/250 · 99% digital");  // 99.6% isn't 100%
+  assert.equal(countLine({have: 5, total: 9, digital: 0}), "5/9 · 0% digital");
+  assert.equal(countLine({have: 0, total: 0, digital: 0}), "0/0");
+});

@@ -5,6 +5,7 @@ import {parse, href} from "./route.js";
 
 const finder = () => import("./finder.js");
 const VIEWS = {
+  home: () => import("./views/home.js"),
   wanted: finder, all: finder, upgrade: finder,
 };
 const NAV = [["home", "Library"], ["wanted", "Wanted"], ["upgrade", "Upgrade"], ["dead-ends", "Dead ends"],

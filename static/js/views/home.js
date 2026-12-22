@@ -1,0 +1,82 @@
+// The library home: a card per series with its cover and counts, filters, and Add series.
+import {el, api, store} from "../core.js";
+import {href} from "../route.js";
+import {filterSeries, sortSeries, countLine} from "../shelf.js";
+import {openAddSeries} from "../addseries.js";
+
+const KEY = "mad.shelf";
+const SORT_NAMES = {name: "Name", year: "Year", publisher: "Publisher", total: "Issues", have: "Share had",
+                    wanted: "Wanted", scans: "Scans", digital: "Share digital"};
+
+export function initials(name) {
+  return String(name || "?").split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]).join("").toUpperCase();
+}
+
+export function placeholder(text, cls) {
+  return el("div", {class: "noimg " + (cls || ""), "aria-hidden": "true"}, el("span", {text}));
+}
+
+export function render(root) {
+  let saved = {};
+  try { saved = JSON.parse(store.get(KEY, "{}")) || {}; } catch (e) { saved = {}; }
+  const f = Object.assign({q: "", publisher: "", run: "any", wanted: false, scans: false, sort: "name", dir: 1}, saved);
+  let rows = [], timer = null, gone = false;
+  const save = () => store.set(KEY, JSON.stringify(f));
+
+  const q = el("input", {type: "search", placeholder: "Find a series or publisher", "aria-label": "Find a series", value: f.q,
+    oninput: (e) => { f.q = e.target.value; clearTimeout(timer); timer = setTimeout(draw, 120); }});
+  const pub = el("select", {"aria-label": "Publisher", onchange: (e) => { f.publisher = e.target.value; draw(); }});
+  const run = el("select", {"aria-label": "Ongoing or ended", onchange: (e) => { f.run = e.target.value; draw(); }},
+    ...[["any", "Ongoing or ended"], ["ongoing", "Ongoing"], ["ended", "Ended"]].map(([v, t]) => el("option", {value: v, text: t})));
+  run.value = f.run;
+  const tick = (key, text) => {
+    const c = el("input", {type: "checkbox", onchange: (e) => { f[key] = e.target.checked; draw(); }});
+    c.checked = !!f[key];
+    return el("label", {class: "small"}, c, " " + text);
+  };
+  const sort = el("select", {"aria-label": "Sort by", onchange: (e) => { f.sort = e.target.value; draw(); }},
+    ...Object.entries(SORT_NAMES).map(([v, t]) => el("option", {value: v, text: t})));
+  sort.value = f.sort;
+  const dir = el("button", {type: "button", title: "Reverse the order", onclick: () => { f.dir = -f.dir; draw(); }});
+  const count = el("span", {class: "muted small"});
+  const note = el("span", {class: "muted small"});
+  const grid = el("div", {class: "shelf"});
+  root.append(el("section", {class: "panel"},
+    el("div", {class: "bar"}, q, pub, run, tick("wanted", "Has wanted"), tick("scans", "Has scans"), sort, dir, count, note,
+      el("button", {type: "button", class: "primary right", text: "Add series", onclick: () => openAddSeries()})),
+    grid));
+
+  function card(r) {
+    const img = el("img", {src: "/api/cover/series/" + encodeURIComponent(r.comic_id), alt: "", loading: "lazy"});
+    img.addEventListener("error", () => img.replaceWith(placeholder(initials(r.name))));
+    const badges = el("div", {class: "badges"});
+    if (r.wanted) badges.append(el("span", {class: "badge wanted", text: r.wanted + " wanted"}));
+    if (r.scans) badges.append(el("span", {class: "badge scan", text: r.scans + " scans"}));
+    return el("a", {class: "card", href: href("series", {id: r.comic_id}), title: r.name + (r.publisher ? " — " + r.publisher : "")},
+      el("div", {class: "cover"}, img),
+      el("div", {class: "cap"},
+        el("div", {class: "title"}, el("span", {text: r.name}), " ", el("span", {class: "muted", text: r.year ? "(" + r.year + ")" : ""})),
+        el("div", {class: "muted small", text: countLine(r)}), badges));
+  }
+  function draw() {
+    save();
+    dir.textContent = f.dir > 0 ? "↑" : "↓";
+    const shown = sortSeries(filterSeries(rows, f), f.sort, f.dir);
+    count.textContent = shown.length === rows.length ? rows.length + " series" : shown.length + " of " + rows.length + " series";
+    grid.replaceChildren(...shown.map(card));
+    if (!shown.length) grid.append(el("div", {class: "empty", text: rows.length ? "No series match these filters." : "No series yet."}));
+  }
+  (async () => {
+    grid.replaceChildren(el("div", {class: "empty", text: "Loading the library…"}));
+    let d;
+    try { d = await api("/api/shelf"); } catch (e) { grid.replaceChildren(el("div", {class: "empty", text: e.message})); return; }
+    if (gone) return;
+    rows = d.series;
+    pub.replaceChildren(el("option", {value: "", text: "All publishers"}), ...d.publishers.map(p => el("option", {value: p, text: p})));
+    if (f.publisher && !d.publishers.includes(f.publisher)) f.publisher = "";
+    pub.value = f.publisher;
+    note.textContent = d.index === "running" ? "· library index running: counts update when it finishes" : "";
+    draw();
+  })();
+  return () => { gone = true; clearTimeout(timer); };
+}

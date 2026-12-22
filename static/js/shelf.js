@@ -1,0 +1,42 @@
+// Pure: the library home's filters, sorts and count line. No DOM.
+
+export const SORTS = ["name", "year", "publisher", "total", "have", "wanted", "scans", "digital"];
+
+// lower case with accents dropped, so "elek" finds "Élektra"
+export function fold(s) {
+  return String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+}
+
+export function filterSeries(rows, f = {}) {
+  const q = fold(f.q).trim();
+  return rows.filter((r) =>
+    (!q || fold(r.name).includes(q) || fold(r.publisher).includes(q)) &&
+    (!f.publisher || r.publisher === f.publisher) &&
+    (!f.run || f.run === "any" || (f.run === "ongoing") === !!r.ongoing) &&
+    (!f.wanted || r.wanted > 0) &&
+    (!f.scans || r.scans > 0));
+}
+
+const share = (n, d) => (d ? n / d : 0);
+const KEYS = {
+  name: (r) => fold(r.name), year: (r) => Number(r.year) || 0, publisher: (r) => fold(r.publisher),
+  total: (r) => r.total, have: (r) => share(r.have, r.total), wanted: (r) => r.wanted, scans: (r) => r.scans,
+  digital: (r) => share(r.digital, r.have),
+};
+
+// dir 1 ascending, -1 descending; ties always by name, A to Z; a missing publisher sorts last either way
+export function sortSeries(rows, key, dir = 1) {
+  const k = KEYS[key] || KEYS.name;
+  return [...rows].sort((a, b) => {
+    if (key === "publisher" && !a.publisher !== !b.publisher) return a.publisher ? -1 : 1;
+    const x = k(a), y = k(b);
+    const c = typeof x === "number" ? x - y : x.localeCompare(y);
+    return c * dir || fold(a.name).localeCompare(fold(b.name));
+  });
+}
+
+// "412/850 · 61% digital": the percentage is rounded down, so it never says 100% while a copy is a scan
+export function countLine(r) {
+  const head = r.have + "/" + r.total;
+  return r.have ? head + " · " + Math.floor((100 * r.digital) / r.have) + "% digital" : head;
+}
