@@ -364,6 +364,25 @@ class TestLibraryIndex(IndexCase):
             t.join()
         self.assertEqual(errors, [])
 
+    def test_unmeasurable_files_are_neither(self):
+        self.put(self.a, "Series A 002 (2020).pdf", None)
+        ix = self.index()
+        ix.run_once()
+        self.assertEqual((ix.scans(), ix.status()["unknown"]), ([], 1))
+
+    def test_files_are_measured_in_parallel(self):
+        for n in range(1, 5):
+            self.put(self.lib, "Other\\f%d 001.cbz" % n, 1437)
+        together = threading.Barrier(4, timeout=5)  # one at a time, this would time out and break
+
+        def measure(path):
+            together.wait()
+            return 1437
+        ix = self.index(measure=measure, workers=4)
+        ix.run_once()
+        self.assertEqual((ix.status()["state"], ix.status()["done"]), ("done", 4))
+        self.assertTrue(all(r["height"] == 1437 for r in self.cat.files()))
+
     def test_default_roots(self):
         self.assertEqual([li._key(r) for r in self.index().default_roots()], [li._key(self.lib)])
         self.assertEqual(self.index(roots=("q:\\x",)).roots_now(), ("q:\\x",))

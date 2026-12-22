@@ -1,8 +1,8 @@
-"""Library check for Upgrade mode: which downloaded issues are scans, judged by the size of their pages.
+"""Page measuring for the library index: whether a comic is a scan or digital, judged by the size of its pages.
 
 DC and Marvel digital pages are about 1988 x 3056; the scans in the library are about 950 x 1450. The second page
 of each file is measured (a cover can be any size), and the result is cached by path, size and modification time,
-so later passes only open files that changed.
+so later passes only open files that changed (library_index.py keeps the results).
 
 Reading one page cheaply: a .cbz's zip directory says where each page is. For a .cbr this module reads the RAR
 headers itself (RAR4 and RAR5): a page stored without compression is read straight off the disk, and a compressed
@@ -10,19 +10,13 @@ one is cut out into a tiny one-page archive (its own header bytes, so the checks
 there: unrar reads through the whole archive it's given, so handing it a 100 MB comic for one page costs seconds.
 A "solid" archive can't be cut up (each page depends on the ones before it), so unrar gets all of it; taking the
 second page rather than one from the middle keeps that cheap too."""
-import json
 import logging
-from concurrent.futures import ThreadPoolExecutor
 import os
 import re
 import shutil
 import struct
 import subprocess
-import threading
-import time
 import zipfile
-
-import activity
 
 log = logging.getLogger(__name__)
 DIGITAL_HEIGHT = 2000  # pages at least this tall count as digital
@@ -329,123 +323,3 @@ def _height_at(path, idx, read_rar, unrar_page, unrar_slice):
         if s:
             return s[1]
     return None
-
-
-class LibraryScan:
-    def __init__(self, list_issues, cache_path: str, measure=None, feed=None, every: float = 6 * 3600,
-                 save_every: int = 200, workers: int = 2):
-        self.workers = workers  # files measured at once, so waits on the disk and on unrar overlap
-        self.cache_lock = threading.Lock()
-        self.list_issues, self.cache_path, self.every, self.save_every = list_issues, cache_path, every, save_every
-        self.measure = measure or page_height
-        self.feed = feed or activity.FEED
-        self.lock = threading.Lock()
-        self.results = {}  # issue_id -> the issue, with "height" (None: couldn't be measured)
-        self.state, self.done, self.total, self.finished_at, self.error = "idle", 0, 0, None, None
-        try:
-            with open(cache_path, encoding="utf-8") as f:
-                self.cache = json.load(f)  # normcased path -> [size, mtime, height]
-        except (OSError, ValueError):
-            self.cache = {}
-
-    # --- public ----------------------------------------------------------
-    def start(self):
-        threading.Thread(target=self._loop, daemon=True, name="library-check").start()
-
-    def run_once(self):
-        try:
-            issues = [i for i in self.list_issues() if i.get("path")]
-        except Exception as e:
-            with self.lock:
-                self.state, self.error = "error", str(e)
-            self.feed.add("library", "Library check couldn't read Mylar's issues: %s" % e, level="error")
-            return
-        with self.lock:
-            self.state, self.done, self.total, self.error = "running", 0, len(issues), None
-        self.feed.add("library", "Library check: measuring pages in %d downloaded issues" % len(issues))
-        seen, dirty = set(), 0
-        with ThreadPoolExecutor(self.workers, thread_name_prefix="library-measure") as ex:
-            measured = ex.map(lambda i: self._height(i["path"]), issues)  # results come back in issue order
-            for n, (iss, (h, fresh)) in enumerate(zip(issues, measured)):
-                dirty += fresh
-                self._record(n, iss, h, seen)
-                if dirty >= self.save_every:
-                    self._save()
-                    dirty = 0
-        self._save()
-        with self.lock:
-            for gone in set(self.results) - seen:
-                del self.results[gone]
-            self.state, self.finished_at = "done", time.time()
-        st = self.status()
-        self.feed.add("library", "Library check done: %d scans, %d digital, %d couldn't be measured"
-                      % (st["scans"], st["digital"], st["unknown"]))
-
-    def _record(self, n, iss, h, seen):
-        with self.lock:
-            self.results[iss["issue_id"]] = dict(iss, height=h)
-            self.done = n + 1
-        seen.add(iss["issue_id"])
-
-    def scans(self, comic_id=None) -> list:
-        with self.lock:
-            return [dict(r) for r in self.results.values()
-                    if is_scan(r["height"]) and (comic_id is None or r["comic_id"] == comic_id)]
-
-    def note(self, issue_id: str, path: str, height):
-        """A file was just replaced (an upgrade): record the new one without waiting for the next pass."""
-        try:
-            st = os.stat(path)
-            with self.cache_lock:
-                self.cache[os.path.normcase(path)] = [st.st_size, int(st.st_mtime), height]
-        except OSError:
-            pass
-        with self.lock:
-            if issue_id in self.results:
-                self.results[issue_id].update(path=path, height=height)
-
-    def status(self) -> dict:
-        with self.lock:
-            hs = [r["height"] for r in self.results.values()]
-            return dict(state=self.state, done=self.done, total=self.total, finished_at=self.finished_at,
-                        error=self.error, scans=sum(1 for h in hs if is_scan(h)),
-                        digital=sum(1 for h in hs if h is not None and not is_scan(h)),
-                        unknown=sum(1 for h in hs if h is None))
-
-    # --- internals -------------------------------------------------------
-    def _height(self, path):
-        """(height, whether it was measured now rather than taken from the cache)"""
-        try:
-            st = os.stat(path)
-        except OSError:
-            return None, False
-        key = os.path.normcase(path)
-        with self.cache_lock:
-            c = self.cache.get(key)
-        if c and c[0] == st.st_size and c[1] == int(st.st_mtime):
-            return c[2], False
-        h = self.measure(path)  # outside the lock: this is the slow part the workers share
-        with self.cache_lock:
-            self.cache[key] = [st.st_size, int(st.st_mtime), h]
-        return h, True
-
-    def _save(self):
-        tmp = self.cache_path + ".tmp"
-        try:
-            with self.cache_lock:
-                snapshot = dict(self.cache)
-            with open(tmp, "w", encoding="utf-8") as f:
-                json.dump(snapshot, f)
-            os.replace(tmp, self.cache_path)
-        except OSError as e:
-            log.warning("library cache not saved: %s", e)
-
-    def _loop(self):
-        while True:
-            try:
-                self.run_once()
-            except Exception:
-                log.exception("library check failed")
-                with self.lock:
-                    self.state = "error"
-            time.sleep(self.every)

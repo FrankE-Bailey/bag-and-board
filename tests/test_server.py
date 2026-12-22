@@ -2,6 +2,7 @@ import json
 import os
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -61,6 +62,24 @@ class FakeLibrary:
 
     def status(self):
         return dict(state="running", done=5, total=10, scans=1, digital=3, unknown=1, finished_at=None, error=None)
+
+    def __init__(self):
+        self.assigned = []
+
+    def unmatched(self):
+        return [dict(path="q:\\Other\\x 001.cbz", reason="folder isn't a series", size=10)]
+
+    def duplicates(self):
+        return [dict(comic_id="B", issue_id="b1", annual=False, series="Series B", number="1", files=[])]
+
+    def variants(self, comic_id=None):
+        out = [dict(path="q:\\B\\b1 (VC - X).cbz", comic_id="B", issue_id="b1", number="1", label="VC - X")]
+        return [v for v in out if comic_id in (None, v["comic_id"])]
+
+    def assign(self, path, comic_id, issue_id, annual=False):
+        if path != "q:\\Other\\x 001.cbz":
+            raise ValueError("%s isn't in the library index" % path)
+        self.assigned.append((path, comic_id, issue_id, annual))
 
 
 class FakeRefresh:
@@ -172,6 +191,57 @@ class TestServer(unittest.TestCase):
         self.assertEqual(self.runner.auto, [False, True])
         self.call("/api/series/A/search", {"mode": "all", "smart": True})
         self.assertEqual(self.runner.smart, [False, False, True])
+
+    def test_library_lists(self):
+        self.start(library=FakeLibrary())
+        self.assertEqual(self.call("/api/library/unmatched")[1]["files"][0]["reason"], "folder isn't a series")
+        self.assertEqual(self.call("/api/library/duplicates")[1]["issues"][0]["issue_id"], "b1")
+        self.assertEqual(len(self.call("/api/library/variants")[1]["files"]), 1)
+        self.assertEqual(self.call("/api/library/variants?comic_id=A")[1]["files"], [])
+
+    def test_library_lists_need_the_index(self):
+        self.start()
+        self.assertEqual(self.call("/api/library/unmatched")[0], 503)
+
+    def test_assign_validates(self):
+        lib = FakeLibrary()
+        self.start(library=lib)
+        st, b = self.call("/api/library/assign", {"path": "q:\\Other\\x 001.cbz", "comic_id": "B", "issue_id": "b2"})
+        self.assertEqual((st, b), (200, {"ok": True}))
+        self.assertEqual(lib.assigned, [("q:\\Other\\x 001.cbz", "B", "b2", False)])
+        st, b = self.call("/api/library/assign", {"path": "q:\\nope.cbz", "comic_id": "B", "issue_id": "b2"})
+        self.assertEqual((st, b["error"]), (400, "q:\\nope.cbz isn't in the library index"))
+        self.assertEqual(self.call("/api/library/assign", {"path": "x"})[0], 400)
+
+    def dead(self, *iids):
+        for t in (1.0, 2.0):
+            self.cat.record_searches("A", [(i, i.startswith("aa"), False) for i in iids], time.time() - t)
+
+    def test_search_skips_dead_ends(self):
+        self.start()
+        self.dead("a2")
+        self.call("/api/series/A/search", {"mode": "wanted"})
+        self.assertEqual([i["issue_id"] for i in self.runner.submitted[0][2]], ["aa1"])
+
+    def test_search_all_dead_ends_400(self):
+        self.start()
+        self.dead("a2", "aa1")
+        st, b = self.call("/api/series/A/search", {"mode": "wanted"})
+        self.assertEqual((st, b["error"]),
+                         (400, "All of this series' missing issues are dead ends — tick them to search anyway"))
+
+    def test_ticked_dead_end_is_searched(self):
+        self.start()
+        self.dead("a2")
+        self.call("/api/series/A/search", {"mode": "wanted", "issue_ids": ["a2"]})
+        self.assertEqual([i["issue_id"] for i in self.runner.submitted[0][2]], ["a2"])
+
+    def test_dead_end_shown_with_retry_date(self):
+        self.start()
+        self.dead("a2")
+        i = {x["issue_id"]: x for x in self.call("/api/series/A/issues?mode=wanted")[1]["issues"]}["a2"]
+        self.assertEqual(i["status"], "Dead end")
+        self.assertGreater(i["retry_after"], time.time())
 
     def test_jobs_and_download_and_queue(self):
         self.start()

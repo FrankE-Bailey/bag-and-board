@@ -1,8 +1,6 @@
-import json
 import os
 import struct
 import tempfile
-import threading
 import unittest
 import zipfile
 
@@ -162,83 +160,7 @@ class TestPageHeight(unittest.TestCase):
         self.assertIsNone(library.page_height(self.cbz("empty.cbz", [])))
 
 
-def issue(iid, path, comic="C", number="1"):
-    return dict(issue_id=iid, comic_id=comic, series="Batman", number=number, year=1990, annual=False,
-                status="Downloaded", path=path)
-
-
-class TestLibraryScan(unittest.TestCase):
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.cache = os.path.join(self.tmp.name, "library.json")
-        self.files = {}
-
-    def tearDown(self):
-        self.tmp.cleanup()
-
-    def file(self, name, height):
-        p = os.path.join(self.tmp.name, name)
-        with zipfile.ZipFile(p, "w") as z:
-            for i in range(3):
-                z.writestr("p%d.jpg" % i, jpeg(1000, height))
-        return p
-
-    def test_scans_and_digital(self):
-        scan, dig = self.file("a.cbz", 1437), self.file("b.cbz", 3056)
-        issues = [issue("i1", scan, number="1"), issue("i2", dig, number="2"), issue("i3", None, number="3")]
-        lib = library.LibraryScan(lambda: issues, self.cache)
-        lib.run_once()
-        self.assertEqual([(i["issue_id"], i["height"]) for i in lib.scans()], [("i1", 1437)])
-        self.assertEqual(lib.scans("other"), [])
-        st = lib.status()
-        self.assertEqual((st["state"], st["done"], st["total"], st["scans"], st["digital"]), ("done", 2, 2, 1, 1))
-
-    def test_cache_skips_unchanged_files(self):
-        scan = self.file("a.cbz", 1437)
-        library.LibraryScan(lambda: [issue("i1", scan)], self.cache).run_once()
-        with open(self.cache, encoding="utf-8") as f:
-            self.assertEqual(list(json.load(f).values())[0][2], 1437)
-        measured = []
-        lib = library.LibraryScan(lambda: [issue("i1", scan)], self.cache,
-                                  measure=lambda p: measured.append(p) or 9999)
-        lib.run_once()
-        self.assertEqual(measured, [])
-        self.assertEqual(lib.scans()[0]["height"], 1437)
-        os.utime(scan, (1, 1))  # changed file: measured again
-        lib.run_once()
-        self.assertEqual(measured, [scan])
-        self.assertEqual(lib.scans(), [])
-
-    def test_note_marks_an_upgraded_file(self):
-        scan = self.file("a.cbz", 1437)
-        issues = [issue("i1", scan)]
-        lib = library.LibraryScan(lambda: issues, self.cache)
-        lib.run_once()
-        new = self.file("a digital.cbz", 3056)
-        issues[0] = issue("i1", new)
-        lib.note("i1", new, 3056)
-        self.assertEqual(lib.scans(), [])
-
-    def test_unmeasurable_files_are_neither(self):
-        p = os.path.join(self.tmp.name, "x.pdf")
-        open(p, "wb").close()
-        lib = library.LibraryScan(lambda: [issue("i1", p)], self.cache)
-        lib.run_once()
-        self.assertEqual((lib.scans(), lib.status()["unknown"]), ([], 1))
-
-    def test_files_are_measured_in_parallel(self):
-        files = [self.file("f%d.cbz" % i, 1437) for i in range(4)]
-        together = threading.Barrier(4, timeout=5)  # one at a time, this would time out and break
-
-        def measure(path):
-            together.wait()
-            return 1437
-        lib = library.LibraryScan(lambda: [issue("i%d" % i, f, number=str(i)) for i, f in enumerate(files)],
-                                  self.cache, measure=measure, workers=4)
-        lib.run_once()
-        self.assertEqual([i["issue_id"] for i in lib.scans()], ["i0", "i1", "i2", "i3"])
-        self.assertEqual(lib.status()["done"], 4)
-
+class TestIsScan(unittest.TestCase):
     def test_is_scan_threshold(self):
         self.assertTrue(library.is_scan(1999))
         self.assertFalse(library.is_scan(2000))

@@ -13,7 +13,7 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import activity
-from catalogue import CatalogueError
+from catalogue import DEAD_END, CatalogueError
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATIC = os.path.join(HERE, "static")
@@ -107,10 +107,25 @@ def make_server(cfg, airdc, mylar_api, runner, downloads, host="127.0.0.1", port
             if refresh is None:
                 raise ApiError(503, "The catalogue refresh isn't running")
             return refresh.status()
+        if path.startswith("/api/library") and library is None:
+            raise ApiError(503, "The library check isn't running")
         if method == "GET" and path == "/api/library":
-            if library is None:
-                raise ApiError(503, "The library check isn't running")
             return library.status()
+        if method == "GET" and path == "/api/library/unmatched":
+            return {"files": library.unmatched()}
+        if method == "GET" and path == "/api/library/duplicates":
+            return {"issues": library.duplicates()}
+        if method == "GET" and path == "/api/library/variants":
+            return {"files": library.variants(q.get("comic_id") or None)}
+        if method == "POST" and path == "/api/library/assign":
+            body = body if isinstance(body, dict) else {}
+            if not all(isinstance(body.get(k), str) and body.get(k) for k in ("path", "comic_id", "issue_id")):
+                raise ApiError(400, "Expected {path, comic_id, issue_id, annual}")
+            try:
+                library.assign(body["path"], body["comic_id"], body["issue_id"], body.get("annual") is True)
+            except ValueError as e:
+                raise ApiError(400, str(e))
+            return {"ok": True}
         m = re.fullmatch(r"/api/series/([^/]+)/issues", path)
         if method == "GET" and m:
             return {"issues": issues_for(m.group(1), mode_of(q))}
@@ -128,6 +143,11 @@ def make_server(cfg, airdc, mylar_api, runner, downloads, host="127.0.0.1", port
                     raise ApiError(400, "issue_ids must be a list")
                 wanted = set(map(str, ids))
                 issues = [i for i in issues if i["issue_id"] in wanted]
+            else:
+                live = [i for i in issues if i["status"] != DEAD_END]  # dead ends are searched only when ticked
+                if issues and not live:
+                    raise ApiError(400, "All of this series' missing issues are dead ends — tick them to search anyway")
+                issues = live
             if not issues:
                 raise ApiError(400, "No scans to upgrade" if mode == "upgrade" else "No missing issues to search for")
             main = [i for i in issues if not i["annual"]] or issues
@@ -237,7 +257,7 @@ def main():
     from catalogue import Catalogue, CatalogueRefresh
     from comicvine import ComicVine
     from downloads import DownloadManager
-    from library import LibraryScan
+    from library_index import LibraryIndex
     from mylar_api import MylarApi
     from search_job import JobRunner
 
@@ -245,9 +265,7 @@ def main():
     cfg = config.load()
     airdc = AirDC(cfg.airdc_url, cfg.airdc_user, cfg.airdc_pass)
     mylar = MylarApi(cfg.mylar_base, cfg.mylar_api_key)
-    runner = JobRunner(airdc, cfg.search_gap, cfg.collect_wait, weights=cfg.scoring)
     os.makedirs(cfg.staging_dir, exist_ok=True)
-    # Upgrade mode's library check: measures each downloaded issue's pages, cached between runs
     # The app's own catalogue: copied from Mylar now and every 2 minutes, topped up from ComicVine
     cat = Catalogue(cfg.app_db)
     try:
@@ -257,8 +275,11 @@ def main():
         log.error("First catalogue sync failed (serving the last copy): %s", e)
     cv = ComicVine(cfg.comicvine_key) if cfg.comicvine_key else None
     refresh = CatalogueRefresh(cat, cfg.mylar_db, cv, activity.FEED)
-    lib = LibraryScan(lambda: cat.downloaded_issues(None, cfg.annuals_on),
-                      os.path.join(HERE, "data", "library-cache.json"))
+    # every comic file under the library folders, matched to its issue: "have" comes from these from the first pass
+    lib = LibraryIndex(cat, cfg.library_roots, json_cache=os.path.join(HERE, "data", "library-cache.json"))
+    # each finished search's outcome per issue: two empty searches in a row make a dead end
+    runner = JobRunner(airdc, cfg.search_gap, cfg.collect_wait, weights=cfg.scoring,
+                       on_searched=lambda cid, out: cat.record_searches(cid, out, time.time()))
     os.makedirs(os.path.join(HERE, "data"), exist_ok=True)
     dl = DownloadManager(airdc, mylar, runner, cfg.staging_dir, cfg.mylar_db, on_upgrade=lib.note, store=cat)
     runner.autopick = dl.queue

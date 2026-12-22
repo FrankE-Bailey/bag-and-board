@@ -240,6 +240,7 @@ function renderSeries(err) {
 }
 
 /* ---------- detail / search ---------- */
+function day(t) { return new Date(t * 1000).toLocaleDateString(undefined, {day: "numeric", month: "short"}); }
 function detail(...kids) { $("#detail").replaceChildren(...kids); }
 async function openSeries(s) {
   S.current = s; S.picks.clear(); S.expanded.clear(); stopJob(); renderSeries();
@@ -250,6 +251,19 @@ async function openSeries(s) {
   catch (e) { return detail(head, el("div", {class: "empty", text: e.message})); }
   if (S.current !== s) return;
   if (!issues.length) return detail(head, el("div", {class: "empty", text: S.mode === "upgrade" ? "No scans in this series." : "Nothing missing in this mode."}));
+  // dead ends (the last two searches found nothing) sit out until their retry date, unless asked for
+  const dead = issues.filter(i => i.status === "Dead end");
+  if (dead.length) {
+    const back = day(Math.min(...dead.map(i => i.retry_after)));
+    if (dead.length === issues.length) {
+      return detail(head, el("div", {class: "prompt"},
+        el("span", {text: "All " + issues.length + " " + what() + " are dead ends: their last two searches found nothing. They're searched again from " + back + "."}),
+        el("button", {type: "button", "data-needs-airdc": true, disabled: !S.airdcOk, text: "Search them anyway",
+                      onclick: () => issues.length > 40 ? askRange(head, issues) : startSearch(head, issues.map(i => i.issue_id), issues.length)})));
+    }
+    head.append(el("span", {class: "muted small", text: "· " + dead.length + " dead end" + (dead.length === 1 ? "" : "s") + " skipped until " + back}));
+    issues = issues.filter(i => i.status !== "Dead end");
+  }
   if (issues.length > 40) return askRange(head, issues);
   startSearch(head, issues.map(i => i.issue_id), issues.length);
 }
