@@ -14,6 +14,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import activity
 from catalogue import DEAD_END, CatalogueError
+from comicvine import ComicVineBusy, ComicVineError
+from mylar_api import MylarApiError
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATIC = os.path.join(HERE, "static")
@@ -26,6 +28,30 @@ AIRDC_MESSAGES = {
 }
 
 
+FIELDS = ["number", "year", "cover_date", "tags", "group", "height", "source", "size"]
+DISPLAY_DEFAULT = {"cards": ["number", "year", "group", "height"],
+                   "list": ["number", "year", "cover_date", "group", "height", "size", "tags"]}
+# set here rather than from mimetypes, which on Windows reads the registry and can call .js text/plain
+CONTENT_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
+                 ".mjs": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
+                 ".svg": "image/svg+xml", ".json": "application/json; charset=utf-8", ".jpg": "image/jpeg",
+                 ".jpeg": "image/jpeg", ".png": "image/png", ".gif": "image/gif", ".webp": "image/webp",
+                 ".ico": "image/x-icon"}
+CHUNK = 1 << 20
+
+
+def content_type(path):
+    ext = os.path.splitext(path)[1].lower()
+    return CONTENT_TYPES.get(ext) or mimetypes.guess_type(path)[0] or "application/octet-stream"
+
+
+class FileOut:
+    """A route's answer that is a file on disk rather than JSON."""
+
+    def __init__(self, path, cache=None, download=False):
+        self.path, self.cache, self.download = path, cache, download
+
+
 class ApiError(Exception):
     def __init__(self, status, message):
         super().__init__(message)
@@ -33,7 +59,7 @@ class ApiError(Exception):
 
 
 def make_server(cfg, airdc, mylar_api, runner, downloads, host="127.0.0.1", port=None, feed=None, library=None,
-                catalogue=None, refresh=None):
+                catalogue=None, refresh=None, covers=None, cv=None, open_file=None):
     feed = feed or activity.FEED
     run_id = secrets.token_hex(4)  # changes on every start, so an open page can tell the finder restarted
     health_cache = {"t": 0.0, "v": None}
@@ -95,7 +121,96 @@ def make_server(cfg, airdc, mylar_api, runner, downloads, host="127.0.0.1", port
         except CatalogueError as e:
             raise ApiError(503, "Catalogue unreadable: %s" % e)
 
+    def indexed(p):
+        """The library index's own spelling of an indexed path, or 404: nothing else is served or opened."""
+        found = library.known(p) if library is not None and isinstance(p, str) else None
+        if not found or not os.path.isfile(found):
+            raise ApiError(404, "That file isn't in the library index")
+        return found
+
+    def display_of(body):
+        d = body.get("display") if isinstance(body, dict) else None
+        if not isinstance(d, dict) or set(d) != {"cards", "list"}:
+            raise ApiError(400, "Expected {display: {cards: [...], list: [...]}}")
+        for k in ("cards", "list"):
+            v = d[k]
+            if not isinstance(v, list) or any(f not in FIELDS for f in v) or len(set(v)) != len(v):
+                raise ApiError(400, "%s must list each of %s at most once" % (k, ", ".join(FIELDS)))
+        return {"cards": list(d["cards"]), "list": list(d["list"])}
+
+    def route_interface(method, path, q, body):
+        """The collection pages: library home, gallery, covers, files, ComicVine search and settings."""
+        if method == "GET" and path == "/api/shelf":
+            rows = cat_call("shelf", today(), cfg.annuals_on)
+            return {"series": rows, "publishers": sorted({r["publisher"] for r in rows if r["publisher"]}, key=str.lower),
+                    "index": library.status()["state"] if library is not None else None}
+        m = re.fullmatch(r"/api/series/([^/]+)/gallery", path)
+        if method == "GET" and m:
+            row = next((r for r in cat_call("shelf", today(), cfg.annuals_on) if r["comic_id"] == m.group(1)), None)
+            if row is None:
+                raise ApiError(404, "No such series")
+            return {"series": row, "issues": cat_call("gallery", m.group(1), today(), cfg.annuals_on)}
+        if method == "GET" and path == "/api/dead-ends":
+            return {"issues": cat_call("dead_ends", today(), cfg.annuals_on)}
+        m = re.fullmatch(r"/api/cover/issue/([^/]+)/([^/]+)", path)
+        if method == "GET" and m:
+            size = q.get("size", "small")
+            if size not in ("small", "large"):
+                raise ApiError(400, "size must be 'small' or 'large'")
+            p = covers.issue(m.group(1), m.group(2), 1 if q.get("annual") in ("1", "true") else 0, size) \
+                if covers is not None else None
+            if not p:
+                raise ApiError(404, "No cover")
+            return FileOut(p, cache="max-age=604800")
+        m = re.fullmatch(r"/api/cover/series/([^/]+)", path)
+        if method == "GET" and m:
+            p = covers.series(m.group(1)) if covers is not None else None
+            if not p:
+                raise ApiError(404, "No cover")
+            return FileOut(p, cache="max-age=86400")
+        if method == "GET" and path == "/api/file":
+            return FileOut(indexed(q.get("path")), download=True)
+        if method == "POST" and path == "/api/open":
+            p = indexed(body.get("path") if isinstance(body, dict) else None)
+            (open_file or os.startfile)(p)
+            return {"ok": True}
+        if method == "GET" and path == "/api/cv/search":
+            if cv is None:
+                raise ApiError(503, "Searching ComicVine needs a ComicVine key in config.ini")
+            name = (q.get("q") or "").strip()
+            if len(name) < 2:
+                raise ApiError(400, "Type at least 2 letters")
+            try:
+                found = cv.search_volumes(name)
+            except ComicVineBusy as e:
+                raise ApiError(503, str(e))
+            except ComicVineError as e:
+                raise ApiError(502, str(e))
+            have = set(cat_call("comics_info"))
+            return {"results": [dict(r, in_catalogue=r["volume_id"] in have) for r in found]}
+        if method == "POST" and path == "/api/series/add":
+            vid = body.get("volume_id") if isinstance(body, dict) else None
+            if not isinstance(vid, str) or not re.fullmatch(r"\d{1,12}", vid):
+                raise ApiError(400, "Expected {volume_id: \"<ComicVine volume number>\"}")
+            try:
+                msg = mylar_api.add_comic(vid)
+            except MylarApiError as e:
+                raise ApiError(502, str(e))
+            return {"ok": True, "message": msg}
+        if method == "GET" and path == "/api/settings":
+            roots = list(library.roots_now()) if library is not None else list(getattr(cfg, "library_roots", ()))
+            return {"display": cat_call("settings_get", "display", DISPLAY_DEFAULT), "fields": FIELDS,
+                    "library_roots": roots, "comicvine": cv is not None}
+        if method == "POST" and path == "/api/settings":
+            d = display_of(body)
+            cat_call("settings_set", "display", d)
+            return {"display": d}
+        return None
+
     def route(method, path, q, body):
+        out = route_interface(method, path, q, body)
+        if out is not None:
+            return out
         if method == "GET" and path == "/api/health":
             return dict(health(), run=run_id)
         if method == "GET" and path == "/api/series":
@@ -174,22 +289,43 @@ def make_server(cfg, airdc, mylar_api, runner, downloads, host="127.0.0.1", port
         raise ApiError(404, "Not found")
 
     class Handler(BaseHTTPRequestHandler):
-        def _send(self, status, data, ctype="application/json; charset=utf-8"):
+        def _send(self, status, data, ctype="application/json; charset=utf-8", cache="no-store"):
             if not isinstance(data, bytes):
                 data = json.dumps(data, ensure_ascii=False).encode("utf-8")
             self.send_response(status)
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(data)))
-            self.send_header("Cache-Control", "no-store")
+            self.send_header("Cache-Control", cache)
             self.end_headers()
             self.wfile.write(data)
+
+        def _file(self, out):
+            try:
+                f = open(out.path, "rb")
+            except OSError:
+                return self._send(404, {"error": "Not found"})
+            with f:
+                size = os.fstat(f.fileno()).st_size
+                self.send_response(200)
+                self.send_header("Content-Type", "application/octet-stream" if out.download else content_type(out.path))
+                self.send_header("Content-Length", str(size))
+                self.send_header("Cache-Control", out.cache or "no-store")
+                if out.download:
+                    self.send_header("Content-Disposition", "attachment; filename*=UTF-8''%s"
+                                     % urllib.parse.quote(os.path.basename(out.path)))
+                self.end_headers()
+                while True:
+                    chunk = f.read(CHUNK)
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
 
         def _static(self, rel):
             full = os.path.realpath(os.path.join(STATIC, rel))
             if not full.startswith(os.path.realpath(STATIC) + os.sep) or not os.path.isfile(full):
                 return self._send(404, {"error": "Not found"})
             with open(full, "rb") as f:
-                self._send(200, f.read(), (mimetypes.guess_type(full)[0] or "application/octet-stream"))
+                self._send(200, f.read(), content_type(full))
 
         def _handle(self, method):
             u = urllib.parse.urlsplit(self.path)
@@ -208,13 +344,18 @@ def make_server(cfg, airdc, mylar_api, runner, downloads, host="127.0.0.1", port
                     return self._send(400, {"error": "Invalid JSON"})
             try:
                 out = route(method, path, q, body)
-                self._send(200, out)
-                # the open page polls these every few seconds: logging them would rotate real history out of the log
+                if isinstance(out, FileOut):
+                    self._file(out)
+                else:
+                    self._send(200, out)
+                # the open page polls these every few seconds, and a gallery asks for hundreds of covers:
+                # logging them would rotate real history out of the log
                 if not (method == "GET" and (path in ("/api/activity", "/api/queue", "/api/health")
-                                             or path.startswith("/api/jobs/"))):
+                                             or path.startswith(("/api/jobs/", "/api/cover/")))):
                     log.info("%s %s 200", method, path)
             except ApiError as e:
-                log.info("%s %s %d %s", method, path, e.status, e)
+                if not (e.status == 404 and path.startswith("/api/cover/")):
+                    log.info("%s %s %d %s", method, path, e.status, e)
                 self._send(e.status, {"error": str(e)})
             except Exception:
                 log.exception("%s %s failed", method, path)
@@ -288,7 +429,10 @@ def main():
     dl.start()
     lib.start()
     refresh.start()
-    srv = make_server(cfg, airdc, mylar, runner, dl, library=lib, catalogue=cat, refresh=refresh)
+    from covers import Covers
+    cov = Covers(cat, os.path.join(HERE, "data", "covers"),
+                 mylar_cache_dir=os.path.join(os.path.dirname(os.path.abspath(cfg.mylar_db)), "cache"))
+    srv = make_server(cfg, airdc, mylar, runner, dl, library=lib, catalogue=cat, refresh=refresh, covers=cov, cv=cv)
     log.info("Serving on http://localhost:%d", cfg.port)
     try:
         srv.serve_forever()

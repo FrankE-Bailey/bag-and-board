@@ -5,6 +5,7 @@ import threading
 import time
 import unittest
 import urllib.error
+import urllib.parse
 import urllib.request
 
 import catalogue
@@ -23,8 +24,43 @@ class FakeAir:
 
 
 class FakeMylar:
+    def __init__(self):
+        self.added = []
+
     def ping(self):
         return True
+
+    def add_comic(self, comic_id):
+        from mylar_api import MylarApiError
+        if comic_id == "666":
+            raise MylarApiError("Mylar didn't accept the series: no such id")
+        self.added.append(comic_id)
+        return "Successfully queued up adding id: %s" % comic_id
+
+
+JPEG = b"\xff\xd8\xff\xe0" + b"j" * 40
+
+
+class FakeCovers:
+    def __init__(self, folder):
+        self.path = os.path.join(folder, "c.jpg")
+        with open(self.path, "wb") as f:
+            f.write(JPEG)
+        self.asked = []
+
+    def issue(self, comic_id, issue_id, annual, size):
+        self.asked.append((comic_id, issue_id, annual, size))
+        return self.path if issue_id == "a1" else None
+
+    def series(self, comic_id):
+        return self.path if comic_id == "A" else None
+
+
+class FakeCV:
+    def search_volumes(self, name, limit=20):
+        return [dict(volume_id="A", name="Series A", start_year="2020", publisher="Pub A", issues=6, cover_url=None),
+                dict(volume_id="17993", name="Invincible", start_year="2003", publisher="Image", issues=145,
+                     cover_url="https://cv/s.jpg")]
 
 
 class FakeRunner:
@@ -76,6 +112,18 @@ class FakeLibrary:
         out = [dict(path="q:\\B\\b1 (VC - X).cbz", comic_id="B", issue_id="b1", number="1", label="VC - X")]
         return [v for v in out if comic_id in (None, v["comic_id"])]
 
+    known_paths = ()
+
+    def known(self, path):
+        import library_index
+        for p in self.known_paths:
+            if path and library_index._key(p) == library_index._key(path):
+                return p
+        return None
+
+    def roots_now(self):
+        return ("q:\\Comics",)
+
     def assign(self, path, comic_id, issue_id, annual=False):
         if path != "q:\\Other\\x 001.cbz":
             raise ValueError("%s isn't in the library index" % path)
@@ -94,7 +142,7 @@ REFRESH_OK = {"synced_at": 1.0, "sync_error": None, "series": 2, "issues": 10, "
 
 
 class TestServer(unittest.TestCase):
-    def start(self, airdc_status="ok", library=None, refresh=None):
+    def start(self, airdc_status="ok", library=None, refresh=None, cv=None, covers=False):
         self.tmp = tempfile.TemporaryDirectory()
         db = os.path.join(self.tmp.name, "mylar.db")
         make_fixture_db(db)
@@ -105,8 +153,11 @@ class TestServer(unittest.TestCase):
                                  airdc_pass="SECRETPASS", staging_dir=self.tmp.name, search_gap=10, collect_wait=5)
         self.runner, self.dl = FakeRunner(), FakeDownloads()
         self.feed = Activity()
-        self.srv = server.make_server(self.cfg, FakeAir(airdc_status), FakeMylar(), self.runner, self.dl, port=0,
-                                      feed=self.feed, library=library, catalogue=self.cat, refresh=refresh)
+        self.mylar_fake, self.opened = FakeMylar(), []
+        self.covers = FakeCovers(self.tmp.name) if covers else None
+        self.srv = server.make_server(self.cfg, FakeAir(airdc_status), self.mylar_fake, self.runner, self.dl, port=0,
+                                      feed=self.feed, library=library, catalogue=self.cat, refresh=refresh,
+                                      covers=self.covers, cv=cv, open_file=self.opened.append)
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
         self.base = "http://127.0.0.1:%d" % self.srv.server_address[1]
         self.bodies = []
@@ -311,6 +362,152 @@ class TestServer(unittest.TestCase):
         for p in ("/api/health", "/api/series?mode=all", "/api/series/A/issues?mode=all", "/api/jobs/j1", "/api/queue", "/"):
             self.call(p)
         self.call("/api/series/A/search", {"mode": "all"})
+        for body in self.bodies:
+            self.assertNotIn("SECRETPASS", body)
+            self.assertNotIn("SECRETKEY", body)
+
+    def raw(self, path):
+        try:
+            with urllib.request.urlopen(self.base + path, timeout=10) as r:
+                return r.status, r.read(), dict(r.headers)
+        except urllib.error.HTTPError as e:
+            return e.code, e.read(), dict(e.headers)
+
+    def test_shelf(self):
+        self.start(library=FakeLibrary())
+        st, b = self.call("/api/shelf")
+        self.assertEqual(st, 200)
+        self.assertEqual([s["comic_id"] for s in b["series"]], ["A", "B"])
+        self.assertEqual(b["publishers"], ["Pub A", "Pub B"])
+        self.assertEqual(b["index"], "running")
+        self.assertEqual(set(b["series"][0]) >= {"total", "have", "digital", "wanted", "scans", "ongoing"}, True)
+
+    def test_pages_before_index(self):
+        self.start()  # no library index at all
+        st, b = self.call("/api/shelf")
+        self.assertEqual((st, b["index"]), (200, None))
+        self.assertEqual(self.call("/api/series/A/gallery")[0], 200)
+        self.assertEqual(self.call("/api/dead-ends")[0], 200)
+
+    def test_gallery_and_404(self):
+        self.start()
+        st, b = self.call("/api/series/A/gallery")
+        self.assertEqual((st, b["series"]["name"]), (200, "Series A"))
+        self.assertEqual([i["issue_id"] for i in b["issues"]][:2], ["a1", "a2"])
+        self.assertEqual(self.call("/api/series/nope/gallery")[0], 404)
+
+    def test_dead_ends_page(self):
+        self.start()
+        self.cat.record_searches("A", [("a2", False, False)], time.time() - 10)
+        self.cat.record_searches("A", [("a2", False, False)], time.time())
+        st, b = self.call("/api/dead-ends")
+        self.assertEqual([(d["issue_id"], d["series"], d["searched"]) for d in b["issues"]], [("a2", "Series A", 2)])
+
+    def test_cover_served_with_type(self):
+        self.start(covers=True)
+        st, data, h = self.raw("/api/cover/issue/A/a1?annual=0&size=large")
+        self.assertEqual((st, data, h["Content-Type"]), (200, JPEG, "image/jpeg"))
+        self.assertIn("max-age", h["Cache-Control"])
+        self.assertEqual(self.covers.asked[-1], ("A", "a1", 0, "large"))
+        self.raw("/api/cover/issue/A/aa1?annual=1")
+        self.assertEqual(self.covers.asked[-1], ("A", "aa1", 1, "small"))
+        st, data, h = self.raw("/api/cover/series/A")
+        self.assertEqual((st, h["Content-Type"]), (200, "image/jpeg"))
+
+    def test_cover_404(self):
+        self.start(covers=True)
+        self.assertEqual(self.raw("/api/cover/issue/A/a2?annual=0&size=small")[0], 404)
+        self.assertEqual(self.raw("/api/cover/series/B")[0], 404)
+        self.assertEqual(self.raw("/api/cover/issue/A/a1?size=huge")[0], 400)
+
+    def test_file_only_for_indexed_paths(self):
+        lib = FakeLibrary()
+        real = os.path.join(tempfile.gettempdir(), "mad-test-file.cbz")
+        with open(real, "wb") as f:
+            f.write(b"PK" + b"z" * 3_000_000)
+        self.addCleanup(os.remove, real)
+        lib.known_paths = (real,)
+        self.start(library=lib)
+        q = urllib.parse.quote
+        st, data, h = self.raw("/api/file?path=" + q(real.upper()))
+        self.assertEqual((st, len(data)), (200, 3_000_002))
+        self.assertEqual(h["Content-Disposition"], "attachment; filename*=UTF-8''mad-test-file.cbz")
+        for bad in (os.path.join(os.path.dirname(real), "..", "config.ini"), os.path.join(self.tmp.name, "mylar.db"),
+                    "", "nope"):
+            self.assertEqual(self.raw("/api/file?path=" + q(bad))[0], 404, bad)
+        self.assertEqual(self.raw("/api/file")[0], 404)
+
+    def test_open_only_for_indexed_paths(self):
+        lib = FakeLibrary()
+        real = os.path.join(tempfile.gettempdir(), "mad-open-b1.cbz")
+        open(real, "wb").close()
+        self.addCleanup(os.remove, real)
+        lib.known_paths = (real,)
+        self.start(library=lib)
+        self.assertEqual(self.call("/api/open", {"path": real.upper()}), (200, {"ok": True}))
+        self.assertEqual(self.opened, [real])
+        self.assertEqual(self.call("/api/open", {"path": "c:\\windows\\notepad.exe"})[0], 404)
+        self.assertEqual(self.call("/api/open", {"path": 5})[0], 404)
+        lib.known_paths = (real, os.path.join(self.tmp.name, "gone.cbz"))  # indexed, then deleted
+        self.assertEqual(self.call("/api/open", {"path": os.path.join(self.tmp.name, "gone.cbz")})[0], 404)
+        self.assertEqual(self.opened, [real])
+
+    def test_cv_search_marks_catalogue_and_needs_key(self):
+        self.start()
+        self.assertEqual(self.call("/api/cv/search?q=Invincible")[0], 503)
+        self.tearDown()
+        self.start(cv=FakeCV())
+        st, b = self.call("/api/cv/search?q=Invincible")
+        self.assertEqual([(r["volume_id"], r["in_catalogue"]) for r in b["results"]], [("A", True), ("17993", False)])
+        self.assertEqual(self.call("/api/cv/search?q=x")[0], 400)
+        self.assertEqual(self.call("/api/cv/search")[0], 400)
+
+    def test_add_series(self):
+        self.start()
+        st, b = self.call("/api/series/add", {"volume_id": "17993"})
+        self.assertEqual((st, b["ok"]), (200, True))
+        self.assertIn("17993", b["message"])
+        self.assertEqual(self.mylar_fake.added, ["17993"])
+        st, b = self.call("/api/series/add", {"volume_id": "666"})
+        self.assertEqual(st, 502)
+        self.assertIn("no such id", b["error"])
+        for bad in ({}, {"volume_id": "12; drop"}, {"volume_id": 5}, None):
+            self.assertEqual(self.call("/api/series/add", bad if bad is not None else [])[0], 400)
+
+    def test_settings_round_trip_and_validation(self):
+        self.start(library=FakeLibrary())
+        st, b = self.call("/api/settings")
+        self.assertEqual(b["fields"], ["number", "year", "cover_date", "tags", "group", "height", "source", "size"])
+        self.assertEqual(b["display"], server.DISPLAY_DEFAULT)
+        self.assertEqual((b["library_roots"], b["comicvine"]), (["q:\\Comics"], False))
+        new = {"cards": ["height", "number"], "list": ["size", "year", "tags"]}
+        self.assertEqual(self.call("/api/settings", {"display": new}), (200, {"display": new}))
+        self.assertEqual(self.call("/api/settings")[1]["display"], new)  # order kept
+        for bad in ({"display": {"cards": ["nope"], "list": []}}, {"display": {"cards": ["year", "year"], "list": []}},
+                    {"display": {"cards": []}}, {"display": "x"}, {}):
+            self.assertEqual(self.call("/api/settings", bad)[0], 400, bad)
+        self.assertEqual(self.call("/api/settings")[1]["display"], new)
+
+    def test_js_served_as_javascript(self):
+        self.start()
+        js = os.path.join(server.STATIC, "js")
+        made = not os.path.isdir(js)
+        os.makedirs(js, exist_ok=True)
+        probe = os.path.join(js, "_probe.js")
+        with open(probe, "w") as f:
+            f.write("export const x = 1;")
+        self.addCleanup(lambda: (os.remove(probe), made and os.rmdir(js)))
+        for name, ctype in (("js/_probe.js", "text/javascript; charset=utf-8"),):
+            st, _, h = self.raw("/static/" + name)
+            self.assertEqual((st, h["Content-Type"]), (200, ctype))
+        self.assertTrue(self.raw("/")[2]["Content-Type"].startswith("text/html"))
+
+    def test_no_secrets_in_new_routes(self):
+        self.start(library=FakeLibrary(), cv=FakeCV(), covers=True)
+        for p in ("/api/shelf", "/api/series/A/gallery", "/api/dead-ends", "/api/settings", "/api/cv/search?q=Inv"):
+            self.call(p)
+        self.call("/api/series/add", {"volume_id": "666"})
+        self.call("/api/settings", {"display": {"cards": ["nope"], "list": []}})
         for body in self.bodies:
             self.assertNotIn("SECRETPASS", body)
             self.assertNotIn("SECRETKEY", body)

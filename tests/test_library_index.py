@@ -256,9 +256,32 @@ class TestLibraryIndex(IndexCase):
                          ("A", "a1", False, "Series A", "1"))
         self.assertEqual(sorted(f["path"] for f in d[0]["files"]),
                          [os.path.join(self.a, "Series A 001 (2019).cbr"), os.path.join(self.a, "Series A 001 (2019).cbz")])
-        self.assertEqual(set(d[0]["files"][0]), {"path", "kind", "height", "grp", "size"})
+        self.assertEqual(set(d[0]["files"][0]), {"path", "kind", "height", "grp", "size", "tags", "score"})
         self.assertEqual(ix.status()["duplicates"], 1)
         self.assertEqual(ix.scans()[0]["height"], 1600)  # the tallest copy stands for the issue
+
+    def test_duplicate_scores_prefer_digital(self):
+        scan = self.put(self.a, "Series A 001 (2019) (c2c) (Scanner).cbr", 3200)
+        dig = self.put(self.a, "Series A 001 (2019) (digital) (Zone-Empire).cbz", 3000)
+        ix = self.index()
+        ix.run_once()
+        d = ix.duplicates()[0]
+        score = {f["path"]: f["score"] for f in d["files"]}
+        self.assertEqual(score[dig], 10 + 10 + 30)  # digital, Empire, 1 per 100 px
+        self.assertEqual(score[scan], 32)
+        self.assertEqual(d["best"], dig)
+
+    def test_known_paths(self):
+        self.standard()
+        ix = self.index()
+        ix.run_once()
+        p = os.path.join(self.b, "b1.cbz")
+        self.assertEqual(ix.known(p), p)
+        self.assertEqual(ix.known(p.upper()), p)  # Windows paths ignore case
+        self.assertEqual(ix.known(os.path.join(self.b, "..", "Series B", "b1.cbz")), p)
+        self.assertIsNone(ix.known(os.path.join(self.b, "nope.cbz")))
+        self.assertIsNone(ix.known(""))
+        self.assertIsNone(ix.known(None))
 
     def test_assign(self):
         self.standard()

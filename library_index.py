@@ -14,6 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
 import activity
+import config
 import matcher
 import variants
 from catalogue import CatalogueError
@@ -35,6 +36,12 @@ _NOT_GROUP = {"digital", "c2c", "noads", "webrip", "hybrid", "hd", "f", "fixed",
 
 def _key(path: str) -> str:
     return os.path.normcase(os.path.normpath(path))
+
+
+def _score(f) -> int:
+    """Which copy of a duplicate is worth keeping: the pick points for its name plus 1 per 100 px of page."""
+    p = matcher.parse_filename(os.path.basename(f["path"]))
+    return (matcher.pick_points(p, config.SCORING_DEFAULTS) if p else 0) + (f["height"] or 0) // 100
 
 
 def is_comic(name: str) -> bool:
@@ -474,11 +481,20 @@ class LibraryIndex:
             if len(files) < 2:
                 continue
             i = info.get((cid, iid, annual), {})
+            shown = [dict(path=f["path"], kind=f["kind"], height=f["height"], grp=f["grp"], size=f["size"],
+                          tags=f["tags"] or [], score=_score(f)) for f in sorted(files, key=lambda f: f["path"].lower())]
+            best = max(shown, key=lambda f: (f["score"], f["size"] or 0))
             out.append(dict(comic_id=cid, issue_id=iid, annual=bool(annual), series=i.get("series"),
-                            number=i.get("number"),
-                            files=[dict(path=f["path"], kind=f["kind"], height=f["height"], grp=f["grp"],
-                                        size=f["size"]) for f in sorted(files, key=lambda f: f["path"].lower())]))
+                            number=i.get("number"), files=shown, best=best["path"]))
         return sorted(out, key=lambda d: ((d["series"] or "").lower(), d["annual"], d["files"][0]["path"].lower()))
+
+    def known(self, path):
+        """The indexed path for path (same file, any spelling), or None: only these are served or opened."""
+        if not path or not isinstance(path, str):
+            return None
+        with self.lock:
+            r = self.rows.get(_key(path))
+        return r["path"] if r else None
 
     def variants(self, comic_id=None) -> list:
         info = self.cat.issue_info()
