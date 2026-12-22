@@ -1,0 +1,170 @@
+import os
+import tempfile
+import threading
+import unittest
+
+import covers
+
+JPEG = b"\xff\xd8\xff\xe0" + b"j" * 40
+PNG = b"\x89PNG\r\n\x1a\n" + b"p" * 40
+
+
+class FakeCat:
+    def __init__(self, urls=None, series_urls=None, issues=None):
+        self.urls = urls or {}
+        self.series_urls = series_urls or {}
+        self.issues = issues or {}
+
+    def issue_cover_url(self, cid, iid, annual):
+        return self.urls.get((cid, iid, 1 if annual else 0))
+
+    def series_cover_url(self, cid):
+        return self.series_urls.get(cid)
+
+    def gallery(self, cid, today, annuals_on, now=None):
+        return self.issues.get(cid, [])
+
+
+class Clock:
+    def __init__(self):
+        self.t = 1000.0
+
+    def __call__(self):
+        return self.t
+
+
+class CoversCase(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = os.path.join(self.tmp.name, "covers")
+        self.fetched = []
+        self.reply = JPEG
+        self.clock = Clock()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def fetch(self, url):
+        self.fetched.append(url)
+        if isinstance(self.reply, Exception):
+            raise self.reply
+        return self.reply
+
+    def make(self, cat, **kw):
+        kw.setdefault("read_file", lambda p: None)
+        return covers.Covers(cat, self.dir, fetch=self.fetch, clock=self.clock, **kw)
+
+
+class TestCvUrl(unittest.TestCase):
+    def test_cv_url_rewrites(self):
+        dead = "https://comicvine1.cbsistatic.com/uploads/scale_small/6/67663/6657912-01.jpg"
+        self.assertEqual(covers.cv_url(dead, "scale_large"),
+                         "https://comicvine.gamespot.com/a/uploads/scale_large/6/67663/6657912-01.jpg")
+        for seg in ("original", "scale_medium", "square_avatar", "screen_kubrick"):
+            u = "https://comicvine.gamespot.com/a/uploads/%s/6/67663/1-01.jpg" % seg
+            self.assertEqual(covers.cv_url(u, "scale_small"),
+                             "https://comicvine.gamespot.com/a/uploads/scale_small/6/67663/1-01.jpg")
+        self.assertEqual(covers.cv_url("https://example.com/x.jpg", "scale_small"), "https://example.com/x.jpg")
+
+
+class TestIssueCovers(CoversCase):
+    URL = "https://comicvine.gamespot.com/a/uploads/scale_small/1/a1.jpg"
+
+    def test_fetch_once_then_cache(self):
+        c = self.make(FakeCat(urls={("A", "a1", 0): self.URL}))
+        p = c.issue("A", "a1", 0, "large")
+        self.assertEqual(self.fetched, [self.URL.replace("scale_small", "scale_large")])
+        with open(p, "rb") as f:
+            self.assertEqual(f.read(), JPEG)
+        self.assertTrue(p.endswith(".jpg"))
+        self.assertEqual(c.issue("A", "a1", 0, "large"), p)
+        self.assertEqual(len(self.fetched), 1)
+        self.reply = PNG
+        self.assertTrue(c.issue("A", "a1", 0, "small").endswith(".png"))  # each size is cached apart
+        self.assertEqual(len(self.fetched), 2)
+
+    def test_not_an_image(self):
+        self.reply = b"<!doctype html><html>busy</html>"
+        c = self.make(FakeCat(urls={("A", "a1", 0): self.URL}))
+        self.assertIsNone(c.issue("A", "a1", 0, "small"))
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "small", "A")) and
+                         os.listdir(os.path.join(self.dir, "small", "A")))
+
+    def test_fetch_failure_is_remembered(self):
+        self.reply = OSError("timed out")
+        c = self.make(FakeCat(urls={("A", "a1", 0): self.URL}))
+        self.assertIsNone(c.issue("A", "a1", 0, "small"))
+        self.clock.t += 599
+        self.assertIsNone(c.issue("A", "a1", 0, "small"))
+        self.assertEqual(len(self.fetched), 1)
+        self.clock.t += 2
+        self.reply = JPEG
+        self.assertIsNotNone(c.issue("A", "a1", 0, "small"))
+        self.assertEqual(len(self.fetched), 2)
+
+    def test_concurrent_requests_fetch_once(self):
+        gate = threading.Event()
+
+        def slow(url):
+            self.fetched.append(url)
+            gate.wait(5)
+            return JPEG
+        c = covers.Covers(FakeCat(urls={("A", "a1", 0): self.URL}), self.dir, fetch=slow, clock=self.clock,
+                          read_file=lambda p: None)
+        got = []
+        threads = [threading.Thread(target=lambda: got.append(c.issue("A", "a1", 0, "small"))) for _ in range(8)]
+        for t in threads:
+            t.start()
+        threading.Timer(0.3, gate.set).start()
+        for t in threads:
+            t.join(10)
+        self.assertEqual(len(self.fetched), 1)
+        self.assertEqual(len(got), 8)
+        self.assertEqual(len(set(got)), 1)
+        self.assertIsNotNone(got[0])
+
+    def test_file_fallback_when_no_url(self):
+        issues = {"A": [dict(issue_id="aa1", annual=True, best=dict(path="q:\\A\\Annual 1.cbz")),
+                        dict(issue_id="a2", annual=False, best=None)]}
+        read = []
+        c = self.make(FakeCat(issues=issues), read_file=lambda p: read.append(p) or PNG)
+        p = c.issue("A", "aa1", 1, "large")
+        self.assertEqual(read, ["q:\\A\\Annual 1.cbz"])
+        self.assertIn(os.sep + "file" + os.sep, p)
+        self.assertEqual(c.issue("A", "aa1", 1, "small"), p)  # one file cover serves both sizes
+        self.assertEqual(len(read), 1)
+        self.assertIsNone(c.issue("A", "a2", 0, "small"))  # no URL and no file
+        self.assertEqual(self.fetched, [])
+
+    def test_unsafe_ids_refused(self):
+        c = self.make(FakeCat(urls={("..", "a1", 0): self.URL}))
+        self.assertIsNone(c.issue("..", "a1", 0, "small"))
+        self.assertIsNone(c.issue("A", "a/../../x", 0, "small"))
+        self.assertIsNone(c.issue("A", "a1", 0, "huge"))
+        self.assertEqual(self.fetched, [])
+
+
+class TestSeriesCovers(CoversCase):
+    def test_series_prefers_mylar_cache(self):
+        mylar = os.path.join(self.tmp.name, "mylar-cache")
+        os.makedirs(mylar)
+        with open(os.path.join(mylar, "A.jpg"), "wb") as f:
+            f.write(JPEG)
+        c = self.make(FakeCat(series_urls={"A": "https://comicvine.gamespot.com/a/uploads/scale_large/A.jpg"}),
+                      mylar_cache_dir=mylar)
+        self.assertEqual(c.series("A"), os.path.join(mylar, "A.jpg"))
+        self.assertEqual(self.fetched, [])
+
+    def test_series_url_when_no_mylar_cache(self):
+        c = self.make(FakeCat(series_urls={"A": "https://comicvine.gamespot.com/a/uploads/scale_large/A.jpg"}),
+                      mylar_cache_dir=os.path.join(self.tmp.name, "nope"))
+        self.assertIsNotNone(c.series("A"))
+        self.assertEqual(self.fetched, ["https://comicvine.gamespot.com/a/uploads/scale_small/A.jpg"])
+
+    def test_series_falls_back_to_first_issue(self):
+        cat = FakeCat(urls={("B", "b1", 0): "https://comicvine.gamespot.com/a/uploads/scale_small/b1.jpg"},
+                      issues={"B": [dict(issue_id="b1", annual=False, best=None)]})
+        c = self.make(cat)
+        self.assertIsNotNone(c.series("B"))
+        self.assertEqual(self.fetched, ["https://comicvine.gamespot.com/a/uploads/scale_small/b1.jpg"])
+        self.assertIsNone(c.series("C"))

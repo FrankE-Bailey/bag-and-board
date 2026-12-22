@@ -288,6 +288,81 @@ def _rar_pages(path):
         return []
 
 
+MAX_COVER = 20 << 20  # a first page bigger than this isn't served as a cover
+
+
+def _first(names):
+    pages = sorted((n for n in names if IMAGE.search(n) and not n.endswith("/")), key=str.lower)
+    return pages[0] if pages else None
+
+
+def _unrar_whole(path, name):
+    """One file of a RAR archive, whole (up to MAX_COVER), from unrar, or b""."""
+    if not UNRAR:
+        return b""
+    try:
+        p = subprocess.Popen([UNRAR, "p", "-inul", path, name], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        try:
+            return p.stdout.read(MAX_COVER)
+        finally:
+            p.kill()
+            p.wait()
+    except (OSError, subprocess.SubprocessError):
+        return b""
+
+
+def _unrar_names(path):
+    if not UNRAR:
+        return []
+    try:
+        r = subprocess.run([UNRAR, "lb", path], capture_output=True, timeout=60,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        return r.stdout.decode("utf-8", "replace").splitlines()
+    except (OSError, subprocess.SubprocessError):
+        return []
+
+
+def cover_image(path: str, unrar=None):
+    """The first page, in name order, of a .cbz or .cbr, as its bytes, or None if it can't be read."""
+    if path.rpartition(".")[2].lower() not in ("cbz", "cbr", "zip", "rar"):
+        return None
+    try:
+        with zipfile.ZipFile(path) as z:
+            name = _first(z.namelist())
+            if not name or z.getinfo(name).file_size > MAX_COVER:
+                return None
+            return z.read(name)
+    except zipfile.BadZipFile:
+        pass
+    except (OSError, RuntimeError, ValueError, EOFError):  # missing, encrypted or damaged
+        return None
+    name = None
+    try:
+        with open(path, "rb") as f:
+            sig = f.read(8)
+            sig = RAR4_SIG if sig[:7] == RAR4_SIG else RAR5_SIG if sig == RAR5_SIG else None
+            if sig is None:
+                return None
+            _rar_main(f, sig)
+            pages = [e for e in (_rar4 if sig == RAR4_SIG else _rar5)(f) if IMAGE.search(e[0])]
+            if not pages:
+                return None
+            name, _, offset, size, stored, encrypted = min(pages, key=lambda e: e[0].lower())
+            if size > MAX_COVER:
+                return None
+            if stored and not encrypted:
+                f.seek(offset)
+                return f.read(size)
+    except FileNotFoundError:
+        return None
+    except (ValueError, struct.error, IndexError, OSError):
+        name = _first(_unrar_names(path))  # an archive the header reader can't follow
+    if not name:
+        return None
+    return (unrar or _unrar_whole)(path, name) or None
+
+
 def page_height(path: str, read_rar=None, unrar_page=None, unrar_slice=None):
     """Height in pixels of the second page of a .cbz/.cbr, or None if it can't be read. When that page is
     scan-sized the third is measured too and the larger counts: some digital releases have a small title page."""

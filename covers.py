@@ -1,0 +1,178 @@
+"""Cover images, fetched once into data/covers/ and served from there.
+
+An issue's cover comes from its ComicVine URL (any size segment, and Mylar's dead cbsistatic host, rewritten to the
+size wanted on comicvine.gamespot.com), or, when the catalogue has no URL, from the first page of your own file. A
+series' cover is Mylar's cached one, then its ComicVine URL, then the cover of its first issue. Failures are
+remembered for RETRY_AFTER seconds so a scrolling gallery doesn't refetch them, and two requests for one cover make
+one fetch."""
+import datetime
+import logging
+import os
+import re
+import tempfile
+import threading
+import time
+import urllib.request
+
+import library
+
+log = logging.getLogger("covers")
+
+SIZES = {"small": "scale_small", "large": "scale_large"}  # 416x640 for grids and cards, 832x1280 for the lightbox
+RETRY_AFTER = 600
+TIMEOUT = 15
+MAX_BYTES = 20 << 20
+USER_AGENT = "mylar-airdcpp/1.0"
+_CV = re.compile(r"^https?://(?:comicvine\d*\.cbsistatic\.com|comicvine\.gamespot\.com/a|static\.comicvine\.com)"
+                 r"/uploads/[^/]+/(.+)$")
+_SAFE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+_SIGS = ((b"\xff\xd8\xff", "jpg"), (b"\x89PNG\r\n\x1a\n", "png"), (b"GIF8", "gif"))
+TYPES = {"jpg": "image/jpeg", "png": "image/png", "gif": "image/gif", "webp": "image/webp"}
+
+
+def cv_url(url: str, size: str) -> str:
+    """A ComicVine image URL at another size (scale_small, scale_large, original...); other URLs unchanged."""
+    m = _CV.match(url or "")
+    return "https://comicvine.gamespot.com/a/uploads/%s/%s" % (size, m.group(1)) if m else url
+
+
+def image_ext(data):
+    """The file extension for image bytes, or None if they aren't an image."""
+    if not data:
+        return None
+    for sig, ext in _SIGS:
+        if data.startswith(sig):
+            return ext
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "webp"
+    return None
+
+
+def _fetch(url):
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
+        return r.read(MAX_BYTES)
+
+
+class Covers:
+    def __init__(self, cat, cache_dir, mylar_cache_dir=None, fetch=None, read_file=library.cover_image,
+                 clock=time.time):
+        self.cat = cat
+        self.dir = cache_dir
+        self.mylar_dir = mylar_cache_dir
+        self.fetch = fetch or _fetch
+        self.read_file = read_file
+        self.clock = clock
+        self._lock = threading.Lock()
+        self._locks = {}
+        self._failed = {}
+
+    # ---------- answers ----------
+
+    def issue(self, comic_id, issue_id, annual, size):
+        """The cached cover file of an issue at size "small" or "large", fetched if need be, or None."""
+        if size not in SIZES or not (_SAFE.match(str(comic_id)) and _SAFE.match(str(issue_id))):
+            return None
+        a = 1 if annual in (1, True, "1", "true") else 0
+        name = "%s-%d" % (issue_id, a)
+        return self._once((size, comic_id, name), lambda: self._issue(comic_id, issue_id, a, size, name))
+
+    def series(self, comic_id):
+        if not _SAFE.match(str(comic_id)):
+            return None
+        if self.mylar_dir:
+            p = os.path.join(self.mylar_dir, "%s.jpg" % comic_id)
+            if os.path.isfile(p):
+                return p
+        return self._once(("series", comic_id), lambda: self._series(comic_id))
+
+    # ---------- the work ----------
+
+    def _issue(self, cid, iid, a, size, name):
+        for where in (size, "file"):
+            hit = self._cached(os.path.join(self.dir, where, cid), name)
+            if hit:
+                return hit
+        url = self.cat.issue_cover_url(cid, iid, a)
+        if url:
+            return self._store(os.path.join(self.dir, size, cid), name, self._get(cv_url(url, SIZES[size])))
+        best = self._best_file(cid, iid, a)
+        if best:
+            return self._store(os.path.join(self.dir, "file", cid), name, self.read_file(best))
+        return None
+
+    def _series(self, cid):
+        folder = os.path.join(self.dir, "series")
+        hit = self._cached(folder, cid)
+        if hit:
+            return hit
+        url = self.cat.series_cover_url(cid)
+        if url:
+            got = self._store(folder, cid, self._get(cv_url(url, SIZES["small"])))
+            if got:
+                return got
+        first = next(iter(self._issues(cid)), None)
+        if first is None:
+            return None
+        return self.issue(cid, first["issue_id"], first["annual"], "small")
+
+    def _issues(self, cid):
+        return self.cat.gallery(cid, datetime.date.today().isoformat(), True)
+
+    def _best_file(self, cid, iid, a):
+        for i in self._issues(cid):
+            if i["issue_id"] == iid and (1 if i["annual"] else 0) == a and i.get("best"):
+                return i["best"]["path"]
+        return None
+
+    def _get(self, url):
+        try:
+            return self.fetch(url)
+        except Exception as e:  # network trouble of any kind: the page shows a placeholder
+            log.info("cover fetch failed: %s (%s)", url, e)
+            return None
+
+    # ---------- the cache ----------
+
+    def _once(self, key, work):
+        """Run work for key unless it failed lately; callers for the same key wait for the first one's answer."""
+        with self._lock:
+            lock = self._locks.setdefault(key, threading.Lock())
+        with lock:
+            t = self._failed.get(key)
+            if t is not None and self.clock() - t < RETRY_AFTER:
+                return None
+            got = work()
+            if got is None:
+                self._failed[key] = self.clock()
+            else:
+                self._failed.pop(key, None)
+            return got
+
+    @staticmethod
+    def _cached(folder, name):
+        for ext in TYPES:
+            p = os.path.join(folder, "%s.%s" % (name, ext))
+            if os.path.isfile(p):
+                return p
+        return None
+
+    @staticmethod
+    def _store(folder, name, data):
+        ext = image_ext(data)
+        if ext is None:
+            return None
+        os.makedirs(folder, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=folder, prefix=".part-")
+        try:
+            with os.fdopen(fd, "wb") as f:
+                f.write(data)
+            final = os.path.join(folder, "%s.%s" % (name, ext))
+            os.replace(tmp, final)
+            return final
+        except OSError:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+            return None

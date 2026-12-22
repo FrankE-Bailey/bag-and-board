@@ -169,3 +169,43 @@ class TestIsScan(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestCoverImage(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def write(self, name, data):
+        p = os.path.join(self.tmp.name, name)
+        with open(p, "wb") as f:
+            f.write(data)
+        return p
+
+    def test_cover_image_cbz_first_sorted(self):
+        p = os.path.join(self.tmp.name, "x.cbz")
+        with zipfile.ZipFile(p, "w") as z:
+            z.writestr("ComicInfo.xml", "<x/>")
+            z.writestr("b/p002.jpg", jpeg(1, 2))
+            z.writestr("b/p001.jpg", jpeg(3, 4))
+            z.writestr("b/p010.jpg", jpeg(5, 6))
+        self.assertEqual(library.cover_image(p), jpeg(3, 4))
+
+    def test_cover_image_unreadable_is_none(self):
+        self.assertIsNone(library.cover_image(self.write("bad.cbz", b"not an archive")))
+        self.assertIsNone(library.cover_image(os.path.join(self.tmp.name, "missing.cbz")))
+        self.assertIsNone(library.cover_image(self.write("x.pdf", b"%PDF")))
+        p = os.path.join(self.tmp.name, "empty.cbz")
+        with zipfile.ZipFile(p, "w") as z:
+            z.writestr("info.txt", "no pages")
+        self.assertIsNone(library.cover_image(p))
+
+    def test_cover_image_cbr(self):
+        p = self.write("x.cbr", rar4([("x/02.jpg", jpeg(1, 2), True), ("x/01.jpg", jpeg(3, 4), True)]))
+        self.assertEqual(library.cover_image(p, unrar=lambda *a: self.fail("unrar wasn't needed")), jpeg(3, 4))
+        p = self.write("y.cbr", rar5([("00.jpg", b"PACKED", False), ("01.jpg", b"P2", False)]))
+        asked = []
+        self.assertEqual(library.cover_image(p, unrar=lambda path, name: asked.append(name) or png(1, 1)), png(1, 1))
+        self.assertEqual(asked, ["00.jpg"])
