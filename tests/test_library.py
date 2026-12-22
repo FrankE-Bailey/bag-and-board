@@ -209,3 +209,11 @@ class TestCoverImage(unittest.TestCase):
         asked = []
         self.assertEqual(library.cover_image(p, unrar=lambda path, name: asked.append(name) or png(1, 1)), png(1, 1))
         self.assertEqual(asked, ["00.jpg"])
+
+    def test_cover_image_cbr_in_a_folder_asks_unrar_with_this_systems_separator(self):
+        # the header reader spells folders with "/", but unrar on Windows only finds "dir\\00.jpg"
+        p = self.write("z.cbr", rar4([("Some Release (Digital)/01.jpg", b"P2", False),
+                                      ("Some Release (Digital)/00.jpg", b"PACKED", False)]))
+        asked = []
+        library.cover_image(p, unrar=lambda path, name: asked.append(name) or png(1, 1))
+        self.assertEqual(asked, ["Some Release (Digital)" + os.sep + "00.jpg"])

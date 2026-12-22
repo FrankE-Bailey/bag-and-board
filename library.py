@@ -360,7 +360,8 @@ def cover_image(path: str, unrar=None):
         name = _first(_unrar_names(path))  # an archive the header reader can't follow
     if not name:
         return None
-    return (unrar or _unrar_whole)(path, name) or None
+    # the header reader spells folders with "/"; unrar on Windows only finds the file as "dir\\page.jpg"
+    return (unrar or _unrar_whole)(path, name.replace("/", os.sep)) or None
 
 
 def page_height(path: str, read_rar=None, unrar_page=None, unrar_slice=None):

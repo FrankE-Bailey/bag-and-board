@@ -75,6 +75,7 @@ def main():
     dst.close()
     src.close()
     cat = Catalogue(copy)
+    cat.sync_from_mylar(cfg.mylar_db)  # reads mylar.db only; brings Mylar's cover URLs into the copy
     lib = LibraryIndex(cat, cfg.library_roots, annuals_on=cfg.annuals_on)  # last pass's rows; never walks
     cov = Covers(cat, os.path.join(scratch, "covers"),
                  mylar_cache_dir=os.path.join(os.path.dirname(os.path.abspath(cfg.mylar_db)), "cache"))
