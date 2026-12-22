@@ -33,6 +33,7 @@ def open_db(path: str) -> sqlite3.Connection:
         c = sqlite3.connect(path, timeout=30, check_same_thread=False)
         c.execute("pragma journal_mode=wal")
         c.execute("pragma busy_timeout=30000")
+        c.execute("pragma synchronous=normal")  # safe with WAL; a power cut can only lose the last commits
         c.execute("pragma foreign_keys=on")
         version = c.execute("pragma user_version").fetchone()[0]
         for i in range(version, len(MIGRATIONS)):
