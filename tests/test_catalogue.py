@@ -55,6 +55,39 @@ class TestCatalogueParity(CatalogueCase):
             self.assertEqual(self.cat.comic_for_issue(iid), mylar_db.comic_for_issue(self.mylar, iid))
 
 
+class TestSharedIssueIds(CatalogueCase):
+    """Mylar can hold one IssueID twice: as an issue of a standalone annual series and as an annual of the parent."""
+
+    def setUp(self):
+        super().setUp()
+        c = sqlite3.connect(self.mylar)
+        c.executescript("""
+        insert into comics values ('J','Series A Annual','1988','Pub A',0,2,'q:\J');
+        insert into issues values ('j1','J','Series A Annual','1',1000,'Wanted',null,'1988-01-01',''),
+                                  ('aa1','J','Series A Annual','2',2000,'Downloaded','J 002.cbz','1989-01-01','');
+        """)
+        c.commit()
+        c.close()
+        self.cat.sync_from_mylar(self.mylar)
+
+    def test_both_copies_kept(self):
+        for mode in ("wanted", "all"):
+            for ann in (True, False):
+                self.assertEqual(self.cat.list_series(mode, ann, TODAY), mylar_db.list_series(self.mylar, mode, ann, TODAY))
+                for cid in ("A", "J"):
+                    self.assertEqual(self.cat.missing_issues(cid, mode, ann, TODAY),
+                                     mylar_db.missing_issues(self.mylar, cid, mode, ann, TODAY))
+        key = lambda i: (i["comic_id"], i["issue_id"], i["annual"])
+        for ann in (True, False):
+            self.assertEqual(sorted(self.cat.downloaded_issues(None, ann), key=key),
+                             sorted(mylar_db.downloaded_issues(self.mylar, None, ann), key=key))
+        self.assertEqual(self.cat.comic_for_issue("aa1"), mylar_db.comic_for_issue(self.mylar, "aa1"))
+
+    def test_resync_keeps_both(self):
+        self.cat.sync_from_mylar(self.mylar)
+        self.assertEqual(self.cat.counts()["issues"], 12)
+
+
 class TestCatalogueResync(CatalogueCase):
     def test_resync_follows_mylar(self):
         c = sqlite3.connect(self.mylar)

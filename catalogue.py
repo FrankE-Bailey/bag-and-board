@@ -78,17 +78,17 @@ class Catalogue:
                 insert into issues (issue_id, comic_id, series_name, number, int_number, status, location,
                                     issue_date, release_date, annual, deleted, source)
                 values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'mylar')
-                on conflict(issue_id) do update set comic_id = excluded.comic_id,
-                  series_name = excluded.series_name, number = excluded.number, int_number = excluded.int_number,
+                on conflict(issue_id, comic_id, annual) do update set series_name = excluded.series_name, number = excluded.number, int_number = excluded.int_number,
                   status = excluded.status, location = excluded.location, issue_date = excluded.issue_date,
-                  release_date = excluded.release_date, annual = excluded.annual, deleted = excluded.deleted,
+                  release_date = excluded.release_date, deleted = excluded.deleted,
                   source = 'mylar'""", issues)
             c.execute("create temp table seen_series (id text primary key)")
             c.executemany("insert or ignore into seen_series values (?)", [(s[0],) for s in series])
             c.execute("delete from series where comic_id not in (select id from seen_series)")
-            c.execute("create temp table seen_issues (id text primary key)")
-            c.executemany("insert or ignore into seen_issues values (?)", [(i[0],) for i in issues])
-            c.execute("delete from issues where source = 'mylar' and issue_id not in (select id from seen_issues)")
+            c.execute("create temp table seen_issues (id text, cid text, annual integer, primary key (id, cid, annual))")
+            c.executemany("insert or ignore into seen_issues values (?, ?, ?)", [(i[0], i[1], i[9]) for i in issues])
+            c.execute("delete from issues where source = 'mylar' and not exists (select 1 from seen_issues s "
+                      "where s.id = issues.issue_id and s.cid = issues.comic_id and s.annual = issues.annual)")
             c.execute("insert into meta (key, value) values ('mylar_synced_at', ?) "
                       "on conflict(key) do update set value = excluded.value", (repr(time.time()),))
             c.execute("commit")
@@ -118,14 +118,14 @@ class Catalogue:
                     insert into issues (issue_id, comic_id, series_name, number, int_number, status, location,
                                         issue_date, release_date, annual, deleted, cover_url, source)
                     values (?, ?, ?, ?, ?, 'Wanted', null, ?, ?, 0, 0, ?, 'comicvine')
-                    on conflict(issue_id) do nothing""",
+                    on conflict(issue_id, comic_id, annual) do nothing""",
                     (i["issue_id"], comic_id, r[0], i["number"], comicvine.int_number(i["number"]),
                      i.get("cover_date"), i.get("store_date"), i.get("cover_url")))
                 if cur.rowcount:
                     added += 1
                 elif i.get("cover_url"):
-                    c.execute("update issues set cover_url = ? where issue_id = ? and "
-                              "(cover_url is null or cover_url = '')", (i["cover_url"], i["issue_id"]))
+                    c.execute("update issues set cover_url = ? where issue_id = ? and comic_id = ? and annual = 0 "
+                              "and (cover_url is null or cover_url = '')", (i["cover_url"], i["issue_id"], comic_id))
             c.execute("update series set cv_refreshed_at = ?, cv_error = null where comic_id = ?", (now, comic_id))
             c.execute("commit")
             return added
@@ -249,7 +249,9 @@ class Catalogue:
 
     def comic_for_issue(self, issue_id: str):
         def q(c):
-            r = c.execute("select comic_id from issues where issue_id = ?", (issue_id,)).fetchone()
+            # as mylar_db: the issues table first, then annuals
+            r = c.execute("select comic_id from issues where issue_id = ? order by annual limit 1",
+                          (issue_id,)).fetchone()
             return r[0] if r else None
         return self._read(q)
 

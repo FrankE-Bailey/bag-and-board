@@ -10,11 +10,13 @@ MIGRATIONS = [
       have integer, total integer, volume integer,
       cv_refreshed_at real, cv_error text);
     create table issues (
-      issue_id text primary key,
+      issue_id text not null,
       comic_id text not null references series(comic_id) on delete cascade,
       series_name text, number text, int_number integer, status text, location text,
       issue_date text, release_date text, annual integer not null default 0, deleted integer not null default 0,
-      cover_url text, source text not null);
+      cover_url text, source text not null,
+      -- Mylar can hold one IssueID twice: an issue of a standalone annual series and an annual of its parent
+      primary key (issue_id, comic_id, annual));
     create index issues_by_series on issues(comic_id, annual, int_number);
     create table meta (key text primary key, value text);
     """,
