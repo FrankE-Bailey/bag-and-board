@@ -1,0 +1,146 @@
+// The shell: nav, the router that swaps views, health, the queue panel and the activity pane.
+import {$, el, api, store, app, emit, on, agoEl} from "./core.js";
+import {ago} from "./format.js";
+import {parse, href} from "./route.js";
+
+const finder = () => import("./finder.js");
+const VIEWS = {
+  wanted: finder, all: finder, upgrade: finder,
+};
+const NAV = [["home", "Library"], ["wanted", "Wanted"], ["upgrade", "Upgrade"], ["dead-ends", "Dead ends"],
+             ["unmatched", "Unmatched"], ["duplicates", "Duplicates"], ["variants", "Variants"], ["settings", "Settings"]];
+
+/* ---------- router ---------- */
+let cleanup = null, seq = 0;
+async function show() {
+  const {view, params} = parse(location.hash);
+  const mine = ++seq;
+  if (cleanup) { try { cleanup(); } catch (e) { console.error(e); } cleanup = null; }
+  const active = view === "all" ? "wanted" : view === "series" ? "home" : view;
+  document.querySelectorAll("#nav a").forEach(a => a.classList.toggle("on", a.dataset.view === active));
+  const root = $("#view");
+  root.replaceChildren(el("div", {class: "empty", text: "Loading…"}));
+  const load = VIEWS[view];
+  if (!load) return root.replaceChildren(el("div", {class: "panel"}, el("div", {class: "empty", text: "This page isn't built yet."})));
+  let mod;
+  try { mod = await load(); } catch (e) { return root.replaceChildren(el("div", {class: "empty", text: "Couldn't load the page: " + e.message})); }
+  if (mine !== seq) return;
+  root.replaceChildren();
+  cleanup = mod.render(root, {view, ...params}) || null;
+}
+
+/* ---------- health ---------- */
+const AIRDC_MSG = {unreachable: "AirDC++ isn't reachable — is it running with the Web Server on?",
+  login_failed: "AirDC++ login failed — check the user and password in config.ini",
+  no_hubs: "AirDC++ has no hubs connected"};
+async function health() {
+  let h;
+  try { h = await api("/api/health"); } catch (e) { h = {catalogue: "server not reachable", mylar_api: "?", airdcpp: "?"}; }
+  const box = $("#health"); box.replaceChildren();
+  const add = (label, v) => box.append(el("span", {class: "pill " + (v === "ok" ? "ok" : "bad"), text: label + ": " + v}));
+  add("Catalogue", h.catalogue === "ok" ? "ok" : "error"); add("Mylar API", h.mylar_api); add("AirDC++", h.airdcpp);
+  const msgs = [];
+  if (h.catalogue !== "ok") msgs.push(h.catalogue);
+  if (h.mylar_api !== "ok") msgs.push("Mylar's API isn't reachable — downloads still queue and are handed over once it's back.");
+  if (h.airdcpp !== "ok") msgs.push(AIRDC_MSG[h.airdcpp] || ("AirDC++: " + h.airdcpp));
+  $("#banner").textContent = msgs.join("  ·  ");
+  $("#banner").style.display = msgs.length ? "block" : "none";
+  app.airdcOk = h.airdcpp === "ok";
+  if (h.run) {
+    // a new run id means the finder restarted: any search on screen died with the old run
+    if (app.run && h.run !== app.run) emit("restart");
+    app.run = h.run;
+  }
+  emit("health", h);
+}
+
+/* ---------- queue ---------- */
+const filed = new Set();
+async function loadQueue() {
+  let items;
+  try { items = (await api("/api/queue")).items; } catch (e) { return; }
+  const q = $("#queue");
+  if (!items.length) return q.replaceChildren(el("div", {class: "empty", text: "Nothing queued."}));
+  q.replaceChildren(...items.map(it => {
+    let st;
+    if (it.state === "failed") st = el("span", {class: "st-failed", text: "failed: " + (it.error || "")});
+    else if (it.filed) st = el("span", {class: "st-finished", text: "handed to Mylar ✓"});
+    else if (it.state === "finished") st = el("span", {class: it.mylar_msg ? "st-failed" : "muted", text: it.mylar_msg || "handing to Mylar…"});
+    else st = el("span", {class: "muted", text: it.state});
+    const pct = Math.round((it.progress || 0) * 100);
+    return el("div", {class: "row"},
+      el("div", {}, el("div", {text: it.series ? it.series + " #" + it.number : "Issue " + it.issue_id}),
+        el("div", {class: "muted small", text: it.name || ""})),
+      el("span", {class: "prog", title: pct + "%"}, el("i", {style: "width:" + pct + "%"})),
+      el("div", {class: "qst"}, st, it.since ? agoEl(it.since, "muted small") : null));
+  }));
+  const newly = items.filter(it => it.filed && !filed.has(it.issue_id));
+  newly.forEach(it => filed.add(it.issue_id));
+  if (newly.length) emit("filed", newly);
+}
+
+/* ---------- activity pane: what the backend is doing, as it happens ---------- */
+const A = {after: 0, all: [], open: store.get("mad.act", "open") === "open", polls: store.get("mad.actpoll", "0") === "1",
+           unseen: 0, timer: null};
+function actRow(e) {
+  const row = el("div", {class: "ae" + (e.level === "error" ? " error" : "") + (e.poll ? " poll" : "") + (e.detail.length ? " has" : "")},
+    agoEl(e.t, "t"),
+    el("span", {class: "src src-" + e.src, text: e.src}),
+    el("span", {class: "m", text: e.msg + (e.detail.length ? "  ▸" : "")}));
+  if (e.detail.length) row.addEventListener("click", () => {
+    const open = row.querySelector("pre");
+    if (open) { open.remove(); return; }
+    row.append(el("pre", {text: e.detail.join(String.fromCharCode(10))}));
+  });
+  return row;
+}
+function actRender(entries, reset) {
+  const list = $("#act-list");
+  const atBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 30;
+  if (reset) list.textContent = "";
+  for (const e of entries) if (A.polls || !e.poll) list.append(actRow(e));
+  while (list.childElementCount > 800) list.firstElementChild.remove();
+  if (atBottom || reset) list.scrollTop = list.scrollHeight;
+}
+function actBadge() {
+  const b = $("#act-badge");
+  b.textContent = A.unseen > 99 ? "99+" : String(A.unseen);
+  b.style.display = !A.open && A.unseen ? "inline-block" : "none";
+}
+async function actPoll() {
+  try {
+    const r = await api("/api/activity?after=" + A.after);
+    if (r.entries.length) {
+      A.after = r.entries[r.entries.length - 1].seq;
+      A.all.push(...r.entries);
+      if (A.all.length > 1500) A.all.splice(0, A.all.length - 1500);
+      actRender(r.entries, false);
+      if (!A.open) { A.unseen += r.entries.filter((e) => A.polls || !e.poll).length; actBadge(); }
+    }
+  } catch (e) { /* server restarting; try again next tick */ }
+  A.timer = setTimeout(actPoll, A.open ? 1500 : 4000);
+}
+function actSetOpen(open) {
+  A.open = open; store.set("mad.act", open ? "open" : "closed");
+  $("#act").classList.toggle("closed", !open);
+  $("#act-toggle").textContent = open ? "Hide" : "Show";
+  $("#act-toggle").setAttribute("aria-expanded", String(open));
+  document.querySelector("main").style.paddingBottom = open ? "" : "60px";
+  if (open) { A.unseen = 0; actBadge(); const l = $("#act-list"); l.scrollTop = l.scrollHeight; }
+}
+
+/* ---------- wiring ---------- */
+$("#nav").replaceChildren(...NAV.map(([v, text]) => el("a", {href: href(v), "data-view": v, text})));
+$("#act-toggle").addEventListener("click", () => actSetOpen(!A.open));
+$("#act-clear").addEventListener("click", () => { A.all = []; $("#act-list").textContent = ""; });
+$("#act-poll").checked = A.polls;
+$("#act-poll").addEventListener("change", (ev) => {
+  A.polls = ev.target.checked; store.set("mad.actpoll", A.polls ? "1" : "0"); actRender(A.all, true);
+});
+setInterval(() => document.querySelectorAll(".ago[data-t]").forEach((x) => { x.textContent = ago(+x.dataset.t); }), 1000);
+on("queue", loadQueue);
+window.addEventListener("hashchange", show);
+actSetOpen(A.open);
+actPoll();
+loadQueue(); setInterval(loadQueue, 5000);
+health().then(show); setInterval(health, 15000);

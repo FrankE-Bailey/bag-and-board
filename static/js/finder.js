@@ -1,0 +1,282 @@
+// The finder: Wanted, All missing and Upgrade to digital. The series table, a series' search and its results.
+// Moved here from the old single page; what it does is unchanged.
+import {el, api, store, app, on, emit, notice} from "./core.js";
+import {size, day} from "./format.js";
+import {href} from "./route.js";
+
+const MODES = ["wanted", "all", "upgrade"];
+
+export function render(root, params) {
+  const S = {mode: MODES.includes(params.view) ? params.view : "wanted", series: [], sort: "name", dir: 1, filter: "",
+             current: null, job: null, jobTimer: null, lastJob: null, picks: new Set(), expanded: new Set(),
+             auto: store.get("mad.auto", "") === "1", smart: store.get("mad.smart", "1") === "1",
+             libTimer: null, libWas: null, libLoaded: 0, gone: false, timers: new Set()};
+  const later = (fn, ms) => { const t = setTimeout(() => { S.timers.delete(t); if (!S.gone) fn(); }, ms); S.timers.add(t); return t; };
+  store.set("mad.mode", S.mode);
+
+  /* ---------- the view's markup ---------- */
+  const modeBtn = (m, text, title) => el("button", {type: "button", class: S.mode === m ? "on" : "", title,
+    onclick: () => { location.hash = href(m); }, text});
+  const countEl = el("span", {class: "muted small"});
+  const libstat = el("span", {class: "muted small", title: "The library index: every comic file in the library, matched to its issue; one page of each is measured (digital pages are about 3056 px tall)"});
+  const filter = el("input", {type: "search", placeholder: "Filter series or publisher", "aria-label": "Filter",
+                              oninput: (e) => { S.filter = e.target.value; renderSeries(); }});
+  const auto = el("input", {type: "checkbox", onchange: (e) => { S.auto = e.target.checked; store.set("mad.auto", S.auto ? "1" : ""); }});
+  auto.checked = S.auto;
+  const smart = el("input", {type: "checkbox", onchange: (e) => { S.smart = e.target.checked; store.set("mad.smart", S.smart ? "1" : "0"); }});
+  smart.checked = S.smart;
+  const th = (key, text, cls) => el("th", {class: cls || null, "data-sort": key || null, text,
+    onclick: key ? () => {
+      if (S.sort === key) S.dir = -S.dir; else { S.sort = key; S.dir = (key === "missing" || key === "wanted") ? -1 : 1; }
+      renderSeries();
+    } : null});
+  const tbody = el("tbody", {});
+  const detailBox = el("section", {class: "panel detail"},
+    el("div", {class: "empty", text: "Click a series to search AirDC++ for its missing issues."}));
+  root.append(el("div", {class: "finder"},
+    el("section", {class: "panel"},
+      el("div", {class: "bar"},
+        el("div", {class: "toggle", role: "group", "aria-label": "Which issues count as missing"},
+          modeBtn("wanted", "Wanted only"), modeBtn("all", "All missing"),
+          modeBtn("upgrade", "Upgrade to digital", "Issues you have as scans (pages under 2000 px tall) that a digital release could replace. The replaced scan goes to the Recycle Bin.")),
+        filter,
+        el("label", {class: "small", title: "When a search finishes, queue each issue's highest pick-score result (digital, Empire, largest file — points set in config.ini). Trades are never picked."}, auto, " Auto-download best"),
+        el("label", {class: "small", title: "Smart Search: when a search's results also match other issues in this search, use them and skip those issues' own searches. Far fewer searches, but an issue filled this way only sees what came back for another issue's search."}, smart, " Smart Search"),
+        countEl, libstat),
+      el("div", {class: "scroll"},
+        el("table", {},
+          el("thead", {}, el("tr", {},
+            th("name", "Series"), th("publisher", "Publisher"), th(null, "Have", "n"),
+            th("missing", S.mode === "upgrade" ? "Scans" : "Missing", "n"), th("wanted", S.mode === "upgrade" ? "" : "Wanted", "n"))),
+          tbody))),
+    detailBox));
+
+  /* ---------- health ---------- */
+  function buttons() {
+    root.querySelectorAll("[data-needs-airdc]").forEach(b => { b.disabled = !app.airdcOk || (b.dataset.needsPicks !== undefined && !S.picks.size); });
+  }
+  const offs = [on("health", buttons), on("restart", () => { if (S.job) loseJob(); }),
+                on("filed", () => later(loadSeries, 20000))];  // give Mylar time to move the file and update the DB
+
+  /* ---------- series list ---------- */
+  function what() { return S.mode === "upgrade" ? "scans to upgrade" : "missing issues"; }
+  async function libStatus() {
+    let wait = 60000;
+    try {
+      const l = await api("/api/library");
+      const n = (x) => Number(x).toLocaleString();
+      if (l.state === "running") {
+        libstat.textContent = "Library index: " + n(l.done) + " of " + n(l.total) + " files read";
+        wait = 5000;
+        if (S.mode === "upgrade" && Date.now() - (S.libLoaded || 0) > 30000) { S.libLoaded = Date.now(); loadSeries(); }
+      } else if (l.state === "done" || (l.state === "idle" && l.files)) {
+        libstat.textContent = n(l.files) + " files · " + n(l.unmatched) + " unmatched · " + n(l.upgradable) + " scans could be upgraded";
+        if (S.libWas === "running" && S.mode === "upgrade") loadSeries();
+      } else {
+        libstat.textContent = l.error ? "Library index failed: " + l.error : "";
+      }
+      S.libWas = l.state;
+    } catch (e) { libstat.textContent = ""; }
+    S.libTimer = later(libStatus, wait);
+  }
+  async function loadSeries() {
+    try { S.series = (await api("/api/series?mode=" + S.mode)).series; }
+    catch (e) { S.series = []; countEl.textContent = e.message; return renderSeries(e.message); }
+    if (!S.gone) renderSeries();
+  }
+  function renderSeries(err) {
+    const f = S.filter.toLowerCase();
+    const rows = S.series.filter(s => !f || (s.name || "").toLowerCase().includes(f) || (s.publisher || "").toLowerCase().includes(f));
+    const k = S.sort;
+    rows.sort((a, b) => {
+      const x = a[k], y = b[k];
+      const c = typeof x === "number" ? x - y : String(x || "").localeCompare(String(y || ""), undefined, {sensitivity: "base"});
+      return c * S.dir || String(a.name).localeCompare(String(b.name));
+    });
+    tbody.replaceChildren();
+    for (const s of rows) {
+      tbody.append(el("tr", {class: S.current && S.current.comic_id === s.comic_id ? "cur" : "", onclick: () => openSeries(s)},
+        el("td", {}, el("span", {text: s.name}), " ", el("span", {class: "muted small", text: s.year ? "(" + s.year + ")" : ""})),
+        el("td", {class: "muted", text: s.publisher || ""}),
+        el("td", {class: "n muted", text: s.have + "/" + s.total}),
+        el("td", {class: "n", text: s.missing}),
+        el("td", {class: "n", text: S.mode === "upgrade" ? "" : s.wanted})));
+    }
+    if (!err) countEl.textContent = rows.length + " series";
+  }
+
+  /* ---------- detail / search ---------- */
+  function detail(...kids) { detailBox.replaceChildren(...kids); }
+  // only: issue ids asked for by name (the gallery's Search button): searched even if they're dead ends
+  async function openSeries(s, only) {
+    S.current = s; S.picks.clear(); S.expanded.clear(); stopJob(); renderSeries();
+    const head = el("div", {class: "bar"}, el("strong", {text: s.name}), el("span", {class: "muted small", text: s.year ? "(" + s.year + ")" : ""}));
+    detail(head, el("div", {class: "empty", text: "Loading " + what() + "…"}));
+    let issues;
+    try { issues = (await api("/api/series/" + encodeURIComponent(s.comic_id) + "/issues?mode=" + S.mode)).issues; }
+    catch (e) { return detail(head, el("div", {class: "empty", text: e.message})); }
+    if (S.current !== s || S.gone) return;
+    if (only) {
+      issues = issues.filter(i => only.includes(i.issue_id));
+      if (!issues.length) return detail(head, el("div", {class: "empty", text: "That issue isn't missing in this mode."}));
+      return issues.length > 40 ? askRange(head, issues) : startSearch(head, issues.map(i => i.issue_id), issues.length);
+    }
+    if (!issues.length) return detail(head, el("div", {class: "empty", text: S.mode === "upgrade" ? "No scans in this series." : "Nothing missing in this mode."}));
+    // dead ends (the last two searches found nothing) sit out until their retry date, unless asked for
+    const dead = issues.filter(i => i.status === "Dead end");
+    if (dead.length) {
+      const back = day(Math.min(...dead.map(i => i.retry_after)));
+      if (dead.length === issues.length) {
+        return detail(head, el("div", {class: "prompt"},
+          el("span", {text: "All " + issues.length + " " + what() + " are dead ends: their last two searches found nothing. They're searched again from " + back + "."}),
+          el("button", {type: "button", "data-needs-airdc": true, disabled: !app.airdcOk, text: "Search them anyway",
+                        onclick: () => issues.length > 40 ? askRange(head, issues) : startSearch(head, issues.map(i => i.issue_id), issues.length)})));
+      }
+      head.append(el("span", {class: "muted small", text: "· " + dead.length + " dead end" + (dead.length === 1 ? "" : "s") + " skipped until " + back}));
+      issues = issues.filter(i => i.status !== "Dead end");
+    }
+    if (issues.length > 40) return askRange(head, issues);
+    startSearch(head, issues.map(i => i.issue_id), issues.length);
+  }
+  function askRange(head, issues) {
+    const from = el("input", {type: "number", min: 1, max: issues.length, value: 1, "aria-label": "From"});
+    const to = el("input", {type: "number", min: 1, max: issues.length, value: Math.min(40, issues.length), "aria-label": "To"});
+    const go = (ids) => startSearch(head, ids, ids.length);
+    const mins = (n) => "about " + Math.ceil(n * 15 / 60) + "–" + Math.ceil(n * 45 / 60) + " min";
+    const btn = (text, cls, fn) => el("button", {type: "button", class: cls, "data-needs-airdc": true, disabled: !app.airdcOk, onclick: fn, text});
+    detail(head, el("div", {class: "prompt"},
+      el("span", {text: issues.length + " " + what() + ". Searches are paced to protect the hubs."}),
+      btn("All (" + mins(issues.length) + ")", "", () => go(issues.map(i => i.issue_id))),
+      btn("First 40", "primary", () => go(issues.slice(0, 40).map(i => i.issue_id))),
+      el("span", {text: "Range"}), from, el("span", {text: "to"}), to,
+      btn("Search range", "", () => {
+        const a = Math.max(1, +from.value | 0), b = Math.min(issues.length, +to.value | 0);
+        if (b >= a) go(issues.slice(a - 1, b).map(i => i.issue_id));
+      }),
+      el("span", {class: "muted small", text: "Positions in the list: issue #" + issues[0].number + " is 1."})));
+  }
+  async function startSearch(head, ids, n) {
+    if (!app.airdcOk) {
+      return detail(head, el("div", {class: "empty"}, el("span", {text: n + " " + what() + ". Search is off until AirDC++ is reachable. "}),
+        el("button", {type: "button", onclick: () => openSeries(S.current), text: "Retry"})));
+    }
+    detail(head, el("div", {class: "empty", text: "Starting search…"}));
+    try {
+      const r = await api("/api/series/" + encodeURIComponent(S.current.comic_id) + "/search", {mode: S.mode, issue_ids: ids, auto: S.auto, smart: S.smart});
+      S.job = {id: r.job, head, auto: S.auto};
+      pollJob();
+    } catch (e) { detail(head, el("div", {class: "empty", text: e.message})); }
+  }
+  function stopJob() { if (S.jobTimer) clearTimeout(S.jobTimer); S.jobTimer = null; S.job = null; S.lastJob = null; }
+  function loseJob() {
+    // its picks point at the dead run, so they can't be downloaded: clear them and say what to do
+    if (S.jobTimer) { clearTimeout(S.jobTimer); S.jobTimer = null; }
+    S.picks.clear();
+    renderJob({state: "lost", progress: {}, issues: (S.lastJob && S.lastJob.issues) || []});
+  }
+  async function pollJob() {
+    if (!S.job) return;
+    const mine = S.job;
+    if (S.jobTimer) { clearTimeout(S.jobTimer); S.jobTimer = null; }
+    let j;
+    try { j = await api("/api/jobs/" + mine.id); }
+    catch (e) {
+      // "No such search": the finder restarted and the search went with it. Stop waiting on it.
+      if (e.message === "No such search") { if (S.job === mine) loseJob(); return; }
+      j = null;
+    }
+    if (S.job !== mine || S.gone) return;
+    if (j) { S.lastJob = j; renderJob(j); }
+    if (!j || j.state === "queued" || j.state === "running") S.jobTimer = later(pollJob, 2000);
+  }
+  function renderJob(j) {
+    const head = S.job.head;
+    const p = j.progress || {};
+    let status;
+    if (j.state === "queued") status = "Waiting for the previous search to finish…";
+    else if (j.state === "running") status = "Searching #" + (p.current || "") + " (" + Math.min(p.done + 1, p.total) + " of " + p.total + ")" +
+      (p.held > 15 ? " — AirDC++ is holding searches back for " + (p.held >= 90 ? Math.round(p.held / 60) + " min" : p.held + " s") +
+        " (its hub search queue is busy, usually while new downloads look for sources)" : "");
+    else if (j.state === "done") status = "Searched " + p.total + " issue" + (p.total === 1 ? "" : "s") + ". " +
+      (S.job.auto ? "The best pick (★) for each issue was sent to the queue — see Activity for details." : "Tick what you want, then Download.");
+    else if (j.state === "cancelled") status = "This search was replaced by a newer one.";
+    else if (j.state === "lost") status = "This search stopped because the finder was restarted. Click the series again to search.";
+    else status = "Search failed: " + (j.error || "unknown error");
+    const dlBtn = el("button", {type: "button", class: "primary right", "data-needs-airdc": true, "data-needs-picks": true,
+      disabled: !S.picks.size || !app.airdcOk, onclick: download, text: "Download ticked (" + S.picks.size + ")"});
+    const bar = el("div", {class: "bar"}, el("span", {class: "small " + (j.state === "error" || j.state === "lost" ? "st-failed" : "muted"), text: status}), dlBtn);
+    const list = el("div", {});
+    for (const iss of j.issues) {
+      if (!iss.query) continue;
+      const box = el("div", {class: "issue"});
+      box.append(el("h3", {}, el("span", {text: (iss.annual ? "Annual #" : "#") + iss.number}),
+        el("span", {class: "muted small", text: iss.status + (iss.query.startsWith('from "') ? " · Smart Search: found in the “" + iss.query.slice(6, -1) + "” results" : " · searched “" + iss.query + "”")})));
+      if (!iss.results.length) {
+        box.append(el("div", {class: "muted small", text: "Nothing found" + (iss.hidden ? " (" + iss.hidden + " non-matching hidden)" : "")}));
+      } else {
+        const all = S.expanded.has(iss.issue_id);
+        const grid = el("div", {class: "res"});
+        for (const r of (all ? iss.results : iss.results.slice(0, 5))) {
+          const cb = el("input", {type: "checkbox", "aria-label": "Download " + r.name, checked: S.picks.has(r.rid), disabled: j.state === "lost", onchange: (e) => {
+            if (e.target.checked) S.picks.add(r.rid); else S.picks.delete(r.rid);
+            dlBtn.textContent = "Download ticked (" + S.picks.size + ")"; dlBtn.disabled = !S.picks.size || !app.airdcOk;
+          }});
+          grid.append(cb, el("span", {class: "name" + (r.best ? " best" : ""), title: r.best ? "best pick — auto-download takes this one" : null,
+              text: (r.best ? "★ " : "") + r.name}), el("span", {class: "num", text: size(r.size)}),
+            el("span", {class: "num", title: "users sharing it", text: r.sources + " src"}),
+            el("span", {class: "num", title: "free upload slots", text: r.free_slots + " slots"}),
+            el("span", {class: "num", title: "pick score: digital + Empire + largest file (config.ini [scoring])", text: r.pick + " pick"}),
+            el("span", {class: "num", title: "match score", text: r.score}));
+        }
+        box.append(grid);
+        if (iss.results.length > 5 || iss.hidden) {
+          const more = el("div", {class: "small muted"});
+          if (iss.results.length > 5) more.append(el("button", {type: "button", class: "linkish", onclick: () => {
+            if (all) S.expanded.delete(iss.issue_id); else S.expanded.add(iss.issue_id);
+            renderJob(S.lastJob || j);
+          }, text: all ? "show top 5" : "show all (" + iss.results.length + ")"}), " ");
+          if (iss.hidden) more.append(el("span", {text: iss.hidden + " non-matching hidden"}));
+          box.append(more);
+        }
+      }
+      list.append(box);
+    }
+    detail(head, bar, list);
+  }
+  async function download() {
+    if (!S.job || !S.picks.size) return;
+    const picks = [...S.picks];
+    try {
+      const r = await api("/api/download", {job: S.job.id, picks});
+      const bad = r.results.filter(x => !x.ok);
+      for (const x of r.results) if (x.ok) S.picks.delete(x.rid);
+      notice(bad.length ? bad.length + " not queued: " + [...new Set(bad.map(x => x.error))].join("; ") : "");
+      emit("queue");
+      if (S.lastJob) renderJob(S.lastJob);
+    } catch (e) { notice(e.message); }
+  }
+
+  /* ---------- start ---------- */
+  // #/wanted?series=<id>&issues=<id,id>: open that series and search those issues straight away
+  async function start() {
+    await loadSeries();
+    if (!params.series || S.gone) return;
+    const only = (params.issues || "").split(",").filter(Boolean);
+    history.replaceState(null, "", href(S.mode));  // a reload shouldn't search again
+    let s = S.series.find(x => x.comic_id === params.series);
+    if (!s) {
+      try { s = (await api("/api/series/" + encodeURIComponent(params.series) + "/gallery")).series; }
+      catch (e) { return detail(el("div", {class: "empty", text: e.message})); }
+    }
+    if (!S.gone) openSeries(s, only.length ? only : null);
+  }
+  start();
+  libStatus();
+
+  return () => {
+    S.gone = true;
+    for (const t of S.timers) clearTimeout(t);
+    if (S.jobTimer) clearTimeout(S.jobTimer);
+    offs.forEach(off => off());
+  };
+}

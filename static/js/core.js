@@ -1,0 +1,52 @@
+// DOM helpers shared by every view. Data from the server is only ever set as text or attributes: never as HTML.
+import {ago} from "./format.js";
+
+export const $ = (s, root = document) => root.querySelector(s);
+
+export function el(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (k === "text") e.textContent = v;
+    else if (k === "class") e.className = v;
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else if (v !== false && v != null) e.setAttribute(k, v === true ? "" : v);
+  }
+  for (const k of kids) if (k != null) e.append(k.nodeType ? k : document.createTextNode(String(k)));
+  return e;
+}
+
+export async function api(path, body) {
+  const r = await fetch(path, body === undefined ? {} : {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+  let data = null;
+  try { data = await r.json(); } catch (e) { data = {error: "Bad response from server"}; }
+  if (!r.ok) throw new Error((data && data.error) || ("HTTP " + r.status));
+  return data;
+}
+
+export const store = {
+  get(k, d) { try { return localStorage.getItem(k) || d; } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} },
+};
+
+// what the shell knows that views need: AirDC++'s health, and events ("health", "restart", "filed", "queue")
+export const app = {airdcOk: false, run: null, bus: new EventTarget()};
+export function emit(name, detail) { app.bus.dispatchEvent(new CustomEvent(name, {detail})); }
+export function on(name, fn) {
+  const h = (e) => fn(e.detail);
+  app.bus.addEventListener(name, h);
+  return () => app.bus.removeEventListener(name, h);
+}
+
+// a time that keeps saying how long ago it was (the shell refreshes every .ago[data-t] each second)
+export function agoEl(t, cls) {
+  return el("span", {class: "ago " + (cls || ""), "data-t": String(t), text: ago(t),
+                     title: new Date(t * 1000).toLocaleString()});
+}
+
+// the strip under the header for a message the user should see and dismiss
+export function notice(text) {
+  const box = $("#dlmsg");
+  if (!box) return;
+  box.replaceChildren(el("span", {text}), el("button", {type: "button", onclick: () => notice(""), text: "dismiss"}));
+  box.style.display = text ? "block" : "none";
+}
