@@ -35,7 +35,9 @@ SEED_RESULTS = 500  # a busy series in a busy year can pass the usual 200
 
 class JobRunner:
     def __init__(self, airdc, gap: float, collect_wait: float, sleep=time.sleep, clock=time.monotonic, feed=None,
-                 weights=None):
+                 weights=None, on_searched=None):
+        # on_searched(comic_id, [(issue_id, annual, found)]): a finished search's outcome per issue (dead ends)
+        self.on_searched = on_searched
         self.feed = feed or activity.FEED
         self.weights = dict(config.SCORING_DEFAULTS, **(weights or {}))
         self.autopick = None  # (job_id, rids) -> results, set to DownloadManager.queue once that exists
@@ -176,6 +178,8 @@ class JobRunner:
             found = sum(1 for x in job["issues"] if x["results"])
             self.feed.add("search", "Search %s %s: %s — %d of %d issues have matches"
                           % (jid, job["state"], job["series"], found, len(job["issues"])))
+            if job["state"] == "done" and self.on_searched and not job.get("upgrade"):
+                self._report(job)
             if job["state"] == "done" and job["auto"]:
                 self._auto_download(job)
         except Exception as e:  # AirDCError or anything unexpected: never leave a job "running"
@@ -184,6 +188,14 @@ class JobRunner:
             with self.lock:
                 job["state"], job["error"] = "error", str(e) or type(e).__name__
             self.feed.add("search", "Search %s failed: %s" % (jid, job["error"]), level="error")
+
+    def _report(self, job):
+        out = [(x["issue"]["issue_id"], bool(x["issue"].get("annual")), bool(x["results"]))
+               for x in job["issues"] if x["query"] is not None]
+        try:
+            self.on_searched(job["comic_id"], out)
+        except Exception:  # noqa: BLE001 - recording outcomes must never fail the search
+            log.exception("search outcomes for %s not recorded", job["id"])
 
     def _auto_download(self, job):
         with self.lock:

@@ -149,6 +149,31 @@ class TestSearchJob(unittest.TestCase):
         r.run_pending()
         self.assertEqual(r.get(jid)["issues"][0]["hidden"], 2)
 
+    def test_on_searched_reports_outcomes(self):
+        r = self.make(answers={"Terra Obscura 2": [R("a", "Terra Obscura 002 (2003).cbr")]})
+        got = []
+        r.on_searched = lambda cid, out: got.append((cid, out))
+        r.submit("C1", "Terra Obscura", [issue(2, "a2"), issue(3, "a3")])
+        r.run_pending()
+        self.assertEqual(got, [("C1", [("a2", False, True), ("a3", False, False)])])
+
+    def test_cancelled_job_reports_nothing(self):
+        r = self.make()
+        got = []
+        r.on_searched = lambda cid, out: got.append(cid)
+        r.submit("C1", "Terra Obscura", [issue(1)])
+        r.submit("C2", "Other", [issue(1)])  # replaces the first before it runs
+        r.run_pending()
+        self.assertEqual(got, ["C2"])
+
+    def test_upgrade_search_reports_nothing(self):
+        r = self.make()
+        got = []
+        r.on_searched = lambda cid, out: got.append(cid)
+        r.submit("C1", "Terra Obscura", [issue(1)], upgrade=True)  # no digital copy isn't "no release"
+        r.run_pending()
+        self.assertEqual(got, [])
+
     def test_replace_job_same_series(self):
         r = self.make()
         j1 = r.submit("C1", "Terra Obscura", [issue(1)])

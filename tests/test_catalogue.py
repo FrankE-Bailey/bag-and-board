@@ -106,6 +106,43 @@ class TestHaveFromDisk(CatalogueCase):
         self.assertEqual([s["comic_id"] for s in self.cat.list_series("wanted", True, TODAY)], ["A", "B"])
 
 
+class TestDeadEnds(CatalogueCase):
+    DAY = 86400.0
+
+    def status(self, iid, now, mode="all"):
+        return {i["issue_id"]: i for i in self.cat.missing_issues("A", mode, True, TODAY, now=now)}.get(iid)
+
+    def test_two_empty_searches_make_a_dead_end(self):
+        self.cat.record_searches("A", [("a2", False, False)], 1000.0)
+        self.cat.record_searches("A", [("a2", False, False), ("aa1", True, False)], 2000.0)
+        i = self.status("a2", 3000.0)
+        self.assertEqual((i["status"], i["retry_after"]), ("Dead end", 2000.0 + 14 * self.DAY))
+        self.assertEqual(self.status("aa1", 3000.0)["status"], "Wanted")  # searched once
+        self.assertEqual(self.status("a2", 3000.0, "wanted")["status"], "Dead end")  # still listed as wanted
+        self.assertNotIn("retry_after", self.status("aa1", 3000.0))
+
+    def test_one_empty_search_isnt(self):
+        self.cat.record_searches("A", [("a2", False, False)], 1000.0)
+        self.assertEqual(self.status("a2", 2000.0)["status"], "Wanted")
+
+    def test_dead_end_expires_after_14_days(self):
+        self.cat.record_searches("A", [("a2", False, False)], 1000.0)
+        self.cat.record_searches("A", [("a2", False, False)], 2000.0)
+        self.assertEqual(self.status("a2", 2000.0 + 14 * self.DAY + 1)["status"], "Wanted")
+
+    def test_a_find_clears_it(self):
+        for t, found in ((1000.0, False), (2000.0, False), (3000.0, True)):
+            self.cat.record_searches("A", [("a2", False, found)], t)
+        self.assertEqual(self.status("a2", 4000.0)["status"], "Wanted")
+        self.cat.record_searches("A", [("a2", False, False)], 5000.0)  # one miss after a find
+        self.assertEqual(self.status("a2", 6000.0)["status"], "Wanted")
+
+    def test_annual_and_issue_kept_apart(self):
+        self.cat.record_searches("A", [("aa1", False, False)], 1000.0)  # same id, but the issue, not the annual
+        self.cat.record_searches("A", [("aa1", False, False)], 2000.0)
+        self.assertEqual(self.status("aa1", 3000.0)["status"], "Wanted")
+
+
 class TestSharedIssueIds(CatalogueCase):
     """Mylar can hold one IssueID twice: as an issue of a standalone annual series and as an annual of the parent."""
 

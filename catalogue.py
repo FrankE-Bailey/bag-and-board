@@ -29,6 +29,8 @@ _CANDIDATE_DISK = ("status not in (?, ?) and not exists (select 1 from files f w
                    "and f.issue_id = issues.issue_id and f.annual = issues.annual and f.variant is null)")
 MISSING_FILE = "Missing file"  # Mylar says Downloaded, but no file for it is on disk
 WANTED = ("Wanted", MISSING_FILE)
+DEAD_END = "Dead end"  # the last two searches found nothing: skipped by series searches for a while
+DEAD_END_FOR = 14 * 86400.0
 FILE_COLS = ("key", "path", "size", "mtime", "height", "comic_id", "issue_id", "annual", "how", "reason", "tags",
              "grp", "kind", "variant", "seen_at")
 
@@ -212,9 +214,14 @@ class Catalogue:
             return out
         return self._read(q)
 
-    def missing_issues(self, comic_id: str, mode: str, annuals_on: bool, today: str) -> list:
+    def missing_issues(self, comic_id: str, mode: str, annuals_on: bool, today: str, now=None) -> list:
+        """As mylar_db's, plus: an issue searched twice in a row with nothing found shows "Dead end" with
+        retry_after (epoch seconds), until 14 days after the latest of those searches."""
+        now = time.time() if now is None else now
+
         def q(c):
             out = _missing(c, comic_id, mode, annuals_on, today)
+            _mark_dead_ends(c, comic_id, out, now)
             vol = _volume(c, comic_id)
             for i in out:
                 i["volume"] = None if i["annual"] else vol  # an annual's run is numbered on its own
@@ -273,6 +280,12 @@ class Catalogue:
             r = c.execute("select location from series where comic_id = ?", (comic_id,)).fetchone()
             return str(r[0]) if r and r[0] else None
         return self._read(q)
+
+    def record_searches(self, comic_id: str, outcomes, now: float):
+        """[(issue_id, annual, found)] from one finished search."""
+        self._read(lambda c: c.executemany(
+            "insert into searches (comic_id, issue_id, annual, searched_at, found) values (?, ?, ?, ?, ?)",
+            [(comic_id, iid, 1 if a else 0, now, 1 if found else 0) for iid, a, found in outcomes]))
 
     # ---------- the library index ----------
 
@@ -423,6 +436,22 @@ def _missing(c, comic_id, mode, annuals_on, today):
                         year=year, status=status, annual=annual))
     return res
 
+
+def _mark_dead_ends(c, comic_id, items, now):
+    if not items:
+        return
+    hist = {}
+    args = [] if comic_id is None else [comic_id]
+    for cid, iid, a, t, found in c.execute(
+            "select comic_id, issue_id, annual, searched_at, found from searches %s order by searched_at desc"
+            % ("" if comic_id is None else "where comic_id = ?"), args):
+        h = hist.setdefault((cid, iid, a), [])
+        if len(h) < 2:
+            h.append((t, found))
+    for i in items:
+        h = hist.get((i["comic_id"], i["issue_id"], 1 if i["annual"] else 0), [])
+        if len(h) == 2 and not h[0][1] and not h[1][1] and now < h[0][0] + DEAD_END_FOR:
+            i["status"], i["retry_after"] = DEAD_END, h[0][0] + DEAD_END_FOR
 
 def _volume(c, comic_id):
     r = c.execute("select volume from series where comic_id = ?", (comic_id,)).fetchone()
