@@ -276,7 +276,8 @@ def main():
     cv = ComicVine(cfg.comicvine_key) if cfg.comicvine_key else None
     refresh = CatalogueRefresh(cat, cfg.mylar_db, cv, activity.FEED)
     # every comic file under the library folders, matched to its issue: "have" comes from these from the first pass
-    lib = LibraryIndex(cat, cfg.library_roots, json_cache=os.path.join(HERE, "data", "library-cache.json"))
+    lib = LibraryIndex(cat, cfg.library_roots, json_cache=os.path.join(HERE, "data", "library-cache.json"),
+                       annuals_on=cfg.annuals_on)
     # each finished search's outcome per issue: two empty searches in a row make a dead end
     runner = JobRunner(airdc, cfg.search_gap, cfg.collect_wait, weights=cfg.scoring,
                        on_searched=lambda cid, out: cat.record_searches(cid, out, time.time()))

@@ -13,6 +13,8 @@ ISSUES = [
     ("A", "a05", 0, "0.5", "2019-06-01", None, None),
     ("T", "t1", 0, "1", "2018-03-01", None, None),
     ("B", "b616", 0, "616a", "2003-01-01", None, "Batman 616A (2003).cbr"),
+    ("A", "a1mu", 0, "1.MU", "2017-01-01", None, None),
+    ("A", "a7b", 0, "7B", "2020-07-01", None, None),
 ]
 
 
@@ -51,6 +53,17 @@ class TestMatchFile(unittest.TestCase):
     def test_number_not_in_series(self):
         self.assertEqual(li.match_file(r"q:\L\A\Series A 009 (2020).cbz", index()),
                          (None, None, None, None, "no #9 in this series"))
+
+    def test_suffixed_numbers(self):
+        self.assertEqual(li.match_file(r"q:\L\A\Series A 001.MU (2017).cbr", index()), ("A", "a1mu", 0, "number", None))
+        self.assertEqual(li.match_file(r"q:\L\A\Series A 007B (2020).cbr", index()), ("A", "a7b", 0, "number", None))
+        # a suffixed number with no such issue is never taken for the plain number
+        self.assertEqual(li.match_file(r"q:\L\A\Series A 002.AU (2020).cbr", index()),
+                         (None, None, None, None, "no #2.au in this series"))
+
+    def test_assignment_to_a_vanished_issue_is_ignored(self):
+        p = r"q:\L\A\Series A 002 (2020).cbz"
+        self.assertEqual(li.match_file(p, index({li._key(p): ("A", "gone", 0)})), ("A", "a2", 0, "number", None))
 
     def test_unknown_folder(self):
         self.assertEqual(li.match_file(r"q:\L\Other\x 001.cbz", index()), (None, None, None, None, "folder isn't a series"))
@@ -233,16 +246,16 @@ class TestLibraryIndex(IndexCase):
         self.assertEqual((st["variants"], st["digital"], st["matched"]), (1, 0, 1))
 
     def test_duplicates(self):
-        self.put(self.a, "Series A 002 (2020).cbr", 1500)
-        self.put(self.a, "Series A 002 (2020).cbz", 1600)
+        self.put(self.a, "Series A 001 (2019).cbr", 1500)
+        self.put(self.a, "Series A 001 (2019).cbz", 1600)
         ix = self.index()
         ix.run_once()
         d = ix.duplicates()
         self.assertEqual(len(d), 1)
         self.assertEqual((d[0]["comic_id"], d[0]["issue_id"], d[0]["annual"], d[0]["series"], d[0]["number"]),
-                         ("A", "a2", False, "Series A", "2"))
+                         ("A", "a1", False, "Series A", "1"))
         self.assertEqual(sorted(f["path"] for f in d[0]["files"]),
-                         [os.path.join(self.a, "Series A 002 (2020).cbr"), os.path.join(self.a, "Series A 002 (2020).cbz")])
+                         [os.path.join(self.a, "Series A 001 (2019).cbr"), os.path.join(self.a, "Series A 001 (2019).cbz")])
         self.assertEqual(set(d[0]["files"][0]), {"path", "kind", "height", "grp", "size"})
         self.assertEqual(ix.status()["duplicates"], 1)
         self.assertEqual(ix.scans()[0]["height"], 1600)  # the tallest copy stands for the issue
@@ -383,6 +396,98 @@ class TestLibraryIndex(IndexCase):
         ix.run_once()
         self.assertEqual((ix.status()["state"], ix.status()["done"]), ("done", 4))
         self.assertTrue(all(r["height"] == 1437 for r in self.cat.files()))
+
+    def test_drive_sleeps_while_measuring(self):
+        self.standard()
+        ix = self.index()
+        ix.run_once()
+        before = sorted(r["key"] for r in self.cat.files())
+        for r in self.cat.files():
+            os.utime(r["path"], (5, 5))  # changed: measured again
+        away = self.lib + "-asleep"
+
+        def measure(path):
+            if os.path.isdir(self.lib):
+                os.rename(self.lib, away)  # the drive drops out under the pass
+            if not os.path.exists(path):
+                raise OSError("device not ready")
+            return 1400
+        ix.measure = measure
+        ix.run_once()
+        self.assertEqual(ix.status()["state"], "error")
+        self.assertEqual(sorted(r["key"] for r in self.cat.files()), before)
+        self.assertEqual(ix.status()["files"], 4)
+
+    def test_system_folders_skipped(self):
+        self.standard()
+        self.put(os.path.join(self.lib, "$RECYCLE.BIN", "S-1-5"), "Series A 001.cbz", 1400)
+        self.put(os.path.join(self.lib, ".hidden"), "Series A 001.cbz", 1400)
+        ix = self.index()
+        ix.run_once()
+        self.assertEqual(ix.status()["files"], 4)
+
+    def test_unreadable_subfolder_keeps_its_rows(self):
+        self.standard()
+        ix = self.index()
+        ix.run_once()
+        before = sorted(r["key"] for r in self.cat.files())
+        locked = os.path.join(self.lib, "Pub B")
+
+        def walk(top, onerror=None):
+            for folder, dirs, names in os.walk(top):
+                if os.path.normcase(folder) == os.path.normcase(os.path.dirname(locked)):
+                    dirs[:] = [d for d in dirs if os.path.join(folder, d) != locked]
+                    onerror(PermissionError(13, "Access is denied", locked))
+                yield folder, dirs, names
+        ix.walk = walk
+        ix.run_once()
+        self.assertEqual(ix.status()["state"], "done")
+        self.assertEqual(sorted(r["key"] for r in self.cat.files()), before)  # b1 kept, not "vanished"
+
+    def test_upgrade_list_keeps_the_old_rules(self):
+        m = sqlite3.connect(self.mylar)
+        m.execute("update annuals set Status = 'Downloaded'")
+        m.commit()
+        m.close()
+        self.cat.sync_from_mylar(self.mylar)
+        self.put(self.a, "Series A 003.cbz", 1400)                # a3 is Skipped
+        self.put(self.a, "Series A Annual 001 (2020).cbz", 1400)  # aa1 Downloaded
+        self.put(self.a, "Series A Annual 002 (2020).cbz", 1400)  # aa2 Downloaded, but deleted
+        self.put(self.a, "Series A 001.cbz", 1400)
+        ix = self.index()
+        ix.run_once()
+        self.assertEqual([i["issue_id"] for i in ix.scans()], ["a1", "aa1"])
+        self.assertEqual(ix.status()["upgradable"], 2)
+        off = self.index(annuals_on=False)
+        self.assertEqual([i["issue_id"] for i in off.scans()], ["a1"])
+        self.assertEqual(off.status()["upgradable"], 1)
+
+    def test_note_uses_the_upgraded_series(self):
+        c = sqlite3.connect(self.cat.path)  # one IssueID held twice, as Mylar can: here in series B as an issue
+        c.execute("insert into issues (issue_id, comic_id, annual, number, status, source) "
+                  "values ('aa1', 'B', 0, '1', 'Downloaded', 'mylar')")
+        c.commit()
+        c.close()
+        ix = self.index()
+        ix.run_once()
+        new = self.put(self.a, "Series A Annual 001 (2020) (digital) (Zone-Empire).cbz", 2600)
+        ix.note("aa1", new, 2600, comic_id="A", annual=True)
+        row = {r["path"]: r for r in self.cat.files()}[new]
+        self.assertEqual((row["comic_id"], row["annual"]), ("A", 1))
+
+    def test_assignment_dropped_when_its_issue_goes(self):
+        self.standard()
+        ix = self.index()
+        ix.run_once()
+        other = os.path.join(self.lib, "Other", "x 001.cbz")
+        ix.assign(other, "B", "b2")
+        m = sqlite3.connect(self.mylar)
+        m.execute("delete from issues where IssueID = 'b2'")
+        m.commit()
+        m.close()
+        self.cat.sync_from_mylar(self.mylar)
+        ix.run_once()
+        self.assertEqual({r["path"]: r["reason"] for r in ix.unmatched()}, {other: "folder isn't a series"})
 
     def test_default_roots(self):
         self.assertEqual([li._key(r) for r in self.index().default_roots()], [li._key(self.lib)])

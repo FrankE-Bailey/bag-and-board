@@ -40,6 +40,9 @@ class FakeAirDC:
         self.current[i] = pattern
         return self.queue_time
 
+    def status(self):
+        return getattr(self, "st", "ok")
+
     def results(self, i, count=200):
         self.counts[self.current.get(i)] = count
         return list(self.answers.get(self.current.get(i), []))
@@ -165,6 +168,15 @@ class TestSearchJob(unittest.TestCase):
         r.submit("C2", "Other", [issue(1)])  # replaces the first before it runs
         r.run_pending()
         self.assertEqual(got, ["C2"])
+
+    def test_no_outcomes_when_the_hubs_dropped(self):
+        r = self.make()
+        got = []
+        r.on_searched = lambda cid, out: got.append(cid)
+        self.air.st = "no_hubs"  # nothing found because nothing could be asked
+        r.submit("C1", "Terra Obscura", [issue(1)])
+        r.run_pending()
+        self.assertEqual(got, [])
 
     def test_upgrade_search_reports_nothing(self):
         r = self.make()

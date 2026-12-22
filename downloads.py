@@ -70,7 +70,7 @@ class DownloadManager:
                  verify_after: float = VERIFY_AFTER, stall_after: float = STALL_AFTER, wall=time.time,
                  measure=library.page_height, recycle=recycle, on_upgrade=None, store=None):
         # Upgrade mode: measure(path) -> page height; recycle(path) bins the replaced scan;
-        # on_upgrade(issue_id, new_path, height) tells the library check about the new file
+        # on_upgrade(issue_id, new_path, height, comic_id, annual) tells the library index about the new file
         self.measure, self.recycle, self.on_upgrade = measure, recycle, on_upgrade
         self.clock, self.keep_done, self.wall = clock, keep_done, wall  # wall: epoch time the page shows as "2 min ago"
         self.stall_after, self.last_tick, self._watcher, self._stalled = stall_after, None, None, False
@@ -132,7 +132,8 @@ class DownloadManager:
                 self.items_by_issue[iid] = dict(issue_id=iid, comic_id=iss["comic_id"], series=iss["series"],
                                                 number=iss["number"], name=iss.get("result_name", ""),
                                                 state="queued", progress=0.0, error=None, filed=False, mylar_msg=None,
-                                                since=self.wall(), upgrade_from=iss.get("upgrade_from"))
+                                                since=self.wall(), upgrade_from=iss.get("upgrade_from"),
+                                                annual=bool(iss.get("annual")))
             out.append(dict(rid=rid, issue_id=iid, ok=True, error=None))
             self.feed.add("download", "Queued %s #%s: %s → %s" % (iss["series"], iss["number"],
                                                                  iss.get("result_name", ""), self._sub(iid)))
@@ -387,7 +388,7 @@ class DownloadManager:
                        % (dest, e), filed=True)
             return
         if self.on_upgrade:
-            self.on_upgrade(item["issue_id"], target, h)
+            self.on_upgrade(item["issue_id"], target, h, item["comic_id"], item.get("annual", False))
         try:
             self.mylar.recheck_files(item["comic_id"])
         except MylarApiError as e:

@@ -190,6 +190,15 @@ class JobRunner:
             self.feed.add("search", "Search %s failed: %s" % (jid, job["error"]), level="error")
 
     def _report(self, job):
+        # nothing found means nothing to find only if the hubs were there to ask: after an outage, record nothing
+        try:
+            st = self.airdc.status()
+        except Exception:  # noqa: BLE001
+            st = "unreachable"
+        if st != "ok":
+            self.feed.add("search", "Search %s: AirDC++ says %s, so its empty results don't count towards dead ends"
+                          % (job["id"], st))
+            return
         out = [(x["issue"]["issue_id"], bool(x["issue"].get("annual")), bool(x["results"]))
                for x in job["issues"] if x["query"] is not None]
         try:

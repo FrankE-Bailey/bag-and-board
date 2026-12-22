@@ -20,11 +20,16 @@ from catalogue import CatalogueError
 from library import is_scan, page_height
 
 log = logging.getLogger(__name__)
+UPGRADE_STATUSES = ("Downloaded", "Archived")
 _GONE = object()  # a file that vanished between the walk and its measuring
 
 COMIC_EXT = (".cbr", ".cbz", ".cb7", ".pdf", ".zip", ".rar")
 _PARSE_EXT = {".zip": ".cbz", ".rar": ".cbr"}  # the matcher only knows comic extensions
 _ANNUAL = re.compile(r"\bannual\b", re.I)
+# "001.MU", "616A", "7B": a number with a letter suffix is its own issue, never the plain number
+_SUFFIXED = re.compile(r"(?:^|[\s#])(\d+)(?:\.([A-Za-z]+)|(?!st\b|nd\b|rd\b|th\b)([A-Za-z]{1,2}))(?=\s|$)")
+_BRACKETS = re.compile(r"[\(\[][^\)\]]*[\)\]]")
+SKIP_FOLDERS = {"$recycle.bin", "system volume information"}  # and any folder named ".x" or "$x"
 _NOT_GROUP = {"digital", "c2c", "noads", "webrip", "hybrid", "hd", "f", "fixed", "cover only"}
 
 
@@ -67,19 +72,23 @@ class SeriesIndex:
 
     @classmethod
     def build(cls, rows_series, rows_issues, assignments):
-        idx = cls(assignments=dict(assignments))
+        idx = cls()
         for cid, name, location in rows_series:
             if location:
                 idx.by_folder[_key(location)] = cid
             if name and _ANNUAL.search(name):
                 idx.annual_series.add(cid)
+        known = set()
         for cid, iid, annual, number, issue_date, release_date, location in rows_issues:
             annual = 1 if annual else 0
+            known.add((cid, iid, annual))
             if location:
                 idx.by_mylar_name[(cid, os.path.basename(location.replace("\\", "/")).lower())] = (iid, annual)
             if number is not None and str(number).strip():
                 k = (cid, annual, matcher.normalise_issue(str(number)))
                 idx.by_number.setdefault(k, []).append((iid, _year(issue_date, release_date)))
+        # a hand match to an issue the catalogue no longer has is dropped: the file is matched afresh
+        idx.assignments = {k: v for k, v in assignments.items() if (v[0], v[1], 1 if v[2] else 0) in known}
         return idx
 
 
@@ -99,15 +108,21 @@ def match_file(path: str, idx: SeriesIndex):
     if hit:
         return cid, hit[0], hit[1], "mylar", None
     p = _parse(name)
-    if not p or p.issue is None:
+    number = p.issue if p else None
+    sx = None
+    for m in _SUFFIXED.finditer(_BRACKETS.sub(" ", os.path.splitext(name)[0].replace("_", " "))):
+        sx = m
+    if sx and (number is None or matcher.normalise_issue(sx.group(1)) == number):
+        number = str(int(sx.group(1))) + ("." + sx.group(2) if sx.group(2) else sx.group(3)).lower()
+    if number is None:
         return None, None, None, None, "no issue number in the name"
     annual = 1 if _ANNUAL.search(name) and cid not in idx.annual_series else 0
-    what = ("annual #%s" if annual else "#%s") % p.issue
-    cands = idx.by_number.get((cid, annual, p.issue), [])
+    what = ("annual #%s" if annual else "#%s") % number
+    cands = idx.by_number.get((cid, annual, number), [])
     if not cands:
         return None, None, None, None, "no %s in this series" % what
     if len(cands) > 1:
-        if p.year is None:
+        if not p or p.year is None:
             return None, None, None, None, "%s matches %d issues" % (what, len(cands))
         dist = sorted((min((abs(y - p.year) for y in years), default=10 ** 6), iid) for iid, years in cands)
         if dist[0][0] == dist[1][0]:
@@ -149,8 +164,9 @@ class LibraryIndex:
     Also stands in for the old LibraryScan: scans(), note(), status() and start() keep their shapes."""
 
     def __init__(self, cat, roots=(), json_cache=None, measure=None, feed=None, every: float = 6 * 3600,
-                 workers: int = 2, walk=os.walk, clock=time.time):
+                 workers: int = 2, walk=os.walk, clock=time.time, annuals_on: bool = True):
         self.cat, self.roots, self.json_cache = cat, tuple(roots), json_cache
+        self.annuals_on = annuals_on  # Upgrade mode lists annuals only when Mylar has them on
         self.measure = measure or page_height
         self.feed = feed or activity.FEED
         self.every, self.workers, self.walk, self.clock = every, workers, walk, clock
@@ -210,14 +226,24 @@ class LibraryIndex:
         idx = SeriesIndex.build(series, issues, assigned)
         with self.lock:
             self.state, self.done, self.total, self.error, self._edits = "running", 0, 0, None, []
-        paths, errors = {}, []
+        paths, errors, skipped = {}, [], []
         for root in roots:
             if not os.path.isdir(root):
                 errors.append("%s can't be reached" % root)
                 break
-            for folder, _, names in self.walk(root, onerror=errors.append):
+
+            def onerror(e, root=root):
+                # a locked folder below the root is skipped (its files keep their last rows); anything else,
+                # like the drive going to sleep, stops the pass
+                f = getattr(e, "filename", None)
+                if isinstance(e, PermissionError) and f and _key(f) != _key(root):
+                    skipped.append(f)
+                else:
+                    errors.append(e)
+            for folder, dirs, names in self.walk(root, onerror=onerror):
                 if errors:
                     break
+                dirs[:] = [d for d in dirs if d.lower() not in SKIP_FOLDERS and not d.startswith((".", "$"))]
                 for n in names:
                     if is_comic(n):
                         p = os.path.join(folder, n)
@@ -231,6 +257,8 @@ class LibraryIndex:
             try:
                 st = os.stat(p)
             except OSError:
+                if not os.path.isdir(os.path.dirname(p)):
+                    return self._fail("%s stopped answering during the pass; kept the last index" % os.path.dirname(p))
                 continue
             entries.append((key, p, st.st_size, int(st.st_mtime)))
         with self.lock:
@@ -254,6 +282,14 @@ class LibraryIndex:
                     heights[key] = h
                     with self.lock:
                         self.done += 1
+        # a file that vanished after the walk is only believed gone if its folder (and the root) still answers:
+        # a drive that dropped out mid-pass must not record the library as emptied
+        for root in roots:
+            if not os.path.isdir(root):
+                return self._fail("%s stopped answering during the pass; kept the last index" % root)
+        for key, p, _, _ in entries:
+            if heights.get(key) is _GONE and not os.path.isdir(os.path.dirname(p)):
+                return self._fail("%s stopped answering during the pass; kept the last index" % os.path.dirname(p))
         now = self.clock()
         rows = {}
         for key, p, size, mtime in entries:
@@ -261,6 +297,13 @@ class LibraryIndex:
             if h is _GONE:
                 continue
             rows[key] = self._row(p, key, size, mtime, h, match_file(p, idx), now)
+        if skipped:
+            locked = tuple(_key(f) + os.sep for f in skipped)
+            for k, r in old.items():
+                if k not in rows and k.startswith(locked):
+                    rows[k] = r
+            self.feed.add("library", "Library: couldn't open %d folder%s; kept their files from the last pass"
+                          % (len(skipped), "" if len(skipped) == 1 else "s"), skipped[:20], level="error")
         with self.edit_lock:
             with self.lock:
                 for op, x in self._edits or []:
@@ -339,10 +382,11 @@ class LibraryIndex:
                 if replaced:
                     self._edits.append(("gone", (row["comic_id"], row["issue_id"], row["key"])))
 
-    def note(self, issue_id: str, path: str, height):
-        """An upgrade just replaced an issue's file: record the new one, and forget its copies that are gone."""
+    def note(self, issue_id: str, path: str, height, comic_id=None, annual=None):
+        """An upgrade just replaced an issue's file: record the new one, and forget its copies that are gone.
+        comic_id/annual say which copy of the issue it was (Mylar can hold one IssueID in two series)."""
         try:
-            k = self.cat.issue_key(issue_id)
+            k = (comic_id, 1 if annual else 0) if comic_id is not None else self.cat.issue_key(issue_id)
             if k is None:
                 return
             cid, annual = k
@@ -389,27 +433,33 @@ class LibraryIndex:
                 rows = list(self.rows.values())
                 full = [r for r in rows if r["issue_id"] and not r["variant"]]
                 per = collections.Counter((r["comic_id"], r["issue_id"], r["annual"]) for r in full)
-                kinds_per = collections.defaultdict(set)
-                for r in full:
-                    kinds_per[(r["comic_id"], r["issue_id"], r["annual"])].add(r["kind"])
                 kinds = collections.Counter(r["kind"] for r in full)
                 self._stats = dict(files=len(rows), matched=sum(1 for r in rows if r["issue_id"]),
                                    unmatched=sum(1 for r in rows if not r["issue_id"]),
                                    scans=kinds["scan"], digital=kinds["digital"], unknown=kinds["unknown"],
                                    variants=sum(1 for r in rows if r["issue_id"] and r["variant"]),
-                                   duplicates=sum(1 for n in per.values() if n > 1),
-                                   upgradable=sum(1 for k in kinds_per.values() if k == {"scan"}))
-            return dict(self._stats, state=self.state, done=self.done, total=self.total,
-                        finished_at=self.finished_at, error=self.error)
+                                   duplicates=sum(1 for n in per.values() if n > 1))
+            out = dict(self._stats, state=self.state, done=self.done, total=self.total,
+                       finished_at=self.finished_at, error=self.error)
+        try:
+            out["upgradable"] = len(self.scans())  # what Upgrade mode lists
+        except CatalogueError:
+            out["upgradable"] = None
+        return out
 
     def scans(self, comic_id=None) -> list:
-        """Issues whose every copy is a scan: Upgrade mode's list. path/height are the tallest copy's."""
+        """Issues whose every copy is a scan: Upgrade mode's list. path/height are the tallest copy's.
+        As the old check: only issues Mylar has (Downloaded or Archived), annuals only with annuals on,
+        never a deleted annual."""
         info = self.cat.issue_info()
         out = []
         for (cid, iid, annual), files in self._by_issue().items():
             if comic_id is not None and cid != comic_id:
                 continue
             if not all(f["kind"] == "scan" for f in files) or (cid, iid, annual) not in info:
+                continue
+            i = info[(cid, iid, annual)]
+            if i["status"] not in UPGRADE_STATUSES or i["deleted"] or (annual and not self.annuals_on):
                 continue
             best = max(files, key=lambda f: (f["height"] or 0, f["size"] or 0))
             i = info[(cid, iid, annual)]

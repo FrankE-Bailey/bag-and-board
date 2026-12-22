@@ -402,7 +402,7 @@ class TestUpgrade(unittest.TestCase):
         self.assertFalse(os.path.exists(self.sub()))
         self.assertEqual(self.mylar.calls, [])  # not handed to Mylar: its duplicate check could keep the scan
         self.assertEqual(self.mylar.rechecks, ["A"])
-        self.assertEqual(self.noted, [("a2", new, 3056)])
+        self.assertEqual(self.noted, [("a2", new, 3056, self.runner.issue["comic_id"], False)])
         item = self.dm.items()[0]
         self.assertTrue(item["filed"])
         self.assertIn("replaced Series A 002 (2020).cbz", item["mylar_msg"])

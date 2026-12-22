@@ -365,10 +365,12 @@ class Catalogue:
         """(comic_id, issue_id, annual) -> series, number, year, status: for listing files by issue."""
         def q(c):
             out = {}
-            for cid, iid, a, name, num, status, idate, rdate in c.execute(
-                    "select comic_id, issue_id, annual, series_name, number, status, issue_date, release_date from issues"):
+            for cid, iid, a, name, num, status, idate, rdate, deleted in c.execute(
+                    "select comic_id, issue_id, annual, series_name, number, status, issue_date, release_date, deleted "
+                    "from issues"):
                 d = mylar_db._effective_date(rdate, idate)
-                out[(cid, iid, a)] = dict(series=name, number=str(num), year=int(d[:4]) if d else None, status=status)
+                out[(cid, iid, a)] = dict(series=name, number=str(num), year=int(d[:4]) if d else None, status=status,
+                                          deleted=bool(deleted))
             return out
         return self._read(q)
 
