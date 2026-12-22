@@ -98,5 +98,276 @@ class TestDescribe(unittest.TestCase):
         self.assertIsNone(li.describe(n, 40 * 2**20, None)["variant"])
 
 
+import json
+import os
+import shutil
+import sqlite3
+import tempfile
+import threading
+
+import catalogue
+from activity import Activity
+from tests.fakes import make_fixture_db
+
+
+class IndexCase(unittest.TestCase):
+    """A real folder tree for the fixture's two series, plus a folder that isn't a series."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.lib = os.path.join(self.tmp.name, "Comics")
+        self.a = os.path.join(self.lib, "Pub A", "Series A")
+        self.b = os.path.join(self.lib, "Pub B", "Series B")
+        for d in (self.a, self.b, os.path.join(self.lib, "Other")):
+            os.makedirs(d)
+        self.mylar = os.path.join(self.tmp.name, "mylar.db")
+        make_fixture_db(self.mylar)
+        self.relocate(self.a, self.b)
+        self.cat = catalogue.Catalogue(os.path.join(self.tmp.name, "app.db"))
+        self.cat.sync_from_mylar(self.mylar)
+        self.heights = {}
+        self.measured = []
+        self.feed = Activity()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def relocate(self, a, b):
+        m = sqlite3.connect(self.mylar)
+        m.execute("update comics set ComicLocation = ? where ComicID = 'A'", (a,))
+        m.execute("update comics set ComicLocation = ? where ComicID = 'B'", (b,))
+        m.commit()
+        m.close()
+
+    def put(self, folder, name, height=None, size=30 * 2**20):
+        p = os.path.join(folder, name)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "wb") as f:
+            f.truncate(size)  # sparse: big without the disk
+        self.heights[name] = height
+        return p
+
+    def measure(self, path):
+        self.measured.append(os.path.basename(path))
+        return self.heights.get(os.path.basename(path))
+
+    def index(self, **kw):
+        kw.setdefault("measure", self.measure)
+        kw.setdefault("feed", self.feed)
+        return li.LibraryIndex(self.cat, **kw)
+
+    def standard(self):
+        self.put(self.a, "Series A 001.cbz", 1400)                       # Mylar's recorded name for a1: scan
+        self.put(self.a, "Series A 002 (2020) (digital) (Zone-Empire).cbz", 2500)
+        self.put(self.b, "b1.cbz", 3000)
+        self.put(os.path.join(self.lib, "Other"), "x 001.cbz", 1500)
+
+
+class TestLibraryIndex(IndexCase):
+    def test_indexes_and_matches(self):
+        self.standard()
+        ix = self.index()
+        ix.run_once()
+        st = ix.status()
+        self.assertEqual((st["state"], st["files"], st["matched"], st["unmatched"]), ("done", 4, 3, 1))
+        self.assertEqual((st["scans"], st["digital"], st["unknown"], st["duplicates"]), (1, 2, 0, 0))
+        self.assertEqual(ix.unmatched(), [dict(path=os.path.join(self.lib, "Other", "x 001.cbz"),
+                                               reason="folder isn't a series", size=30 * 2**20)])
+        rows = {r["issue_id"]: r for r in self.cat.files()}
+        self.assertEqual((rows["a2"]["how"], rows["a2"]["kind"], rows["a2"]["grp"]), ("number", "digital", "Zone-Empire"))
+        self.assertEqual(rows["a1"]["how"], "mylar")
+        self.assertIsNotNone(self.cat.indexed_at())
+        self.assertIn("Library: 4 files — 3 matched, 1 unmatched, 1 scans, 0 duplicates",
+                      [e["msg"] for e in self.feed.since(0)])
+
+    def test_heights_reused(self):
+        self.standard()
+        self.index().run_once()
+        self.measured.clear()
+        ix = self.index()
+        ix.run_once()
+        self.assertEqual(self.measured, [])
+        self.assertEqual(ix.status()["scans"], 1)
+
+    def test_rows_loaded_at_start(self):
+        self.standard()
+        self.index().run_once()
+        self.assertEqual(len(self.index().scans()), 1)  # a fresh index answers before its first pass
+
+    def test_json_cache_imported(self):
+        p = self.put(self.a, "Series A 001.cbz", None)
+        st = os.stat(p)
+        cache = os.path.join(self.tmp.name, "library-cache.json")
+        with open(cache, "w") as f:
+            json.dump({os.path.normcase(p): [st.st_size, int(st.st_mtime), 1450]}, f)
+        ix = self.index(json_cache=cache)
+        ix.run_once()
+        self.assertEqual(self.measured, [])
+        self.assertEqual(ix.scans()[0]["height"], 1450)
+
+    def test_scans_and_upgrade_shape(self):
+        self.standard()
+        ix = self.index()
+        ix.run_once()
+        self.assertEqual(ix.scans(), [dict(issue_id="a1", comic_id="A", series="Series A", number="1", year=2019,
+                                           annual=False, status="Downloaded",
+                                           path=os.path.join(self.a, "Series A 001.cbz"), height=1400)])
+        self.assertEqual(ix.scans("B"), [])
+
+    def test_digital_file_is_not_a_scan(self):
+        self.put(self.a, "Series A 001.cbz", 1400)
+        self.put(self.a, "Series A 001 (2019) (digital) (Zone-Empire).cbr", 2600)
+        ix = self.index()
+        ix.run_once()
+        self.assertEqual(ix.scans(), [])  # one digital copy means it isn't an upgrade candidate
+
+    def test_variant_not_counted(self):
+        self.put(self.a, "Series A 002 (2020) (Artgerm Variant) (digital).cbz", 2500, size=4 * 2**20)
+        ix = self.index()
+        ix.run_once()
+        self.assertEqual(ix.variants(), [dict(path=os.path.join(self.a, "Series A 002 (2020) (Artgerm Variant) (digital).cbz"),
+                                              comic_id="A", issue_id="a2", number="2", label="Artgerm Variant")])
+        self.assertEqual(ix.variants("B"), [])
+        st = ix.status()
+        self.assertEqual((st["variants"], st["digital"], st["matched"]), (1, 0, 1))
+
+    def test_duplicates(self):
+        self.put(self.a, "Series A 002 (2020).cbr", 1500)
+        self.put(self.a, "Series A 002 (2020).cbz", 1600)
+        ix = self.index()
+        ix.run_once()
+        d = ix.duplicates()
+        self.assertEqual(len(d), 1)
+        self.assertEqual((d[0]["comic_id"], d[0]["issue_id"], d[0]["annual"], d[0]["series"], d[0]["number"]),
+                         ("A", "a2", False, "Series A", "2"))
+        self.assertEqual(sorted(f["path"] for f in d[0]["files"]),
+                         [os.path.join(self.a, "Series A 002 (2020).cbr"), os.path.join(self.a, "Series A 002 (2020).cbz")])
+        self.assertEqual(set(d[0]["files"][0]), {"path", "kind", "height", "grp", "size"})
+        self.assertEqual(ix.status()["duplicates"], 1)
+        self.assertEqual(ix.scans()[0]["height"], 1600)  # the tallest copy stands for the issue
+
+    def test_assign(self):
+        self.standard()
+        ix = self.index()
+        ix.run_once()
+        other = os.path.join(self.lib, "Other", "x 001.cbz")
+        ix.assign(other, "B", "b2")
+        self.assertEqual(ix.status()["unmatched"], 0)
+        ix.run_once()
+        self.assertEqual({r["issue_id"]: r["how"] for r in self.cat.files()}["b2"], "assigned")
+        with self.assertRaises(ValueError):
+            ix.assign(os.path.join(self.lib, "nope.cbz"), "B", "b2")
+        with self.assertRaises(ValueError):
+            ix.assign(other, "B", "a2")  # a2 isn't in series B
+
+    def test_note(self):
+        self.standard()
+        ix = self.index()
+        ix.run_once()
+        old = os.path.join(self.a, "Series A 001.cbz")
+        os.remove(old)  # the upgrade recycled the scan
+        new = self.put(self.a, "Series A 001 (2019) (digital) (Zone-Empire).cbz", 2600)
+        ix.note("a1", new, 2600)
+        self.assertEqual(ix.scans(), [])
+        self.assertEqual({r["path"] for r in self.cat.files() if r["issue_id"] == "a1"}, {new})
+        ix.run_once()
+        self.assertEqual({r["path"] for r in self.cat.files() if r["issue_id"] == "a1"}, {new})
+
+    def test_note_during_a_pass_survives_it(self):
+        self.standard()
+        ix = self.index()
+        new = os.path.join(self.a, "Series A 001 (2019) (digital) (Zone-Empire).cbz")
+
+        def measure(path):  # the upgrade lands while the pass is measuring
+            if path.endswith("x 001.cbz"):
+                os.remove(os.path.join(self.a, "Series A 001.cbz"))
+                self.put(self.a, os.path.basename(new), 2600)
+                ix.note("a1", new, 2600)
+            return self.measure(path)
+        ix.measure = measure
+        ix.workers = 1
+        ix.run_once()
+        self.assertEqual({r["path"] for r in self.cat.files() if r["issue_id"] == "a1"}, {new})
+        self.assertEqual(ix.scans(), [])
+
+    def test_unreadable_root_keeps_last_index(self):
+        self.standard()
+        ix = self.index()
+        ix.run_once()
+        before = sorted(r["key"] for r in self.cat.files())
+
+        def walk(top, onerror=None):
+            onerror(OSError("drive asleep"))
+            return iter(())
+        ix.walk = walk
+        ix.run_once()
+        st = ix.status()
+        self.assertEqual(st["state"], "error")
+        self.assertIn("drive asleep", st["error"])
+        self.assertEqual(sorted(r["key"] for r in self.cat.files()), before)
+        self.assertEqual(st["files"], 4)
+
+    def test_missing_root(self):
+        self.standard()
+        ix = self.index(roots=(os.path.join(self.tmp.name, "gone"),))
+        ix.run_once()
+        self.assertEqual(ix.status()["state"], "error")
+        self.assertIsNone(self.cat.indexed_at())
+
+    def test_file_vanishes_mid_pass(self):
+        self.standard()
+        ix = self.index()
+
+        def measure(path):
+            if path.endswith("x 001.cbz"):
+                os.remove(path)
+                raise OSError("gone")
+            return self.measure(path)
+        ix.measure = measure
+        ix.run_once()
+        st = ix.status()
+        self.assertEqual((st["state"], st["files"]), ("done", 3))
+
+    def test_moved_series_folder(self):
+        self.standard()
+        ix = self.index(roots=(self.lib,))
+        ix.run_once()
+        moved = os.path.join(self.lib, "Pub A", "Series A (2020)")
+        shutil.move(self.a, moved)
+        self.relocate(moved, self.b)
+        self.cat.sync_from_mylar(self.mylar)
+        ix.run_once()
+        paths = {r["issue_id"]: r["path"] for r in self.cat.files() if r["issue_id"]}
+        self.assertTrue(paths["a1"].startswith(moved))
+        self.assertTrue(all(not r["path"].startswith(self.a + os.sep) for r in self.cat.files()))
+        self.assertEqual(ix.status()["matched"], 3)
+
+    def test_read_during_index_write(self):
+        self.standard()
+        ix = self.index()
+        errors, stop = [], threading.Event()
+
+        def reader():
+            while not stop.is_set():
+                try:
+                    self.cat.missing_issues("A", "all", True, "2026-12-22")
+                    self.cat.files()
+                except Exception as e:  # noqa: BLE001 - any error fails the test
+                    errors.append(e)
+        t = threading.Thread(target=reader)
+        t.start()
+        try:
+            for _ in range(10):
+                ix.run_once()
+        finally:
+            stop.set()
+            t.join()
+        self.assertEqual(errors, [])
+
+    def test_default_roots(self):
+        self.assertEqual([li._key(r) for r in self.index().default_roots()], [li._key(self.lib)])
+        self.assertEqual(self.index(roots=("q:\\x",)).roots_now(), ("q:\\x",))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -4,6 +4,7 @@ While the app runs side by side with Mylar, the catalogue is copied from mylar.d
 from ComicVine with issues Mylar doesn't know yet. Its query methods answer exactly as the mylar_db functions of the
 same name do, so callers only change where they read from."""
 import datetime
+import json
 import logging
 import os
 import sqlite3
@@ -23,6 +24,8 @@ FAIL_STREAK = 3  # this many failed lookups in a row means ComicVine itself (or 
 
 EXCLUDED = mylar_db.EXCLUDED
 _CANDIDATE = "(location is null or location = '' or status = 'Wanted') and status not in (?, ?)"
+FILE_COLS = ("key", "path", "size", "mtime", "height", "comic_id", "issue_id", "annual", "how", "reason", "tags",
+             "grp", "kind", "variant", "seen_at")
 
 
 class CatalogueError(Exception):
@@ -265,6 +268,95 @@ class Catalogue:
             r = c.execute("select location from series where comic_id = ?", (comic_id,)).fetchone()
             return str(r[0]) if r and r[0] else None
         return self._read(q)
+
+    # ---------- the library index ----------
+
+    def index_inputs(self):
+        """(series rows, issue rows, assignments) as library_index.SeriesIndex.build takes them."""
+        def q(c):
+            series = c.execute("select comic_id, name, location from series").fetchall()
+            issues = c.execute("select comic_id, issue_id, annual, number, issue_date, release_date, location "
+                               "from issues").fetchall()
+            assigned = {k: (cid, iid, a) for k, cid, iid, a in
+                        c.execute("select key, comic_id, issue_id, annual from assignments")}
+            return series, issues, assigned
+        return self._read(q)
+
+    def replace_files(self, rows: list, finished_at: float):
+        """The whole index, swapped in at once: readers see the old one or the new one, never half."""
+        def q(c):
+            c.execute("begin immediate")
+            try:
+                c.execute("delete from files")
+                c.executemany("insert into files (%s) values (%s)" % (", ".join(FILE_COLS), ", ".join("?" * len(FILE_COLS))),
+                              [_file_values(r) for r in rows])
+                c.execute("insert into meta (key, value) values ('library_indexed_at', ?) "
+                          "on conflict(key) do update set value = excluded.value", (str(finished_at),))
+                c.execute("commit")
+            except BaseException:
+                c.execute("rollback")
+                raise
+        self._read(q)
+
+    def upsert_file(self, row: dict):
+        def q(c):
+            c.execute("insert or replace into files (%s) values (%s)" % (", ".join(FILE_COLS), ", ".join("?" * len(FILE_COLS))),
+                      _file_values(row))
+        self._read(q)
+
+    def delete_files(self, keys):
+        def q(c):
+            c.executemany("delete from files where key = ?", [(k,) for k in keys])
+        self._read(q)
+
+    def files(self) -> list:
+        def q(c):
+            out = []
+            for r in c.execute("select %s from files" % ", ".join(FILE_COLS)):
+                d = dict(zip(FILE_COLS, r))
+                d["tags"] = json.loads(d["tags"]) if d["tags"] else []
+                out.append(d)
+            return out
+        return self._read(q)
+
+    def indexed_at(self):
+        def q(c):
+            r = c.execute("select value from meta where key = 'library_indexed_at'").fetchone()
+            return float(r[0]) if r else None
+        return self._read(q)
+
+    def set_assignment(self, key: str, comic_id: str, issue_id: str, annual: int):
+        self._read(lambda c: c.execute(
+            "insert or replace into assignments (key, comic_id, issue_id, annual) values (?, ?, ?, ?)",
+            (key, comic_id, issue_id, 1 if annual else 0)))
+
+    def issue_key(self, issue_id: str):
+        """(comic_id, annual) of an issue, the issues table first as comic_for_issue does, or None."""
+        def q(c):
+            r = c.execute("select comic_id, annual from issues where issue_id = ? order by annual limit 1",
+                          (issue_id,)).fetchone()
+            return (r[0], r[1]) if r else None
+        return self._read(q)
+
+    def has_issue(self, comic_id: str, issue_id: str, annual: int) -> bool:
+        return self._read(lambda c: c.execute(
+            "select 1 from issues where comic_id = ? and issue_id = ? and annual = ?",
+            (comic_id, issue_id, 1 if annual else 0)).fetchone() is not None)
+
+    def issue_info(self) -> dict:
+        """(comic_id, issue_id, annual) -> series, number, year, status: for listing files by issue."""
+        def q(c):
+            out = {}
+            for cid, iid, a, name, num, status, idate, rdate in c.execute(
+                    "select comic_id, issue_id, annual, series_name, number, status, issue_date, release_date from issues"):
+                d = mylar_db._effective_date(rdate, idate)
+                out[(cid, iid, a)] = dict(series=name, number=str(num), year=int(d[:4]) if d else None, status=status)
+            return out
+        return self._read(q)
+
+
+def _file_values(r):
+    return tuple(json.dumps(r.get("tags") or []) if k == "tags" else r.get(k) for k in FILE_COLS)
 
 
 def _read_mylar(m):

@@ -3,13 +3,24 @@
 Files are matched (in order) by a manual assignment, by the filename Mylar recorded for an issue of the
 folder's series, then by the folder's series plus the issue number in the name. Nothing here touches the files.
 """
+import collections
+import json
+import logging
 import os
 import re
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
+import activity
 import matcher
 import variants
-from library import is_scan
+from catalogue import CatalogueError
+from library import is_scan, page_height
+
+log = logging.getLogger(__name__)
+_GONE = object()  # a file that vanished between the walk and its measuring
 
 COMIC_EXT = (".cbr", ".cbz", ".cb7", ".pdf", ".zip", ".rar")
 _PARSE_EXT = {".zip": ".cbz", ".rar": ".cbr"}  # the matcher only knows comic extensions
@@ -130,3 +141,302 @@ def describe(path: str, size, height) -> dict:
     if _in_variants_folder(path) or variants.is_variant(name, size):
         variant = variants.label(name) or "variant"
     return dict(tags=tags, grp=_group(tags), kind=kind, variant=variant)
+
+
+class LibraryIndex:
+    """Walks the library roots, keeps one row per comic file in app.db, and answers from those rows.
+
+    Also stands in for the old LibraryScan: scans(), note(), status() and start() keep their shapes."""
+
+    def __init__(self, cat, roots=(), json_cache=None, measure=None, feed=None, every: float = 6 * 3600,
+                 workers: int = 2, walk=os.walk, clock=time.time):
+        self.cat, self.roots, self.json_cache = cat, tuple(roots), json_cache
+        self.measure = measure or page_height
+        self.feed = feed or activity.FEED
+        self.every, self.workers, self.walk, self.clock = every, workers, walk, clock
+        self.lock = threading.RLock()       # self.rows and the progress fields
+        self.edit_lock = threading.RLock()  # one writer of app.db's files at a time: a pass's swap, note, assign
+        self.pass_lock = threading.Lock()
+        self.state, self.done, self.total, self.finished_at, self.error = "idle", 0, 0, None, None
+        self._edits = None  # while a pass runs: changes made meanwhile, applied again to its result
+        self._stats = None
+        self._cache = None
+        try:
+            self.rows = {r["key"]: r for r in cat.files()}  # the last pass, so answers are right from the start
+        except CatalogueError as e:
+            log.warning("library index not loaded: %s", e)
+            self.rows = {}
+
+    # --- roots -----------------------------------------------------------
+    def default_roots(self) -> list:
+        """The deepest folder holding every series folder (one per drive)."""
+        series = self.cat.index_inputs()[0]
+        by_drive = collections.defaultdict(list)
+        for _, _, loc in series:
+            if loc:
+                n = os.path.normpath(loc)
+                by_drive[os.path.splitdrive(n)[0].lower()].append(n)
+        out = []
+        for locs in by_drive.values():
+            try:
+                out.append(os.path.commonpath(locs))
+            except ValueError:
+                out.extend(sorted(set(locs)))
+        return out
+
+    def roots_now(self) -> tuple:
+        return self.roots or tuple(self.default_roots())
+
+    # --- a pass ------------------------------------------------------------
+    def start(self):
+        threading.Thread(target=self._loop, daemon=True, name="library-index").start()
+
+    def run_once(self):
+        with self.pass_lock:
+            try:
+                self._pass()
+            finally:
+                with self.lock:
+                    self._edits = None
+
+    def _pass(self):
+        try:
+            series, issues, assigned = self.cat.index_inputs()
+            roots = self.roots or tuple(self.default_roots())
+        except CatalogueError as e:
+            return self._fail("couldn't read the catalogue: %s" % e)
+        if not roots:
+            return self._fail("no library folder: no series has a folder yet")
+        idx = SeriesIndex.build(series, issues, assigned)
+        with self.lock:
+            self.state, self.done, self.total, self.error, self._edits = "running", 0, 0, None, []
+        paths, errors = {}, []
+        for root in roots:
+            if not os.path.isdir(root):
+                errors.append("%s can't be reached" % root)
+                break
+            for folder, _, names in self.walk(root, onerror=errors.append):
+                if errors:
+                    break
+                for n in names:
+                    if is_comic(n):
+                        p = os.path.join(folder, n)
+                        paths.setdefault(_key(p), p)
+            if errors:
+                break
+        if errors:
+            return self._fail("couldn't read the library: %s" % errors[0])
+        entries = []
+        for key, p in paths.items():
+            try:
+                st = os.stat(p)
+            except OSError:
+                continue
+            entries.append((key, p, st.st_size, int(st.st_mtime)))
+        with self.lock:
+            self.total = len(entries)
+            old = dict(self.rows)
+        heights, need = {}, []
+        for key, p, size, mtime in entries:
+            r = old.get(key)
+            c = self._json().get(key)
+            if r and r["size"] == size and r["mtime"] == mtime:
+                heights[key] = r["height"]
+            elif c and c[0] == size and c[1] == mtime:
+                heights[key] = c[2]
+            else:
+                need.append((key, p))
+        with self.lock:
+            self.done = len(heights)
+        if need:
+            with ThreadPoolExecutor(self.workers, thread_name_prefix="library-measure") as ex:
+                for (key, _), h in zip(need, ex.map(lambda kp: self._measure(kp[1]), need)):
+                    heights[key] = h
+                    with self.lock:
+                        self.done += 1
+        now = self.clock()
+        rows = {}
+        for key, p, size, mtime in entries:
+            h = heights.get(key)
+            if h is _GONE:
+                continue
+            rows[key] = self._row(p, key, size, mtime, h, match_file(p, idx), now)
+        with self.edit_lock:
+            with self.lock:
+                for op, x in self._edits or []:
+                    if op == "put":
+                        rows[x["key"]] = x
+                    elif op == "drop":
+                        rows.pop(x, None)
+                    else:  # an upgrade replaced this issue's file: its copies that are gone go too
+                        rows = {k: r for k, r in rows.items() if k == x[2] or (r["comic_id"], r["issue_id"]) != x[:2]
+                                or os.path.exists(r["path"])}
+            try:
+                self.cat.replace_files(list(rows.values()), now)
+            except CatalogueError as e:
+                return self._fail("couldn't save the library index: %s" % e)
+            with self.lock:
+                self.rows, self._stats = rows, None
+                self.state, self.finished_at = "done", now
+        st = self.status()
+        self.feed.add("library", "Library: {:,} files — {:,} matched, {:,} unmatched, {:,} scans, {:,} duplicates".format(
+            st["files"], st["matched"], st["unmatched"], st["scans"], st["duplicates"]))
+
+    def _row(self, p, key, size, mtime, h, match, now):
+        cid, iid, annual, how, reason = match
+        d = describe(p, size, h)
+        return dict(key=key, path=p, size=size, mtime=mtime, height=h, comic_id=cid, issue_id=iid, annual=annual,
+                    how=how, reason=reason, tags=d["tags"], grp=d["grp"], kind=d["kind"], variant=d["variant"],
+                    seen_at=now)
+
+    def _measure(self, path):
+        try:
+            return self.measure(path)
+        except Exception:  # noqa: BLE001 - an unreadable file is recorded unmeasured, a vanished one dropped
+            return None if os.path.exists(path) else _GONE
+
+    def _json(self) -> dict:
+        """The old library check's page heights (data/library-cache.json), so nothing is measured twice."""
+        if self._cache is None:
+            self._cache = {}
+            if self.json_cache:
+                try:
+                    with open(self.json_cache, encoding="utf-8") as f:
+                        self._cache = {_key(k): v for k, v in json.load(f).items()}
+                except (OSError, ValueError, AttributeError):
+                    pass
+        return self._cache
+
+    def _fail(self, msg):
+        with self.lock:
+            self.state, self.error = "error", msg
+        self.feed.add("library", "Library index failed: %s" % msg, level="error")
+
+    def _loop(self):
+        while True:
+            try:
+                self.run_once()
+            except Exception:
+                log.exception("library index failed")
+                with self.lock:
+                    self.state = "error"
+            time.sleep(self.every)
+
+    # --- changes between passes ----------------------------------------------
+    def _put(self, row, drop=(), replaced=False):
+        """Under edit_lock: one file's row saved now, and again over the running pass's result."""
+        self.cat.upsert_file(row)
+        if drop:
+            self.cat.delete_files(drop)
+        with self.lock:
+            self.rows[row["key"]] = row
+            for k in drop:
+                self.rows.pop(k, None)
+            self._stats = None
+            if self._edits is not None:
+                self._edits.append(("put", row))
+                self._edits.extend(("drop", k) for k in drop)
+                if replaced:
+                    self._edits.append(("gone", (row["comic_id"], row["issue_id"], row["key"])))
+
+    def note(self, issue_id: str, path: str, height):
+        """An upgrade just replaced an issue's file: record the new one, and forget its copies that are gone."""
+        try:
+            k = self.cat.issue_key(issue_id)
+            if k is None:
+                return
+            cid, annual = k
+            st = os.stat(path)
+            key = _key(path)
+            with self.edit_lock:
+                self.cat.set_assignment(key, cid, issue_id, annual)
+                with self.lock:
+                    drop = [rk for rk, r in self.rows.items() if rk != key and r["issue_id"] == issue_id
+                            and r["comic_id"] == cid and not os.path.exists(r["path"])]
+                row = self._row(path, key, st.st_size, int(st.st_mtime), height,
+                                (cid, issue_id, annual, "assigned", None), self.clock())
+                self._put(row, drop, replaced=True)
+        except (OSError, CatalogueError) as e:
+            log.warning("upgraded file not recorded in the library index: %s", e)
+
+    def assign(self, path: str, comic_id: str, issue_id: str, annual=False):
+        """Match a file to an issue by hand; kept for every later pass."""
+        key = _key(path)
+        annual = 1 if annual else 0
+        with self.edit_lock:
+            with self.lock:
+                r = self.rows.get(key)
+            if r is None:
+                raise ValueError("%s isn't in the library index" % path)
+            if not self.cat.has_issue(comic_id, issue_id, annual):
+                raise ValueError("issue %s isn't in that series" % issue_id)
+            self.cat.set_assignment(key, comic_id, issue_id, annual)
+            self._put(dict(r, comic_id=comic_id, issue_id=issue_id, annual=annual, how="assigned", reason=None))
+
+    # --- answers -------------------------------------------------------------
+    def _by_issue(self):
+        """(comic_id, issue_id, annual) -> its matched files that aren't variants."""
+        out = collections.defaultdict(list)
+        with self.lock:
+            for r in self.rows.values():
+                if r["issue_id"] and not r["variant"]:
+                    out[(r["comic_id"], r["issue_id"], r["annual"])].append(r)
+        return out
+
+    def status(self) -> dict:
+        with self.lock:
+            if self._stats is None:
+                rows = list(self.rows.values())
+                full = [r for r in rows if r["issue_id"] and not r["variant"]]
+                per = collections.Counter((r["comic_id"], r["issue_id"], r["annual"]) for r in full)
+                kinds = collections.Counter(r["kind"] for r in full)
+                self._stats = dict(files=len(rows), matched=sum(1 for r in rows if r["issue_id"]),
+                                   unmatched=sum(1 for r in rows if not r["issue_id"]),
+                                   scans=kinds["scan"], digital=kinds["digital"], unknown=kinds["unknown"],
+                                   variants=sum(1 for r in rows if r["issue_id"] and r["variant"]),
+                                   duplicates=sum(1 for n in per.values() if n > 1))
+            return dict(self._stats, state=self.state, done=self.done, total=self.total,
+                        finished_at=self.finished_at, error=self.error)
+
+    def scans(self, comic_id=None) -> list:
+        """Issues whose every copy is a scan: Upgrade mode's list. path/height are the tallest copy's."""
+        info = self.cat.issue_info()
+        out = []
+        for (cid, iid, annual), files in self._by_issue().items():
+            if comic_id is not None and cid != comic_id:
+                continue
+            if not all(f["kind"] == "scan" for f in files) or (cid, iid, annual) not in info:
+                continue
+            best = max(files, key=lambda f: (f["height"] or 0, f["size"] or 0))
+            i = info[(cid, iid, annual)]
+            out.append(dict(issue_id=iid, comic_id=cid, series=i["series"], number=i["number"], year=i["year"],
+                            annual=bool(annual), status=i["status"], path=best["path"], height=best["height"]))
+        return sorted(out, key=lambda x: (x["comic_id"], x["annual"], x["path"].lower()))
+
+    def duplicates(self) -> list:
+        info = self.cat.issue_info()
+        out = []
+        for (cid, iid, annual), files in self._by_issue().items():
+            if len(files) < 2:
+                continue
+            i = info.get((cid, iid, annual), {})
+            out.append(dict(comic_id=cid, issue_id=iid, annual=bool(annual), series=i.get("series"),
+                            number=i.get("number"),
+                            files=[dict(path=f["path"], kind=f["kind"], height=f["height"], grp=f["grp"],
+                                        size=f["size"]) for f in sorted(files, key=lambda f: f["path"].lower())]))
+        return sorted(out, key=lambda d: ((d["series"] or "").lower(), d["annual"], d["files"][0]["path"].lower()))
+
+    def variants(self, comic_id=None) -> list:
+        info = self.cat.issue_info()
+        with self.lock:
+            rows = [r for r in self.rows.values() if r["issue_id"] and r["variant"]
+                    and (comic_id is None or r["comic_id"] == comic_id)]
+        return [dict(path=r["path"], comic_id=r["comic_id"], issue_id=r["issue_id"],
+                     number=info.get((r["comic_id"], r["issue_id"], r["annual"]), {}).get("number"), label=r["variant"])
+                for r in sorted(rows, key=lambda r: r["path"].lower())]
+
+    def unmatched(self) -> list:
+        with self.lock:
+            rows = [r for r in self.rows.values() if not r["issue_id"]]
+        return [dict(path=r["path"], reason=r["reason"], size=r["size"])
+                for r in sorted(rows, key=lambda r: r["path"].lower())]
