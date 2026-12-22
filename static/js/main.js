@@ -4,10 +4,12 @@ import {ago} from "./format.js";
 import {parse, href} from "./route.js";
 
 const finder = () => import("./finder.js");
+const work = () => import("./views/work.js");
 const VIEWS = {
   home: () => import("./views/home.js"),
   series: () => import("./views/series.js"),
   wanted: finder, all: finder, upgrade: finder,
+  "dead-ends": work, unmatched: work, duplicates: work, variants: work,
 };
 const NAV = [["home", "Library"], ["wanted", "Wanted"], ["upgrade", "Upgrade"], ["dead-ends", "Dead ends"],
              ["unmatched", "Unmatched"], ["duplicates", "Duplicates"], ["variants", "Variants"], ["settings", "Settings"]];
