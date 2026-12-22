@@ -55,6 +55,57 @@ class TestCatalogueParity(CatalogueCase):
             self.assertEqual(self.cat.comic_for_issue(iid), mylar_db.comic_for_issue(self.mylar, iid))
 
 
+class TestHaveFromDisk(CatalogueCase):
+    """Once the library index has run, an issue is had when a matched file that isn't a variant is on disk."""
+
+    def index(self, *have, variant=()):
+        rows = [dict(key=iid, path="q:\\x\\%s.cbz" % iid, comic_id=cid, issue_id=iid, annual=a, how="number",
+                     kind="digital") for cid, iid, a in have]
+        rows += [dict(key="v" + iid, path="q:\\x\\v%s.cbz" % iid, comic_id=cid, issue_id=iid, annual=a,
+                      how="number", kind="digital", variant="Artgerm Variant") for cid, iid, a in variant]
+        self.cat.replace_files(rows, 1000.0)
+
+    def missing(self, cid, mode="all"):
+        return {i["issue_id"]: i["status"] for i in self.cat.missing_issues(cid, mode, True, TODAY)}
+
+    def test_before_the_first_pass_mylar_decides(self):
+        self.assertIsNone(self.cat.indexed_at())
+        self.assertEqual(self.missing("A"), {"a2": "Wanted", "a3": "Skipped", "a6": "Skipped", "aa1": "Wanted"})
+
+    def test_downloaded_without_location_keeps_mylar_status_before_indexing(self):
+        c = sqlite3.connect(self.mylar)
+        c.execute("update issues set Location = '' where IssueID = 'b1'")
+        c.commit()
+        c.close()
+        self.cat.sync_from_mylar(self.mylar)
+        self.assertEqual(self.missing("B"), {"b1": "Downloaded"})
+
+    def test_file_on_disk_means_have(self):
+        self.index(("A", "a1", 0), ("A", "a2", 0), ("B", "b1", 0), ("B", "b2", 0))
+        self.assertNotIn("a2", self.missing("A"))
+
+    def test_downloaded_without_file_is_missing_file(self):
+        self.index(("A", "a2", 0), ("B", "b2", 0))
+        self.assertEqual(self.missing("A")["a1"], "Missing file")
+        self.assertEqual(self.missing("A", "wanted"), {"a1": "Missing file", "aa1": "Wanted"})
+        self.assertEqual(self.missing("B"), {"b1": "Missing file"})
+
+    def test_variant_file_doesnt_count(self):
+        self.index(("A", "a1", 0), variant=[("A", "a2", 0)])
+        self.assertEqual(self.missing("A")["a2"], "Wanted")
+
+    def test_archived_still_excluded(self):
+        self.index()
+        self.assertNotIn("a5", self.missing("A"))
+        self.assertNotIn("a4", self.missing("A"))  # not out yet
+
+    def test_list_series_counts_from_disk(self):
+        self.index(("A", "a1", 0), ("A", "a2", 0), ("B", "b1", 0))
+        got = {s["comic_id"]: (s["missing"], s["wanted"]) for s in self.cat.list_series("all", True, TODAY)}
+        self.assertEqual(got, {"A": (3, 1), "B": (1, 1)})
+        self.assertEqual([s["comic_id"] for s in self.cat.list_series("wanted", True, TODAY)], ["A", "B"])
+
+
 class TestSharedIssueIds(CatalogueCase):
     """Mylar can hold one IssueID twice: as an issue of a standalone annual series and as an annual of the parent."""
 

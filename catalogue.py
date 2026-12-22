@@ -24,6 +24,11 @@ FAIL_STREAK = 3  # this many failed lookups in a row means ComicVine itself (or 
 
 EXCLUDED = mylar_db.EXCLUDED
 _CANDIDATE = "(location is null or location = '' or status = 'Wanted') and status not in (?, ?)"
+# once the library index has run, "have" means a matched file that isn't a variant is on disk
+_CANDIDATE_DISK = ("status not in (?, ?) and not exists (select 1 from files f where f.comic_id = issues.comic_id "
+                   "and f.issue_id = issues.issue_id and f.annual = issues.annual and f.variant is null)")
+MISSING_FILE = "Missing file"  # Mylar says Downloaded, but no file for it is on disk
+WANTED = ("Wanted", MISSING_FILE)
 FILE_COLS = ("key", "path", "size", "mtime", "height", "comic_id", "issue_id", "annual", "how", "reason", "tags",
              "grp", "kind", "variant", "seen_at")
 
@@ -196,7 +201,7 @@ class Catalogue:
             for i in _missing(c, None, "all", annuals_on, today):
                 m = counts.setdefault(i["comic_id"], [0, 0])
                 m[0] += 1
-                m[1] += i["status"] == "Wanted"
+                m[1] += i["status"] in WANTED
             out = []
             for cid, name, year, pub, have, total in c.execute(
                     "select comic_id, name, year, publisher, have, total from series order by rowid"):
@@ -381,9 +386,13 @@ def _read_mylar(m):
     return series, issues
 
 
+def _indexed(c) -> bool:
+    return c.execute("select 1 from meta where key = 'library_indexed_at'").fetchone() is not None
+
+
 def _candidates(c, comic_id, annuals_on):
     """Not-have issues as rows, issues first then annuals, each in issue-number order."""
-    where = _CANDIDATE
+    where = _CANDIDATE_DISK if _indexed(c) else _CANDIDATE
     args = list(EXCLUDED)
     if comic_id is not None:
         where += " and comic_id = ?"
@@ -399,12 +408,15 @@ def _candidates(c, comic_id, annuals_on):
 
 def _missing(c, comic_id, mode, annuals_on, today):
     res = []
+    from_disk = _indexed(c)
     for r, annual in _candidates(c, comic_id, annuals_on):
         iid, cid, name, num, _, status, idate, rdate = r
         d = mylar_db._effective_date(rdate, idate)
         if d is not None and d > today:
             continue
-        if mode == "wanted" and status != "Wanted":
+        if from_disk and status == "Downloaded":  # Mylar has it, the disk doesn't
+            status = MISSING_FILE
+        if mode == "wanted" and status not in WANTED:
             continue
         year = int(d[:4]) if d else None
         res.append(dict(issue_id=iid, comic_id=cid, series=name, number=str(num),
