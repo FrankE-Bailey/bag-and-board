@@ -1,0 +1,47 @@
+import os
+import tempfile
+import unittest
+
+import store
+
+
+class TestStore(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_creates_schema_and_folder(self):
+        p = os.path.join(self.tmp.name, "sub", "app.db")
+        c = store.open_db(p)
+        try:
+            self.assertEqual(c.execute("pragma user_version").fetchone()[0], len(store.MIGRATIONS))
+            self.assertEqual(c.execute("pragma journal_mode").fetchone()[0], "wal")
+            names = {r[0] for r in c.execute("select name from sqlite_master where type='table'")}
+            self.assertTrue({"series", "issues", "meta"} <= names)
+        finally:
+            c.close()
+
+    def test_reopen_is_idempotent(self):
+        p = os.path.join(self.tmp.name, "app.db")
+        store.open_db(p).close()
+        c = store.open_db(p)
+        try:
+            self.assertEqual(c.execute("pragma user_version").fetchone()[0], len(store.MIGRATIONS))
+        finally:
+            c.close()
+
+    def test_deleting_series_deletes_its_issues(self):
+        c = store.open_db(os.path.join(self.tmp.name, "app.db"))
+        try:
+            c.execute("insert into series (comic_id, name) values ('A', 'Series A')")
+            c.execute("insert into issues (issue_id, comic_id, source) values ('a1', 'A', 'mylar')")
+            c.execute("delete from series where comic_id = 'A'")
+            self.assertEqual(c.execute("select count(*) from issues").fetchone()[0], 0)
+        finally:
+            c.close()
+
+
+if __name__ == "__main__":
+    unittest.main()
