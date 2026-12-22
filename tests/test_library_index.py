@@ -220,6 +220,7 @@ class TestLibraryIndex(IndexCase):
         ix = self.index()
         ix.run_once()
         self.assertEqual(ix.scans(), [])  # one digital copy means it isn't an upgrade candidate
+        self.assertEqual((ix.status()["scans"], ix.status()["upgradable"]), (1, 0))
 
     def test_variant_not_counted(self):
         self.put(self.a, "Series A 002 (2020) (Artgerm Variant) (digital).cbz", 2500, size=4 * 2**20)

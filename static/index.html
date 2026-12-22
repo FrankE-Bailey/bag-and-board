@@ -94,7 +94,7 @@ main{padding-bottom:350px}
       <label class="small" title="When a search finishes, queue each issue's highest pick-score result (digital, Empire, largest file — points set in config.ini). Trades are never picked."><input type="checkbox" id="auto-dl"> Auto-download best</label>
       <label class="small" title="Smart Search: when a search's results also match other issues in this search, use them and skip those issues' own searches. Far fewer searches, but an issue filled this way only sees what came back for another issue's search."><input type="checkbox" id="smart"> Smart Search</label>
       <span id="count" class="muted small"></span>
-      <span id="libstat" class="muted small" title="Upgrade mode's library check: one page from each downloaded issue is measured; digital pages are about 3056 px tall"></span>
+      <span id="libstat" class="muted small" title="The library index: every comic file in the library, matched to its issue; one page of each is measured (digital pages are about 3056 px tall)"></span>
     </div>
     <div class="scroll">
       <table>
@@ -193,14 +193,14 @@ async function libStatus() {
     const l = await api("/api/library");
     const n = (x) => Number(x).toLocaleString();
     if (l.state === "running") {
-      $("#libstat").textContent = "Library check: " + n(l.done) + " of " + n(l.total) + " · " + n(l.scans) + " scans so far";
+      $("#libstat").textContent = "Library index: " + n(l.done) + " of " + n(l.total) + " files read";
       wait = 5000;
       if (S.mode === "upgrade" && Date.now() - (S.libLoaded || 0) > 30000) { S.libLoaded = Date.now(); loadSeries(); }
-    } else if (l.state === "done") {
-      $("#libstat").textContent = n(l.scans) + " scans could be upgraded";
+    } else if (l.state === "done" || (l.state === "idle" && l.files)) {
+      $("#libstat").textContent = n(l.files) + " files · " + n(l.unmatched) + " unmatched · " + n(l.upgradable) + " scans could be upgraded";
       if (S.libWas === "running" && S.mode === "upgrade") loadSeries();
     } else {
-      $("#libstat").textContent = l.error ? "Library check failed: " + l.error : "";
+      $("#libstat").textContent = l.error ? "Library index failed: " + l.error : "";
     }
     S.libWas = l.state;
   } catch (e) { $("#libstat").textContent = ""; }

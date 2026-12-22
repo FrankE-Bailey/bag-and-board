@@ -389,12 +389,16 @@ class LibraryIndex:
                 rows = list(self.rows.values())
                 full = [r for r in rows if r["issue_id"] and not r["variant"]]
                 per = collections.Counter((r["comic_id"], r["issue_id"], r["annual"]) for r in full)
+                kinds_per = collections.defaultdict(set)
+                for r in full:
+                    kinds_per[(r["comic_id"], r["issue_id"], r["annual"])].add(r["kind"])
                 kinds = collections.Counter(r["kind"] for r in full)
                 self._stats = dict(files=len(rows), matched=sum(1 for r in rows if r["issue_id"]),
                                    unmatched=sum(1 for r in rows if not r["issue_id"]),
                                    scans=kinds["scan"], digital=kinds["digital"], unknown=kinds["unknown"],
                                    variants=sum(1 for r in rows if r["issue_id"] and r["variant"]),
-                                   duplicates=sum(1 for n in per.values() if n > 1))
+                                   duplicates=sum(1 for n in per.values() if n > 1),
+                                   upgradable=sum(1 for k in kinds_per.values() if k == {"scan"}))
             return dict(self._stats, state=self.state, done=self.done, total=self.total,
                         finished_at=self.finished_at, error=self.error)
 
