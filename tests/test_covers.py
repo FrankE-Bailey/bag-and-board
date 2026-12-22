@@ -102,6 +102,49 @@ class TestIssueCovers(CoversCase):
         self.assertIsNotNone(c.issue("A", "a1", 0, "small"))
         self.assertEqual(len(self.fetched), 2)
 
+    def test_new_url_fetches_new_cover(self):
+        cat = FakeCat(urls={("A", "a1", 0): self.URL})
+        c = self.make(cat)
+        old = c.issue("A", "a1", 0, "small")
+        cat.urls[("A", "a1", 0)] = "https://comicvine.gamespot.com/a/uploads/scale_small/1/a1-real.jpg"
+        self.reply = PNG
+        new = c.issue("A", "a1", 0, "small")
+        self.assertNotEqual(new, old)
+        with open(new, "rb") as f:
+            self.assertEqual(f.read(), PNG)
+        self.assertEqual(len(self.fetched), 2)
+
+    def test_same_image_on_another_host_is_not_refetched(self):
+        cat = FakeCat(urls={("A", "a1", 0): self.URL})
+        c = self.make(cat)
+        first = c.issue("A", "a1", 0, "small")
+        cat.urls[("A", "a1", 0)] = "https://comicvine1.cbsistatic.com/uploads/scale_medium/1/a1.jpg"
+        self.assertEqual(c.issue("A", "a1", 0, "small"), first)
+        self.assertEqual(len(self.fetched), 1)
+
+    def test_host_down_stops_fetching_for_a_while(self):
+        # ComicVine down: after a few failures in a row, stop tying up server threads on it for a minute
+        self.reply = OSError("timed out")
+        urls = {("A", "a%d" % n, 0): "https://comicvine.gamespot.com/a/uploads/scale_small/1/a%d.jpg" % n
+                for n in range(10)}
+        c = self.make(FakeCat(urls=urls))
+        for n in range(10):
+            self.assertIsNone(c.issue("A", "a%d" % n, 0, "small"))
+        self.assertEqual(len(self.fetched), covers.DOWN_AFTER)
+        self.clock.t += covers.DOWN_FOR + 1
+        self.reply = JPEG
+        self.assertIsNotNone(c.issue("A", "a9", 0, "large"))  # a cover not remembered as failed
+        self.assertEqual(len(self.fetched), covers.DOWN_AFTER + 1)
+
+    def test_one_bad_image_does_not_count_as_host_down(self):
+        self.reply = b"<html>not found</html>"
+        urls = {("A", "a%d" % n, 0): "https://comicvine.gamespot.com/a/uploads/scale_small/1/a%d.jpg" % n
+                for n in range(6)}
+        c = self.make(FakeCat(urls=urls))
+        for n in range(6):
+            c.issue("A", "a%d" % n, 0, "small")
+        self.assertEqual(len(self.fetched), 6)
+
     def test_concurrent_requests_fetch_once(self):
         gate = threading.Event()
 
@@ -168,3 +211,31 @@ class TestSeriesCovers(CoversCase):
         self.assertIsNotNone(c.series("B"))
         self.assertEqual(self.fetched, ["https://comicvine.gamespot.com/a/uploads/scale_small/b1.jpg"])
         self.assertIsNone(c.series("C"))
+
+
+class Drip:
+    """A response that hands out a byte at a time while the clock moves on."""
+    def __init__(self, clock, step):
+        self.clock, self.step, self.n = clock, step, 0
+
+    def read(self, size=-1):
+        self.clock.t += self.step
+        self.n += 1
+        return b"x"
+
+
+class TestReadAll(unittest.TestCase):
+    def test_slow_drip_stops_at_the_deadline(self):
+        clock = Clock()
+        r = Drip(clock, 1.0)
+        with self.assertRaises(TimeoutError):
+            covers._read_all(r, clock() + covers.TIMEOUT, clock)
+        self.assertLessEqual(r.n, covers.TIMEOUT + 1)
+
+    def test_reads_to_the_end(self):
+        class Two:
+            parts = [b"ab", b"cd", b""]
+
+            def read(self, size=-1):
+                return self.parts.pop(0)
+        self.assertEqual(covers._read_all(Two(), 10.0, lambda: 0.0), b"abcd")

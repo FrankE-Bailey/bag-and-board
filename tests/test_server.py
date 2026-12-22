@@ -386,8 +386,20 @@ class TestServer(unittest.TestCase):
         self.start()  # no library index at all
         st, b = self.call("/api/shelf")
         self.assertEqual((st, b["index"]), (200, None))
-        self.assertEqual(self.call("/api/series/A/gallery")[0], 200)
+        self.assertEqual(b["library"], {"state": None, "indexed": False, "error": None})
+        st, g = self.call("/api/series/A/gallery")
+        self.assertEqual((st, g["library"]["indexed"]), (200, False))
         self.assertEqual(self.call("/api/dead-ends")[0], 200)
+
+    def test_pages_say_where_counts_come_from(self):
+        lib = FakeLibrary()
+        lib.status = lambda: dict(state="error", done=0, total=0, error="q: not reachable")
+        self.start(library=lib)
+        self.assertEqual(self.call("/api/shelf")[1]["library"],
+                         {"state": "error", "indexed": False, "error": "q: not reachable"})
+        self.cat.replace_files([], 123.0)
+        st, g = self.call("/api/series/A/gallery")
+        self.assertEqual(g["library"], {"state": "error", "indexed": True, "error": "q: not reachable"})
 
     def test_gallery_and_404(self):
         self.start()
@@ -436,6 +448,29 @@ class TestServer(unittest.TestCase):
                     "", "nope"):
             self.assertEqual(self.raw("/api/file?path=" + q(bad))[0], 404, bad)
         self.assertEqual(self.raw("/api/file")[0], 404)
+
+    def test_download_cancelled_midway_is_not_an_error(self):
+        # a browser that drops a download (or a cover it no longer needs) is normal: no traceback, no 500 written
+        import contextlib, io, socket
+        lib = FakeLibrary()
+        real = os.path.join(tempfile.gettempdir(), "mad-test-cancel.cbz")
+        with open(real, "wb") as f:
+            f.write(b"PK" + b"z" * 64_000_000)
+        self.addCleanup(os.remove, real)
+        lib.known_paths = (real,)
+        self.start(library=lib)
+        err = io.StringIO()
+        with self.assertNoLogs(level="WARNING"), contextlib.redirect_stderr(err):
+            s = socket.create_connection(self.srv.server_address[:2], timeout=10)
+            s.sendall(("GET /api/file?path=%s HTTP/1.1\r\nHost: x\r\n\r\n" % urllib.parse.quote(real)).encode())
+            s.recv(65536)
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, b"\x01\x00\x00\x00\x00\x00\x00\x00")  # reset, not FIN
+            s.close()
+            deadline = time.time() + 10
+            while time.time() < deadline and any("process_request" in t.name for t in threading.enumerate()):
+                time.sleep(0.05)
+        self.assertFalse(any("process_request" in t.name for t in threading.enumerate()), "handler still running")
+        self.assertEqual(err.getvalue(), "")
 
     def test_open_only_for_indexed_paths(self):
         lib = FakeLibrary()

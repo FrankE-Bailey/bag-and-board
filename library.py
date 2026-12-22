@@ -16,11 +16,13 @@ import re
 import shutil
 import struct
 import subprocess
+import threading
 import zipfile
 
 log = logging.getLogger(__name__)
 DIGITAL_HEIGHT = 2000  # pages at least this tall count as digital
 IMAGE = re.compile(r"\.(jpe?g|png|webp|gif|bmp)$", re.I)
+UNRAR_TIMEOUT = 60  # seconds for one page out of a RAR
 UNRAR = next((p for p in (shutil.which("unrar"), r"D:\Programs\WinRAR\unrar.exe", r"C:\Program Files\WinRAR\UnRAR.exe")
               if p and os.path.isfile(p)), None)
 HEAD = 1 << 16  # bytes of a page read to find its size
@@ -297,15 +299,21 @@ def _first(names):
 
 
 def _unrar_whole(path, name):
-    """One file of a RAR archive, whole (up to MAX_COVER), from unrar, or b""."""
+    """One file of a RAR archive, whole (up to MAX_COVER), from unrar, or b"". An unrar still running after
+    UNRAR_TIMEOUT seconds is killed, so a stuck one can't hold a server thread (and its cover's lock) for good."""
     if not UNRAR:
         return b""
     try:
-        p = subprocess.Popen([UNRAR, "p", "-inul", path, name], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        p = subprocess.Popen([UNRAR, "p", "-inul", "-p-", path, name], stdin=subprocess.DEVNULL,
+                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        timer = threading.Timer(UNRAR_TIMEOUT, p.kill)
+        timer.start()
         try:
-            return p.stdout.read(MAX_COVER)
+            data = p.stdout.read(MAX_COVER)
+            return data if timer.is_alive() else b""  # killed midway: whatever came is a partial page
         finally:
+            timer.cancel()
             p.kill()
             p.wait()
     except (OSError, subprocess.SubprocessError):
@@ -351,7 +359,9 @@ def cover_image(path: str, unrar=None):
             name, _, offset, size, stored, encrypted = min(pages, key=lambda e: e[0].lower())
             if size > MAX_COVER:
                 return None
-            if stored and not encrypted:
+            if encrypted:  # unrar would wait at a password prompt, and the page couldn't be shown anyway
+                return None
+            if stored:
                 f.seek(offset)
                 return f.read(size)
     except FileNotFoundError:

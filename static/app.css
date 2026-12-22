@@ -150,3 +150,4 @@ details.group>summary .group-head{display:inline-flex;width:calc(100% - 20px)}
 .picks li{display:flex;align-items:center;gap:6px;padding:3px 0;border-bottom:1px solid var(--line)}
 .picks li button{padding:1px 8px}
 .settings .acts{margin:14px 0}
+.warn{color:var(--warn,#e0b050)}

@@ -4,8 +4,11 @@ An issue's cover comes from its ComicVine URL (any size segment, and Mylar's dea
 size wanted on comicvine.gamespot.com), or, when the catalogue has no URL, from the first page of your own file. A
 series' cover is Mylar's cached one, then its ComicVine URL, then the cover of its first issue. Failures are
 remembered for RETRY_AFTER seconds so a scrolling gallery doesn't refetch them, and two requests for one cover make
-one fetch."""
+one fetch. When a few fetches in a row fail on the network, fetching stops for DOWN_FOR seconds, so a ComicVine
+outage can't tie up every server thread. A cover fetched from a URL is cached under a hash of that image's path, so
+a new URL (ComicVine's real cover replacing its placeholder) is fetched afresh."""
 import datetime
+import hashlib
 import logging
 import os
 import re
@@ -20,7 +23,9 @@ log = logging.getLogger("covers")
 
 SIZES = {"small": "scale_small", "large": "scale_large"}  # 416x640 for grids and cards, 832x1280 for the lightbox
 RETRY_AFTER = 600
-TIMEOUT = 15
+TIMEOUT = 15  # seconds for a whole fetch, not only for each read
+DOWN_AFTER = 3  # network failures in a row before fetching pauses
+DOWN_FOR = 60
 MAX_BYTES = 20 << 20
 USER_AGENT = "mylar-airdcpp/1.0"
 _CV = re.compile(r"^https?://(?:comicvine\d*\.cbsistatic\.com|comicvine\.gamespot\.com/a|static\.comicvine\.com)"
@@ -48,10 +53,34 @@ def image_ext(data):
     return None
 
 
+def _read_all(r, deadline, clock):
+    """Read a response to the end, up to MAX_BYTES, or raise TimeoutError once the clock passes deadline."""
+    parts, n = [], 0
+    while n < MAX_BYTES:
+        if clock() > deadline:
+            raise TimeoutError("cover fetch took longer than %d s" % TIMEOUT)
+        b = r.read(min(65536, MAX_BYTES - n))
+        if not b:
+            break
+        parts.append(b)
+        n += len(b)
+    return b"".join(parts)
+
+
 def _fetch(url):
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
-        return r.read(MAX_BYTES)
+        return _read_all(r, time.monotonic() + TIMEOUT, time.monotonic)
+
+
+def _image_key(url):
+    """A short name for the image a URL shows: the same for any host or size of one ComicVine image."""
+    m = _CV.match(url)
+    return hashlib.sha1((m.group(1) if m else url).encode("utf-8")).hexdigest()[:10]
+
+
+class _HostDown(Exception):
+    """Fetching is paused: the cover isn't remembered as failed, so it's tried again once the pause ends."""
 
 
 class Covers:
@@ -66,6 +95,8 @@ class Covers:
         self._lock = threading.Lock()
         self._locks = {}
         self._failed = {}
+        self._fails = 0  # network failures in a row
+        self._down_until = 0.0
 
     # ---------- answers ----------
 
@@ -89,26 +120,28 @@ class Covers:
     # ---------- the work ----------
 
     def _issue(self, cid, iid, a, size, name):
-        for where in (size, "file"):
-            hit = self._cached(os.path.join(self.dir, where, cid), name)
-            if hit:
-                return hit
         url = self.cat.issue_cover_url(cid, iid, a)
         if url:
-            return self._store(os.path.join(self.dir, size, cid), name, self._get(cv_url(url, SIZES[size])))
+            folder = os.path.join(self.dir, size, cid)
+            key = "%s-%s" % (name, _image_key(url))
+            hit = self._cached(folder, key) or self._adopt(folder, name, key)
+            return hit or self._store(folder, key, self._get(cv_url(url, SIZES[size])))
+        folder = os.path.join(self.dir, "file", cid)
+        hit = self._cached(folder, name)
+        if hit:
+            return hit
         best = self._best_file(cid, iid, a)
         if best:
-            return self._store(os.path.join(self.dir, "file", cid), name, self.read_file(best))
+            return self._store(folder, name, self.read_file(best))
         return None
 
     def _series(self, cid):
         folder = os.path.join(self.dir, "series")
-        hit = self._cached(folder, cid)
-        if hit:
-            return hit
         url = self.cat.series_cover_url(cid)
         if url:
-            got = self._store(folder, cid, self._get(cv_url(url, SIZES["small"])))
+            key = "%s-%s" % (cid, _image_key(url))
+            got = self._cached(folder, key) or self._adopt(folder, cid, key) or \
+                self._store(folder, key, self._get(cv_url(url, SIZES["small"])))
             if got:
                 return got
         first = next(iter(self._issues(cid)), None)
@@ -126,11 +159,22 @@ class Covers:
         return None
 
     def _get(self, url):
+        with self._lock:
+            if self.clock() < self._down_until:
+                raise _HostDown()
         try:
-            return self.fetch(url)
+            data = self.fetch(url)
         except Exception as e:  # network trouble of any kind: the page shows a placeholder
+            with self._lock:
+                self._fails += 1
+                if self._fails >= DOWN_AFTER and self.clock() >= self._down_until:
+                    self._down_until = self.clock() + DOWN_FOR
+                    log.warning("cover fetches failing (%s); pausing them for %d s", e, DOWN_FOR)
             log.info("cover fetch failed: %s (%s)", url, e)
             return None
+        with self._lock:
+            self._fails = 0
+        return data
 
     # ---------- the cache ----------
 
@@ -142,7 +186,10 @@ class Covers:
             t = self._failed.get(key)
             if t is not None and self.clock() - t < RETRY_AFTER:
                 return None
-            got = work()
+            try:
+                got = work()
+            except _HostDown:
+                return None
             if got is None:
                 self._failed[key] = self.clock()
             else:
@@ -156,6 +203,19 @@ class Covers:
             if os.path.isfile(p):
                 return p
         return None
+
+    @classmethod
+    def _adopt(cls, folder, old, new):
+        """A cover cached before names carried the image's hash (phase 3's first run): rename it rather than refetch."""
+        hit = cls._cached(folder, old)
+        if hit is None:
+            return None
+        final = os.path.join(folder, new + os.path.splitext(hit)[1])
+        try:
+            os.replace(hit, final)
+        except OSError:
+            return None
+        return final
 
     @staticmethod
     def _store(folder, name, data):

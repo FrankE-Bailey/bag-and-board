@@ -1,7 +1,7 @@
 // A series: every issue as a cover (or as a list row), with badges, Open / Download / Search, and a lightbox.
 import {el, api, store, notice} from "../core.js";
 import {href} from "../route.js";
-import {countLine} from "../shelf.js";
+import {countLine, indexNote} from "../shelf.js";
 import {FIELD_NAMES, fieldValue, rawValue, badges, visible, isHad, searchable} from "../fields.js";
 import {placeholder, initials} from "./home.js";
 
@@ -42,6 +42,7 @@ export function render(root, params) {
       el("div", {class: "head-text"},
         el("div", {}, el("strong", {class: "big", text: s.name}), " ", el("span", {class: "muted", text: s.year ? "(" + s.year + ")" : ""})),
         el("div", {class: "muted small", text: [s.publisher, countLine(s), wanted ? wanted + " to search for" : ""].filter(Boolean).join(" · ")}),
+        indexNote(V.library) ? el("div", {class: "small warn", text: indexNote(V.library)}) : null,
         el("div", {class: "small"}, el("a", {href: href("wanted", {series: id}), text: "Open in Wanted"}))),
       el("div", {class: "right head-tools"},
         el("div", {class: "toggle", role: "group", "aria-label": "Grid or list"}, viewBtn("grid", "Covers"), viewBtn("list", "List")),
@@ -173,7 +174,7 @@ export function render(root, params) {
         api("/api/settings").then(s => s.display).catch(() => DEFAULT_DISPLAY)]);
     } catch (e) { return body.replaceChildren(el("div", {class: "empty", text: e.message})); }
     if (V.gone) return;
-    V.series = g.series; V.issues = g.issues;
+    V.series = g.series; V.issues = g.issues; V.library = g.library;
     document.title = g.series.name + " — Mylar AirDC++ Finder";
     drawHead(); draw();
   })();

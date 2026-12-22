@@ -138,18 +138,24 @@ def make_server(cfg, airdc, mylar_api, runner, downloads, host="127.0.0.1", port
                 raise ApiError(400, "%s must list each of %s at most once" % (k, ", ".join(FIELDS)))
         return {"cards": list(d["cards"]), "list": list(d["list"])}
 
+    def index_state():
+        """Where the pages' counts come from: the index's state, whether it ever finished a pass, and its error."""
+        st = library.status() if library is not None else {}
+        return {"state": st.get("state"), "indexed": cat_call("library_indexed"), "error": st.get("error")}
+
     def route_interface(method, path, q, body):
         """The collection pages: library home, gallery, covers, files, ComicVine search and settings."""
         if method == "GET" and path == "/api/shelf":
             rows = cat_call("shelf", today(), cfg.annuals_on)
             return {"series": rows, "publishers": sorted({r["publisher"] for r in rows if r["publisher"]}, key=str.lower),
-                    "index": library.status()["state"] if library is not None else None}
+                    "index": library.status()["state"] if library is not None else None, "library": index_state()}
         m = re.fullmatch(r"/api/series/([^/]+)/gallery", path)
         if method == "GET" and m:
             row = next((r for r in cat_call("shelf", today(), cfg.annuals_on) if r["comic_id"] == m.group(1)), None)
             if row is None:
                 raise ApiError(404, "No such series")
-            return {"series": row, "issues": cat_call("gallery", m.group(1), today(), cfg.annuals_on)}
+            return {"series": row, "issues": cat_call("gallery", m.group(1), today(), cfg.annuals_on),
+                    "library": index_state()}
         if method == "GET" and path == "/api/dead-ends":
             return {"issues": cat_call("dead_ends", today(), cfg.annuals_on)}
         m = re.fullmatch(r"/api/cover/issue/([^/]+)/([^/]+)", path)
@@ -315,7 +321,12 @@ def make_server(cfg, airdc, mylar_api, runner, downloads, host="127.0.0.1", port
                                      % urllib.parse.quote(os.path.basename(out.path)))
                 self.end_headers()
                 while True:
-                    chunk = f.read(CHUNK)
+                    try:
+                        chunk = f.read(CHUNK)
+                    except OSError as e:  # headers are sent: an error body would corrupt the download, so hang up
+                        log.warning("reading %s failed midway: %s", out.path, e)
+                        self.close_connection = True
+                        return
                     if not chunk:
                         break
                     self.wfile.write(chunk)
@@ -353,13 +364,18 @@ def make_server(cfg, airdc, mylar_api, runner, downloads, host="127.0.0.1", port
                 if not (method == "GET" and (path in ("/api/activity", "/api/queue", "/api/health")
                                              or path.startswith(("/api/jobs/", "/api/cover/")))):
                     log.info("%s %s 200", method, path)
+            except ConnectionError:  # the browser went away (a cancelled download, a page left): nothing to answer
+                self.close_connection = True
             except ApiError as e:
                 if not (e.status == 404 and path.startswith("/api/cover/")):
                     log.info("%s %s %d %s", method, path, e.status, e)
                 self._send(e.status, {"error": str(e)})
             except Exception:
                 log.exception("%s %s failed", method, path)
-                self._send(500, {"error": "Internal error — see the server window"})
+                try:
+                    self._send(500, {"error": "Internal error — see the server window"})
+                except OSError:
+                    self.close_connection = True
 
         def do_GET(self):
             self._handle("GET")

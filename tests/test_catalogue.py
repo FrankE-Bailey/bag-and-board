@@ -262,13 +262,15 @@ class TestComicVineTopUp(CatalogueCase):
         self.cat.add_cv_issues("A", [cvi("a2", "99", "1999-01-01")], now=1.0)
         self.assertEqual(self.cat.missing_issues("A", "all", True, TODAY), before)
 
-    def test_cover_url_filled_only_when_empty(self):
+    def test_cover_url_follows_comicvine(self):
+        # ComicVine first lists an upcoming issue with a placeholder image; the weekly refresh brings the real one
         self.cat.add_cv_issues("A", [cvi("a1", "1")], now=1.0)
         self.cat.add_cv_issues("A", [dict(cvi("a1", "1"), cover_url="https://cv/other.jpg")], now=2.0)
+        self.cat.add_cv_issues("A", [dict(cvi("a1", "1"), cover_url=None)], now=3.0)  # no image: keep what we have
         conn = store.open_db(self.cat.path)
         try:
             self.assertEqual(conn.execute("select cover_url from issues where issue_id='a1'").fetchone()[0],
-                             "https://cv/a1.jpg")
+                             "https://cv/other.jpg")
         finally:
             conn.close()
 

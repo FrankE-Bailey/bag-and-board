@@ -138,8 +138,9 @@ class Catalogue:
                 if cur.rowcount:
                     added += 1
                 elif i.get("cover_url"):
-                    c.execute("update issues set cover_url = ? where issue_id = ? and comic_id = ? and annual = 0 "
-                              "and (cover_url is null or cover_url = '')", (i["cover_url"], i["issue_id"], comic_id))
+                    # ComicVine's word wins: it lists an upcoming issue with a placeholder, then the real cover
+                    c.execute("update issues set cover_url = ? where issue_id = ? and comic_id = ? and annual = 0",
+                              (i["cover_url"], i["issue_id"], comic_id))
             c.execute("update series set cv_refreshed_at = ?, cv_error = null where comic_id = ?", (now, comic_id))
             c.execute("commit")
             return added
@@ -338,6 +339,10 @@ class Catalogue:
                 out.append(d)
             return out
         return self._read(q)
+
+    def library_indexed(self) -> bool:
+        """Whether the library index has ever finished a pass: until then, counts come from Mylar's record."""
+        return self._read(_indexed)
 
     def indexed_at(self):
         def q(c):

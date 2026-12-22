@@ -1,7 +1,7 @@
 // The library home: a card per series with its cover and counts, filters, and Add series.
 import {el, api, store} from "../core.js";
 import {href} from "../route.js";
-import {filterSeries, sortSeries, countLine} from "../shelf.js";
+import {filterSeries, sortSeries, countLine, indexNote} from "../shelf.js";
 import {openAddSeries} from "../addseries.js";
 
 const KEY = "mad.shelf";
@@ -75,7 +75,7 @@ export function render(root) {
     pub.replaceChildren(el("option", {value: "", text: "All publishers"}), ...d.publishers.map(p => el("option", {value: p, text: p})));
     if (f.publisher && !d.publishers.includes(f.publisher)) f.publisher = "";
     pub.value = f.publisher;
-    note.textContent = d.index === "running" ? "· library index running: counts update when it finishes" : "";
+    note.textContent = indexNote(d.library);
     draw();
   })();
   return () => { gone = true; clearTimeout(timer); };

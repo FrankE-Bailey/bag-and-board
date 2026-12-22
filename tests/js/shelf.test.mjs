@@ -58,3 +58,19 @@ test("count line", () => {
   assert.equal(countLine({have: 5, total: 9, digital: 0}), "5/9 · 0% digital");
   assert.equal(countLine({have: 0, total: 0, digital: 0}), "0/0");
 });
+
+test("indexNote says where the counts come from", async () => {
+  const {indexNote} = await import("../../static/js/shelf.js");
+  assert.equal(indexNote({state: "idle", indexed: true, error: null}), "");
+  assert.equal(indexNote({state: null, indexed: true, error: null}), "");
+  assert.match(indexNote({state: "running", indexed: true, error: null}), /running: counts update/);
+  assert.equal(indexNote({state: "running", indexed: false, error: null}),
+               "Library index: first pass running — counts come from Mylar until it finishes");
+  assert.equal(indexNote({state: null, indexed: false, error: null}),
+               "Library index: not run yet — counts come from Mylar");
+  assert.equal(indexNote({state: "error", indexed: false, error: "q: gone"}),
+               "Library index failed: q: gone — counts come from Mylar");
+  assert.equal(indexNote({state: "error", indexed: true, error: "q: gone"}),
+               "Library index failed: q: gone — counts are from the last pass");
+  assert.equal(indexNote(undefined), "");
+});

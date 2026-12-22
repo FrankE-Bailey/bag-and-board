@@ -1,6 +1,7 @@
 import os
 import struct
 import tempfile
+import time
 import unittest
 import zipfile
 
@@ -209,6 +210,47 @@ class TestCoverImage(unittest.TestCase):
         asked = []
         self.assertEqual(library.cover_image(p, unrar=lambda path, name: asked.append(name) or png(1, 1)), png(1, 1))
         self.assertEqual(asked, ["00.jpg"])
+
+    def test_cover_image_encrypted_page_is_not_handed_to_unrar(self):
+        # unrar would sit at a password prompt; an encrypted page can't be shown anyway
+        data = bytearray(rar4([("00.jpg", b"SECRET", False)]))
+        i = data.index(b"\x74\x00\x80")  # the file header's type and flags
+        data[i + 1:i + 3] = (0x8004).to_bytes(2, "little")
+        p = self.write("enc.cbr", bytes(data))
+        asked = []
+        self.assertIsNone(library.cover_image(p, unrar=lambda path, name: asked.append(name) or png(1, 1)))
+        self.assertEqual(asked, [])
+
+    def test_unrar_whole_gives_up_on_a_hung_unrar(self):
+        import threading
+        killed = threading.Event()
+
+        class Hung:
+            def __init__(self, args, **kw):
+                self.args, self.kw = args, kw
+                self.stdout = self
+
+            def read(self, n):
+                killed.wait(10)  # a real unrar blocked on a prompt: nothing comes until it's killed
+                return b""
+
+            def kill(self):
+                killed.set()
+
+            def wait(self, timeout=None):
+                return 0
+        made = []
+        old = (library.subprocess.Popen, library.UNRAR, library.UNRAR_TIMEOUT)
+        library.subprocess.Popen = lambda args, **kw: made.append(Hung(args, **kw)) or made[-1]
+        library.UNRAR, library.UNRAR_TIMEOUT = "unrar", 0.2
+        try:
+            t = time.monotonic()
+            self.assertEqual(library._unrar_whole("x.cbr", "00.jpg"), b"")
+            self.assertLess(time.monotonic() - t, 5)
+        finally:
+            library.subprocess.Popen, library.UNRAR, library.UNRAR_TIMEOUT = old
+        self.assertIn("-p-", made[0].args)  # never ask for a password
+        self.assertIs(made[0].kw.get("stdin"), library.subprocess.DEVNULL)
 
     def test_cover_image_cbr_in_a_folder_asks_unrar_with_this_systems_separator(self):
         # the header reader spells folders with "/", but unrar on Windows only finds "dir\\00.jpg"
