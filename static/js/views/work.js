@@ -2,10 +2,15 @@
 import {el, api, notice} from "../core.js";
 import {href} from "../route.js";
 import {size, day} from "../format.js";
-import {groupByFolder, groupBySeries, baseName} from "../work.js";
+import {groupByFolder, groupBySeries, baseName, folderOf} from "../work.js";
 import {openAddSeries} from "../addseries.js";
 
 let forms = 0;
+// the series a folder is for: "Doom Patrol" for ...\Doom Patrol\V1964, with a trailing "(1964)" dropped
+const seriesName = (folder) => {
+  const name = /^v\d{4}$/i.test(baseName(folder)) ? baseName(folderOf(folder)) : baseName(folder);
+  return name.replace(/\s*\(\d{4}\)\s*$/, "");
+};
 const TITLES = {"dead-ends": "Dead ends", unmatched: "Unmatched files", duplicates: "Duplicates", variants: "Variants"};
 const num = (i) => (i.annual ? "Annual #" : "#") + i.number;
 const open = async (path) => { try { await api("/api/open", {path}); } catch (e) { notice(e.message); } };
@@ -87,7 +92,7 @@ export function render(root, params) {
         el("span", {class: "muted small", text: g.files.length + " file" + (g.files.length === 1 ? "" : "s") + " · " + g.reasons.join("; ")}));
       if (g.reasons.includes("folder isn't a series")) {
         head.append(el("button", {type: "button", class: "right", text: "Add series", title: "Search ComicVine for this folder's series",
-                                  onclick: () => openAddSeries(g.name.replace(/\s*\(\d{4}\)\s*$/, ""))}));
+                                  onclick: () => openAddSeries(seriesName(g.folder))}));
       }
       const box = el("details", {class: "group"}, el("summary", {}, head));
       box.addEventListener("toggle", () => {

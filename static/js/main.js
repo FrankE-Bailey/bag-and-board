@@ -10,6 +10,7 @@ const VIEWS = {
   series: () => import("./views/series.js"),
   wanted: finder, all: finder, upgrade: finder,
   "dead-ends": work, unmatched: work, duplicates: work, variants: work,
+  settings: () => import("./views/settings.js"),
 };
 const NAV = [["home", "Library"], ["wanted", "Wanted"], ["upgrade", "Upgrade"], ["dead-ends", "Dead ends"],
              ["unmatched", "Unmatched"], ["duplicates", "Duplicates"], ["variants", "Variants"], ["settings", "Settings"]];

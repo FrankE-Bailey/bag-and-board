@@ -143,3 +143,10 @@ details.group>summary .group-head{display:inline-flex;width:calc(100% - 20px)}
 .dup-files{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:8px}
 .dup-file{border:1px solid var(--line);border-radius:8px;padding:8px;display:flex;flex-direction:column;gap:2px}
 .dup-file.keep{border-color:var(--ok)}
+/* settings */
+.setting-row{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:24px}
+.setting h3{margin:8px 0 2px;font-size:14px}
+.picks{padding-left:22px;margin:8px 0;max-width:420px}
+.picks li{display:flex;align-items:center;gap:6px;padding:3px 0;border-bottom:1px solid var(--line)}
+.picks li button{padding:1px 8px}
+.settings .acts{margin:14px 0}
