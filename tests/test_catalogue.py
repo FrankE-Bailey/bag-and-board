@@ -215,6 +215,22 @@ class TestComicVineTopUp(CatalogueCase):
         self.assertEqual(self.cat.due_for_refresh(now=91 * day, today=TODAY, limit=10), ["A", "B"])
         self.assertEqual(self.cat.due_for_refresh(now=91 * day, today=TODAY, limit=1), ["A"])
 
+    def test_paused_series_stay_quiet(self):
+        # Mylar doesn't refresh a paused series, so ComicVine doesn't top it up either
+        c = sqlite3.connect(self.mylar)
+        c.execute("alter table comics add column Status text")
+        c.execute("update comics set Status = case ComicID when 'B' then 'Paused' else 'Active' end")
+        c.commit()
+        c.close()
+        self.cat.sync_from_mylar(self.mylar)
+        self.assertEqual(self.cat.due_for_refresh(now=0.0, today=TODAY, limit=10), ["A"])
+        c = sqlite3.connect(self.mylar)
+        c.execute("update comics set Status = 'Active' where ComicID = 'B'")
+        c.commit()
+        c.close()
+        self.cat.sync_from_mylar(self.mylar)
+        self.assertEqual(self.cat.due_for_refresh(now=0.0, today=TODAY, limit=10), ["A", "B"])
+
     def test_ongoing_series_due_weekly(self):
         self.cat.add_cv_issues("A", [cvi("a8", "8", "2026-11-01")], now=0.0)
         self.cat.add_cv_issues("B", [], now=0.0)

@@ -20,6 +20,10 @@ MIGRATIONS = [
     create index issues_by_series on issues(comic_id, annual, int_number);
     create table meta (key text primary key, value text);
     """,
+    # Mylar's own state for the series (Active, Paused, Loading): paused series aren't topped up from ComicVine
+    """
+    alter table series add column status text;
+    """,
 ]
 
 

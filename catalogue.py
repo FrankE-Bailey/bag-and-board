@@ -69,11 +69,11 @@ class Catalogue:
         try:
             c.execute("begin immediate")
             c.executemany("""
-                insert into series (comic_id, name, year, publisher, location, have, total, volume)
-                values (?, ?, ?, ?, ?, ?, ?, ?)
+                insert into series (comic_id, name, year, publisher, location, have, total, volume, status)
+                values (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 on conflict(comic_id) do update set name = excluded.name, year = excluded.year,
                   publisher = excluded.publisher, location = excluded.location, have = excluded.have,
-                  total = excluded.total, volume = excluded.volume""", series)
+                  total = excluded.total, volume = excluded.volume, status = excluded.status""", series)
             known = {s[0] for s in series}
             issues = [i for i in issues if i[1] in known]  # rows left behind by a series Mylar deleted
             c.executemany("""
@@ -147,7 +147,7 @@ class Catalogue:
 
     def due_for_refresh(self, now: float, today: str, limit: int) -> list:
         """Series due a ComicVine check: never checked first, then the longest ago. Ongoing series are due
-        weekly, the rest every 90 days."""
+        weekly, the rest every 90 days. Series paused in Mylar are left alone, as Mylar leaves them."""
         def q(c):
             t = datetime.date.fromisoformat(today)
             lo = (t - datetime.timedelta(days=ONGOING_WINDOW)).isoformat()
@@ -159,6 +159,7 @@ class Catalogue:
                     ongoing.add(cid)
             due = []
             for cid, at, err in c.execute("select comic_id, cv_refreshed_at, cv_error from series "
+                                          "where status is null or status != 'Paused' "
                                           "order by cv_refreshed_at is not null, cv_refreshed_at, comic_id"):
                 every = RETRY_FAILED if err else (ONGOING_EVERY if cid in ongoing else ENDED_EVERY)
                 if at is None or now - at >= every:
@@ -269,9 +270,10 @@ class Catalogue:
 def _read_mylar(m):
     """Mylar's series and issue rows, shaped for the catalogue's upserts."""
     series = []
-    for cid, name, year, pub, loc, have, total in m.execute(
-            "select ComicID, ComicName, ComicYear, ComicPublisher, ComicLocation, Have, Total from comics"):
-        series.append((str(cid), name, year, pub, loc, have, total, mylar_db._volume(m, cid)))
+    status = "Status" if "Status" in [x[1] for x in m.execute("pragma table_info(comics)")] else "null"
+    for cid, name, year, pub, loc, have, total, st in m.execute(
+            "select ComicID, ComicName, ComicYear, ComicPublisher, ComicLocation, Have, Total, %s from comics" % status):
+        series.append((str(cid), name, year, pub, loc, have, total, mylar_db._volume(m, cid), st))
     cols = "IssueID, ComicID, %s, Issue_Number, Int_IssueNumber, Status, Location, IssueDate, ReleaseDate"
     issues = [(str(r[0]), str(r[1])) + tuple(r[2:]) + (0, 0)
               for r in m.execute("select %s from issues" % (cols % "ComicName"))]
