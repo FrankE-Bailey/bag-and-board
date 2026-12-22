@@ -38,6 +38,10 @@ MIGRATIONS = [
                            searched_at real not null, found integer not null);
     create index searches_by_issue on searches(comic_id, issue_id, annual, searched_at);
     """,
+    # A cover for each series (Mylar's ComicImageURL), for the library home
+    """
+    alter table series add column cover_url text;
+    """,
 ]
 
 

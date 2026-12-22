@@ -411,3 +411,171 @@ class TestRefresh(CatalogueCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReadModelCase(CatalogueCase):
+    """The fixture plus cover URLs and an Ignored issue, resynced."""
+
+    def setUp(self):
+        super().setUp()
+        c = sqlite3.connect(self.mylar)
+        c.executescript("""
+            alter table comics add column ComicImageURL text;
+            alter table issues add column ImageURL text;
+            update comics set ComicImageURL = 'https://cv/uploads/scale_large/A.jpg' where ComicID = 'A';
+            update issues set ImageURL = 'https://cv/uploads/scale_small/' || IssueID || '.jpg';
+            insert into issues values ('a7','A','Series A','7',7000,'Ignored',null,'2020-03-01','',null);
+        """)
+        c.commit()
+        c.close()
+        self.cat.sync_from_mylar(self.mylar)
+
+    def index(self, *rows):
+        out = []
+        for n, (cid, iid, a, kind, height, size, *variant) in enumerate(rows):
+            out.append(dict(key="k%d" % n, path="q:\\x\\%s-%d.cbz" % (iid, n), comic_id=cid, issue_id=iid, annual=a,
+                            how="number", kind=kind, height=height, size=size, grp="Empire", tags=["digital"],
+                            variant=variant[0] if variant else None))
+        self.cat.replace_files(out, 1000.0)
+
+    def shelf(self, annuals=True):
+        return {s["comic_id"]: s for s in self.cat.shelf(TODAY, annuals)}
+
+    def gallery(self, cid="A", annuals=True, now=10000.0):
+        return {(i["issue_id"], i["annual"]): i for i in self.cat.gallery(cid, TODAY, annuals, now=now)}
+
+
+class TestShelf(ReadModelCase):
+    KEYS = ("total", "have", "digital", "wanted", "scans")
+
+    def counts(self, s):
+        return tuple(s[k] for k in self.KEYS)
+
+    def test_shelf_counts(self):
+        # A: a1, a2, a3, a5, a6, a7 and aa1 are out (a4 isn't, aa2 is deleted, an undated issue counts as out)
+        self.index(("A", "a1", 0, "digital", 3056, 10), ("B", "b1", 0, "scan", 1400, 5),
+                   ("A", "a2", 0, "digital", 3056, 5, "Artgerm Variant"))
+        s = self.shelf()
+        self.assertEqual(self.counts(s["A"]), (7, 1, 1, 2, 0))  # wanted: a2 (a variant doesn't count), aa1
+        self.assertEqual(self.counts(s["B"]), (2, 1, 0, 1, 1))  # b2 is a missing file, b1 a scan
+        self.assertEqual(self.counts(self.shelf(annuals=False)["A"]), (6, 1, 1, 1, 0))
+        self.assertEqual((s["A"]["name"], s["A"]["year"], s["A"]["publisher"]), ("Series A", "2020", "Pub A"))
+        self.assertEqual(list(self.shelf()), ["A", "B"])
+
+    def test_shelf_before_index(self):
+        s = self.shelf()
+        self.assertEqual(self.counts(s["A"]), (7, 2, 0, 2, 0))  # a1 Downloaded with a file name, a5 Archived
+        self.assertEqual(self.counts(s["B"]), (2, 2, 0, 0, 0))
+
+    def test_ongoing(self):
+        self.assertFalse(self.shelf()["A"]["ongoing"])
+        c = sqlite3.connect(self.mylar)
+        c.execute("insert into issues values ('b3','B','Series B','3',3000,'Wanted',null,'2026-10-01','',null)")
+        c.commit()
+        c.close()
+        self.cat.sync_from_mylar(self.mylar)
+        self.assertTrue(self.shelf()["B"]["ongoing"])
+
+
+class TestGallery(ReadModelCase):
+    def test_statuses(self):
+        self.index(("A", "a1", 0, "digital", 3056, 10), ("A", "a3", 0, "unknown", None, 7),
+                   ("B", "b1", 0, "scan", 1400, 5))
+        self.cat.record_searches("A", [("a2", False, False)], 1000.0)
+        self.cat.record_searches("A", [("a2", False, False)], 2000.0)
+        g = self.gallery()
+        got = {k[0]: i["status"] for k, i in g.items()}
+        self.assertEqual(got, {"a1": "Have digital", "a2": "Dead end", "a3": "Have", "a4": "Not out yet",
+                               "a5": "Archived", "a6": "Skipped", "a7": "Ignored", "aa1": "Wanted"})
+        self.assertEqual(g[("a2", False)]["retry_after"], 2000.0 + catalogue.DEAD_END_FOR)
+        self.assertIsNone(g[("a1", False)]["retry_after"])
+        b = {k[0]: i["status"] for k, i in self.gallery("B").items()}
+        self.assertEqual(b, {"b1": "Have scan", "b2": "Missing file"})
+        self.assertEqual([k[0] for k in self.gallery()], ["a1", "a2", "a3", "a4", "a5", "a6", "a7", "aa1"])
+
+    def test_before_index(self):
+        g = self.gallery()
+        self.assertEqual(g[("a1", False)]["status"], "Have")
+        self.assertEqual(g[("a2", False)]["status"], "Wanted")
+        self.assertEqual(g[("a1", False)]["files"], [])
+        self.assertIsNone(g[("a1", False)]["best"])
+
+    def test_fields(self):
+        i = self.gallery()[("a1", False)]
+        self.assertEqual((i["comic_id"], i["number"], i["year"], i["cover_date"], i["source"]),
+                         ("A", "1", 2019, "2019-12-01", "mylar"))
+        self.assertIs(i["annual"], False)
+        self.assertIs(self.gallery()[("aa1", True)]["annual"], True)
+
+    def test_best_file(self):
+        self.index(("A", "a1", 0, "scan", 3200, 50), ("A", "a1", 0, "digital", 3000, 10),
+                   ("B", "b1", 0, "scan", 1400, 90), ("B", "b1", 0, "scan", 1800, 20))
+        a1 = self.gallery()[("a1", False)]
+        self.assertEqual(a1["best"]["kind"], "digital")
+        self.assertEqual(len(a1["files"]), 2)
+        self.assertEqual(set(a1["best"]), {"path", "kind", "height", "grp", "tags", "size"})
+        self.assertEqual(a1["best"]["tags"], ["digital"])
+        self.assertEqual(self.gallery("B")[("b1", False)]["best"]["height"], 1800)
+
+    def test_variants_counted_not_listed(self):
+        self.index(("A", "a2", 0, "digital", 3056, 5, "Artgerm Variant"), ("A", "a2", 0, "digital", 3056, 5, "B"))
+        a2 = self.gallery()[("a2", False)]
+        self.assertEqual((a2["variants"], a2["files"], a2["status"]), (2, [], "Wanted"))
+
+    def test_deleted_annual_never_listed(self):
+        self.assertNotIn(("aa2", True), self.gallery())
+        self.assertNotIn(("aa1", True), self.gallery(annuals=False))
+
+    def test_unknown_series_is_empty(self):
+        self.assertEqual(self.cat.gallery("nope", TODAY, True), [])
+
+
+class TestDeadEndsList(ReadModelCase):
+    def test_lists_across_series(self):
+        self.index(("A", "a1", 0, "digital", 3056, 10))
+        for t in (1000.0, 2000.0):
+            self.cat.record_searches("A", [("a2", False, False), ("aa1", True, False)], t)
+            self.cat.record_searches("B", [("b2", False, False)], t)
+        self.cat.record_searches("B", [("b2", False, False)], 2500.0)
+        got = {(d["comic_id"], d["issue_id"], d["annual"]): d for d in self.cat.dead_ends(TODAY, True, now=3000.0)}
+        self.assertEqual(set(got), {("A", "a2", False), ("A", "aa1", True), ("B", "b2", False)})
+        b2 = got[("B", "b2", False)]
+        self.assertEqual((b2["series"], b2["number"], b2["year"], b2["searched"], b2["retry_after"]),
+                         ("Series B", "2", 2019, 3, 2500.0 + catalogue.DEAD_END_FOR))
+        self.assertEqual({d["issue_id"] for d in self.cat.dead_ends(TODAY, False, now=3000.0)}, {"a2", "b2"})
+
+
+class TestCovers(ReadModelCase):
+    def test_sync_copies_cover_urls_into_empty_only(self):
+        self.assertEqual(self.cat.issue_cover_url("A", "a1", 0), "https://cv/uploads/scale_small/a1.jpg")
+        self.assertIsNone(self.cat.issue_cover_url("A", "aa1", 1))  # Mylar's annuals have no cover URL
+        self.cat.add_cv_issues("A", [dict(issue_id="a9", number="9", cover_url="https://cv/a9.jpg")], 1.0)
+        c = sqlite3.connect(self.cat.path)
+        c.execute("update issues set cover_url = 'https://mine/a2.jpg' where issue_id = 'a2'")
+        c.commit()
+        c.close()
+        self.cat.sync_from_mylar(self.mylar)
+        self.assertEqual(self.cat.issue_cover_url("A", "a2", 0), "https://mine/a2.jpg")
+        self.assertEqual(self.cat.issue_cover_url("A", "a9", 0), "https://cv/a9.jpg")
+        self.assertIsNone(self.cat.issue_cover_url("A", "nope", 0))
+
+    def test_series_cover_url(self):
+        self.assertEqual(self.cat.series_cover_url("A"), "https://cv/uploads/scale_large/A.jpg")
+        self.assertIsNone(self.cat.series_cover_url("B"))
+        self.assertIsNone(self.cat.series_cover_url("nope"))
+
+    def test_mylar_without_cover_columns(self):
+        plain = os.path.join(self.tmp.name, "plain.db")
+        make_fixture_db(plain)
+        cat = catalogue.Catalogue(os.path.join(self.tmp.name, "plain-app.db"))
+        cat.sync_from_mylar(plain)
+        self.assertIsNone(cat.issue_cover_url("A", "a1", 0))
+
+
+class TestSettings(CatalogueCase):
+    def test_round_trip_and_default(self):
+        self.assertEqual(self.cat.settings_get("display", {"cards": []}), {"cards": []})
+        self.cat.settings_set("display", {"cards": ["number"], "list": ["year"]})
+        self.assertEqual(self.cat.settings_get("display", None), {"cards": ["number"], "list": ["year"]})
+        self.cat.settings_set("display", {"cards": []})
+        self.assertEqual(self.cat.settings_get("display", None), {"cards": []})

@@ -31,6 +31,13 @@ class TestStore(unittest.TestCase):
         finally:
             c.close()
 
+    def test_v4_series_cover_url(self):
+        c = store.open_db(os.path.join(self.tmp.name, "app.db"))
+        try:
+            self.assertIn("cover_url", [r[1] for r in c.execute("pragma table_info(series)")])
+        finally:
+            c.close()
+
     def test_reopen_is_idempotent(self):
         p = os.path.join(self.tmp.name, "app.db")
         store.open_db(p).close()

@@ -79,20 +79,22 @@ class Catalogue:
         try:
             c.execute("begin immediate")
             c.executemany("""
-                insert into series (comic_id, name, year, publisher, location, have, total, volume, status)
-                values (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                insert into series (comic_id, name, year, publisher, location, have, total, volume, status, cover_url)
+                values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 on conflict(comic_id) do update set name = excluded.name, year = excluded.year,
                   publisher = excluded.publisher, location = excluded.location, have = excluded.have,
-                  total = excluded.total, volume = excluded.volume, status = excluded.status""", series)
+                  total = excluded.total, volume = excluded.volume, status = excluded.status,
+                  cover_url = coalesce(nullif(series.cover_url, ''), excluded.cover_url)""", series)
             known = {s[0] for s in series}
             issues = [i for i in issues if i[1] in known]  # rows left behind by a series Mylar deleted
             c.executemany("""
                 insert into issues (issue_id, comic_id, series_name, number, int_number, status, location,
-                                    issue_date, release_date, annual, deleted, source)
-                values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'mylar')
+                                    issue_date, release_date, annual, deleted, cover_url, source)
+                values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'mylar')
                 on conflict(issue_id, comic_id, annual) do update set series_name = excluded.series_name, number = excluded.number, int_number = excluded.int_number,
                   status = excluded.status, location = excluded.location, issue_date = excluded.issue_date,
                   release_date = excluded.release_date, deleted = excluded.deleted,
+                  cover_url = coalesce(nullif(issues.cover_url, ''), excluded.cover_url),
                   source = 'mylar'""", issues)
             c.execute("create temp table seen_series (id text primary key)")
             c.executemany("insert or ignore into seen_series values (?)", [(s[0],) for s in series])
@@ -374,6 +376,200 @@ class Catalogue:
             return out
         return self._read(q)
 
+    # ---------- read models for the interface ----------
+
+    def shelf(self, today: str, annuals_on: bool) -> list:
+        """One row per series for the library home: total out, have, digital, wanted, scans, ongoing."""
+        def q(c):
+            from_disk = _indexed(c)
+            files = _files_by_issue(c, None)
+            wanted = {}
+            for i in _missing(c, None, "wanted", annuals_on, today):
+                wanted[i["comic_id"]] = wanted.get(i["comic_id"], 0) + 1
+            lo, hi = _window(today)
+            counts = {}
+            for cid, iid, a, status, loc, idate, rdate in _issue_rows(c, None, annuals_on):
+                n = counts.setdefault(cid, dict(total=0, have=0, digital=0, scans=0, ongoing=False))
+                d = mylar_db._effective_date(rdate, idate)
+                if d is not None and lo <= d <= hi:
+                    n["ongoing"] = True
+                if d is not None and d > today:
+                    continue
+                n["total"] += 1
+                mine = files.get((cid, iid, a), ([], 0))[0]
+                if from_disk:
+                    if mine:
+                        n["have"] += 1
+                        kinds = {f["kind"] for f in mine}
+                        n["digital"] += "digital" in kinds
+                        n["scans"] += kinds == {"scan"}
+                elif _mylar_has(status, loc):
+                    n["have"] += 1
+            out = []
+            for cid, name, year, pub, status in c.execute(
+                    "select comic_id, name, year, publisher, status from series order by rowid"):
+                n = counts.get(cid, dict(total=0, have=0, digital=0, scans=0, ongoing=False))
+                out.append(dict(comic_id=cid, name=name, year=year, publisher=pub, status=status,
+                                wanted=wanted.get(cid, 0), **n))
+            return out
+        return self._read(q)
+
+    def gallery(self, comic_id: str, today: str, annuals_on: bool, now=None) -> list:
+        """Every issue of a series, issues then annuals, with its status, files, best file and variant count."""
+        now = time.time() if now is None else now
+
+        def q(c):
+            from_disk = _indexed(c)
+            files = _files_by_issue(c, comic_id)
+            dead = _dead_end_history(c, comic_id)
+            out = []
+            for r, annual in _gallery_rows(c, comic_id, annuals_on):
+                iid, cid, num, status, loc, idate, rdate, source = r
+                a = 1 if annual else 0
+                mine, variants = files.get((cid, iid, a), ([], 0))
+                d = mylar_db._effective_date(rdate, idate)
+                i = dict(issue_id=iid, comic_id=cid, annual=annual, number=str(num), year=int(d[:4]) if d else None,
+                         cover_date=idate or None, release_date=rdate or None, source=source,
+                         files=mine, best=_best(mine), variants=variants, retry_after=None)
+                i["status"] = _issue_status(status, loc, mine, d, today, from_disk)
+                if i["status"] in _SEARCHABLE:
+                    retry = _dead_until(dead.get((cid, iid, a), []), now)
+                    if retry is not None:
+                        i["status"], i["retry_after"] = DEAD_END, retry
+                out.append(i)
+            return out
+        return self._read(q)
+
+    def dead_ends(self, today: str, annuals_on: bool, now=None) -> list:
+        """Every dead end in every series, with how many times it has been searched."""
+        now = time.time() if now is None else now
+
+        def q(c):
+            items = _missing(c, None, "all", annuals_on, today)
+            _mark_dead_ends(c, None, items, now)
+            names = dict(c.execute("select comic_id, name from series"))
+            searched = {(cid, iid, a): n for cid, iid, a, n in c.execute(
+                "select comic_id, issue_id, annual, count(*) from searches group by comic_id, issue_id, annual")}
+            return [dict(comic_id=i["comic_id"], series=names.get(i["comic_id"], i["series"]), issue_id=i["issue_id"],
+                         annual=i["annual"], number=i["number"], year=i["year"], retry_after=i["retry_after"],
+                         searched=searched.get((i["comic_id"], i["issue_id"], 1 if i["annual"] else 0), 0))
+                    for i in items if i["status"] == DEAD_END]
+        return self._read(q)
+
+    def issue_cover_url(self, comic_id: str, issue_id: str, annual) -> str:
+        def q(c):
+            r = c.execute("select cover_url from issues where comic_id = ? and issue_id = ? and annual = ?",
+                          (comic_id, issue_id, 1 if annual else 0)).fetchone()
+            return r[0] if r and r[0] else None
+        return self._read(q)
+
+    def series_cover_url(self, comic_id: str) -> str:
+        def q(c):
+            r = c.execute("select cover_url from series where comic_id = ?", (comic_id,)).fetchone()
+            return r[0] if r and r[0] else None
+        return self._read(q)
+
+    def settings_get(self, key: str, default):
+        def q(c):
+            r = c.execute("select value from meta where key = ?", ("setting:" + key,)).fetchone()
+            return json.loads(r[0]) if r else default
+        return self._read(q)
+
+    def settings_set(self, key: str, value):
+        self._read(lambda c: c.execute(
+            "insert into meta (key, value) values (?, ?) on conflict(key) do update set value = excluded.value",
+            ("setting:" + key, json.dumps(value))))
+
+
+_SEARCHABLE = ("Wanted", MISSING_FILE)
+HAVE, HAVE_DIGITAL, HAVE_SCAN, NOT_OUT = "Have", "Have digital", "Have scan", "Not out yet"
+
+
+def _window(today):
+    t = datetime.date.fromisoformat(today)
+    return ((t - datetime.timedelta(days=ONGOING_WINDOW)).isoformat(),
+            (t + datetime.timedelta(days=ONGOING_WINDOW)).isoformat())
+
+
+def _mylar_has(status, location) -> bool:
+    """Mylar's own idea of have, used until the library index has run."""
+    return status == "Archived" or (status == "Downloaded" and bool(location))
+
+
+def _issue_rows(c, comic_id, annuals_on):
+    where, args = ("" if comic_id is None else " and comic_id = ?"), ([] if comic_id is None else [comic_id])
+    cols = "comic_id, issue_id, annual, status, location, issue_date, release_date"
+    rows = c.execute("select %s from issues where annual = 0%s" % (cols, where), args).fetchall()
+    if annuals_on:
+        rows += c.execute("select %s from issues where annual = 1 and deleted = 0%s" % (cols, where), args).fetchall()
+    return rows
+
+
+def _gallery_rows(c, comic_id, annuals_on):
+    cols = "issue_id, comic_id, number, status, location, issue_date, release_date, source"
+    out = [(r, False) for r in c.execute(
+        "select %s from issues where comic_id = ? and annual = 0 order by int_number, rowid" % cols, (comic_id,))]
+    if annuals_on:
+        out += [(r, True) for r in c.execute(
+            "select %s from issues where comic_id = ? and annual = 1 and deleted = 0 order by int_number, rowid"
+            % cols, (comic_id,))]
+    return out
+
+
+def _files_by_issue(c, comic_id):
+    """(comic_id, issue_id, annual) -> ([non-variant files], variant count), matched files only."""
+    out = {}
+    where, args = ("" if comic_id is None else " and comic_id = ?"), ([] if comic_id is None else [comic_id])
+    for cid, iid, a, path, kind, height, grp, tags, size, variant in c.execute(
+            "select comic_id, issue_id, annual, path, kind, height, grp, tags, size, variant from files "
+            "where issue_id is not null" + where, args):
+        e = out.setdefault((cid, iid, a), ([], 0))
+        if variant is not None:
+            out[(cid, iid, a)] = (e[0], e[1] + 1)
+        else:
+            e[0].append(dict(path=path, kind=kind, height=height, grp=grp,
+                             tags=json.loads(tags) if tags else [], size=size))
+    return out
+
+
+def _best(files):
+    """The copy to show and open: a digital one, then the tallest, then the largest."""
+    if not files:
+        return None
+    return max(files, key=lambda f: (f["kind"] == "digital", f["height"] or 0, f["size"] or 0))
+
+
+def _issue_status(status, loc, files, date, today, from_disk):
+    if files:
+        kinds = {f["kind"] for f in files}
+        return HAVE_DIGITAL if "digital" in kinds else HAVE_SCAN if kinds == {"scan"} else HAVE
+    if not from_disk and status == "Downloaded" and loc:
+        return HAVE
+    if date is not None and date > today:
+        return NOT_OUT
+    if from_disk and status == "Downloaded":
+        return MISSING_FILE
+    return status
+
+
+def _dead_end_history(c, comic_id):
+    hist = {}
+    args = [] if comic_id is None else [comic_id]
+    for cid, iid, a, t, found in c.execute(
+            "select comic_id, issue_id, annual, searched_at, found from searches %s order by searched_at desc"
+            % ("" if comic_id is None else "where comic_id = ?"), args):
+        h = hist.setdefault((cid, iid, a), [])
+        if len(h) < 2:
+            h.append((t, found))
+    return hist
+
+
+def _dead_until(h, now):
+    """The retry time when the two latest searches both found nothing and are recent, else None."""
+    if len(h) == 2 and not h[0][1] and not h[1][1] and now < h[0][0] + DEAD_END_FOR:
+        return h[0][0] + DEAD_END_FOR
+    return None
+
 
 def _file_values(r):
     return tuple(json.dumps(r.get("tags") or []) if k == "tags" else r.get(k) for k in FILE_COLS)
@@ -382,13 +578,18 @@ def _file_values(r):
 def _read_mylar(m):
     """Mylar's series and issue rows, shaped for the catalogue's upserts."""
     series = []
-    status = "Status" if "Status" in [x[1] for x in m.execute("pragma table_info(comics)")] else "null"
-    for cid, name, year, pub, loc, have, total, st in m.execute(
-            "select ComicID, ComicName, ComicYear, ComicPublisher, ComicLocation, Have, Total, %s from comics" % status):
-        series.append((str(cid), name, year, pub, loc, have, total, mylar_db._volume(m, cid), st))
+    ccols = [x[1] for x in m.execute("pragma table_info(comics)")]
+    status = "Status" if "Status" in ccols else "null"
+    cover = "nullif(ComicImageURL, '')" if "ComicImageURL" in ccols else "null"
+    for cid, name, year, pub, loc, have, total, st, url in m.execute(
+            "select ComicID, ComicName, ComicYear, ComicPublisher, ComicLocation, Have, Total, %s, %s from comics"
+            % (status, cover)):
+        series.append((str(cid), name, year, pub, loc, have, total, mylar_db._volume(m, cid), st, url))
     cols = "IssueID, ComicID, %s, Issue_Number, Int_IssueNumber, Status, Location, IssueDate, ReleaseDate"
-    issues = [(str(r[0]), str(r[1])) + tuple(r[2:]) + (0, 0)
-              for r in m.execute("select %s from issues" % (cols % "ComicName"))]
+    icover = ("nullif(ImageURL, '')" if "ImageURL" in [x[1] for x in m.execute("pragma table_info(issues)")]
+              else "null")
+    issues = [(str(r[0]), str(r[1])) + tuple(r[2:-1]) + (0, 0, r[-1])
+              for r in m.execute("select %s, %s from issues" % (cols % "ComicName", icover))]
     acols = [x[1] for x in m.execute("pragma table_info(annuals)")]
     if acols:
         # Mylar keeps the parent series in ComicName and the annual's own title ("JLA Annual") in ReleaseComicName
@@ -396,7 +597,7 @@ def _read_mylar(m):
                 else "ComicName || ' Annual'")
         deleted = ("case when Deleted is null or Deleted = 0 or Deleted = '' then 0 else 1 end"
                    if "Deleted" in acols else "0")
-        issues += [(str(r[0]), str(r[1])) + tuple(r[2:-1]) + (1, r[-1])
+        issues += [(str(r[0]), str(r[1])) + tuple(r[2:-1]) + (1, r[-1], None)
                    for r in m.execute("select %s, %s from annuals" % (cols % name, deleted))]
     return series, issues
 
@@ -442,18 +643,11 @@ def _missing(c, comic_id, mode, annuals_on, today):
 def _mark_dead_ends(c, comic_id, items, now):
     if not items:
         return
-    hist = {}
-    args = [] if comic_id is None else [comic_id]
-    for cid, iid, a, t, found in c.execute(
-            "select comic_id, issue_id, annual, searched_at, found from searches %s order by searched_at desc"
-            % ("" if comic_id is None else "where comic_id = ?"), args):
-        h = hist.setdefault((cid, iid, a), [])
-        if len(h) < 2:
-            h.append((t, found))
+    hist = _dead_end_history(c, comic_id)
     for i in items:
-        h = hist.get((i["comic_id"], i["issue_id"], 1 if i["annual"] else 0), [])
-        if len(h) == 2 and not h[0][1] and not h[1][1] and now < h[0][0] + DEAD_END_FOR:
-            i["status"], i["retry_after"] = DEAD_END, h[0][0] + DEAD_END_FOR
+        retry = _dead_until(hist.get((i["comic_id"], i["issue_id"], 1 if i["annual"] else 0), []), now)
+        if retry is not None:
+            i["status"], i["retry_after"] = DEAD_END, retry
 
 def _volume(c, comic_id):
     r = c.execute("select volume from series where comic_id = ?", (comic_id,)).fetchone()
