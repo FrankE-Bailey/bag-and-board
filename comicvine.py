@@ -6,6 +6,7 @@ made in the last hour. The API key never appears in an error message."""
 import json
 import re
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -13,6 +14,9 @@ BASE = "https://comicvine.gamespot.com/api"
 USER_AGENT = "mylar-airdcpp/1.0"
 PAGE = 100
 _LEADING = re.compile(r"^-?\d+(\.\d+)?")
+LAST = 10 ** 9  # sort position for issue numbers that aren't numbers
+RATE_LIMITED = (420, 429)  # HTTP codes ComicVine uses for "slow down"
+RATE_LIMIT_STATUS = 107  # status_code in a ComicVine reply for the same
 
 
 class ComicVineError(Exception):
@@ -30,7 +34,13 @@ def int_number(number) -> int:
     if s == "1/2":
         return 500
     m = _LEADING.match(s)
-    return round(float(m.group(0)) * 1000) if m else 10 ** 9
+    if not m:
+        return LAST
+    try:
+        v = round(float(m.group(0)) * 1000)
+    except (OverflowError, ValueError):  # "9" * 400 is infinity as a float
+        return LAST
+    return v if abs(v) < LAST else LAST  # SQLite integers stop at 2**63; real issue numbers are far below this
 
 
 def _fetch(url: str) -> dict:
@@ -68,8 +78,14 @@ class ComicVine:
             data = self.fetch(url)
         except ComicVineError:
             raise
-        except Exception as e:  # network, HTTP or JSON trouble
+        except urllib.error.HTTPError as e:
+            if e.code in RATE_LIMITED:
+                raise ComicVineBusy("ComicVine asked us to slow down (HTTP %d)" % e.code) from None
             raise ComicVineError(self._redact("ComicVine request failed: %s" % e)) from None
+        except Exception as e:  # network or JSON trouble
+            raise ComicVineError(self._redact("ComicVine request failed: %s" % e)) from None
+        if isinstance(data, dict) and data.get("status_code") == RATE_LIMIT_STATUS:
+            raise ComicVineBusy("ComicVine rate limit reached")
         if not isinstance(data, dict) or data.get("status_code") != 1:
             err = data.get("error") if isinstance(data, dict) else "unexpected reply"
             raise ComicVineError(self._redact("ComicVine: %s" % err))
@@ -82,12 +98,16 @@ class ComicVine:
             data = self._get("issues", {"filter": "volume:%s" % volume_id,
                                         "field_list": "id,issue_number,cover_date,store_date,image,name",
                                         "sort": "id:asc", "limit": PAGE, "offset": offset})
-            results = data.get("results") or []
-            for r in results:
-                img = r.get("image") or {}
-                out.append({"issue_id": str(r["id"]), "number": r.get("issue_number"),
-                            "cover_date": r.get("cover_date"), "store_date": r.get("store_date"),
-                            "cover_url": img.get("original_url"), "name": r.get("name")})
+            try:
+                results = data.get("results") or []
+                for r in results:
+                    img = r.get("image") or {}
+                    out.append({"issue_id": str(r["id"]), "number": r.get("issue_number"),
+                                "cover_date": r.get("cover_date"), "store_date": r.get("store_date"),
+                                "cover_url": img.get("original_url"), "name": r.get("name")})
+                total = int(data.get("number_of_total_results") or 0)
+            except (KeyError, TypeError, AttributeError, ValueError) as e:
+                raise ComicVineError("ComicVine sent an unexpected reply (%s)" % type(e).__name__) from None
             offset += len(results)
-            if not results or offset >= int(data.get("number_of_total_results") or 0):
+            if not results or offset >= total:
                 return out

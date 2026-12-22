@@ -18,6 +18,8 @@ log = logging.getLogger(__name__)
 ONGOING_WINDOW = 365  # days: a series with an issue dated this close to today is ongoing
 ONGOING_EVERY = 7 * 86400.0  # how often ongoing series are checked on ComicVine
 ENDED_EVERY = 90 * 86400.0
+RETRY_FAILED = 86400.0  # a series whose last ComicVine check failed is tried again a day later
+FAIL_STREAK = 3  # this many failed lookups in a row means ComicVine itself (or the key) is the problem
 
 EXCLUDED = mylar_db.EXCLUDED
 _CANDIDATE = "(location is null or location = '' or status = 'Wanted') and status not in (?, ?)"
@@ -156,9 +158,10 @@ class Catalogue:
                 if d is not None and lo <= d <= hi:
                     ongoing.add(cid)
             due = []
-            for cid, at in c.execute("select comic_id, cv_refreshed_at from series "
-                                     "order by cv_refreshed_at is not null, cv_refreshed_at, comic_id"):
-                if at is None or now - at >= (ONGOING_EVERY if cid in ongoing else ENDED_EVERY):
+            for cid, at, err in c.execute("select comic_id, cv_refreshed_at, cv_error from series "
+                                          "order by cv_refreshed_at is not null, cv_refreshed_at, comic_id"):
+                every = RETRY_FAILED if err else (ONGOING_EVERY if cid in ongoing else ENDED_EVERY)
+                if at is None or now - at >= every:
                     due.append(cid)
                     if len(due) >= limit:
                         break
@@ -363,25 +366,41 @@ class CatalogueRefresh:
         except CatalogueError as e:
             log.warning("ComicVine pass skipped: %s", e)
             return
-        tried, failed, last_error = 0, 0, None
+        # Failures are held back until something succeeds: if FAIL_STREAK lookups in a row fail, the problem is
+        # ComicVine or the key, not those series, so the pass stops and none of them is marked as checked.
+        pending = []
         for cid in due:
-            tried += 1
             try:
                 issues = self.cv.volume_issues(cid)
+                added = self.cat.add_cv_issues(cid, issues, now)
             except comicvine.ComicVineBusy:
                 self._cv = "busy"
-                return
-            except comicvine.ComicVineError as e:
-                failed, last_error = failed + 1, str(e)
-                self.cat.cv_failed(cid, now, last_error)
+                break
+            except Exception as e:  # ComicVineError, or anything unexpected about this one series
+                msg = str(e) if isinstance(e, comicvine.ComicVineError) else "%s: %s" % (type(e).__name__, e)
+                pending.append((cid, msg))
+                if len(pending) >= FAIL_STREAK:
+                    self._cv = msg
+                    return
                 continue
-            added = self.cat.add_cv_issues(cid, issues, now)
+            self._record_failures(pending, now)
+            pending = []
+            self._cv = "ok"
             if added:
                 self._cv_added += added
                 self.feed.add("catalogue", "ComicVine: %d new issue%s for %s"
                               % (added, "" if added == 1 else "s", self.cat.series_label(cid)))
-        # one bad volume is that volume's problem; every lookup failing (a bad key, ComicVine down) is ours
-        self._cv = last_error if tried and failed == tried else "ok"
+        else:
+            # a short pass that only failed still says so; one with any success is fine
+            self._cv = pending[-1][1] if pending and len(pending) == len(due) else "ok"
+        self._record_failures(pending, now)
+
+    def _record_failures(self, failures, now):
+        for cid, msg in failures:
+            try:
+                self.cat.cv_failed(cid, now, msg)
+            except CatalogueError as e:
+                log.warning("Couldn't record a ComicVine failure for %s: %s", cid, e)
 
     def status(self) -> dict:
         try:

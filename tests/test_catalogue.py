@@ -258,6 +258,37 @@ class TestRefresh(CatalogueCase):
         r.tick()
         self.assertEqual(cv.calls.count("A"), 1)
 
+    def add_series(self, *ids):
+        c = sqlite3.connect(self.mylar)
+        c.executemany("insert into comics values (?, ?, '2001', 'Pub', 0, 1, null)", [(i, "Series " + i) for i in ids])
+        c.commit()
+        c.close()
+
+    def test_systemic_failure_stops_without_marking_series(self):
+        # a bad key or ComicVine being down fails every lookup: stop, and don't put every series off for months
+        self.add_series("C", "D", "E")
+        cv = FakeCV(fail={k: comicvine.ComicVineError("Invalid API Key") for k in "ABCDE"})
+        r = self.make(cv)
+        r.tick()
+        self.assertEqual(len(cv.calls), 3)
+        self.assertEqual(r.status()["cv"], "Invalid API Key")
+        self.assertEqual(self.cat.due_for_refresh(self.now + 3600, TODAY, 10), ["A", "B", "C", "D", "E"])
+
+    def test_a_failed_series_is_retried_after_a_day(self):
+        cv = FakeCV(fail={"A": comicvine.ComicVineError("Object Not Found")})
+        r = self.make(cv)
+        r.tick()
+        self.assertEqual(self.cat.due_for_refresh(self.now + 3600, TODAY, 10), [])
+        self.assertEqual(self.cat.due_for_refresh(self.now + 86401, TODAY, 10), ["A"])
+
+    def test_unexpected_error_counts_as_a_failure(self):
+        cv = FakeCV(fail={"A": KeyError("id")})
+        r = self.make(cv)
+        r.tick()
+        self.assertEqual(sorted(cv.calls), ["A", "B"])
+        self.assertEqual(r.status()["cv"], "ok")
+        self.assertEqual(self.cat.due_for_refresh(self.now + 3600, TODAY, 10), [])
+
     def test_no_key_means_no_comicvine(self):
         r = self.make(None)
         r.tick()

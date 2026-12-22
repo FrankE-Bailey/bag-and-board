@@ -1,4 +1,6 @@
+import io
 import unittest
+import urllib.error
 
 import comicvine
 
@@ -63,6 +65,24 @@ class TestComicVine(unittest.TestCase):
         with self.assertRaises(comicvine.ComicVineError) as e:
             cv.volume_issues("796")
         self.assertNotIn("KEY123", str(e.exception))
+
+    def test_rate_limits_are_busy(self):
+        def fetch(url):
+            raise urllib.error.HTTPError(url, 420, "Enhance Your Calm", {}, io.BytesIO(b""))
+        cv = comicvine.ComicVine("KEY123", fetch=fetch, sleep=lambda s: None)
+        with self.assertRaises(comicvine.ComicVineBusy):
+            cv.volume_issues("796")
+        cv = self.make([{"status_code": 107, "error": "Rate limit exceeded"}])
+        with self.assertRaises(comicvine.ComicVineBusy):
+            cv.volume_issues("796")
+
+    def test_malformed_reply_is_an_error(self):
+        cv = self.make([page([{"issue_number": "1", "image": "not a dict"}], 1)])
+        with self.assertRaises(comicvine.ComicVineError):
+            cv.volume_issues("796")
+
+    def test_int_number_huge_values(self):
+        self.assertEqual([comicvine.int_number(x) for x in ("9" * 20, "9" * 400)], [10**9, 10**9])
 
     def test_int_number_odd_values(self):
         self.assertEqual([comicvine.int_number(x) for x in ("1", "12.5", "-1", "0", "1/2", "AU", None, "5AU")],
