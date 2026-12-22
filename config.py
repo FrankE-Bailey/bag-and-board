@@ -22,6 +22,8 @@ class Config:
     search_gap: float
     collect_wait: float
     scoring: dict = field(default_factory=lambda: dict(SCORING_DEFAULTS))
+    app_db: str = os.path.join(HERE, "data", "app.db")
+    comicvine_key: str = ""
 
 
 def _read_mylar_ini(path: str) -> dict:
@@ -55,4 +57,7 @@ def load(tool_ini: str = os.path.join(HERE, "config.ini"), mylar_ini: str | None
         search_gap=float(g("app", "search_gap_seconds", "10")),
         collect_wait=float(g("app", "collect_wait_seconds", "5")),
         scoring={k: int(g("scoring", k, str(v))) for k, v in SCORING_DEFAULTS.items()},
+        app_db=g("app", "app_db", "") or os.path.join(HERE, "data", "app.db"),
+        # optional: Mylar's own ComicVine key is used when this one is blank
+        comicvine_key=(g("comicvine", "api_key", "") or "").strip() or m.get("comicvine_api", ""),
     )

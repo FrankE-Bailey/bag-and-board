@@ -19,3 +19,7 @@ password = CHANGE-ME
 [mylar]
 config_ini = Q:\Mylar3\config.ini
 db = Q:\Mylar3\mylar.db
+
+[comicvine]
+; Optional. Leave blank to use Mylar's own ComicVine key from its config.ini.
+api_key =
