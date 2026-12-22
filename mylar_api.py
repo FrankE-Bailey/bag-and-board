@@ -56,5 +56,17 @@ class MylarApi:
         """Ask Mylar to rescan a series folder and mark the issues it finds there."""
         return self._call("recheckFiles", id=comic_id)
 
+    def add_comic(self, comic_id: str) -> str:
+        """Ask Mylar to add a series by its ComicVine volume ID. Returns Mylar's message; raises unless it says yes."""
+        body = self._call("addComic", id=comic_id)
+        try:
+            data = json.loads(body)
+        except ValueError:
+            data = None
+        if not (isinstance(data, dict) and data.get("success") is True):
+            raise MylarApiError("Mylar didn't accept the series: %s" % activity.brief(body))
+        msg = data.get("data")
+        return msg if isinstance(msg, str) else "Mylar is adding the series"
+
     def force_process(self, folder: str, filename: str, issue_id: str, comic_id: str) -> str:
         return self._call("forceProcess", nzb_name=filename, nzb_folder=folder, issueid=issue_id, comicid=comic_id)

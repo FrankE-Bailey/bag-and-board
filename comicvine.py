@@ -9,6 +9,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import threading
 
 BASE = "https://comicvine.gamespot.com/api"
 USER_AGENT = "mylar-airdcpp/1.0"
@@ -57,6 +58,7 @@ class ComicVine:
         self.clock, self.sleep = clock, sleep
         self.per_hour, self.gap = per_hour, gap
         self._sent = []  # clock times of requests in the last hour
+        self._lock = threading.Lock()  # the refresh thread and web requests share one client and one budget
 
     def _redact(self, text: str) -> str:
         for k in {self.api_key, urllib.parse.quote(self.api_key)}:
@@ -65,6 +67,10 @@ class ComicVine:
         return text
 
     def _get(self, path: str, params: dict) -> dict:
+        with self._lock:  # one request at a time, so the gap and the hourly budget hold across threads
+            return self._get_locked(path, params)
+
+    def _get_locked(self, path: str, params: dict) -> dict:
         now = self.clock()
         self._sent = [t for t in self._sent if now - t < 3600]
         if len(self._sent) >= self.per_hour:
@@ -90,6 +96,21 @@ class ComicVine:
             err = data.get("error") if isinstance(data, dict) else "unexpected reply"
             raise ComicVineError(self._redact("ComicVine: %s" % err))
         return data
+
+    def search_volumes(self, name: str, limit: int = 20) -> list:
+        """Volumes (series) whose name matches, as ComicVine ranks them."""
+        data = self._get("search", {"resources": "volume", "query": name, "limit": limit,
+                                    "field_list": "id,name,start_year,publisher,count_of_issues,image"})
+        out = []
+        try:
+            for r in data.get("results") or []:
+                pub, img = r.get("publisher") or {}, r.get("image") or {}
+                out.append({"volume_id": str(r["id"]), "name": r.get("name"), "start_year": r.get("start_year"),
+                            "publisher": pub.get("name"), "issues": int(r.get("count_of_issues") or 0),
+                            "cover_url": img.get("small_url")})
+        except (KeyError, TypeError, AttributeError, ValueError) as e:
+            raise ComicVineError("ComicVine sent an unexpected reply (%s)" % type(e).__name__) from None
+        return out
 
     def volume_issues(self, volume_id: str) -> list:
         """Every issue ComicVine lists for a volume (a series), oldest id first."""

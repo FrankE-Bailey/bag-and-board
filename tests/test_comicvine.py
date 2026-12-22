@@ -89,5 +89,61 @@ class TestComicVine(unittest.TestCase):
                          [1000, 12500, -1000, 0, 500, 10**9, 10**9, 5000])
 
 
+
+class TestSearchVolumes(unittest.TestCase):
+    def test_search_volumes_shape(self):
+        urls = []
+
+        def fetch(url):
+            urls.append(url)
+            return page([{"id": 17993, "name": "Invincible", "start_year": "2003", "count_of_issues": 145,
+                          "publisher": {"name": "Image"}, "image": {"small_url": "https://cv/s.jpg"}},
+                         {"id": 5, "name": "Odd", "start_year": None, "count_of_issues": None,
+                          "publisher": None, "image": None}], 2)
+        cv = comicvine.ComicVine("KEY123", fetch=fetch, sleep=lambda s: None)
+        got = cv.search_volumes("Invincible & co")
+        self.assertEqual(got[0], {"volume_id": "17993", "name": "Invincible", "start_year": "2003",
+                                  "publisher": "Image", "issues": 145, "cover_url": "https://cv/s.jpg"})
+        self.assertEqual(got[1], {"volume_id": "5", "name": "Odd", "start_year": None, "publisher": None,
+                                  "issues": 0, "cover_url": None})
+        self.assertIn("/search/?", urls[0])
+        self.assertIn("resources=volume", urls[0])
+        self.assertIn("query=Invincible+%26+co", urls[0])
+        self.assertIn("limit=20", urls[0])
+
+    def test_search_volumes_redacts_key_in_errors(self):
+        def fetch(url):
+            raise OSError("failed for %s" % url)
+        cv = comicvine.ComicVine("KEY123", fetch=fetch, sleep=lambda s: None)
+        with self.assertRaises(comicvine.ComicVineError) as e:
+            cv.search_volumes("x")
+        self.assertNotIn("KEY123", str(e.exception))
+
+    def test_get_is_thread_safe(self):
+        import threading
+        import time
+        sent, lock = [], threading.Lock()
+
+        def fetch(url):
+            with lock:
+                sent.append(time.monotonic())
+            return page([], 0)
+        cv = comicvine.ComicVine("KEY123", fetch=fetch, gap=0.05)
+
+        def work():
+            for _ in range(5):
+                cv.search_volumes("x")
+        threads = [threading.Thread(target=work) for _ in range(4)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(30)
+        self.assertEqual(len(sent), 20)
+        sent.sort()
+        gaps = [b - a for a, b in zip(sent, sent[1:])]
+        self.assertGreaterEqual(min(gaps), 0.045)
+        self.assertEqual(len(cv._sent), 20)
+
+
 if __name__ == "__main__":
     unittest.main()
