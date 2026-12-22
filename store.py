@@ -24,6 +24,20 @@ MIGRATIONS = [
     """
     alter table series add column status text;
     """,
+    # The library index: every comic file under the library roots, matched to its issue (or not, with why);
+    # files matched by hand; and each issue's search outcomes, which make dead ends
+    """
+    create table files (
+      key text primary key, path text not null, size integer, mtime integer, height integer,
+      comic_id text, issue_id text, annual integer,
+      how text, reason text, tags text, grp text, kind text, variant text, seen_at real);
+    create index files_by_issue on files(comic_id, issue_id, annual);
+    create table assignments (key text primary key, comic_id text not null, issue_id text not null,
+                              annual integer not null);
+    create table searches (comic_id text not null, issue_id text not null, annual integer not null,
+                           searched_at real not null, found integer not null);
+    create index searches_by_issue on searches(comic_id, issue_id, annual, searched_at);
+    """,
 ]
 
 

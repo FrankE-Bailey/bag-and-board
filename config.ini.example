@@ -23,3 +23,7 @@ db = Q:\Mylar3\mylar.db
 [comicvine]
 ; Optional. Leave blank to use Mylar's own ComicVine key from its config.ini.
 api_key =
+
+[library]
+; Folders holding your comics, separated by ";". Leave blank to use the folder that holds every series.
+; roots = q:\Comics\! --- ! Mylar ! --- !

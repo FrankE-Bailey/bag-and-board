@@ -30,6 +30,12 @@ class TestConfigCatalogue(unittest.TestCase):
         self.assertEqual(self.load("", "comicvine_api = MYLARKEY\n").comicvine_key, "MYLARKEY")
         self.assertEqual(self.load("[comicvine]\napi_key =\n", "comicvine_api = MYLARKEY\n").comicvine_key, "MYLARKEY")
 
+    def test_library_roots(self):
+        self.assertEqual(self.load("[library]\nroots = Q:\\A ; R:\\B ;\n", "").library_roots, ("Q:\\A", "R:\\B"))
+
+    def test_library_roots_default(self):
+        self.assertEqual(self.load("", "").library_roots, ())
+
     def test_no_comicvine_key(self):
         self.assertEqual(self.load("", "").comicvine_key, "")
 

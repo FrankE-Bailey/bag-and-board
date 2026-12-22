@@ -23,6 +23,14 @@ class TestStore(unittest.TestCase):
         finally:
             c.close()
 
+    def test_v3_tables(self):
+        c = store.open_db(os.path.join(self.tmp.name, "app.db"))
+        try:
+            names = {r[0] for r in c.execute("select name from sqlite_master where type='table'")}
+            self.assertTrue({"files", "assignments", "searches"} <= names)
+        finally:
+            c.close()
+
     def test_reopen_is_idempotent(self):
         p = os.path.join(self.tmp.name, "app.db")
         store.open_db(p).close()
