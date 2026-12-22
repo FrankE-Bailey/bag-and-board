@@ -3,12 +3,21 @@
 While the app runs side by side with Mylar, the catalogue is copied from mylar.db (Mylar's rows win) and topped up
 from ComicVine with issues Mylar doesn't know yet. Its query methods answer exactly as the mylar_db functions of the
 same name do, so callers only change where they read from."""
+import datetime
+import logging
 import os
 import sqlite3
+import threading
 import time
 
+import comicvine
 import mylar_db
 import store
+
+log = logging.getLogger(__name__)
+ONGOING_WINDOW = 365  # days: a series with an issue dated this close to today is ongoing
+ONGOING_EVERY = 7 * 86400.0  # how often ongoing series are checked on ComicVine
+ENDED_EVERY = 90 * 86400.0
 
 EXCLUDED = mylar_db.EXCLUDED
 _CANDIDATE = "(location is null or location = '' or status = 'Wanted') and status not in (?, ?)"
@@ -90,6 +99,81 @@ class Catalogue:
             raise CatalogueError(str(e)) from e
         finally:
             c.close()
+
+    # ---------- ComicVine top-up ----------
+
+    def add_cv_issues(self, comic_id: str, issues: list, now: float) -> int:
+        """Add ComicVine's issues that the catalogue doesn't have yet (as Wanted), fill empty cover URLs, and
+        mark the series refreshed. Rows that are already there keep everything else. Returns how many were added."""
+        c = self._conn()
+        try:
+            c.execute("begin immediate")
+            r = c.execute("select name from series where comic_id = ?", (comic_id,)).fetchone()
+            if r is None:
+                c.execute("rollback")
+                return 0
+            added = 0
+            for i in issues:
+                cur = c.execute("""
+                    insert into issues (issue_id, comic_id, series_name, number, int_number, status, location,
+                                        issue_date, release_date, annual, deleted, cover_url, source)
+                    values (?, ?, ?, ?, ?, 'Wanted', null, ?, ?, 0, 0, ?, 'comicvine')
+                    on conflict(issue_id) do nothing""",
+                    (i["issue_id"], comic_id, r[0], i["number"], comicvine.int_number(i["number"]),
+                     i.get("cover_date"), i.get("store_date"), i.get("cover_url")))
+                if cur.rowcount:
+                    added += 1
+                elif i.get("cover_url"):
+                    c.execute("update issues set cover_url = ? where issue_id = ? and "
+                              "(cover_url is null or cover_url = '')", (i["cover_url"], i["issue_id"]))
+            c.execute("update series set cv_refreshed_at = ?, cv_error = null where comic_id = ?", (now, comic_id))
+            c.execute("commit")
+            return added
+        except sqlite3.Error as e:
+            if c.in_transaction:
+                c.execute("rollback")
+            raise CatalogueError(str(e)) from e
+        finally:
+            c.close()
+
+    def cv_failed(self, comic_id: str, now: float, message: str):
+        """Record a failed ComicVine refresh; the series waits its usual interval before the next try."""
+        def q(c):
+            c.execute("update series set cv_refreshed_at = ?, cv_error = ? where comic_id = ?",
+                      (now, message, comic_id))
+        self._read(q)
+
+    def due_for_refresh(self, now: float, today: str, limit: int) -> list:
+        """Series due a ComicVine check: never checked first, then the longest ago. Ongoing series are due
+        weekly, the rest every 90 days."""
+        def q(c):
+            t = datetime.date.fromisoformat(today)
+            lo = (t - datetime.timedelta(days=ONGOING_WINDOW)).isoformat()
+            hi = (t + datetime.timedelta(days=ONGOING_WINDOW)).isoformat()
+            ongoing = set()
+            for cid, idate, rdate in c.execute("select comic_id, issue_date, release_date from issues"):
+                d = mylar_db._effective_date(rdate, idate)
+                if d is not None and lo <= d <= hi:
+                    ongoing.add(cid)
+            due = []
+            for cid, at in c.execute("select comic_id, cv_refreshed_at from series "
+                                     "order by cv_refreshed_at is not null, cv_refreshed_at, comic_id"):
+                if at is None or now - at >= (ONGOING_EVERY if cid in ongoing else ENDED_EVERY):
+                    due.append(cid)
+                    if len(due) >= limit:
+                        break
+            return due
+        return self._read(q)
+
+    def counts(self) -> dict:
+        return self._read(lambda c: {"series": c.execute("select count(*) from series").fetchone()[0],
+                                     "issues": c.execute("select count(*) from issues").fetchone()[0]})
+
+    def series_label(self, comic_id: str) -> str:
+        def q(c):
+            r = c.execute("select name, year from series where comic_id = ?", (comic_id,)).fetchone()
+            return ("%s (%s)" % r) if r and r[1] else (r[0] if r else comic_id)
+        return self._read(q)
 
     def synced_at(self):
         def q(c):
@@ -232,3 +316,88 @@ def _missing(c, comic_id, mode, annuals_on, today):
 def _volume(c, comic_id):
     r = c.execute("select volume from series where comic_id = ?", (comic_id,)).fetchone()
     return r[0] if r else None
+
+
+class CatalogueRefresh:
+    """Keeps the catalogue current: a sync from Mylar every `sync_every` seconds and, every `cv_every` seconds,
+    a ComicVine check of up to `batch` due series. tick() does one round; start() runs rounds on a thread."""
+
+    def __init__(self, cat: Catalogue, mylar_path: str, cv, feed, sync_every: float = 120, cv_every: float = 600,
+                 batch: int = 20, clock=time.time, today=lambda: datetime.date.today().isoformat()):
+        self.cat, self.mylar_path, self.cv, self.feed = cat, mylar_path, cv, feed
+        self.sync_every, self.cv_every, self.batch = sync_every, cv_every, batch
+        self.clock, self.today = clock, today
+        self._last_sync = self._last_cv = None
+        self._sync_error = None
+        self._cv = "off" if cv is None else "ok"
+        self._cv_added = 0
+        self._lock = threading.Lock()
+
+    def tick(self):
+        now = self.clock()
+        if self._last_sync is None or now - self._last_sync >= self.sync_every:
+            self._last_sync = now
+            self._sync()
+        if self.cv is not None and (self._last_cv is None or now - self._last_cv >= self.cv_every):
+            self._last_cv = now
+            self._cv_pass(now)
+
+    def _sync(self):
+        try:
+            self.cat.sync_from_mylar(self.mylar_path)
+        except CatalogueError as e:
+            msg = str(e)
+            if msg != self._sync_error:
+                self.feed.add("catalogue", "Mylar sync failed: %s" % msg, level="error")
+            self._sync_error = msg
+            return
+        if self._sync_error is not None:
+            self.feed.add("catalogue", "Mylar sync working again")
+        self._sync_error = None
+
+    def _cv_pass(self, now):
+        try:
+            due = self.cat.due_for_refresh(now, self.today(), self.batch)
+        except CatalogueError as e:
+            log.warning("ComicVine pass skipped: %s", e)
+            return
+        tried, failed, last_error = 0, 0, None
+        for cid in due:
+            tried += 1
+            try:
+                issues = self.cv.volume_issues(cid)
+            except comicvine.ComicVineBusy:
+                self._cv = "busy"
+                return
+            except comicvine.ComicVineError as e:
+                failed, last_error = failed + 1, str(e)
+                self.cat.cv_failed(cid, now, last_error)
+                continue
+            added = self.cat.add_cv_issues(cid, issues, now)
+            if added:
+                self._cv_added += added
+                self.feed.add("catalogue", "ComicVine: %d new issue%s for %s"
+                              % (added, "" if added == 1 else "s", self.cat.series_label(cid)))
+        # one bad volume is that volume's problem; every lookup failing (a bad key, ComicVine down) is ours
+        self._cv = last_error if tried and failed == tried else "ok"
+
+    def status(self) -> dict:
+        try:
+            counts = self.cat.counts()
+            due = len(self.cat.due_for_refresh(self.clock(), self.today(), 10 ** 9)) if self.cv else 0
+            synced = self.cat.synced_at()
+        except CatalogueError as e:
+            counts, due, synced = {"series": None, "issues": None}, 0, None
+            log.warning("Catalogue status unreadable: %s", e)
+        return dict(synced_at=synced, sync_error=self._sync_error, series=counts["series"],
+                    issues=counts["issues"], cv=self._cv, cv_due=due, cv_added=self._cv_added)
+
+    def start(self):
+        def loop():
+            while True:
+                try:
+                    self.tick()
+                except Exception:  # keep refreshing whatever one round hit
+                    log.exception("Catalogue refresh round failed")
+                time.sleep(5)
+        threading.Thread(target=loop, name="catalogue-refresh", daemon=True).start()

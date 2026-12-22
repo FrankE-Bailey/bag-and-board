@@ -5,6 +5,8 @@ import threading
 import unittest
 
 import catalogue
+import comicvine
+from activity import Activity
 import mylar_db
 import store
 from tests.fakes import make_fixture_db
@@ -108,6 +110,135 @@ class TestCatalogueResync(CatalogueCase):
 
     def test_synced_at(self):
         self.assertIsNotNone(self.cat.synced_at())
+
+
+class FakeCV:
+    def __init__(self, by_volume=None, fail=None):
+        self.by_volume, self.fail, self.calls = by_volume or {}, fail or {}, []
+
+    def volume_issues(self, vid):
+        self.calls.append(vid)
+        if vid in self.fail:
+            raise self.fail[vid]
+        return self.by_volume.get(vid, [])
+
+
+def cvi(iid, num, date="2020-03-01"):
+    return {"issue_id": iid, "number": num, "cover_date": date, "store_date": None,
+            "cover_url": "https://cv/%s.jpg" % iid, "name": None}
+
+
+class TestComicVineTopUp(CatalogueCase):
+    def test_adds_new_issues_as_wanted(self):
+        n = self.cat.add_cv_issues("A", [cvi("a1", "1"), cvi("a7", "7")], now=100.0)
+        self.assertEqual(n, 1)
+        wanted = self.cat.missing_issues("A", "wanted", True, TODAY)
+        self.assertIn(("a7", "7", 2020), [(i["issue_id"], i["number"], i["year"]) for i in wanted])
+        self.assertEqual([i["number"] for i in self.cat.missing_issues("A", "all", False, TODAY)], ["2", "3", "6", "7"])
+
+    def test_cv_never_changes_mylar_rows(self):
+        before = self.cat.missing_issues("A", "all", True, TODAY)
+        self.cat.add_cv_issues("A", [cvi("a2", "99", "1999-01-01")], now=1.0)
+        self.assertEqual(self.cat.missing_issues("A", "all", True, TODAY), before)
+
+    def test_cover_url_filled_only_when_empty(self):
+        self.cat.add_cv_issues("A", [cvi("a1", "1")], now=1.0)
+        self.cat.add_cv_issues("A", [dict(cvi("a1", "1"), cover_url="https://cv/other.jpg")], now=2.0)
+        conn = store.open_db(self.cat.path)
+        try:
+            self.assertEqual(conn.execute("select cover_url from issues where issue_id='a1'").fetchone()[0],
+                             "https://cv/a1.jpg")
+        finally:
+            conn.close()
+
+    def test_mylar_takes_over_cv_issue(self):
+        self.cat.add_cv_issues("A", [cvi("a7", "7")], now=1.0)
+        c = sqlite3.connect(self.mylar)
+        c.execute("insert into issues values ('a7','A','Series A','7',7000,'Skipped',null,'2020-03-01','')")
+        c.commit()
+        c.close()
+        self.cat.sync_from_mylar(self.mylar)
+        self.assertEqual(self.cat.missing_issues("A", "all", True, TODAY),
+                         mylar_db.missing_issues(self.mylar, "A", "all", True, TODAY))
+
+    def test_resync_keeps_cv_issues(self):
+        self.cat.add_cv_issues("A", [cvi("a7", "7")], now=1.0)
+        self.cat.sync_from_mylar(self.mylar)
+        self.assertEqual(self.cat.comic_for_issue("a7"), "A")
+
+    def test_odd_numbers_sort_last(self):
+        self.cat.add_cv_issues("A", [cvi("ax", "AU"), cvi("an", None), cvi("a7", "7")], now=1.0)
+        nums = [i["number"] for i in self.cat.missing_issues("A", "all", False, TODAY)]
+        self.assertEqual(nums[:4], ["2", "3", "6", "7"])
+        self.assertEqual(sorted(nums[4:]), ["AU", "None"])
+
+    def test_due_for_refresh(self):
+        day = 86400.0
+        self.assertEqual(self.cat.due_for_refresh(now=0.0, today=TODAY, limit=10), ["A", "B"])
+        self.cat.add_cv_issues("A", [], now=0.0)
+        self.cat.add_cv_issues("B", [], now=0.0)
+        # A and B have nothing dated within 365 days of TODAY, so they're "ended": due after 90 days
+        self.assertEqual(self.cat.due_for_refresh(now=89 * day, today=TODAY, limit=10), [])
+        self.assertEqual(self.cat.due_for_refresh(now=91 * day, today=TODAY, limit=10), ["A", "B"])
+        self.assertEqual(self.cat.due_for_refresh(now=91 * day, today=TODAY, limit=1), ["A"])
+
+    def test_ongoing_series_due_weekly(self):
+        self.cat.add_cv_issues("A", [cvi("a8", "8", "2026-11-01")], now=0.0)
+        self.cat.add_cv_issues("B", [], now=0.0)
+        self.assertEqual(self.cat.due_for_refresh(now=8 * 86400.0, today=TODAY, limit=10), ["A"])
+
+
+class TestRefresh(CatalogueCase):
+    def setUp(self):
+        super().setUp()
+        self.feed = Activity()
+        self.now = 0.0
+
+    def make(self, cv, mylar=None):
+        return catalogue.CatalogueRefresh(self.cat, mylar or self.mylar, cv, self.feed,
+                                          clock=lambda: self.now, today=lambda: TODAY)
+
+    def msgs(self):
+        return [e["msg"] for e in self.feed.since(0)]
+
+    def test_tick_syncs_then_tops_up(self):
+        cv = FakeCV({"A": [cvi("a7", "7")]})
+        r = self.make(cv)
+        r.tick()
+        self.assertEqual(sorted(cv.calls), ["A", "B"])
+        st = r.status()
+        self.assertEqual((st["cv"], st["cv_added"], st["series"], st["issues"]), ("ok", 1, 2, 11))
+        self.assertTrue(any("1 new issue for Series A (2020)" in m for m in self.msgs()))
+
+    def test_busy_ends_the_pass(self):
+        cv = FakeCV(fail={"A": comicvine.ComicVineBusy("budget")})
+        r = self.make(cv)
+        r.tick()
+        self.assertEqual(cv.calls, ["A"])
+        self.assertEqual(r.status()["cv"], "busy")
+
+    def test_error_is_recorded_and_not_retried_at_once(self):
+        cv = FakeCV(fail={"A": comicvine.ComicVineError("Object Not Found")})
+        r = self.make(cv)
+        r.tick()
+        self.now += 700
+        r.tick()
+        self.assertEqual(cv.calls.count("A"), 1)
+
+    def test_no_key_means_no_comicvine(self):
+        r = self.make(None)
+        r.tick()
+        self.assertEqual(r.status()["cv"], "off")
+
+    def test_sync_error_is_reported_then_cleared(self):
+        r = self.make(None, mylar=os.path.join(self.tmp.name, "gone.db"))
+        r.tick()
+        self.assertTrue(r.status()["sync_error"])
+        self.assertTrue(any("sync" in m.lower() for m in self.msgs()))
+        r.mylar_path = self.mylar
+        self.now += 200
+        r.tick()
+        self.assertIsNone(r.status()["sync_error"])
 
 
 if __name__ == "__main__":
