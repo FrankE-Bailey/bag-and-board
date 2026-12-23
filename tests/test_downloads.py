@@ -588,6 +588,140 @@ class TestDownloadsFromSources(unittest.TestCase):
         item = self.dm.items()[0]
         self.assertEqual((item["state"], item["progress"], item["source"]), ("downloading", 0.5, "Usenet"))
 
+class FakeFiler:
+    """Files by emptying the staging folder (filed), or holds it the way the real one does."""
+    def __init__(self, staging):
+        self.staging, self.calls, self.hold = staging, [], None
+
+    def file(self, issue_id, comic_id, annual, upgrade_from=None, source=""):
+        import filing
+        self.calls.append((issue_id, comic_id, annual, upgrade_from, source))
+        sub = os.path.join(self.staging, issue_id)
+        if self.hold:
+            with open(os.path.join(sub, filing.HOLD_MARK), "w", encoding="utf-8") as f:
+                f.write(self.hold)
+            return filing.Outcome("held", self.hold, [])
+        for n in os.listdir(sub):
+            os.remove(os.path.join(sub, n))
+        os.rmdir(sub)
+        return filing.Outcome("filed", "filed as Series A 002 (2020).cbz in Pub A\\Series A", ["x"])
+
+
+class TestFilingPositions(unittest.TestCase):
+    tearDown, sub, finish = TestDownloads.tearDown, TestDownloads.sub, TestDownloads.finish
+
+    def setUp(self):
+        TestDownloads.setUp(self)
+        self.position = 2
+        self.filer = FakeFiler(self.staging)
+        self.dm = DownloadManager(self.air, self.mylar, self.runner, self.staging, self.db, poll=0.01,
+                                  clock=lambda: self.now, filer=self.filer, position=lambda: self.position)
+
+    def test_position_1_unchanged(self):
+        self.position = 1
+        self.dm.queue("j1", ["1:R1"])
+        self.finish()
+        self.dm.tick()
+        self.assertEqual(self.mylar.calls, [(self.sub(), "Series A 002 (2020).cbz", "a2", "A")])
+        self.assertEqual(self.filer.calls, [])
+
+    def test_position_2_files_through_filer(self):
+        self.dm.queue("j1", ["1:R1"])
+        self.finish()
+        self.dm.tick()
+        self.assertEqual(self.filer.calls, [("a2", "A", False, None, "dc")])
+        self.assertEqual(self.mylar.calls, [])
+        item = self.dm.items()[0]
+        self.assertTrue(item["filed"])
+        self.assertEqual(item["mylar_msg"], "filed as Series A 002 (2020).cbz in Pub A\\Series A")
+        self.now += 400
+        self.dm.tick()
+        self.assertEqual(self.dm.items(), [])  # cleared like any filed row
+
+    def test_held_outcome_fails_the_row(self):
+        self.filer.hold = "the name doesn't match Series A #2"
+        self.dm.queue("j1", ["1:R1"])
+        self.finish()
+        self.dm.tick()
+        item = self.dm.items()[0]
+        self.assertEqual((item["state"], item["error"]), ("failed", "the name doesn't match Series A #2"))
+        self.dm.tick()
+        self.dm.tick()
+        self.assertEqual(len(self.filer.calls), 1)
+
+    def test_rar_only_folder_counts_as_finished_at_position_2(self):
+        self.dm.queue("j1", ["1:R1"])
+        os.makedirs(self.sub(), exist_ok=True)
+        open(os.path.join(self.sub(), "x.part1.rar"), "wb").close()
+        self.dm.tick()
+        self.assertEqual(self.dm.items()[0]["state"], "finished")
+        self.assertEqual(len(self.filer.calls), 1)
+
+    def test_held_folder_not_refiled(self):
+        import filing
+        for pos in (1, 2, 3):
+            self.position = pos
+            os.makedirs(self.sub("aa1"), exist_ok=True)
+            open(os.path.join(self.sub("aa1"), "Series A Annual 001.cbz"), "wb").close()
+            with open(os.path.join(self.sub("aa1"), filing.HOLD_MARK), "w") as f:
+                f.write("held")
+            self.dm.tick()
+            self.assertEqual((self.filer.calls, self.mylar.calls, self.dm.items()), ([], [], []), pos)
+
+    def test_orphan_at_position_2_goes_through_filer(self):
+        os.makedirs(self.sub("a3"))
+        open(os.path.join(self.sub("a3"), "Series A 003 (2020).cbz"), "wb").close()
+        self.dm.tick()
+        self.assertEqual(self.filer.calls, [("a3", "A", False, None, "")])
+        self.assertEqual(self.mylar.calls, [])
+
+    def test_position_read_when_filing(self):
+        self.position = 1
+        self.dm.queue("j1", ["1:R1"])
+        self.dm.tick()
+        self.position = 2
+        self.finish()
+        self.dm.tick()
+        self.assertEqual(len(self.filer.calls), 1)
+        self.assertEqual(self.mylar.calls, [])
+
+    def test_retry_clears_hold(self):
+        import filing
+        self.filer.hold = "path too long"
+        self.dm.queue("j1", ["1:R1"])
+        self.finish()
+        self.dm.tick()
+        self.filer.hold = None
+        self.assertTrue(self.dm.retry("a2"))
+        self.assertFalse(os.path.exists(os.path.join(self.sub(), filing.HOLD_MARK)))
+        item = self.dm.items()[0]
+        self.assertEqual((item["state"], item["error"], item["filed"]), ("finished", None, False))
+        self.dm.tick()
+        self.assertEqual(len(self.filer.calls), 2)
+        self.assertTrue(self.dm.items()[0]["filed"])
+        self.assertFalse(self.dm.retry("nope"))
+
+    def test_retry_of_a_held_folder_with_no_row(self):
+        import filing
+        os.makedirs(self.sub("aa1"))
+        open(os.path.join(self.sub("aa1"), "Series A Annual 001.cbz"), "wb").close()
+        open(os.path.join(self.sub("aa1"), filing.HOLD_MARK), "w").close()
+        self.assertTrue(self.dm.retry("aa1"))
+        self.dm.tick()
+        self.assertEqual(len(self.filer.calls), 1)
+
+    def test_rescan_stuck_only_at_position_1(self):
+        self.position = 1
+        self.dm.queue("j1", ["1:R1"])
+        self.finish()
+        self.dm.tick()  # handed to Mylar, which leaves it
+        self.position = 2
+        self.now += 700
+        self.dm.tick()
+        self.assertEqual(self.mylar.rechecks, [])
+        self.assertTrue(os.path.exists(os.path.join(self.sub(), "Series A 002 (2020).cbz")))
+
+
 class TestRecycle(unittest.TestCase):
     def test_recycle_picks_file_or_folder(self):
         import downloads

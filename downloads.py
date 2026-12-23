@@ -11,6 +11,7 @@ import time
 import traceback
 
 import activity
+import filing
 import library
 import matcher
 import mylar_db
@@ -68,7 +69,11 @@ class DownloadManager:
     def __init__(self, airdc, mylar_api, runner, staging_dir: str, db_path: str, poll: float = 10, feed=None,
                  clock=time.monotonic, keep_done: float = KEEP_DONE, rescan_after: float = RESCAN_AFTER,
                  verify_after: float = VERIFY_AFTER, stall_after: float = STALL_AFTER, wall=time.time,
-                 measure=library.page_height, recycle=recycle, on_upgrade=None, store=None, sources=None):
+                 measure=library.page_height, recycle=recycle, on_upgrade=None, store=None, sources=None,
+                 filer=None, position=lambda: 1):
+        # filer: files finished downloads at switchover positions 2 and 3; position() is read when a download
+        # finishes, so a switch applies to what's already downloading
+        self.filer, self.position = filer, position
         # Upgrade mode: measure(path) -> page height; recycle(path) bins the replaced scan;
         # on_upgrade(issue_id, new_path, height, comic_id, annual) tells the library index about the new file
         self.measure, self.recycle, self.on_upgrade = measure, recycle, on_upgrade
@@ -149,6 +154,48 @@ class DownloadManager:
         with self.lock:
             return [dict(i) for i in self.items_by_issue.values()]
 
+    def retry(self, issue_id: str) -> bool:
+        """Retry filing a held download: the hold mark goes, and the next pass files it again."""
+        sub = self._sub(issue_id)
+        with self.lock:
+            item = self.items_by_issue.get(issue_id)
+        if item is None and not os.path.isdir(sub):
+            return False
+        try:
+            os.remove(os.path.join(sub, filing.HOLD_MARK))
+        except FileNotFoundError:
+            pass
+        if item is not None:
+            with self.lock:
+                item.update(state="finished", progress=1.0, error=None, filed=False, mylar_msg=None)
+            self._said(item, "filing again")
+        return True
+
+    def _app_files(self):
+        return self.filer is not None and self.position() >= 2
+
+    def _staged(self, sub):
+        """What in a staging folder makes the download finished: comic files, or at positions 2 and 3 (where the
+        app unpacks) rar volumes too."""
+        return filing.staged(sub) if self._app_files() else _comic_files(sub)
+
+    def _finish(self, item):
+        if self._app_files():
+            self._file_app(item)
+        else:
+            (self._upgrade if item.get("upgrade_from") else self._file)(item)
+
+    def _file_app(self, item):
+        if not self._staged(self._sub(item["issue_id"])):
+            return
+        out = self.filer.file(item["issue_id"], item["comic_id"], item.get("annual", False), item.get("upgrade_from"),
+                              item.get("src") or "")
+        if out.state == "held":
+            self._fail(item, out.message, filed=True)  # held: nothing more until Retry filing
+            return
+        with self.lock:
+            item.update(filed=True, filed_at=self.clock(), mylar_msg=out.message)
+
     def start(self):
         self.last_tick = self.clock()
         self._watcher = threading.Thread(target=self._loop, daemon=True, name="downloads")
@@ -209,14 +256,14 @@ class DownloadManager:
                     item.update(state=b.state, progress=b.progress, error=b.error)
                 if was != b.state:
                     self._said(item, "%s%s" % (b.state, ": " + b.error if b.error else ""))
-            elif _comic_files(sub):
+            elif self._staged(sub):
                 with self.lock:
                     was = item["state"]
                     item.update(state="finished", progress=1.0)
                 if was != "finished":
                     self._said(item, "finished (file is in the staging folder)")
             if item["state"] == "finished":
-                (self._upgrade if item.get("upgrade_from") else self._file)(item)
+                self._finish(item)
         self._orphans(by_folder)
         self._rescan_stuck()
         self._clear_done()
@@ -252,7 +299,10 @@ class DownloadManager:
 
     def _rescan_stuck(self):
         """Mylar accepted the hand-off but never filed it (it skips any series named "...Special" while annuals
-        are on): move the file into the series folder and ask Mylar to rescan that series instead."""
+        are on): move the file into the series folder and ask Mylar to rescan that series instead. Position 1 only:
+        from position 2 the app files."""
+        if self._app_files():
+            return
         now = self.clock()
         with self.lock:
             stuck = [i for i in self.items_by_issue.values() if i["filed"] and not i.get("rescanned_at")
@@ -431,20 +481,28 @@ class DownloadManager:
             with self.lock:
                 if iid in self.items_by_issue or not os.path.isdir(sub):
                     continue
+            if os.path.exists(os.path.join(sub, filing.HOLD_MARK)):
+                continue  # held: only Retry filing files it again
             b = by_folder.get(folder_key(sub))
             if b and b.state in ACTIVE:
                 continue
-            files = _comic_files(sub)
+            files = self._staged(sub)
             if not files:
                 continue
+            annual = False
             try:
-                cid = self._comic_for_issue(iid)
+                if self.store is not None:
+                    key = self.store.issue_key(iid)
+                    cid, annual = (key[0], bool(key[1])) if key else (None, False)
+                else:
+                    cid = self._comic_for_issue(iid)
             except (mylar_db.MylarDbError, CatalogueError):
                 continue
             if cid is None:
                 continue
             item = dict(issue_id=iid, comic_id=cid, series="", number="", name=files[0], state="finished",
-                        progress=1.0, error=None, filed=False, mylar_msg=None, since=self.wall(), upgrade_from=None)
+                        progress=1.0, error=None, filed=False, mylar_msg=None, since=self.wall(), upgrade_from=None,
+                        annual=annual)
             try:
                 with open(os.path.join(sub, UPGRADE_MARK), encoding="utf-8") as f:
                     item["upgrade_from"] = f.read().strip() or None
@@ -453,4 +511,4 @@ class DownloadManager:
             with self.lock:
                 self.items_by_issue[iid] = item
             self._said(item, "found %s left in the staging folder" % files[0])
-            (self._upgrade if item["upgrade_from"] else self._file)(item)
+            self._finish(item)
