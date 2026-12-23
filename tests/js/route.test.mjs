@@ -5,7 +5,8 @@ import {parse, href, VIEWS} from "../../static/js/route.js";
 test("every route round-trips", () => {
   const cases = [
     ["home", {}], ["series", {id: "796"}], ["wanted", {}], ["all", {}], ["upgrade", {}], ["dead-ends", {}],
-    ["unmatched", {}], ["duplicates", {}], ["variants", {}], ["settings", {}],
+    ["unmatched", {}], ["duplicates", {}], ["variants", {}], ["rename", {}], ["rename", {comic_id: "796"}],
+    ["history", {}], ["settings", {}],
     ["wanted", {series: "796", issues: "1,2"}], ["series", {id: "a b/c"}],
   ];
   for (const [view, params] of cases) {

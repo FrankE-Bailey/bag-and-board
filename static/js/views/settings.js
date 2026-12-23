@@ -3,6 +3,7 @@
 import {el, api} from "../core.js";
 import {FIELD_NAMES} from "../fields.js";
 import {TYPE_NAMES, SOURCE_NAMES, describe, checkRule} from "../rules.js";
+import {POSITIONS} from "../filing.js";
 
 const clone = (x) => JSON.parse(JSON.stringify(x));
 
@@ -188,8 +189,60 @@ export function render(root) {
     catch (e) { say(e.message); }
   }
 
+  /* ---------- switchover ---------- */
+  function switchoverSection() {
+    let chosen = S.switchover;
+    const rows = POSITIONS.map(p => {
+      const radio = el("input", {type: "radio", name: "switchover", value: String(p.n), checked: p.n === S.switchover});
+      radio.addEventListener("change", () => { chosen = p.n; });
+      return el("tr", {}, el("td", {}, el("label", {}, radio, " " + p.n + ". " + p.title)),
+        el("td", {class: "small", text: p.who}), el("td", {class: "small", text: p.mylar}));
+    });
+    async function save() {
+      if (chosen === S.switchover) return;
+      if (chosen === 3 && !confirm("Mylar won't be contacted, and new series are added from ComicVine. Switch to position 3?")) return;
+      try { S.switchover = (await api("/api/settings", {switchover: chosen})).switchover; draw(); say("switchover saved"); }
+      catch (e) { say(e.message); }
+    }
+    return el("div", {class: "setting"}, el("h3", {text: "Switchover"}),
+      el("div", {class: "muted small", text: "Who files finished downloads. A change applies to downloads that finish from now on."}),
+      el("table", {}, el("thead", {}, el("tr", {}, el("th", {text: "Position"}), el("th", {text: "Who files"}), el("th", {text: "Mylar"}))),
+        el("tbody", {}, ...rows)),
+      el("div", {class: "acts"}, el("button", {type: "button", class: "primary", text: "Save switchover", onclick: save})));
+  }
+
+  /* ---------- naming ---------- */
+  function namingSection() {
+    const input = el("input", {type: "text", value: S.naming, "aria-label": "Naming template", class: "wide", spellcheck: "false"});
+    const preview = el("div", {class: "small muted"});
+    let timer = null, asked = 0;
+    async function show() {
+      const mine = ++asked;
+      try {
+        const r = await api("/api/naming/preview", {template: input.value});
+        if (mine !== asked) return;
+        preview.className = "small";
+        preview.textContent = r.old ? r.old + "  →  " + r.new : "No file in the library to preview with yet.";
+      } catch (e) { if (mine === asked) { preview.className = "small bad"; preview.textContent = e.message; } }
+    }
+    input.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(show, 400); });
+    show();
+    async function save() {
+      try { S.naming = (await api("/api/settings", {naming: input.value})).naming; say("naming saved"); }
+      catch (e) { say(e.message); }
+    }
+    return el("div", {class: "setting"}, el("h3", {text: "Naming"}),
+      el("div", {class: "muted small", text: "How the app names the files it files (positions 2 and 3) and what Rename files offers. Fields: {series} {number} {year} {cover_date} {tags} {group} {height} {source} {size}. An empty field drops out with its brackets."}),
+      input, preview,
+      el("div", {class: "acts"},
+        el("button", {type: "button", text: "Reset to default", onclick: () => { input.value = S.naming_default; show(); }}),
+        el("button", {type: "button", class: "primary", text: "Save naming", onclick: save})));
+  }
+
   function draw() {
     body.replaceChildren(
+      switchoverSection(),
+      namingSection(),
       el("div", {class: "setting-row"},
         picker("cards", "On cover cards", "Shown under each cover in a series' gallery, in this order."),
         picker("list", "List columns", "The columns of a series' list view, in this order.")),

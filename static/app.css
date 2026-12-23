@@ -165,3 +165,6 @@ details.group>summary .group-head{display:inline-flex;width:calc(100% - 20px)}
 .rule > span{grid-column:1/-1}
 .rule .score{width:70px}
 .warn{color:var(--warn,#e0b050)}
+
+/* naming template */
+.setting input.wide { width: 100%; max-width: 48rem; font-family: ui-monospace, Consolas, monospace; }

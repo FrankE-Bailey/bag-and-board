@@ -167,9 +167,22 @@ class DownloadManager:
             pass
         if item is not None:
             with self.lock:
-                item.update(state="finished", progress=1.0, error=None, filed=False, mylar_msg=None)
+                item.update(state="finished", progress=1.0, error=None, filed=False, mylar_msg=None, held=False)
             self._said(item, "filing again")
         return True
+
+    def _held_again(self, item):
+        """A filing undone from Filing history comes back to staging held: show it held, with Retry filing."""
+        if item.get("held") or item.get("filed_by") != "app":
+            return
+        try:
+            with open(os.path.join(self._sub(item["issue_id"]), filing.HOLD_MARK), encoding="utf-8") as f:
+                why = f.read().strip() or "held"
+        except OSError:
+            return
+        with self.lock:
+            item["held"] = True
+        self._fail(item, why)
 
     def _app_files(self):
         return self.filer is not None and self.position() >= 2
@@ -191,10 +204,12 @@ class DownloadManager:
         out = self.filer.file(item["issue_id"], item["comic_id"], item.get("annual", False), item.get("upgrade_from"),
                               item.get("src") or "")
         if out.state == "held":
+            with self.lock:
+                item["held"] = True  # the page offers Retry filing
             self._fail(item, out.message, filed=True)  # held: nothing more until Retry filing
             return
         with self.lock:
-            item.update(filed=True, filed_at=self.clock(), mylar_msg=out.message)
+            item.update(filed=True, filed_at=self.clock(), mylar_msg=out.message, filed_by="app")
 
     def start(self):
         self.last_tick = self.clock()
@@ -246,6 +261,7 @@ class DownloadManager:
             tracked = list(self.items_by_issue.values())
         for item in tracked:
             if item["filed"]:
+                self._held_again(item)
                 continue
             sub = self._sub(item["issue_id"])
             # a row follows its own source: another source may remember an earlier, failed try for the same folder

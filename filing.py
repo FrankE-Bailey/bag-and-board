@@ -326,7 +326,8 @@ class Filer:
             raise FilingError("%s: %s" % (name, why))
         size = os.path.getsize(path)
         d = library_index.describe(path, size, chk.height)
-        have = self.lib.files_for(comic_id, issue_id, 1 if annual else 0)
+        # only copies still on disk: the index can lag behind an undo or a file moved by hand
+        have = [h for h in self.lib.files_for(comic_id, issue_id, 1 if annual else 0) if os.path.exists(h["path"])]
         action, old, reason = decide(chk, d["variant"] is not None, have, upgrade_from)
         if action == "not better":
             self.journal.recycle(batch(), path)

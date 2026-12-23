@@ -633,6 +633,7 @@ class TestFilingPositions(unittest.TestCase):
         self.assertEqual(self.mylar.calls, [])
         item = self.dm.items()[0]
         self.assertTrue(item["filed"])
+        self.assertEqual(item["filed_by"], "app")
         self.assertEqual(item["mylar_msg"], "filed as Series A 002 (2020).cbz in Pub A\\Series A")
         self.now += 400
         self.dm.tick()
@@ -645,6 +646,7 @@ class TestFilingPositions(unittest.TestCase):
         self.dm.tick()
         item = self.dm.items()[0]
         self.assertEqual((item["state"], item["error"]), ("failed", "the name doesn't match Series A #2"))
+        self.assertTrue(item["held"])
         self.dm.tick()
         self.dm.tick()
         self.assertEqual(len(self.filer.calls), 1)
@@ -695,11 +697,25 @@ class TestFilingPositions(unittest.TestCase):
         self.assertTrue(self.dm.retry("a2"))
         self.assertFalse(os.path.exists(os.path.join(self.sub(), filing.HOLD_MARK)))
         item = self.dm.items()[0]
-        self.assertEqual((item["state"], item["error"], item["filed"]), ("finished", None, False))
+        self.assertEqual((item["state"], item["error"], item["filed"], item["held"]), ("finished", None, False, False))
         self.dm.tick()
         self.assertEqual(len(self.filer.calls), 2)
         self.assertTrue(self.dm.items()[0]["filed"])
         self.assertFalse(self.dm.retry("nope"))
+
+    def test_undone_filing_shows_held(self):
+        import filing
+        self.dm.queue("j1", ["1:R1"])
+        self.finish()
+        self.dm.tick()
+        self.assertTrue(self.dm.items()[0]["filed"])
+        self.finish()  # Undo in Filing history put it back in staging, held
+        with open(os.path.join(self.sub(), filing.HOLD_MARK), "w", encoding="utf-8") as f:
+            f.write("undone")
+        self.dm.tick()
+        item = self.dm.items()[0]
+        self.assertEqual((item["state"], item["error"], item["held"]), ("failed", "undone", True))
+        self.assertEqual(len(self.filer.calls), 1)
 
     def test_retry_of_a_held_folder_with_no_row(self):
         import filing

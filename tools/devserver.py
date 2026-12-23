@@ -6,7 +6,11 @@ AirDC++, Easynews, an indexer or SABnzbd, change Mylar or touch the live databas
 thread is started. Covers are real (fetched from
 ComicVine) but cached in the scratch folder given.
 
-    python tools/devserver.py <scratch folder> [port]
+    python tools/devserver.py <scratch folder> [port] [--filing]
+
+--filing: switchover position 2 over a made-up library in the scratch folder. Two series of the copy are pointed at
+scratch folders holding fake comics (one to rename, one duplicate, one variant), one fake download waits in scratch
+staging to be filed, and the Recycle Bin is a scratch folder. The real library, staging and Recycle Bin are never used.
 """
 import os
 import sqlite3
@@ -68,10 +72,20 @@ class Air:
     def status(self):
         return "ok"
 
+    def bundles(self):
+        return []
+
 
 class Mylar:
     def ping(self):
         return True
+
+    def recheck_files(self, comic_id):
+        activity.FEED.add("mylar", "dev server: recheck of series %s was not sent to Mylar" % comic_id)
+        return "dev"
+
+    def force_process(self, *a):
+        raise MylarApiError("dev server: forceProcess was not sent to Mylar", unreachable=False)
 
     def add_comic(self, comic_id):
         raise MylarApiError("dev server: addComic for %s was not sent to Mylar" % comic_id)
@@ -84,10 +98,55 @@ class Downloads:
     def items(self):
         return []
 
+    def retry(self, issue_id):
+        return False
+
+
+def _cbz(path, height):
+    """A tiny but real comic: three PNG pages of the given height."""
+    import struct
+    import zipfile
+    page = b"\x89PNG\r\n\x1a\n" + struct.pack(">I", 13) + b"IHDR" + struct.pack(">II", 1000, height) + b"\x08\x02\0\0\0"
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with zipfile.ZipFile(path, "w") as z:
+        for i in range(3):
+            z.writestr("p%02d.png" % i, page)
+
+
+def _fake_library(cat, scratch):
+    """Point two series of the catalogue copy at scratch folders and fill them; returns (library root, staging)."""
+    import naming
+    lib_root, staging = os.path.join(scratch, "lib"), os.path.join(scratch, "staging")
+    c = sqlite3.connect(cat.path)
+    picks = c.execute("""select s.comic_id, s.name, s.year, s.publisher from series s
+                         where (select count(*) from issues i where i.comic_id = s.comic_id and i.annual = 0
+                                and i.number in ('1', '2', '3', '4')) = 4
+                         order by s.name limit 2""").fetchall()
+    c.execute("delete from files")
+    c.execute("delete from assignments")
+    made = []
+    for cid, name, year, pub in picks:
+        folder = naming.series_folder(lib_root, pub, name, year)
+        c.execute("update series set location = ? where comic_id = ?", (folder, cid))
+        iid = dict(c.execute("select number, issue_id from issues where comic_id = ? and annual = 0", (cid,)).fetchall())
+        y = year or "2000"
+        _cbz(os.path.join(folder, "%s 1.cbz" % name), 1450)                                   # to rename
+        _cbz(os.path.join(folder, "%s 002 (%s).cbz" % (name, y)), 1450)                       # a duplicate pair
+        _cbz(os.path.join(folder, "%s 002 (%s) (digital).cbz" % (name, y)), 3056)
+        _cbz(os.path.join(folder, "%s 003 (%s) (VC - Somebody).cbz" % (name, y)), 3056)       # a loose variant
+        _cbz(os.path.join(staging, iid["4"], "%s 004 (%s) (digital) (Zone-Empire).cbz" % (name, y)), 3056)  # a download
+        made.append(name)
+    c.commit()
+    c.close()
+    print("fake library for: %s" % ", ".join(made), flush=True)
+    return lib_root, staging
+
 
 def main():
-    scratch = os.path.abspath(sys.argv[1])
-    port = int(sys.argv[2]) if len(sys.argv) > 2 else 8096
+    args = [a for a in sys.argv[1:] if a != "--filing"]
+    filing_mode = "--filing" in sys.argv[1:]
+    scratch = os.path.abspath(args[0])
+    port = int(args[1]) if len(args) > 1 else 8096
     os.makedirs(scratch, exist_ok=True)
     cfg = config.load()
     copy = os.path.join(scratch, "dev-app.db")
@@ -102,16 +161,48 @@ def main():
     src.close()
     cat = Catalogue(copy)
     cat.sync_from_mylar(cfg.mylar_db)  # reads mylar.db only; brings Mylar's cover URLs into the copy
-    lib = LibraryIndex(cat, cfg.library_roots, annuals_on=cfg.annuals_on)  # last pass's rows; never walks
+    filer = journal = None
+    if filing_mode:
+        import shutil
+        from downloads import DownloadManager
+        from filing import Filer
+        from journal import Journal
+        from sources import DCSource, OneSource
+        for d in ("lib", "staging", "bin"):
+            shutil.rmtree(os.path.join(scratch, d), ignore_errors=True)
+        os.makedirs(os.path.join(scratch, "bin"))
+        lib_root, staging = _fake_library(cat, scratch)
+        n = [0]
+
+        def to_bin(path):  # the dev Recycle Bin: a scratch folder
+            n[0] += 1
+            shutil.move(path, os.path.join(scratch, "bin", "%d-%s" % (n[0], os.path.basename(path))))
+        cat.settings_set("switchover", 2)
+        lib = LibraryIndex(cat, (lib_root,), annuals_on=cfg.annuals_on)
+        lib.run_once()
+
+        def position():
+            return cat.settings_get("switchover", 1)
+        journal = Journal(copy, recycle=to_bin)
+        filer = Filer(cat, lib, journal, staging, lambda: cat.settings_get("naming", __import__("naming").DEFAULT_TEMPLATE),
+                      position, mylar=Mylar(), recycle=to_bin)
+    else:
+        lib = LibraryIndex(cat, cfg.library_roots, annuals_on=cfg.annuals_on)  # last pass's rows; never walks
     cov = Covers(cat, os.path.join(scratch, "covers"),
                  mylar_cache_dir=os.path.join(os.path.dirname(os.path.abspath(cfg.mylar_db)), "cache"))
     cv = ComicVine(cfg.comicvine_key) if cfg.comicvine_key else None
     srcs = SourceSet(cat, Air(), cfg, build=DevSource)
     runner = JobRunner(sources=srcs, rules=srcs.rules)
     runner.start()
-    srv = server.make_server(cfg, Air(), Mylar(), runner, Downloads(), port=port, library=lib, catalogue=cat, covers=cov,
+    dl = Downloads()
+    if filing_mode:
+        # a real download watcher over scratch staging: the fake download there is filed as an orphan
+        dl = DownloadManager(Air(), Mylar(), runner, staging, cfg.mylar_db, poll=3, store=cat, recycle=to_bin,
+                             sources=OneSource(DCSource(Air(), 0, 0)), filer=filer, position=position)
+        dl.start()
+    srv = server.make_server(cfg, Air(), Mylar(), runner, dl, port=port, library=lib, catalogue=cat, covers=cov,
                              cv=cv, open_file=lambda p: activity.FEED.add("mylar", "dev server: would open %s" % p),
-                             sources=srcs)
+                             sources=srcs, filer=filer, journal=journal)
     print("dev server on http://127.0.0.1:%d (catalogue copy %s)" % (port, copy), flush=True)
     srv.serve_forever()
 

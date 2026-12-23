@@ -9,11 +9,12 @@ const VIEWS = {
   home: () => import("./views/home.js"),
   series: () => import("./views/series.js"),
   wanted: finder, all: finder, upgrade: finder,
-  "dead-ends": work, unmatched: work, duplicates: work, variants: work,
+  "dead-ends": work, unmatched: work, duplicates: work, variants: work, rename: work, history: work,
   settings: () => import("./views/settings.js"),
 };
 const NAV = [["home", "Library"], ["wanted", "Wanted"], ["upgrade", "Upgrade"], ["dead-ends", "Dead ends"],
-             ["unmatched", "Unmatched"], ["duplicates", "Duplicates"], ["variants", "Variants"], ["settings", "Settings"]];
+             ["unmatched", "Unmatched"], ["duplicates", "Duplicates"], ["variants", "Variants"],
+             ["rename", "Rename files"], ["history", "Filing history"], ["settings", "Settings"]];
 
 /* ---------- router ---------- */
 let cleanup = null, seq = 0;
@@ -44,13 +45,14 @@ async function health() {
   const box = $("#health"); box.replaceChildren();
   const add = (label, v) => box.append(el("span", {class: "pill " + (v === "ok" ? "ok" : "bad"), text: label + ": " + v}));
   const src = h.sources || {dc: h.airdcpp};
-  add("Catalogue", h.catalogue === "ok" ? "ok" : "error"); add("Mylar API", h.mylar_api);
+  add("Catalogue", h.catalogue === "ok" ? "ok" : "error");
+  if (h.mylar_api !== "off") add("Mylar API", h.mylar_api);  // off: switched over, Mylar isn't used
   if (src.dc !== "off") add("AirDC++", h.airdcpp);
   if (src.easynews && src.easynews !== "off") add("Easynews", src.easynews);
   if (src.usenet && src.usenet !== "off") add("Usenet", src.usenet);
   const msgs = [];
   if (h.catalogue !== "ok") msgs.push(h.catalogue);
-  if (h.mylar_api !== "ok") msgs.push("Mylar's API isn't reachable — downloads still queue and are handed over once it's back.");
+  if (h.mylar_api !== "ok" && h.mylar_api !== "off") msgs.push("Mylar's API isn't reachable — downloads still queue and are handed over once it's back.");
   if (src.dc !== "off" && h.airdcpp !== "ok") msgs.push(AIRDC_MSG[h.airdcpp] || ("AirDC++: " + h.airdcpp));
   if (!Object.values(src).some(v => v === "ok")) msgs.push("No source can search right now — check Settings → Sources.");
   $("#banner").textContent = msgs.join("  ·  ");
@@ -74,7 +76,16 @@ async function loadQueue() {
   if (!items.length) return q.replaceChildren(el("div", {class: "empty", text: "Nothing queued."}));
   q.replaceChildren(...items.map(it => {
     let st;
-    if (it.state === "failed") st = el("span", {class: "st-failed", text: "failed: " + (it.error || "")});
+    if (it.held) {
+      // the app couldn't file it: the download waits in staging until Retry filing
+      const retry = el("button", {type: "button", class: "small", text: "Retry filing", onclick: async () => {
+        retry.disabled = true;
+        try { await api("/api/filing/retry", {issue_id: it.issue_id}); loadQueue(); }
+        catch (e) { retry.disabled = false; retry.title = e.message; }
+      }});
+      st = el("span", {class: "st-failed"}, el("span", {text: "held: " + (it.error || "") + " "}), retry);
+    } else if (it.state === "failed") st = el("span", {class: "st-failed", text: "failed: " + (it.error || "")});
+    else if (it.filed && it.filed_by === "app") st = el("span", {class: "st-finished", text: "✓ " + (it.mylar_msg || "filed")});
     else if (it.filed) st = el("span", {class: "st-finished", text: "handed to Mylar ✓"});
     else if (it.state === "finished") st = el("span", {class: it.mylar_msg ? "st-failed" : "muted", text: it.mylar_msg || "handing to Mylar…"});
     else st = el("span", {class: "muted", text: it.state});

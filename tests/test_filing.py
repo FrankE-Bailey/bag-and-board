@@ -312,12 +312,20 @@ class TestFiler(FilerCase):
                             for m in self.said()))
 
     def test_not_better_is_binned(self):
-        self.lib.have[("X", "i1", 0)] = [{"path": "q:\\x.cbz", "kind": "digital", "height": 3056}]
+        have = cbz(os.path.join(self.folder, "X 001 (2011) (digital).cbz"), 3056)
+        self.lib.have[("X", "i1", 0)] = [{"path": have, "kind": "digital", "height": 3056}]
         self.stage("X 001 (2011).cbz", 1450)
         out = self.file()
         self.assertEqual(out.state, "binned")
         self.assertIn("you already have a digital copy", out.message)
         self.assertEqual(self.binned, ["X 001 (2011).cbz"])
+
+    def test_copies_that_are_gone_dont_count(self):
+        # the index can lag (an undo, a file moved by hand): a copy no longer on disk is no reason to bin a download
+        self.lib.have[("X", "i1", 0)] = [{"path": os.path.join(self.folder, "gone.cbz"), "kind": "digital", "height": 3056}]
+        self.stage("X 001 (2011) (digital).cbz")
+        self.assertEqual(self.file().state, "filed")
+        self.assertEqual(self.binned, [])
 
     def test_wrong_issue_is_held(self):
         self.stage("X 002 (2011).cbz")

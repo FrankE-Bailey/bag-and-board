@@ -1,0 +1,29 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {POSITIONS, describeBatch, undoLines} from "../../static/js/filing.js";
+
+test("POSITIONS follow the spec's switchover table", () => {
+  assert.deepEqual(POSITIONS.map((p) => p.n), [1, 2, 3]);
+  assert.deepEqual(POSITIONS.map((p) => p.title), ["Mylar files (start here)", "App files", "Mylar off"]);
+  assert.equal(POSITIONS[0].who, "Mylar, via forceProcess and today's 10-minute fallback");
+  assert.equal(POSITIONS[1].mylar, "Running, and told to recheck so it stays in step");
+  assert.equal(POSITIONS[2].mylar, "Not contacted");
+});
+
+test("describeBatch", () => {
+  const e = (n) => Array.from({length: n}, () => ({op: "move", src: "a", dst: "b"}));
+  assert.equal(describeBatch({kind: "file", title: "Filed Batman #402", entries: e(3), undone_at: null}),
+               "Filed Batman #402 · 3 changes");
+  assert.equal(describeBatch({kind: "rename", title: "Renamed files", entries: e(1), undone_at: null}),
+               "Renamed files · 1 change");
+  assert.equal(describeBatch({kind: "duplicate", title: "Kept x.cbz", entries: e(2), undone_at: 5}),
+               "Kept x.cbz · 2 changes · undone");
+  assert.equal(describeBatch({kind: "variant", title: "Moved y.cbz to Variants", entries: [], undone_at: null}),
+               "Moved y.cbz to Variants · nothing changed");
+});
+
+test("undoLines", () => {
+  assert.deepEqual(undoLines([]), ["Undone."]);
+  assert.deepEqual(undoLines(["Restore q:\\a.cbr from the Recycle Bin", "q:\\b.cbz has changed since; left as it is"]),
+                   ["Undone, except:", "Restore q:\\a.cbr from the Recycle Bin", "q:\\b.cbz has changed since; left as it is"]);
+});

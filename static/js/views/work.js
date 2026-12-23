@@ -1,5 +1,6 @@
-// The work pages: Dead ends, Unmatched files, Duplicates and Variants.
-import {el, api, notice} from "../core.js";
+// The work pages: Dead ends, Unmatched files, Duplicates, Variants, Rename files and Filing history.
+import {el, api, notice, agoEl} from "../core.js";
+import {describeBatch, undoLines} from "../filing.js";
 import {href} from "../route.js";
 import {size, day} from "../format.js";
 import {groupByFolder, groupBySeries, baseName, folderOf} from "../work.js";
@@ -11,7 +12,11 @@ const seriesName = (folder) => {
   const name = /^v\d{4}$/i.test(baseName(folder)) ? baseName(folderOf(folder)) : baseName(folder);
   return name.replace(/\s*\(\d{4}\)\s*$/, "");
 };
-const TITLES = {"dead-ends": "Dead ends", unmatched: "Unmatched files", duplicates: "Duplicates", variants: "Variants"};
+const TITLES = {"dead-ends": "Dead ends", unmatched: "Unmatched files", duplicates: "Duplicates", variants: "Variants",
+                rename: "Rename files", history: "Filing history"};
+// the switchover position: the library tools that move files need 2 or 3
+const position = () => api("/api/settings").then(s => s.switchover).catch(() => 1);
+const NEEDS_2 = "Needs switchover position 2 or 3 (Settings → Switchover): while Mylar files, it owns the library.";
 const num = (i) => (i.annual ? "Annual #" : "#") + i.number;
 const open = async (path) => { try { await api("/api/open", {path}); } catch (e) { notice(e.message); } };
 const openBtn = (path) => el("button", {type: "button", text: "Open", onclick: () => open(path)});
@@ -25,7 +30,7 @@ export function render(root, params) {
   let gone = false;
   const show = (...kids) => { if (!gone) body.replaceChildren(...kids.filter(Boolean)); };
   const fail = (e) => show(el("div", {class: "empty", text: e.message}));
-  ({"dead-ends": deadEnds, unmatched, duplicates, variants})[view]().catch(fail);
+  ({"dead-ends": deadEnds, unmatched, duplicates, variants, rename, history})[view]().catch(fail);
   return () => { gone = true; };
 
   /* ---------- dead ends ---------- */
@@ -111,24 +116,45 @@ export function render(root, params) {
 
   /* ---------- duplicates ---------- */
   async function duplicates() {
-    const issues = (await api("/api/library/duplicates")).issues;
-    note.textContent = "· " + issues.length + " issues with more than one copy. Report only — nothing is deleted while Mylar runs alongside.";
+    const [issues, pos] = await Promise.all([api("/api/library/duplicates").then(r => r.issues), position()]);
+    note.textContent = "· " + issues.length + " issues with more than one copy. " + (pos >= 2
+      ? "Keep this sends the issue's other copies to the Recycle Bin (undo it in Filing history)."
+      : "Report only — nothing is deleted while Mylar files.");
+    const keepBtn = (f, box) => pos < 2 ? null : el("button", {type: "button", text: "Keep this", onclick: async (ev) => {
+      ev.target.disabled = true;
+      try {
+        const r = await api("/api/duplicates/keep", {key: f.key});
+        box.replaceChildren(el("div", {class: "small st-finished", text: "Kept " + baseName(f.path) + "; " + r.recycled +
+          " other cop" + (r.recycled === 1 ? "y" : "ies") + " sent to the Recycle Bin"}),
+          ...r.problems.map(p => el("div", {class: "small st-failed", text: p})));
+      } catch (e) { notice(e.message); ev.target.disabled = false; }
+    }});
     if (!issues.length) return show(el("div", {class: "empty", text: "No issue has two copies."}));
+    const fileBox = (i, f, box) => el("div", {class: "dup-file" + (f.path === i.best ? " keep" : "")},
+      f.path === i.best ? el("div", {class: "badge digital", text: "would keep"}) : null,
+      el("div", {class: "path small", text: baseName(f.path)}),
+      el("div", {class: "muted small", text: [f.kind, f.height ? f.height + " px" : "", f.grp, size(f.size), "score " + f.score].filter(Boolean).join(" · ")}),
+      f.tags && f.tags.length ? el("div", {class: "muted small", text: f.tags.join(", ")}) : null,
+      el("div", {class: "acts"}, openBtn(f.path), keepBtn(f, box)));
+    const issueBox = (i) => {
+      const box = el("div", {class: "dup-files"});
+      box.append(...i.files.map(f => fileBox(i, f, box)));
+      return el("div", {class: "dup"}, el("div", {class: "small", text: num(i)}), box);
+    };
     show(...groupBySeries(issues).map(g => el("div", {class: "group"},
-      el("div", {class: "group-head"}, seriesLink(g.comic_id, g.series)),
-      ...g.items.map(i => el("div", {class: "dup"},
-        el("div", {class: "small", text: num(i)}),
-        el("div", {class: "dup-files"}, ...i.files.map(f => el("div", {class: "dup-file" + (f.path === i.best ? " keep" : "")},
-          f.path === i.best ? el("div", {class: "badge digital", text: "would keep"}) : null,
-          el("div", {class: "path small", text: baseName(f.path)}),
-          el("div", {class: "muted small", text: [f.kind, f.height ? f.height + " px" : "", f.grp, size(f.size), "score " + f.score].filter(Boolean).join(" · ")}),
-          f.tags && f.tags.length ? el("div", {class: "muted small", text: f.tags.join(", ")}) : null,
-          el("div", {class: "acts"}, openBtn(f.path))))))))));
+      el("div", {class: "group-head"}, seriesLink(g.comic_id, g.series)), ...g.items.map(issueBox))));
   }
 
   /* ---------- variants ---------- */
   async function variants() {
-    const [files, shelf] = await Promise.all([api("/api/library/variants").then(r => r.files), api("/api/shelf").then(r => r.series)]);
+    const [files, shelf, pos] = await Promise.all([api("/api/library/variants").then(r => r.files),
+                                                   api("/api/shelf").then(r => r.series), position()]);
+    const inVariants = (p) => baseName(folderOf(p)).toLowerCase() === "variants";
+    const moveBtn = (v) => pos < 2 || inVariants(v.path) ? null : el("button", {type: "button", text: "Move to Variants", onclick: async (ev) => {
+      ev.target.disabled = true;
+      try { const r = await api("/api/variants/move", {key: v.key}); ev.target.replaceWith(el("span", {class: "small st-finished", text: "moved to " + folderOf(r.path)})); }
+      catch (e) { notice(e.message); ev.target.disabled = false; }
+    }});
     const names = new Map(shelf.map(s => [s.comic_id, s.name + (s.year ? " (" + s.year + ")" : "")]));
     note.textContent = "· " + files.length + " variant cover files, kept apart from the issues they belong to";
     if (!files.length) return show(el("div", {class: "empty", text: "No variant covers found in the library."}));
@@ -137,6 +163,61 @@ export function render(root, params) {
       el("div", {class: "group-head"}, seriesLink(g.comic_id, g.series)),
       el("table", {}, el("tbody", {}, ...g.items.map(v => el("tr", {},
         el("td", {text: "#" + (v.number || "?")}), el("td", {text: v.label || "Variant"}),
-        el("td", {class: "muted small path", text: baseName(v.path)}), el("td", {class: "n"}, openBtn(v.path)))))))));
+        el("td", {class: "muted small path", text: baseName(v.path)}), el("td", {class: "n"}, openBtn(v.path), moveBtn(v)))))))));
+  }
+
+  /* ---------- rename files ---------- */
+  async function rename(done) {
+    if (await position() < 2) return show(el("div", {class: "empty", text: NEEDS_2}));
+    const items = (await api("/api/rename" + (params.comic_id ? "?comic_id=" + encodeURIComponent(params.comic_id) : ""))).items;
+    note.textContent = "· " + (params.comic_id ? "this series" : "the whole library") + ": files whose name differs from the naming template. They stay in their folders.";
+    if (!items.length) return show(done, el("div", {class: "empty", text: "Every file already has its template name."}));
+    const ticks = items.map(() => el("input", {type: "checkbox", checked: true}));
+    const all = el("input", {type: "checkbox", checked: true, "aria-label": "Tick all"});
+    all.addEventListener("change", () => ticks.forEach(t => { t.checked = all.checked; }));
+    const out = el("div", {class: "small pad"});
+    const go = el("button", {type: "button", class: "primary", text: "Apply ticked", onclick: async () => {
+      const keys = items.filter((_, n) => ticks[n].checked).map(i => i.key);
+      if (!keys.length) return;
+      go.disabled = true;
+      try {
+        const r = await api("/api/rename", {keys});
+        out.replaceChildren(el("div", {class: "st-finished", text: "Renamed " + r.renamed + " file" + (r.renamed === 1 ? "" : "s") + (r.batch ? " — undo it in Filing history" : "")}),
+          ...r.problems.map(p => el("div", {class: "st-failed", text: p})));
+        rename(out).catch(fail);
+      } catch (e) { out.textContent = e.message; go.disabled = false; }
+    }});
+    show(done, el("div", {class: "acts-inline pad"}, el("label", {class: "small"}, all, " all"), go,
+           el("span", {class: "muted small", text: items.length + " to rename"})), out,
+      el("table", {}, el("tbody", {}, ...items.map((i, n) => el("tr", {},
+        el("td", {}, ticks[n]),
+        el("td", {class: "small path", text: baseName(i.path)}), el("td", {class: "muted", text: "→"}),
+        el("td", {class: "small path", text: i.new_name}), el("td", {class: "muted small path", text: folderOf(i.path)}))))));
+  }
+
+  /* ---------- filing history ---------- */
+  async function history() {
+    const batches = (await api("/api/journal")).batches;
+    note.textContent = "· every folder made, file moved and file sent to the Recycle Bin, newest first";
+    if (!batches.length) return show(el("div", {class: "empty", text: "Nothing filed, renamed or moved yet."}));
+    const OPS = {mkdir: "made folder", move: "moved", recycle: "to the Recycle Bin"};
+    show(...batches.map(b => {
+      const msg = el("div", {class: "small"});
+      const undo = b.undone_at ? null : el("button", {type: "button", class: "right", text: "Undo", onclick: async () => {
+        undo.disabled = true;
+        try {
+          const lines = undoLines((await api("/api/journal/" + encodeURIComponent(b.id) + "/undo", {})).problems);
+          msg.replaceChildren(...lines.map((t, n) => el("div", {class: n ? "st-failed" : "st-finished", text: t})));
+          box.open = true;  // so what's left to do by hand shows
+          head.querySelector(".desc").textContent = describeBatch({...b, undone_at: Date.now() / 1000});
+          undo.remove();
+        } catch (e) { msg.textContent = e.message; undo.disabled = false; }
+      }});
+      const head = el("div", {class: "group-head"}, el("strong", {class: "desc", text: describeBatch(b)}), agoEl(b.at, "muted small"), undo);
+      const box = el("details", {class: "group"}, el("summary", {}, head), msg,
+        ...b.entries.map(e => el("div", {class: "frow small"}, el("span", {class: "muted", text: OPS[e.op] || e.op}),
+          el("span", {class: "path", text: e.op === "move" ? e.src + "  →  " + e.dst : e.src}))));
+      return box;
+    }));
   }
 }

@@ -205,6 +205,17 @@ class TestLibraryIndex(IndexCase):
         self.assertEqual(len(ix.rows_for()), 4)
         self.assertIsNone(ix.row("nope"))
 
+    def test_duplicate_and_variant_rows_carry_keys(self):
+        self.standard()
+        self.put(self.a, "Series A 002 (2020).cbr", 1400)
+        self.put(os.path.join(self.a, "Variants"), "Series A 001 (VC - Z).cbz", 3000, size=2 * 2**20)
+        ix = self.index()
+        ix.run_once()
+        [d] = ix.duplicates()
+        self.assertEqual([f["key"] for f in d["files"]], [li._key(f["path"]) for f in d["files"]])
+        [v] = ix.variants()
+        self.assertEqual(v["key"], li._key(v["path"]))
+
     def test_sample_file_prefers_tags(self):
         ix = self.index()
         self.assertIsNone(ix.sample_file())

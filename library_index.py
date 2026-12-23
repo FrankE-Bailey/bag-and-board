@@ -507,7 +507,7 @@ class LibraryIndex:
             if len(files) < 2:
                 continue
             i = info.get((cid, iid, annual), {})
-            shown = [dict(path=f["path"], kind=f["kind"], height=f["height"], grp=f["grp"], size=f["size"],
+            shown = [dict(key=f["key"], path=f["path"], kind=f["kind"], height=f["height"], grp=f["grp"], size=f["size"],
                           tags=f["tags"] or [], score=_score(f)) for f in sorted(files, key=lambda f: f["path"].lower())]
             best = max(shown, key=lambda f: (f["score"], f["size"] or 0))
             out.append(dict(comic_id=cid, issue_id=iid, annual=bool(annual), series=i.get("series"),
@@ -527,7 +527,7 @@ class LibraryIndex:
         with self.lock:
             rows = [r for r in self.rows.values() if r["issue_id"] and r["variant"]
                     and (comic_id is None or r["comic_id"] == comic_id)]
-        return [dict(path=r["path"], comic_id=r["comic_id"], issue_id=r["issue_id"],
+        return [dict(key=r["key"], path=r["path"], comic_id=r["comic_id"], issue_id=r["issue_id"],
                      number=info.get((r["comic_id"], r["issue_id"], r["annual"]), {}).get("number"), label=r["variant"])
                 for r in sorted(rows, key=lambda r: r["path"].lower())]
 
