@@ -1,0 +1,61 @@
+import unittest
+
+import naming
+from naming import DEFAULT_TEMPLATE, render, safe_component, series_folder, validate
+
+
+def r(values, ext=".cbz", template=DEFAULT_TEMPLATE):
+    return render(template, values, ext)
+
+
+class TestNaming(unittest.TestCase):
+    def test_spec_example(self):
+        self.assertEqual(r({"series": "Batman", "number": "402", "year": 1986, "tags": ["digital", "Empire"]}, ".CBZ"),
+                         "Batman 402 (1986) (digital) (Empire).cbz")
+
+    def test_matches_library_names(self):
+        self.assertEqual(r({"series": "Flashpoint: Wonder Woman and the Furies", "number": "1", "year": 2011,
+                            "tags": []}, ".cbr"), "Flashpoint - Wonder Woman and the Furies 001 (2011).cbr")
+        self.assertEqual(r({"series": "2000 AD", "number": "2039", "year": 2017}, ".cbr"), "2000 AD 2039 (2017).cbr")
+
+    def test_number_padding(self):
+        for n, want in (("1", "001"), ("1.5", "001.5"), ("0.5", "000.5"), ("-1", "-001"), ("AU", "AU")):
+            self.assertEqual(r({"series": "X", "number": n}), "X %s.cbz" % want, n)
+
+    def test_empty_fields_drop_with_their_brackets(self):
+        self.assertEqual(r({"series": "Batman", "number": "402"}), "Batman 402.cbz")
+        self.assertEqual(r({"series": "Batman", "number": "402"}, template="{series} {number} [{group}]"),
+                         "Batman 402.cbz")
+
+    def test_field_formats(self):
+        t = "{series} {number} {height} {size} {cover_date} {source}"
+        self.assertEqual(r({"series": "X", "number": "1", "height": 3056, "size": 28_940_000,
+                            "cover_date": "2011-06-01", "source": "dc"}, template=t),
+                         "X 001 3056px 27.6 MB 2011-06 DC.cbz")
+
+    def test_safe_component(self):
+        self.assertEqual(safe_component("What If?"), "What If")
+        self.assertEqual(safe_component("AC/DC"), "AC-DC")
+        self.assertEqual(safe_component("Batman."), "Batman")
+        self.assertEqual(safe_component("CON"), "_CON")
+        long = safe_component("word " * 40)
+        self.assertLessEqual(len(long), 150)
+        self.assertFalse(long.endswith(" "))
+
+    def test_series_folder(self):
+        self.assertEqual(series_folder("Q:\\C", "DC Comics", "Batman: Year One", 1987),
+                         "Q:\\C\\DC Comics\\Batman - Year One\\V1987")
+        self.assertEqual(series_folder("Q:\\C", None, "X", "2001"), "Q:\\C\\Unknown\\X\\V2001")
+        self.assertEqual(series_folder("Q:\\C", "Image", "X", None), "Q:\\C\\Image\\X")
+
+    def test_validate(self):
+        self.assertEqual(validate("  {series} {number}  "), "{series} {number}")
+        for bad in ("{series} {number} {title}", "{number} ({year})", "{series} ({year})", "{series}\\{number}",
+                    "{series}: {number}", "", "{series} {number}" + "x" * 200):
+            with self.assertRaises(ValueError, msg=bad):
+                validate(bad)
+        self.assertEqual(naming.FIELDS[0], "series")
+
+
+if __name__ == "__main__":
+    unittest.main()
