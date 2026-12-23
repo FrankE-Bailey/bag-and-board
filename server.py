@@ -436,7 +436,7 @@ def main():
     lib = LibraryIndex(cat, cfg.library_roots, json_cache=os.path.join(HERE, "data", "library-cache.json"),
                        annuals_on=cfg.annuals_on)
     # each finished search's outcome per issue: two empty searches in a row make a dead end
-    runner = JobRunner(airdc, cfg.search_gap, cfg.collect_wait, weights=cfg.scoring,
+    runner = JobRunner(airdc, cfg.search_gap, cfg.collect_wait,
                        on_searched=lambda cid, out: cat.record_searches(cid, out, time.time()))
     os.makedirs(os.path.join(HERE, "data"), exist_ok=True)
     dl = DownloadManager(airdc, mylar, runner, cfg.staging_dir, cfg.mylar_db, on_upgrade=lib.note, store=cat)

@@ -1,4 +1,7 @@
-"""Search jobs: one paced AirDC++ hub search per missing issue, results scored and grouped by issue."""
+"""Search jobs: each missing issue searched on every enabled source at once, the hits pooled, matched and picked.
+
+The matcher's hard rules decide which hits are the issue at all (and upgrade mode wants digital only); the point
+rules (scoring.py) pick the best of those, ties going to the larger file, then to the match score."""
 import itertools
 import logging
 import queue
@@ -8,9 +11,9 @@ import threading
 import time
 
 import activity
-import config
 import matcher
-from airdcpp import AirDCError
+import scoring
+from sources import LABELS, DCSource, SourceError
 
 log = logging.getLogger(__name__)
 
@@ -33,22 +36,34 @@ def seed_patterns(series: str, year: int) -> list:
 SEED_RESULTS = 500  # a busy series in a busy year can pass the usual 200
 
 
+class OneSource:
+    """A source set of one source (the DC hubs, when the runner is given an AirDC++ client)."""
+
+    def __init__(self, source):
+        self.source = source
+
+    def enabled(self):
+        return [self.source]
+
+    def get(self, name):
+        return self.source if name == self.source.name else None
+
+
 class JobRunner:
-    def __init__(self, airdc, gap: float, collect_wait: float, sleep=time.sleep, clock=time.monotonic, feed=None,
-                 weights=None, on_searched=None):
+    def __init__(self, airdc=None, gap: float = 10, collect_wait: float = 5, sleep=time.sleep, clock=time.monotonic,
+                 feed=None, on_searched=None, *, sources=None, rules=None):
         # on_searched(comic_id, [(issue_id, annual, found)]): a finished search's outcome per issue (dead ends)
         self.on_searched = on_searched
         self.feed = feed or activity.FEED
-        self.weights = dict(config.SCORING_DEFAULTS, **(weights or {}))
+        self.rules = rules or (lambda: scoring.DEFAULT_RULES)
         self.autopick = None  # (job_id, rids) -> results, set to DownloadManager.queue once that exists
-        self.airdc, self.gap, self.collect_wait = airdc, gap, collect_wait
-        self.sleep, self.clock = sleep, clock
+        self.sources = sources or OneSource(DCSource(airdc, gap, collect_wait, sleep=sleep, clock=clock, feed=self.feed))
+        self.clock = clock
         self.jobs = {}
         self.lock = threading.Lock()
         self.q = queue.Queue()
         self.ids = itertools.count(1)
         self.run = secrets.token_hex(3)  # in every job id, so ids from before a restart never match new jobs
-        self.next_allowed = None
         self.thread = None
 
     # --- public ----------------------------------------------------------
@@ -62,9 +77,9 @@ class JobRunner:
         and it skips its own search. upgrade: Upgrade mode — only digital releases count as matches."""
         jid = "j%d-%s" % (next(self.ids), self.run)
         job = dict(id=jid, comic_id=comic_id, series=series, state="queued", error=None, cancel=False, auto=auto,
-                   smart=smart, upgrade=upgrade,
-                   progress=dict(done=0, total=len(issues), current=None), instances=[],
-                   issues=[dict(issue=i, query=None, results=[], hidden=0, rows={}) for i in issues])
+                   smart=smart, upgrade=upgrade, errored=False, pooled=0,
+                   progress=dict(done=0, total=len(issues), current=None), batches=[],
+                   issues=[dict(issue=i, query=None, results=[], hidden=0, rows={}, hits={}) for i in issues])
         with self.lock:
             # The page follows one search at a time: a new search replaces any unfinished one (it would only
             # hold up the queue unseen) and any earlier one for the same series. Finished ones for other
@@ -77,7 +92,7 @@ class JobRunner:
                                       % (old["series"], old["state"]))
                     if old["state"] != "running":  # the worker cleans up a running job itself
                         old["state"] = "cancelled"
-                        self._drop_instances(old)
+                        self._release_all(old)
             self.jobs[jid] = job
         self.feed.add("search", "Queued %ssearch %s: %s, %d issue%s" % ("Smart " if smart else "", jid, series, len(issues),
                                                                        "" if len(issues) == 1 else "s"),
@@ -91,8 +106,11 @@ class JobRunner:
             if j is None:
                 return None
             progress = dict(j["progress"])
-            held_until = progress.pop("held_until", None)
-            progress["held"] = max(0, round(held_until - self.clock())) if held_until else 0
+            held = 0
+            if j["state"] == "running":
+                holds = [getattr(s, "held_until", None) for s in self.sources.enabled()]
+                held = max([h - self.clock() for h in holds if h] or [0])
+            progress["held"] = max(0, round(held))
             return dict(
                 id=j["id"], comic_id=j["comic_id"], state=j["state"], error=j["error"], progress=progress,
                 issues=[dict(issue_id=x["issue"]["issue_id"], number=x["issue"]["number"],
@@ -100,12 +118,13 @@ class JobRunner:
                              results=[dict(r) for r in x["results"]], hidden=x["hidden"]) for x in j["issues"]])
 
     def lookup(self, job_id: str, rid: str):
+        """(source name, hit, issue dict with result_name) for one result row of a job, or KeyError."""
         with self.lock:
             j = self.jobs[job_id]
             for x in j["issues"]:
-                if rid in x["rows"]:
-                    inst, res = rid.split(":", 1)
-                    return int(inst), res, dict(x["issue"], result_name=x["rows"][rid]["name"])
+                if rid in x["hits"]:
+                    name, hit = x["hits"][rid]
+                    return name, hit, dict(x["issue"], result_name=hit.name)
         raise KeyError(rid)
 
     def run_pending(self):
@@ -126,28 +145,13 @@ class JobRunner:
             except Exception:  # keep the worker alive
                 log.exception("job %s crashed", jid)
 
-    def _drop_instances(self, job):
-        for i in job["instances"]:
+    def _release_all(self, job):
+        for src, handle in job["batches"]:
             try:
-                self.airdc.delete_instance(i)
-            except Exception:
-                log.warning("could not delete search instance %s", i)
-        job["instances"] = []
-
-    def _pause(self, job, seconds):
-        """Sleep, but stop as soon as the job is replaced (AirDC++ can hold a search back for minutes)."""
-        end = self.clock() + seconds
-        while not job["cancel"]:
-            left = end - self.clock()
-            if left <= 0:
-                return
-            self.sleep(min(left, 1.0))
-
-    def _wait_turn(self, job):
-        if self.next_allowed is not None:
-            delay = self.next_allowed - self.clock()
-            if delay > 0:
-                self._pause(job, delay)
+                src.release(handle)
+            except Exception:  # noqa: BLE001
+                log.warning("could not release %s search %s", src.name, handle)
+        job["batches"] = []
 
     def _run(self, jid):
         with self.lock:
@@ -169,12 +173,9 @@ class JobRunner:
                 with self.lock:
                     job["progress"]["done"] = n + 1
             with self.lock:
-                if job["cancel"]:
-                    job["state"] = "cancelled"
-                else:
-                    job["state"] = "done"
+                job["state"] = "cancelled" if job["cancel"] else "done"
             if job["cancel"]:
-                self._drop_instances(job)
+                self._release_all(job)
             found = sum(1 for x in job["issues"] if x["results"])
             self.feed.add("search", "Search %s %s: %s — %d of %d issues have matches"
                           % (jid, job["state"], job["series"], found, len(job["issues"])))
@@ -182,23 +183,29 @@ class JobRunner:
                 self._report(job)
             if job["state"] == "done" and job["auto"]:
                 self._auto_download(job)
-        except Exception as e:  # AirDCError or anything unexpected: never leave a job "running"
-            if not isinstance(e, AirDCError):
+        except Exception as e:  # SourceError or anything unexpected: never leave a job "running"
+            if not isinstance(e, SourceError):
                 log.exception("search job %s failed", jid)
             with self.lock:
                 job["state"], job["error"] = "error", str(e) or type(e).__name__
+            self._release_all(job)
             self.feed.add("search", "Search %s failed: %s" % (jid, job["error"]), level="error")
 
     def _report(self, job):
-        # nothing found means nothing to find only if the hubs were there to ask: after an outage, record nothing
-        try:
-            st = self.airdc.status()
-        except Exception:  # noqa: BLE001
-            st = "unreachable"
-        if st != "ok":
-            self.feed.add("search", "Search %s: AirDC++ says %s, so its empty results don't count towards dead ends"
-                          % (job["id"], st))
+        # nothing found means nothing to find only if every source was there to ask: after an error, record nothing
+        if job["errored"]:
+            self.feed.add("search", "Search %s: a source failed during the search, so its empty results don't count "
+                          "towards dead ends" % job["id"])
             return
+        for src in self.sources.enabled():
+            try:
+                st = src.status()
+            except Exception:  # noqa: BLE001
+                st = "unreachable"
+            if st != "ok":
+                self.feed.add("search", "Search %s: %s says %s, so its empty results don't count towards dead ends"
+                              % (job["id"], LABELS.get(src.name, src.name), st))
+                return
         out = [(x["issue"]["issue_id"], bool(x["issue"].get("annual")), bool(x["results"]))
                for x in job["issues"] if x["query"] is not None]
         try:
@@ -218,57 +225,75 @@ class JobRunner:
                       ["%s %s%s" % ("✓" if x["ok"] else "✗", names.get(x["rid"], x["rid"]), "" if x["ok"] else " — " + x["error"])
                        for x in out], level="error" if bad else "info")
 
-    def _mark_pick(self, rows):
-        """Pick score = digital/Empire points plus "largest" for the biggest file; the best non-trade result,
-        ties going to the match score, is the one auto-download takes. Trades/TPBs are never the pick."""
+    @staticmethod
+    def _mark_pick(rows):
+        """The best non-trade result by points, then size, then match score is the one auto-download takes.
+        Trades/TPBs are never the pick."""
         singles = [x for x in rows if not x["trade"]]
-        biggest = max((x["size"] or 0 for x in singles), default=0)
         for x in rows:
-            x["pick"] = x.pop("pick_base") + (self.weights["largest"] if not x["trade"] and biggest and x["size"] == biggest else 0)
             x["best"] = False
         if singles:
-            max(singles, key=lambda x: (x["pick"], x["score"]))["best"] = True
+            max(singles, key=lambda x: (x["pick"], x["size"] or 0, x["score"]))["best"] = True
         for x in rows:
             del x["trade"]
 
-    def _match(self, got, iss, inst, digital_only=False):
-        """Score search results against one issue: (matching rows best first, hidden count, activity lines)."""
-        rows, hidden, lines = {}, 0, []
-        for r in got:
-            parsed = matcher.parse_filename(r.name)
-            s = matcher.score(parsed, iss["series"], iss["number"], iss.get("year"), r.sources, r.free_slots,
+    def _match(self, pairs, iss, digital_only=False):
+        """Score pooled hits against one issue: (rows best first, {rid: (source, hit)}, hidden count, lines)."""
+        rows, hits, hidden, lines = {}, {}, 0, []
+        rules = self.rules()
+        for src, h in pairs:
+            parsed = matcher.parse_filename(h.name)
+            s = matcher.score(parsed, iss["series"], iss["number"], iss.get("year"), h.sources, h.free_slots,
                               iss.get("volume"))
-            if digital_only and not matcher.is_digital(r.name):
+            if digital_only and not matcher.is_digital(h.name):
                 s = None
-            lines.append((float("-inf"), "✗ %s" % r.name) if s is None
-                         else (s, "✓ %4d  %s  (%d src)" % (s, r.name, r.sources)))
+            label = LABELS.get(src.name, src.name)
+            lines.append((float("-inf"), "✗ %s  [%s]" % (h.name, label)) if s is None
+                         else (s, "✓ %4d  %s  [%s%s]" % (s, h.name, label, ", %d src" % h.sources if h.sources else "")))
             if s is None:
                 hidden += 1
                 continue
-            key = r.tth or r.id
-            if key in rows:
-                rows[key]["sources"] += r.sources
+            key = (src.name, h.key or h.id)
+            if key in rows:  # the same file from more users of one source
+                rows[key]["sources"] += h.sources
                 continue
-            rows[key] = dict(rid="%d:%s" % (inst, r.id), name=r.name, size=r.size, sources=r.sources,
-                             free_slots=r.free_slots, score=s, pick_base=matcher.pick_points(parsed, self.weights),
-                             trade=matcher.is_trade(r.name))
+            pick, why = scoring.evaluate(rules, h.name, h.size, src.name)
+            rows[key] = dict(rid=h.rid, name=h.name, size=h.size, sources=h.sources, free_slots=h.free_slots,
+                             score=s, source=src.name, label=label, pick=pick, why=why, trade=matcher.is_trade(h.name))
+            hits[h.rid] = (src.name, h)
         self._mark_pick(rows.values())
-        return sorted(rows.values(), key=lambda x: -x["score"]), hidden, lines
+        ordered = sorted(rows.values(), key=lambda x: -x["score"])
+        return ordered, {r["rid"]: hits[r["rid"]] for r in ordered}, hidden, lines
 
-    def _fill_later(self, job, got, inst, pat) -> list:
-        """Smart Search: give each issue of this job not yet searched any of these results that match it."""
+    def _take(self, slot, query, ordered, hits, hidden):
+        with self.lock:
+            slot.update(query=query, results=ordered, hidden=hidden, rows={x["rid"]: x for x in ordered}, hits=hits)
+
+    def _fill_later(self, job, pairs, pat) -> list:
+        """Smart Search: give each issue of this job not yet searched any of these hits that match it."""
         filled = []
         for other in job["issues"]:
             if other["query"] is not None:
                 continue
-            ordered, hidden, _ = self._match(got, other["issue"], inst, job.get("upgrade"))
+            ordered, hits, hidden, _ = self._match(pairs, other["issue"], job.get("upgrade"))
             if not ordered:
                 continue
-            with self.lock:
-                other.update(query='from "%s"' % pat, results=ordered, hidden=hidden,
-                             rows={x["rid"]: x for x in ordered})
+            self._take(other, 'from "%s"' % pat, ordered, hits, hidden)
             filled.append("#%s: %d match%s" % (other["issue"]["number"], len(ordered), "" if len(ordered) == 1 else "es"))
         return filled
+
+    def _keep_or_release(self, job, batches):
+        """Free the searches none of whose hits any issue kept (DC search instances); keep the others for the job."""
+        with self.lock:
+            kept = {rid for x in job["issues"] for rid in x["hits"]}
+        for src, b in batches:
+            if any(h.rid in kept for h in b.hits):
+                job["batches"].append((src, b.handle))
+            else:
+                try:
+                    src.release(b.handle)
+                except Exception:  # noqa: BLE001
+                    log.warning("could not release %s search %s", src.name, b.handle)
 
     def _seed(self, job):
         """Smart Search seeds: before the per-issue searches, one search per cover year with two or more missing
@@ -285,67 +310,89 @@ class JobRunner:
             for pat in seed_patterns(job["series"], year)[:1 if job.get("upgrade") else None]:
                 if job["cancel"]:
                     return
-                self.feed.add("search", "Seed %d: searching hubs for \"%s\"" % (year, pat))
-                inst = self._new_instance(job)
-                got = self._hub(job, inst, pat, "Seed %d" % year, SEED_RESULTS)
-                if got is None:
+                batches = self._pool(job, pat, "Seed %d" % year, SEED_RESULTS)
+                if batches is None:
                     return
-                filled = self._fill_later(job, got, inst, pat)
+                pairs = [(s, h) for s, b in batches for h in b.hits]
+                filled = self._fill_later(job, pairs, pat)
+                self._keep_or_release(job, batches)
                 covered = sum(1 for x in slots if x["query"] is not None)
                 self.feed.add("search", "Seed %d \"%s\" → %d results, covered %d of %d missing that year"
-                              % (year, pat, len(got), covered, len(slots)), filled)
+                              % (year, pat, len(pairs), covered, len(slots)), filled)
                 if covered * 2 >= len(slots):
                     break
 
-    def _new_instance(self, job):
-        inst = self.airdc.create_instance(120)
-        with self.lock:
-            job["instances"].append(inst)
-        return inst
+    def _pool(self, job, pat, label, limit=200):
+        """Every enabled source searches pat at once, each at its own pace: [(source, batch)], or None once the job
+        is replaced. A failing source is reported and left out; if every source fails on the job's first search,
+        the job fails."""
+        srcs = self.sources.enabled()
+        if not srcs:
+            raise SourceError("other", "No source is enabled — turn one on in Settings")
+        names = [s.name for s in srcs]
+        self.feed.add("search", "%s: searching %s for \"%s\"" % (
+            label, "hubs" if names == ["dc"] else " + ".join(LABELS.get(n, n) for n in names), pat))
+        cancelled = lambda: job["cancel"]  # noqa: E731
+        got = [None] * len(srcs)
 
-    def _hub(self, job, inst, pat, label, count=200):
-        """One paced hub search; its results, or None if the job was replaced meanwhile."""
-        self._wait_turn(job)
+        def one(n, src):
+            try:
+                got[n] = src.search(pat, limit, cancelled)
+            except Exception as e:  # noqa: BLE001 - one source failing never stops the others
+                got[n] = e
+        if len(srcs) == 1:
+            one(0, srcs[0])
+        else:
+            threads = [threading.Thread(target=one, args=(n, s), daemon=True, name="search-" + s.name)
+                       for n, s in enumerate(srcs)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+        batches, errors = [], []
+        for src, g in zip(srcs, got):
+            if isinstance(g, Exception):
+                if not isinstance(g, SourceError):
+                    log.error("%s search failed", src.name, exc_info=g)
+                errors.append("%s: %s" % (LABELS.get(src.name, src.name), str(g) or type(g).__name__))
+            elif g is not None:
+                batches.append((src, g))
+        first = job["pooled"] == 0
+        job["pooled"] += 1
+        if errors:
+            job["errored"] = True
+            self.feed.add("search", "%s: %s" % (label, "; ".join(errors)), level="error")
+            if len(errors) == len(srcs) and first:
+                raise SourceError("other", "No source could search: " + "; ".join(errors))
         if job["cancel"]:
+            for src, b in batches:
+                src.release(b.handle)
             return None
-        qt = self.airdc.hub_search(inst, pat, list(matcher.EXTENSIONS))
-        # AirDC++ holds a search back by queue_time to avoid flooding hubs: collect only once it has gone out
-        self.next_allowed = self.clock() + qt + self.gap
-        if qt:
-            self.feed.add("search", "%s: AirDC++ queued the search, sending in %.1f s" % (label, qt))
-            with self.lock:
-                job["progress"]["held_until"] = self.clock() + qt
-        self._pause(job, qt + self.collect_wait)
-        with self.lock:
-            job["progress"].pop("held_until", None)
-        if job["cancel"]:
-            # a replaced search's hold says nothing about the next one: AirDC++ reports that one's own
-            self.next_allowed = self.clock() + self.gap
-            return None
-        return self.airdc.results(inst, count)
+        return batches
 
     def _search_issue(self, job, slot):
         iss = slot["issue"]
-        inst = self._new_instance(job)
         for pat in patterns(iss["series"], iss["number"]):
             if job["cancel"]:
                 return
-            self.feed.add("search", "#%s: searching hubs for \"%s\"" % (iss["number"], pat))
-            got = self._hub(job, inst, pat, "#%s" % iss["number"])
-            if got is None:
+            batches = self._pool(job, pat, "#%s" % iss["number"])
+            if batches is None:
                 return
-            ordered, hidden, lines = self._match(got, iss, inst, job.get("upgrade"))
+            pairs = [(s, h) for s, b in batches for h in b.hits]
+            ordered, hits, hidden, lines = self._match(pairs, iss, job.get("upgrade"))
             self.feed.add("search", "#%s \"%s\" → %d results, %d match%s"
-                          % (iss["number"], pat, len(got), len(ordered), "" if len(ordered) == 1 else "es"),
+                          % (iss["number"], pat, len(pairs), len(ordered), "" if len(ordered) == 1 else "es"),
                           [text for _, text in sorted(lines, key=lambda x: (-x[0], x[1]))])  # best match first
-            with self.lock:
-                slot.update(query=pat, results=ordered, hidden=hidden, rows={x["rid"]: x for x in ordered})
+            self._take(slot, pat, ordered, hits, hidden)
+            best = next((r for r in ordered if r["best"]), None)
+            if best:
+                self.feed.add("search", "#%s pick: %s [%s] — %s" % (iss["number"], best["name"], best["label"],
+                                                                    ", ".join(best["why"]) or "no points"))
             if job.get("smart"):
-                filled = self._fill_later(job, got, inst, pat)
+                filled = self._fill_later(job, pairs, pat)
                 if filled:
                     self.feed.add("search", "Smart Search: \"%s\" also covered %d more issue%s — skipping their searches"
                                   % (pat, len(filled), "" if len(filled) == 1 else "s"), filled)
-                    if not ordered:  # a new query here would replace the results those issues' picks point to
-                        inst = self._new_instance(job)
+            self._keep_or_release(job, batches)
             if ordered:
                 return

@@ -1,0 +1,158 @@
+"""Search jobs over more than one source (phase 4)."""
+import threading
+import time
+import unittest
+
+from activity import Activity
+from search_job import JobRunner
+from sources import Batch, Hit, SourceError
+from tests.test_search_job import issue
+
+
+class FakeSource:
+    def __init__(self, name, answers=None, fail=None, delay=0.0):
+        self.name, self.answers, self.fail, self.delay = name, answers or {}, fail, delay
+        self.searched, self.released, self.st = [], [], "ok"
+        self.n = 0
+        self.lock = threading.Lock()
+
+    def search(self, pattern, limit, cancelled):
+        with self.lock:
+            self.searched.append(pattern)
+            self.n += 1
+            handle = "%s-%d" % (self.name, self.n)
+        if self.delay:
+            time.sleep(self.delay)
+        if self.fail:
+            raise self.fail
+        hits = [Hit(self.name, "%s/%s" % (handle, n), name, size) for n, (name, size) in
+                enumerate(self.answers.get(pattern, []))]
+        return Batch(handle, hits)
+
+    def release(self, handle):
+        self.released.append(handle)
+
+    def status(self):
+        return self.st
+
+
+class Set:
+    def __init__(self, *srcs):
+        self.srcs = list(srcs)
+
+    def enabled(self):
+        return self.srcs
+
+    def get(self, name):
+        return next((s for s in self.srcs if s.name == name), None)
+
+
+def runner(*srcs, rules=None):
+    feed = Activity()
+    r = JobRunner(sources=Set(*srcs), feed=feed, **({"rules": rules} if rules else {}))
+    return r, feed
+
+
+DIG = "Terra Obscura 003 (2003) (digital) (Zone-Empire).cbz"
+
+
+class TestPooledSearch(unittest.TestCase):
+    def test_failing_source_does_not_stop_the_others(self):
+        a = FakeSource("easynews", fail=SourceError("unreachable", "Easynews didn't answer"))
+        b = FakeSource("dc", answers={"Terra Obscura 003": [(DIG, 100)]})
+        r, feed = runner(a, b)
+        got = []
+        r.on_searched = lambda cid, out: got.append(out)
+        jid = r.submit("C1", "Terra Obscura", [issue(3)])
+        r.run_pending()
+        j = r.get(jid)
+        self.assertEqual(j["state"], "done")
+        self.assertEqual([x["source"] for x in j["issues"][0]["results"]], ["dc"])
+        self.assertTrue(any("Easynews didn't answer" in e["msg"] and e["level"] == "error" for e in feed.since(0)))
+        self.assertEqual(got, [])  # a source failed: its empty answers say nothing about dead ends
+
+    def test_all_sources_failing_fails_the_job(self):
+        a = FakeSource("easynews", fail=SourceError("auth", "login refused"))
+        b = FakeSource("dc", fail=SourceError("unreachable", "AirDC++ is down"))
+        r, _ = runner(a, b)
+        jid = r.submit("C1", "Terra Obscura", [issue(3)])
+        r.run_pending()
+        j = r.get(jid)
+        self.assertEqual(j["state"], "error")
+        self.assertIn("No source could search", j["error"])
+        self.assertIn("Easynews: login refused", j["error"])
+        self.assertIn("DC: AirDC++ is down", j["error"])
+
+    def test_no_source_enabled_fails_the_job(self):
+        r, _ = runner()
+        jid = r.submit("C1", "Terra Obscura", [issue(3)])
+        r.run_pending()
+        self.assertIn("No source is enabled", r.get(jid)["error"])
+
+    def test_sources_search_side_by_side(self):
+        a = FakeSource("easynews", answers={"Terra Obscura 003": [(DIG, 1)]}, delay=0.3)
+        b = FakeSource("usenet", answers={"Terra Obscura 003": [(DIG, 2)]}, delay=0.3)
+        r, _ = runner(a, b)
+        jid = r.submit("C1", "Terra Obscura", [issue(3)])
+        t = time.monotonic()
+        r.run_pending()
+        self.assertLess(time.monotonic() - t, 0.55)
+        self.assertEqual(len(r.get(jid)["issues"][0]["results"]), 2)
+
+    def test_same_release_on_two_sources(self):
+        a = FakeSource("easynews", answers={"Terra Obscura 003": [(DIG, 100)]})
+        b = FakeSource("dc", answers={"Terra Obscura 003": [(DIG, 100)]})
+        r, _ = runner(a, b)
+        jid = r.submit("C1", "Terra Obscura", [issue(3)])
+        r.run_pending()
+        rows = r.get(jid)["issues"][0]["results"]
+        self.assertEqual(sorted(x["source"] for x in rows), ["dc", "easynews"])
+        self.assertEqual([x["source"] for x in rows if x["best"]], ["dc"])  # +2 DC decides
+        en = next(x for x in rows if x["source"] == "easynews")
+        self.assertEqual((en["label"], en["pick"]), ("Easynews", 15))
+        self.assertNotIn("link", en)
+        name, hit, iss = r.lookup(jid, en["rid"])
+        self.assertEqual((name, hit.source, iss["issue_id"]), ("easynews", "easynews", "i3"))
+
+    def test_pick_breakdown_in_activity(self):
+        b = FakeSource("dc", answers={"Terra Obscura 003": [(DIG, 100)]})
+        r, feed = runner(b)
+        r.submit("C1", "Terra Obscura", [issue(3)])
+        r.run_pending()
+        picks = [e["msg"] for e in feed.since(0) if " pick: " in e["msg"]]
+        self.assertEqual(len(picks), 1)
+        self.assertIn("+10 digital, +5 Empire, +2 DC", picks[0])
+        self.assertIn(DIG, picks[0])
+
+    def test_pick_tie_goes_to_larger_file(self):
+        b = FakeSource("dc", answers={"Terra Obscura 003": [
+            ("Terra Obscura 003 (2003) (digital) (A).cbz", 100), ("Terra Obscura 003 (2003) (digital) (B).cbz", 900)]})
+        r, _ = runner(b)
+        jid = r.submit("C1", "Terra Obscura", [issue(3)])
+        r.run_pending()
+        self.assertEqual([x["size"] for x in r.get(jid)["issues"][0]["results"] if x["best"]], [900])
+
+    def test_unkept_batches_are_released(self):
+        b = FakeSource("dc", answers={"Terra Obscura 3": [("Terra Obscura 003 (2003).cbr", 5)]})
+        r, _ = runner(b)
+        jid = r.submit("C1", "Terra Obscura", [issue(3)])
+        r.run_pending()
+        self.assertEqual(b.released, ["dc-1"])  # "Terra Obscura 003" found nothing; "3" was kept
+        r.submit("C1", "Terra Obscura", [issue(3)])  # replaces the finished job of the same series
+        self.assertEqual(b.released, ["dc-1", "dc-2"])
+        self.assertEqual(r.get(jid)["state"], "cancelled")
+
+    def test_smart_search_fills_from_the_pool(self):
+        en = FakeSource("easynews", answers={"Terra Obscura 2003 digital empire": [
+            ("Terra Obscura 003 (2003) (digital-Empire).cbz", 1), ("Terra Obscura 004 (2003) (digital-Empire).cbz", 1)]})
+        dc = FakeSource("dc")
+        r, _ = runner(en, dc)
+        jid = r.submit("C1", "Terra Obscura", [issue(3), issue(4)], smart=True)
+        r.run_pending()
+        j = r.get(jid)
+        self.assertEqual([x["results"][0]["source"] for x in j["issues"]], ["easynews", "easynews"])
+        self.assertEqual(dc.searched, ["Terra Obscura 2003 digital empire"])  # no per-issue searches needed
+
+
+if __name__ == "__main__":
+    unittest.main()

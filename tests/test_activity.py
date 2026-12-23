@@ -85,7 +85,7 @@ class TestSearchLogged(unittest.TestCase):
         r.submit("C1", "Terra Obscura", [issue(3)])
         r.run_pending()
         got = feed.since(0)
-        hit = [e for e in got if "Terra Obscura 003" in e["msg"] and e["src"] == "search"]
+        hit = [e for e in got if "Terra Obscura 003" in e["msg"] and e["src"] == "search" and "→" in e["msg"]]
         self.assertTrue(hit, [e["msg"] for e in got])
         self.assertIn("2 results", hit[-1]["msg"])
         self.assertIn("1 match", hit[-1]["msg"])

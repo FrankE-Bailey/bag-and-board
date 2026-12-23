@@ -77,7 +77,7 @@ class TestSearchJob(unittest.TestCase):
         self.assertEqual(iss["query"], "Terra Obscura 3")
         self.assertEqual([x["name"] for x in iss["results"]], ["Terra Obscura 003 (2003).cbr"])
         self.assertEqual(iss["hidden"], 1)
-        self.assertEqual(iss["results"][0]["rid"], "1:a")
+        self.assertEqual(iss["results"][0]["rid"], "dc:2:a")  # one search instance per pattern
         self.assertEqual(j["progress"], {"done": 1, "total": 1, "current": "3", "held": 0})
 
     def test_all_three_patterns_when_nothing_found(self):
@@ -192,7 +192,7 @@ class TestSearchJob(unittest.TestCase):
         r.run_pending()
         j2 = r.submit("C1", "Terra Obscura", [issue(2)])
         self.assertEqual(r.get(j1)["state"], "cancelled")
-        self.assertEqual(self.air.deleted, [1])
+        self.assertEqual(self.air.deleted, [1, 2, 3])  # searches that matched nothing are freed as they finish
         r.run_pending()
         self.assertEqual(r.get(j2)["state"], "done")
 
@@ -249,7 +249,7 @@ class TestSearchJob(unittest.TestCase):
         def sleep(s):
             seen.append(r.get(jid)["progress"].get("held", 0))
             plain_sleep(s)
-        r.sleep = sleep
+        r.sources.source.sleep = sleep  # the DC source does the waiting now
         r.run_pending()
         self.assertGreaterEqual(max(seen), 100)
         self.assertEqual(r.get(jid)["progress"].get("held", 0), 0)
@@ -266,9 +266,11 @@ class TestSearchJob(unittest.TestCase):
         r = self.make(answers=self.pick_answers())
         jid = r.submit("C1", "Terra Obscura", [issue(3)])
         r.run_pending()
-        res = {x["rid"].split(":")[1]: x for x in r.get(jid)["issues"][0]["results"]}
-        # largest goes to the biggest non-trade file; the trade is never the pick
-        self.assertEqual({k: v["pick"] for k, v in res.items()}, {"scan": 10, "dig": 10, "emp": 20, "tpb": 20})
+        res = {x["rid"].split(":")[2]: x for x in r.get(jid)["issues"][0]["results"]}
+        # the default point rules: digital +10, Empire +5, DC +2; the trade is never the pick
+        self.assertEqual({k: v["pick"] for k, v in res.items()}, {"scan": 2, "dig": 12, "emp": 17, "tpb": 17})
+        self.assertEqual(res["emp"]["why"], ["+10 digital", "+5 Empire", "+2 DC"])
+        self.assertEqual((res["emp"]["source"], res["emp"]["label"]), ("dc", "DC"))
         self.assertEqual([k for k, v in res.items() if v["best"]], ["emp"])
 
     def test_pick_tie_goes_to_match_score(self):
@@ -278,15 +280,16 @@ class TestSearchJob(unittest.TestCase):
         jid = r.submit("C1", "Terra Obscura", [issue(3)])
         r.run_pending()
         best = [x["rid"] for x in r.get(jid)["issues"][0]["results"] if x["best"]]
-        self.assertEqual(best, ["1:many"])
+        self.assertEqual(best, ["dc:1:many"])
 
-    def test_pick_weights_come_from_config(self):
+    def test_pick_follows_the_current_rules(self):
+        rules = [{"label": "c2c", "type": "contains", "value": "c2c", "score": 50}]
         r = JobRunner(FakeAirDC(Clock(), answers=self.pick_answers()), gap=0, collect_wait=0, sleep=lambda s: None,
-                      weights={"digital": 0, "empire": 0, "largest": 50})
+                      rules=lambda: rules)
         jid = r.submit("C1", "Terra Obscura", [issue(3)])
         r.run_pending()
         best = [x["rid"] for x in r.get(jid)["issues"][0]["results"] if x["best"]]
-        self.assertEqual(best, ["1:scan"])
+        self.assertEqual(best, ["dc:1:scan"])
 
     def test_auto_download_queues_best_per_issue(self):
         answers = self.pick_answers()
@@ -295,7 +298,7 @@ class TestSearchJob(unittest.TestCase):
         r.autopick = lambda job, rids: calls.append((job, rids)) or [dict(rid=x, ok=True, error=None) for x in rids]
         jid = r.submit("C1", "Terra Obscura", [issue(3), issue(4)], auto=True)  # #4 finds nothing
         r.run_pending()
-        self.assertEqual(calls, [(jid, ["1:emp"])])
+        self.assertEqual(calls, [(jid, ["dc:1:emp"])])
 
     def test_no_auto_download_unless_asked(self):
         r = self.make(answers=self.pick_answers())
@@ -343,10 +346,10 @@ class TestSearchJob(unittest.TestCase):
         r = self.make(answers={"Terra Obscura 003": [R("a", "Terra Obscura 003.cbr")]})
         jid = r.submit("C1", "Terra Obscura", [issue(3)])
         r.run_pending()
-        inst, rid, iss = r.lookup(jid, "1:a")
-        self.assertEqual((inst, rid, iss["issue_id"], iss["result_name"]), (1, "a", "i3", "Terra Obscura 003.cbr"))
+        name, hit, iss = r.lookup(jid, "dc:1:a")
+        self.assertEqual((name, hit.id, iss["issue_id"], iss["result_name"]), ("dc", "1:a", "i3", "Terra Obscura 003.cbr"))
         with self.assertRaises(KeyError):
-            r.lookup(jid, "1:zzz")
+            r.lookup(jid, "dc:1:zzz")
 
     def test_smart_search_takes_later_issues_from_earlier_results(self):
         r = self.make(answers={"Terra Obscura 003": [R("a", "Terra Obscura 003 (2003).cbr"),
@@ -363,7 +366,7 @@ class TestSearchJob(unittest.TestCase):
         self.assertEqual([x["name"] for x in four["results"]], ["Terra Obscura 004 (2003).cbr"])
         self.assertTrue(four["results"][0]["best"])
         self.assertEqual(four["query"], 'from "Terra Obscura 003"')
-        self.assertEqual(r.lookup(jid, "1:b")[2]["issue_id"], "i4")
+        self.assertEqual(r.lookup(jid, "dc:1:b")[2]["issue_id"], "i4")
         self.assertEqual(j["progress"]["done"], 3)
 
     def test_smart_search_is_off_unless_asked(self):
@@ -388,7 +391,7 @@ class TestSearchJob(unittest.TestCase):
         jid = r.submit("C1", "Terra Obscura", [issue(3, year=2003), issue(4, year=2004)], smart=True)
         r.run_pending()
         j = r.get(jid)
-        three, four = (x["results"][0]["rid"].split(":")[0] for x in j["issues"])
+        three, four = (x["results"][0]["rid"].split(":")[1] for x in j["issues"])
         self.assertNotEqual(three, four)
 
     def test_seed_search_covers_a_year_before_issue_searches(self):
@@ -447,7 +450,7 @@ class TestSearchJob(unittest.TestCase):
         jid = r.submit("C1", "Terra Obscura", [dict(issue(3), upgrade_from=r"q:\T\Terra Obscura 003 (2003).cbr")],
                        upgrade=True)
         r.run_pending()
-        self.assertEqual(r.lookup(jid, "1:a")[2]["upgrade_from"], r"q:\T\Terra Obscura 003 (2003).cbr")
+        self.assertEqual(r.lookup(jid, "dc:1:a")[2]["upgrade_from"], r"q:\T\Terra Obscura 003 (2003).cbr")
 
     def test_get_unknown(self):
         self.assertIsNone(self.make().get("nope"))
