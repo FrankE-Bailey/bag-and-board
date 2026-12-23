@@ -1,13 +1,19 @@
-// Settings: which fields show on cover cards and as list columns. Other settings come with later phases.
+// Settings: card and list fields, the sources searched (DC, Easynews, usenet) and the point rules that pick the best
+// result. Logins and keys are typed here and kept by the server: it only ever says whether one is set.
 import {el, api} from "../core.js";
 import {FIELD_NAMES} from "../fields.js";
+import {TYPE_NAMES, SOURCE_NAMES, describe, checkRule} from "../rules.js";
+
+const clone = (x) => JSON.parse(JSON.stringify(x));
 
 export function render(root) {
-  let S = null, gone = false;
+  let S = null, SRC = null, gone = false;
   const msg = el("span", {class: "muted small"});
   const body = el("div", {class: "pad settings"}, el("div", {class: "muted", text: "Loading…"}));
   root.append(el("section", {class: "panel"}, el("div", {class: "bar"}, el("strong", {text: "Settings"}), msg), body));
+  const say = (text) => { msg.textContent = text ? "· " + text : ""; };
 
+  /* ---------- display fields ---------- */
   function picker(key, title, hint) {
     const chosen = S.display[key];
     const list = el("ol", {class: "picks"});
@@ -29,26 +35,173 @@ export function render(root) {
     add.addEventListener("change", () => { if (add.value) { chosen.push(add.value); draw(); } });
     return el("div", {class: "setting"}, el("h3", {text: title}), el("div", {class: "muted small", text: hint}), list, add);
   }
+  async function saveDisplay() {
+    try { S.display = (await api("/api/settings", {display: S.display})).display; draw(); say("fields saved"); }
+    catch (e) { say(e.message); }
+  }
+
+  /* ---------- sources ---------- */
+  // a secret input: blank keeps what the server has; "Clear" sends "" to remove it
+  function secret(label, state, onType) {
+    const input = el("input", {type: "password", autocomplete: "new-password", "aria-label": label, value: state.typed || null,
+      placeholder: state.set && !state.clear ? "set — leave blank to keep" : "not set"});
+    input.addEventListener("input", () => onType(input.value));
+    const clear = state.set ? el("button", {type: "button", class: "linkish small", text: state.clear ? "undo clear" : "clear",
+      onclick: () => { state.clear = !state.clear; state.typed = ""; draw(); }}) : null;
+    return el("span", {class: "secret"}, input, clear);
+  }
+  const secretOut = (st) => (st.typed ? st.typed : st.clear ? "" : undefined);
+  function statusPill(name) {
+    const v = SRC.statuses[name];
+    return el("span", {class: "pill " + (v === "ok" ? "ok" : v === "off" ? "" : "bad"), text: v});
+  }
+  function tester(name) {
+    const out = el("span", {class: "small muted"});
+    const btn = el("button", {type: "button", text: "Test", title: "Searches the saved settings once for “Batman”", onclick: async () => {
+      btn.disabled = true; out.textContent = "testing…";
+      try { const t = await api("/api/sources/" + name + "/test", {}); out.textContent = (t.ok ? "✓ " : "✗ ") + t.message; out.className = "small " + (t.ok ? "ok" : "bad"); }
+      catch (e) { out.textContent = "✗ " + e.message; out.className = "small bad"; }
+      btn.disabled = false;
+    }});
+    return el("span", {class: "test"}, btn, " ", out);
+  }
+  function onOff(src) {
+    const cb = el("input", {type: "checkbox", checked: src.enabled, "aria-label": "Search " + SOURCE_NAMES[src.name]});
+    cb.addEventListener("change", () => { src.enabled = cb.checked; });
+    return el("label", {class: "small"}, cb, " search it");
+  }
+  function sourceBox(name, title, hint, ...rows) {
+    return el("div", {class: "setting source-box"},
+      el("h3", {}, el("span", {text: title + " "}), statusPill(name)),
+      el("div", {class: "muted small", text: hint}), onOff(SRC.draft[name]), ...rows, tester(name));
+  }
+  const field = (label, input) => el("label", {class: "field"}, el("span", {class: "small", text: label}), input);
+  function textInput(label, value, set, type = "text") {
+    const i = el("input", {type, value: value || "", "aria-label": label});
+    i.addEventListener("input", () => set(i.value));
+    return field(label, i);
+  }
+  function indexerRows() {
+    const us = SRC.draft.usenet;
+    const list = el("div", {class: "indexers"});
+    us.indexers.forEach((ix, n) => {
+      const on = el("input", {type: "checkbox", checked: ix.enabled, "aria-label": "Use " + (ix.name || "this indexer")});
+      on.addEventListener("change", () => { ix.enabled = on.checked; });
+      const st = SRC.indexers[ix.was || ix.name];
+      list.append(el("div", {class: "indexer"},
+        textInput("Name", ix.name, v => { ix.name = v; }), textInput("Address", ix.url, v => { ix.url = v; }, "url"),
+        field("API key", secret("API key for " + (ix.name || "this indexer"), ix.keyState, v => { ix.keyState.typed = v; })),
+        el("label", {class: "small"}, on, " on"),
+        st ? el("span", {class: "pill " + (st === "ok" ? "ok" : "bad"), text: st}) : null,
+        el("button", {type: "button", text: "Remove", "aria-label": "Remove " + (ix.name || "this indexer"),
+          onclick: () => { us.indexers.splice(n, 1); draw(); }})));
+    });
+    if (!us.indexers.length) list.append(el("div", {class: "muted small", text: "No indexers yet."}));
+    const have = new Set(us.indexers.map(i => i.name.toLowerCase()));
+    const mylar = SRC.mylar_indexers.filter(m => !have.has(m.name.toLowerCase()));
+    const fromMylar = el("select", {"aria-label": "Add one of Mylar's indexers"},
+      el("option", {value: "", text: mylar.length ? "Add Mylar's…" : "Mylar's indexers are all here"}),
+      ...mylar.map((m, n) => el("option", {value: String(n), text: m.name + " — " + m.url})));
+    fromMylar.disabled = !mylar.length;
+    fromMylar.addEventListener("change", () => {
+      const m = mylar[Number(fromMylar.value)];
+      if (m) { us.indexers.push({name: m.name, url: m.url, enabled: m.enabled, keyState: {set: false, clear: false, typed: ""}}); draw(); }
+    });
+    return el("div", {}, el("div", {class: "small", text: "Newznab indexers"}), list,
+      el("div", {class: "acts-inline"},
+        el("button", {type: "button", text: "Add indexer", onclick: () => { us.indexers.push({name: "", url: "", enabled: true, keyState: {set: false, clear: false, typed: ""}}); draw(); }}),
+        fromMylar, el("span", {class: "muted small", text: "Mylar's keys aren't copied: paste each key yourself."})));
+  }
+  function sourcesSection() {
+    const d = SRC.draft;
+    return el("div", {class: "setting"}, el("h3", {text: "Sources"}),
+      el("div", {class: "muted small", text: "Every search asks all the sources that are on, at once. Results from each are matched the same way and the point rules below pick the best."}),
+      el("div", {class: "setting-row"},
+        sourceBox("dc", "DC hubs", "Through AirDC++ (set in config.ini)."),
+        sourceBox("easynews", "Easynews", "Searches Easynews and downloads over HTTPS, two at a time, resuming if cut off.",
+          textInput("Username", d.easynews.user, v => { d.easynews.user = v; }),
+          field("Password", secret("Easynews password", d.easynews.pwState, v => { d.easynews.pwState.typed = v; }))),
+        sourceBox("usenet", "Usenet", "Newznab indexers to search; SABnzbd downloads. Use a SABnzbd category of its own, not Mylar's comic-related.",
+          indexerRows(),
+          el("div", {class: "small", text: "SABnzbd"}),
+          textInput("Address", d.usenet.sab.url, v => { d.usenet.sab.url = v; }, "url"),
+          field("API key", secret("SABnzbd API key", d.usenet.sab.keyState, v => { d.usenet.sab.keyState.typed = v; })),
+          textInput("Category", d.usenet.sab.category, v => { d.usenet.sab.category = v; }))),
+      el("div", {class: "acts"}, el("button", {type: "button", class: "primary", text: "Save sources", onclick: saveSources})));
+  }
+  function sourcesBody() {
+    const d = SRC.draft;
+    return {
+      dc: {enabled: d.dc.enabled},
+      easynews: {enabled: d.easynews.enabled, user: d.easynews.user, password: secretOut(d.easynews.pwState)},
+      usenet: {enabled: d.usenet.enabled,
+        indexers: d.usenet.indexers.map(i => ({name: i.name, was: i.was, url: i.url, enabled: i.enabled, key: secretOut(i.keyState)})),
+        sab: {url: d.usenet.sab.url, category: d.usenet.sab.category, key: secretOut(d.usenet.sab.keyState)}},
+    };
+  }
+  function takeSources(r) {
+    const d = clone(r);
+    const st = (s) => ({set: !!(s && s.set), clear: false, typed: ""});
+    d.easynews.pwState = st(r.easynews.password); delete d.easynews.password;
+    d.usenet.sab.keyState = st(r.usenet.sab.key); delete d.usenet.sab.key;
+    d.usenet.indexers = r.usenet.indexers.map(i => ({name: i.name, was: i.name, url: i.url, enabled: i.enabled, keyState: st(i.key)}));
+    for (const n of Object.keys(SOURCE_NAMES)) d[n].name = n;
+    SRC = {draft: d, statuses: r.statuses, indexers: r.indexers || {}, mylar_indexers: r.mylar_indexers || []};
+  }
+  async function saveSources() {
+    try { takeSources(await api("/api/settings/sources", sourcesBody())); draw(); say("sources saved"); }
+    catch (e) { say(e.message); }
+  }
+
+  /* ---------- point rules ---------- */
+  function rulesSection() {
+    const rules = S.rules;
+    const list = el("div", {class: "rules"});
+    rules.forEach((r, n) => {
+      const preview = el("span", {class: "muted small", text: describe(r)});
+      const redo = () => { preview.textContent = checkRule(r) || describe(r); preview.className = "small " + (checkRule(r) ? "bad" : "muted"); };
+      const label = el("input", {type: "text", value: r.label, "aria-label": "Rule label"});
+      label.addEventListener("input", () => { r.label = label.value; redo(); });
+      const type = el("select", {"aria-label": "Rule type"}, ...S.rule_types.map(t => el("option", {value: t, text: TYPE_NAMES[t] || t, selected: t === r.type})));
+      const value = r.type === "source"
+        ? el("select", {"aria-label": "Source"}, ...Object.entries(SOURCE_NAMES).map(([k, v]) => el("option", {value: k, text: v, selected: k === r.value})))
+        : el("input", {type: "text", value: r.value, "aria-label": "Rule value", placeholder: r.type === "size" ? "e.g. 20-200, 20- or -5" : ""});
+      value.addEventListener(value.tagName === "SELECT" ? "change" : "input", () => { r.value = value.value; redo(); });
+      type.addEventListener("change", () => { r.type = type.value; if (r.type === "source") r.value = "dc"; draw(); });
+      const score = el("input", {type: "number", step: "1", min: "-100", max: "100", value: String(r.score), "aria-label": "Points", class: "score"});
+      score.addEventListener("input", () => { r.score = score.value === "" ? NaN : Number(score.value); redo(); });
+      list.append(el("div", {class: "rule"}, label, type, value, score,
+        el("button", {type: "button", text: "Remove", "aria-label": "Remove rule " + r.label, onclick: () => { rules.splice(n, 1); draw(); }}), preview));
+    });
+    if (!rules.length) list.append(el("div", {class: "muted small", text: "No rules: the largest file wins."}));
+    return el("div", {class: "setting"}, el("h3", {text: "Picking the best result"}),
+      el("div", {class: "muted small", text: "Every matching result scores the points of each rule it meets. The highest total is the pick (★); ties go to the larger file, then the better match. Trades are never the pick."}),
+      list,
+      el("div", {class: "acts"},
+        el("button", {type: "button", text: "Add rule", onclick: () => { rules.push({label: "", type: "contains", value: "", score: 5}); draw(); }}),
+        el("button", {type: "button", class: "primary", text: "Save rules", onclick: saveRules})));
+  }
+  async function saveRules() {
+    const bad = S.rules.map(checkRule).find(Boolean);
+    if (bad) { say(bad); return; }
+    try { S.rules = (await api("/api/settings", {rules: S.rules})).rules; draw(); say("rules saved"); }
+    catch (e) { say(e.message); }
+  }
+
   function draw() {
-    msg.textContent = "";
     body.replaceChildren(
       el("div", {class: "setting-row"},
         picker("cards", "On cover cards", "Shown under each cover in a series' gallery, in this order."),
         picker("list", "List columns", "The columns of a series' list view, in this order.")),
-      el("div", {class: "acts"}, el("button", {type: "button", class: "primary", text: "Save", onclick: save})),
-      el("div", {class: "setting"}, el("h3", {text: "Library and sources"}),
+      el("div", {class: "acts"}, el("button", {type: "button", class: "primary", text: "Save fields", onclick: saveDisplay})),
+      SRC ? sourcesSection() : el("div", {class: "muted small", text: "Sources aren't available."}),
+      rulesSection(),
+      el("div", {class: "setting"}, el("h3", {text: "Library"}),
         el("div", {class: "small", text: "Library folders indexed: " + (S.library_roots.length ? S.library_roots.join(" ; ") : "none yet")}),
-        el("div", {class: "small", text: "ComicVine key: " + (S.comicvine ? "set" : "not set — Add series needs one in config.ini")}),
-        el("div", {class: "muted small", text: "These are set in config.ini for now. Sources, scoring, naming and the switchover arrive with later phases."})));
+        el("div", {class: "small", text: "ComicVine key: " + (S.comicvine ? "set" : "not set — Add series needs one in config.ini")})));
   }
-  async function save() {
-    try {
-      S.display = (await api("/api/settings", {display: S.display})).display;
-      draw();
-      msg.textContent = "· saved";
-    } catch (e) { msg.textContent = "· " + e.message; }
-  }
-  api("/api/settings").then(s => { if (!gone) { S = s; draw(); } })
+  Promise.all([api("/api/settings"), api("/api/settings/sources").catch(() => null)])
+    .then(([s, src]) => { if (gone) return; S = s; if (src) takeSources(src); draw(); })
     .catch(e => body.replaceChildren(el("div", {class: "empty", text: e.message})));
   return () => { gone = true; };
 }

@@ -683,3 +683,16 @@ class TestSourceSettings(unittest.TestCase):
         self.assertEqual(self.call("/api/settings")[1]["rules"], rules)
         st, b = self.call("/api/settings", {"display": {"cards": ["number"], "list": ["number"]}})
         self.assertEqual(st, 200, b)
+
+    def test_search_needs_one_working_source_not_airdc(self):
+        self.start(airdc_status="unreachable", sources=True)
+        self.cat.settings_set("sources", {"dc": {"enabled": True}, "easynews": {"enabled": True, "user": "u", "password": "p"}})
+        self.sources.reload()
+        self.sources.get("dc").status = lambda: "unreachable"
+        st, b = self.call("/api/series/A/search", {})
+        self.assertEqual(st, 200, b)
+        self.cat.settings_set("sources", {"easynews": {"enabled": False}})
+        self.sources.reload()
+        st, b = self.call("/api/series/A/search", {})
+        self.assertEqual(st, 409)
+        self.assertIn("AirDC++ isn't reachable", b["error"])

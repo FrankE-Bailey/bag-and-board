@@ -300,9 +300,14 @@ def make_server(cfg, airdc, mylar_api, runner, downloads, host="127.0.0.1", port
         m = re.fullmatch(r"/api/series/([^/]+)/search", path)
         if method == "POST" and m:
             body = body if isinstance(body, dict) else {}
-            st = health(force=True)["airdcpp"]
-            if st != "ok":
-                raise ApiError(409, AIRDC_MESSAGES.get(st, "AirDC++: %s" % st).format(url=cfg.airdc_url))
+            h = health(force=True)
+            src = h.get("sources") or {"dc": h["airdcpp"]}
+            if not any(v == "ok" for v in src.values()):
+                # nothing can search: say why, AirDC++ first when DC is on (its message says what to fix)
+                if src.get("dc", "off") != "off" and h["airdcpp"] != "ok":
+                    raise ApiError(409, AIRDC_MESSAGES.get(h["airdcpp"], "AirDC++: %s" % h["airdcpp"]).format(url=cfg.airdc_url))
+                raise ApiError(409, "No source can search: " + (", ".join(
+                    "%s %s" % (source_set.LABELS[n], v) for n, v in src.items() if v != "off") or "none is turned on in Settings"))
             mode = mode_of(body)
             issues = issues_for(m.group(1), mode)
             ids = body.get("issue_ids")

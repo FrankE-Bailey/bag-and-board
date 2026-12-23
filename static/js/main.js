@@ -43,14 +43,20 @@ async function health() {
   try { h = await api("/api/health"); } catch (e) { h = {catalogue: "server not reachable", mylar_api: "?", airdcpp: "?"}; }
   const box = $("#health"); box.replaceChildren();
   const add = (label, v) => box.append(el("span", {class: "pill " + (v === "ok" ? "ok" : "bad"), text: label + ": " + v}));
-  add("Catalogue", h.catalogue === "ok" ? "ok" : "error"); add("Mylar API", h.mylar_api); add("AirDC++", h.airdcpp);
+  const src = h.sources || {dc: h.airdcpp};
+  add("Catalogue", h.catalogue === "ok" ? "ok" : "error"); add("Mylar API", h.mylar_api);
+  if (src.dc !== "off") add("AirDC++", h.airdcpp);
+  if (src.easynews && src.easynews !== "off") add("Easynews", src.easynews);
+  if (src.usenet && src.usenet !== "off") add("Usenet", src.usenet);
   const msgs = [];
   if (h.catalogue !== "ok") msgs.push(h.catalogue);
   if (h.mylar_api !== "ok") msgs.push("Mylar's API isn't reachable — downloads still queue and are handed over once it's back.");
-  if (h.airdcpp !== "ok") msgs.push(AIRDC_MSG[h.airdcpp] || ("AirDC++: " + h.airdcpp));
+  if (src.dc !== "off" && h.airdcpp !== "ok") msgs.push(AIRDC_MSG[h.airdcpp] || ("AirDC++: " + h.airdcpp));
+  if (!Object.values(src).some(v => v === "ok")) msgs.push("No source can search right now — check Settings → Sources.");
   $("#banner").textContent = msgs.join("  ·  ");
   $("#banner").style.display = msgs.length ? "block" : "none";
-  app.airdcOk = h.airdcpp === "ok";
+  // searching and downloading need one working source, not AirDC++ in particular
+  app.airdcOk = Object.values(src).some(v => v === "ok");
   if (h.run) {
     // a new run id means the finder restarted: any search on screen died with the old run
     if (app.run && h.run !== app.run) emit("restart");

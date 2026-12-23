@@ -1,7 +1,9 @@
 """A dev server for checking the page in a browser: the real routes on port 8096, over a copy of data/app.db.
 
-AirDC++, searches, downloads and Mylar's addComic are fakes, and no refresh, search, download or index thread is
-started, so nothing here can reach AirDC++, change Mylar or touch the live database. Covers are real (fetched from
+AirDC++, downloads and Mylar's addComic are fakes. Searches run for real, but over fake DC, Easynews and usenet
+sources that answer with made-up releases, and source settings are kept in the copy, so nothing here can reach
+AirDC++, Easynews, an indexer or SABnzbd, change Mylar or touch the live database. No refresh, download or index
+thread is started. Covers are real (fetched from
 ComicVine) but cached in the scratch folder given.
 
     python tools/devserver.py <scratch folder> [port]
@@ -21,6 +23,45 @@ from comicvine import ComicVine  # noqa: E402
 from covers import Covers  # noqa: E402
 from library_index import LibraryIndex  # noqa: E402
 from mylar_api import MylarApiError  # noqa: E402
+from search_job import JobRunner  # noqa: E402
+from source_set import SourceSet  # noqa: E402
+from sources import Batch, Hit, SourceError  # noqa: E402
+
+MB = 1 << 20
+CANNED = {  # made-up releases per source: the same digital release on two sources shows how rules break the tie
+    "dc": [("{q} (digital) (Zone-Empire).cbz", 31), ("{q} (c2c) (Scanner).cbr", 22)],
+    "easynews": [("{q} (digital) (Zone-Empire).cbz", 31), ("{q} (digital-hybrid).cbr", 45)],
+    "usenet": [("{q} (digital) (Minutemen-Thoth).cbz", 52)],
+}
+
+
+class DevSource:
+    """Answers every search with CANNED releases named after the pattern; a source with no login says so."""
+
+    def __init__(self, name, settings):
+        self.name, self.settings, self.n = name, settings, 0
+
+    def _ready(self):
+        if self.name == "easynews":
+            return bool(self.settings.get("user") and self.settings.get("password"))
+        if self.name == "usenet":
+            return any(i.get("key") for i in self.settings.get("indexers", []))
+        return True
+
+    def search(self, pattern, limit, cancelled):
+        if not self._ready():
+            raise SourceError("auth", "dev %s: no login saved" % self.name)
+        self.n += 1
+        hits = [Hit(self.name, "%d-%d" % (self.n, k), name.format(q=pattern), mb * MB, sources=3 if self.name == "dc" else 0,
+                    free_slots=1 if self.name == "dc" else 0, key="%s-%d" % (pattern, k))
+                for k, (name, mb) in enumerate(CANNED[self.name])]
+        return Batch(None, hits)
+
+    def release(self, handle):
+        pass
+
+    def status(self):
+        return "ok" if self._ready() else "not configured"
 
 
 class Air:
@@ -34,25 +75,6 @@ class Mylar:
 
     def add_comic(self, comic_id):
         raise MylarApiError("dev server: addComic for %s was not sent to Mylar" % comic_id)
-
-
-class Runner:
-    """Every search finishes at once with nothing found."""
-
-    def __init__(self):
-        self.jobs, self.n = {}, 0
-
-    def submit(self, comic_id, series, issues, auto=False, smart=False, upgrade=False):
-        self.n += 1
-        jid = "dev%d" % self.n
-        self.jobs[jid] = dict(id=jid, state="done", progress=dict(done=len(issues), total=len(issues)),
-                              issues=[dict(i, query="%s %s" % (series, i["number"]), results=[], hidden=0)
-                                      for i in issues])
-        activity.FEED.add("search", "dev search: %s, %d issues" % (series, len(issues)))
-        return jid
-
-    def get(self, jid):
-        return self.jobs.get(jid)
 
 
 class Downloads:
@@ -80,8 +102,12 @@ def main():
     cov = Covers(cat, os.path.join(scratch, "covers"),
                  mylar_cache_dir=os.path.join(os.path.dirname(os.path.abspath(cfg.mylar_db)), "cache"))
     cv = ComicVine(cfg.comicvine_key) if cfg.comicvine_key else None
-    srv = server.make_server(cfg, Air(), Mylar(), Runner(), Downloads(), port=port, library=lib, catalogue=cat, covers=cov,
-                             cv=cv, open_file=lambda p: activity.FEED.add("mylar", "dev server: would open %s" % p))
+    srcs = SourceSet(cat, Air(), cfg, build=DevSource)
+    runner = JobRunner(sources=srcs, rules=srcs.rules)
+    runner.start()
+    srv = server.make_server(cfg, Air(), Mylar(), runner, Downloads(), port=port, library=lib, catalogue=cat, covers=cov,
+                             cv=cv, open_file=lambda p: activity.FEED.add("mylar", "dev server: would open %s" % p),
+                             sources=srcs)
     print("dev server on http://127.0.0.1:%d (catalogue copy %s)" % (port, copy), flush=True)
     srv.serve_forever()
 

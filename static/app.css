@@ -44,7 +44,9 @@ tbody tr{cursor:pointer} tbody tr:hover,tbody tr.cur{background:var(--sel)}
 .issue{border-bottom:1px solid var(--line);padding:8px 12px}
 .issue h3{margin:0 0 4px;font-size:14px;display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}
 .res .best{font-weight:600}
-.res{display:grid;grid-template-columns:22px 1fr auto auto auto auto auto;gap:4px 10px;align-items:center;font-size:13px}
+.res{display:grid;grid-template-columns:22px 1fr auto auto auto auto auto auto;gap:4px 10px;align-items:center;font-size:13px}
+.res .why{grid-column:2/-1;margin:-2px 0 4px}
+.badge.src-easynews{color:#2a8fbd;border-color:#2a8fbd} .badge.src-usenet{color:#b26bd6;border-color:#b26bd6}
 .res .name{overflow-wrap:anywhere}
 .res .num{font-variant-numeric:tabular-nums;color:var(--muted);text-align:right}
 .linkish{background:none;border:0;color:var(--accent);padding:2px 0;cursor:pointer}
@@ -150,4 +152,16 @@ details.group>summary .group-head{display:inline-flex;width:calc(100% - 20px)}
 .picks li{display:flex;align-items:center;gap:6px;padding:3px 0;border-bottom:1px solid var(--line)}
 .picks li button{padding:1px 8px}
 .settings .acts{margin:14px 0}
+.source-box{border:1px solid var(--line);border-radius:8px;padding:8px 12px}
+.source-box .field,.indexer .field{display:flex;flex-direction:column;gap:2px;margin:6px 0}
+.indexer{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:end;padding:6px 0;border-bottom:1px solid var(--line)}
+.indexer .field{margin:0}
+.acts-inline{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:6px 0}
+.secret{display:flex;gap:6px;align-items:center}
+.test{display:block;margin-top:8px}
+.ok{color:var(--ok)} .bad{color:var(--bad)}
+.rules{margin:8px 0}
+.rule{display:grid;grid-template-columns:minmax(90px,1fr) auto minmax(110px,1.4fr) 70px auto;gap:6px;align-items:center;padding:4px 0;border-bottom:1px solid var(--line)}
+.rule > span{grid-column:1/-1}
+.rule .score{width:70px}
 .warn{color:var(--warn,#e0b050)}

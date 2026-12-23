@@ -3,6 +3,7 @@
 import {el, api, store, app, on, emit, notice} from "./core.js";
 import {size, day} from "./format.js";
 import {href} from "./route.js";
+import {formatWhy} from "./rules.js";
 
 const MODES = ["wanted", "all", "upgrade"];
 
@@ -40,7 +41,7 @@ export function render(root, params) {
           modeBtn("wanted", "Wanted only"), modeBtn("all", "All missing"),
           modeBtn("upgrade", "Upgrade to digital", "Issues you have as scans (pages under 2000 px tall) that a digital release could replace. The replaced scan goes to the Recycle Bin.")),
         filter,
-        el("label", {class: "small", title: "When a search finishes, queue each issue's highest pick-score result (digital, Empire, largest file — points set in config.ini). Trades are never picked."}, auto, " Auto-download best"),
+        el("label", {class: "small", title: "When a search finishes, queue each issue's best pick (★): the highest total of the point rules in Settings, ties to the larger file. Trades are never picked."}, auto, " Auto-download best"),
         el("label", {class: "small", title: "Smart Search: when a search's results also match other issues in this search, use them and skip those issues' own searches. Far fewer searches, but an issue filled this way only sees what came back for another issue's search."}, smart, " Smart Search"),
         countEl, libstat),
       el("div", {class: "scroll"},
@@ -221,12 +222,16 @@ export function render(root, params) {
             if (e.target.checked) S.picks.add(r.rid); else S.picks.delete(r.rid);
             dlBtn.textContent = "Download ticked (" + S.picks.size + ")"; dlBtn.disabled = !S.picks.size || !app.airdcOk;
           }});
+          const dc = (r.source || "dc") === "dc";
           grid.append(cb, el("span", {class: "name" + (r.best ? " best" : ""), title: r.best ? "best pick — auto-download takes this one" : null,
-              text: (r.best ? "★ " : "") + r.name}), el("span", {class: "num", text: size(r.size)}),
-            el("span", {class: "num", title: "users sharing it", text: r.sources + " src"}),
-            el("span", {class: "num", title: "free upload slots", text: r.free_slots + " slots"}),
-            el("span", {class: "num", title: "pick score: digital + Empire + largest file (config.ini [scoring])", text: r.pick + " pick"}),
+              text: (r.best ? "★ " : "") + r.name}),
+            el("span", {class: "badge src-" + (r.source || "dc"), text: r.label || "DC"}),
+            el("span", {class: "num", text: size(r.size)}),
+            el("span", {class: "num", title: dc ? "users sharing it" : null, text: dc ? r.sources + " src" : ""}),
+            el("span", {class: "num", title: dc ? "free upload slots" : null, text: dc ? r.free_slots + " slots" : ""}),
+            el("span", {class: "num", title: "points: " + formatWhy(r.why), text: r.pick + " pts"}),
             el("span", {class: "num", title: "match score", text: r.score}));
+          if (r.best) grid.append(el("span", {class: "why small muted", text: "↳ picked for " + formatWhy(r.why)}));
         }
         box.append(grid);
         if (iss.results.length > 5 || iss.hidden) {
