@@ -8,12 +8,12 @@ import urllib.request
 from dataclasses import dataclass
 
 import activity
+from sources import SourceError
 
 
-class AirDCError(Exception):
+class AirDCError(SourceError):
     def __init__(self, kind: str, message: str = ""):
-        super().__init__(message or kind)
-        self.kind = kind  # unreachable | login_failed | expired | api
+        super().__init__(kind, message)  # kind: unreachable | login_failed | expired | api
 
 
 @dataclass
