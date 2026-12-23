@@ -131,7 +131,7 @@ class Editor:
                 pass
         if not under:
             raise EditError(400, "The folder must be inside a library folder")
-        for cid, name, loc in self.cat.index_inputs()[0]:
+        for cid, name, loc, *_ in self.cat.index_inputs()[0]:
             if cid != comic_id and loc and _key(loc) == mine:
                 raise EditError(409, "%s already uses that folder" % self.cat.series_label(cid))
         cur = self.cat.series_detail(comic_id)["location"]

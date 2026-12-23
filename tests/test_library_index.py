@@ -572,3 +572,24 @@ class TestWake(IndexCase):
         idx.wake()
         self.assertTrue(done.wait(5), "no pass after wake()")
         self.assertEqual(len(passes), 2)
+
+
+class TestTradesInIndex(unittest.TestCase):
+    def idx(self):
+        series = [("W", "The Walking Dead", r"q:\L\W", "trade"),
+                  ("L", "The Unbelievable Gwenpool: Lost In The Plot", r"q:\L\L", "trade")]
+        issues = [("W", "w5", 0, "5", "2006-01-01", None, None), ("W", "w6", 0, "6", "2007-01-01", None, None),
+                  ("L", "l1", 0, "1", "2018-01-01", None, None)]
+        return li.SeriesIndex.build(series, issues, {})
+
+    def test_numbered_run_by_marker(self):
+        self.assertEqual(li.match_file(r"q:\L\W\The Walking Dead Vol. 05 (2006).cbz", self.idx()), ("W", "w5", 0, "number", None))
+        self.assertEqual(li.match_file(r"q:\L\W\The Walking Dead 006 (2007).cbr", self.idx()), ("W", "w6", 0, "number", None))
+
+    def test_one_book_trade_takes_its_file(self):
+        p = r"q:\L\L\Gwenpool, The Unbelievable v05 - Lost In The Plot (2018) (Digital) (Kileko-Empire).cbr"
+        self.assertEqual(li.match_file(p, self.idx()), ("L", "l1", 0, "trade", None))
+        self.assertEqual(li.match_file(r"q:\L\L\Lost In The Plot.cbz", self.idx()), ("L", "l1", 0, "trade", None))
+
+    def test_three_column_series_rows_still_build(self):
+        self.assertEqual(li.match_file(r"q:\L\A\Series A 002 (2020).cbz", index()), ("A", "a2", 0, "number", None))

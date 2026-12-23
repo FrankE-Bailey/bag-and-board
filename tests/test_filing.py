@@ -542,3 +542,44 @@ class TestConfirmTrades(unittest.TestCase):
         # a trade's ComicInfo.xml often says the parent series and the volume number: the name already decided it
         kileko = "Gwenpool, The Unbelievable v05 - Lost In The Plot (2018) (Digital) (Kileko-Empire).cbr"
         self.assertIsNone(filing.confirm(kileko, {"Series": "The Unbelievable Gwenpool", "Number": "5"}, LOST_INFO))
+
+
+class TestTradeFiling(FilerCase):
+    NAME = "The Unbelievable Gwenpool: Lost In The Plot"
+
+    def setUp(self):
+        super().setUp()
+        c = store.open_db(self.cat.path)
+        with c:
+            c.execute("update series set name = ?, format = 'trade'", (self.NAME,))
+            c.execute("update issues set series_name = ?, issue_date = '2018-01-01', release_date = '2018-01-01'",
+                      (self.NAME,))
+        c.close()
+        self.folder = filing.naming.series_folder(self.root, "Image", self.NAME, "2011")
+
+    def test_trade_filed_with_its_volume(self):
+        self.stage("Gwenpool, The Unbelievable v05 - Lost In The Plot (2018) (Digital) (Kileko-Empire).cbz")
+        out = self.file(source="dc")
+        self.assertEqual(out.state, "filed", self.said())
+        name = os.path.basename(out.paths[0])
+        self.assertTrue(name.startswith("The Unbelievable Gwenpool Vol. 05 - Lost In The Plot (2018)"), name)
+        self.assertEqual(name, "The Unbelievable Gwenpool Vol. 05 - Lost In The Plot (2018) (Digital) (Kileko-Empire).cbz")
+        self.assertEqual(self.cat.filing_info("X", "i1", 0)["trade_volume"], 5)
+
+
+class TestTradeRename(FilerCase):
+    def setUp(self):
+        super().setUp()
+        c = store.open_db(self.cat.path)
+        with c:
+            c.execute("update series set name = 'The Walking Dead', format = 'trade', location = ?", (self.folder,))
+            c.execute("update issues set series_name = 'The Walking Dead', number = '5', int_number = 5")
+            c.execute("insert into issues (issue_id, comic_id, series_name, number, int_number, status, issue_date, "
+                      "release_date, annual, deleted, source) values ('i2', 'X', 'The Walking Dead', '6', 6, 'Wanted', "
+                      "'2011-09-01', null, 0, 0, 'mylar')")
+        c.close()
+
+    def test_rename_offers_trade_names(self):
+        k = self.lib.add(cbz(os.path.join(self.folder, "The Walking Dead 005 (2011).cbr"), 1450))
+        self.assertEqual([(x["key"], x["new_name"]) for x in self.filer.rename_preview()],
+                         [(k, "The Walking Dead Vol. 05 (2011).cbr")])

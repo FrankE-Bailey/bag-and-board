@@ -19,3 +19,21 @@ class TestParents(unittest.TestCase):
                  dict(comic_id="T", name="Batman: Rebirth Deluxe Edition", year="2017", publisher="DC Comics")]
         self.assertEqual(trades.pick_parent(trade, cands), "B16")
         self.assertIsNone(trades.pick_parent(dict(trade, name="Batman Rebirth"), cands))
+
+
+class TestFileNames(unittest.TestCase):
+    LOST = dict(series="The Unbelievable Gwenpool: Lost In The Plot", number="1", format="trade", count=1)
+
+    def test_numbered_run(self):
+        self.assertEqual(trades.file_series(dict(series="The Walking Dead", number="5", format="trade", count=32), None),
+                         ("The Walking Dead Vol. 05", ""))
+
+    def test_one_book(self):
+        self.assertEqual(trades.file_series(self.LOST, 5), ("The Unbelievable Gwenpool Vol. 05 - Lost In The Plot", ""))
+        self.assertEqual(trades.file_series(self.LOST, None), ("The Unbelievable Gwenpool - Lost In The Plot", ""))
+
+    def test_issues_and_oneshots_unchanged(self):
+        self.assertEqual(trades.file_series(dict(series="Batman", number="402", format="issues", count=700), None),
+                         ("Batman", "402"))
+        self.assertEqual(trades.file_series(dict(series="Dark Nights: X", number="1", format="oneshot", count=1), None),
+                         ("Dark Nights: X", "1"))

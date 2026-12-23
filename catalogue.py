@@ -429,6 +429,13 @@ class Catalogue:
             return out
         return self._read(q)
 
+    def set_trade_volume(self, comic_id: str, issue_id: str, volume: int):
+        """A one-book trade's own volume number ("Vol. 05 - Lost In The Plot"), as read from the file filed for it."""
+        def q(c):
+            c.execute("update issues set trade_volume = ? where comic_id = ? and issue_id = ? and annual = 0",
+                      (int(volume), comic_id, issue_id))
+        self._read(q)
+
     def series_shape(self, comic_id: str) -> dict:
         """What reading a file for this series needs: its format, issue count (annuals aside) and name."""
         return self._read(lambda c: _shape(c, comic_id))
@@ -464,17 +471,18 @@ class Catalogue:
         def q(c):
             r = c.execute("""
                 select i.series_name, i.number, i.issue_date, i.release_date, s.volume, s.publisher, s.name, s.year,
-                       s.location
+                       s.location, i.trade_volume
                 from issues i join series s on s.comic_id = i.comic_id
                 where i.comic_id = ? and i.issue_id = ? and i.annual = ?""",
                           (comic_id, issue_id, 1 if annual else 0)).fetchone()
             if r is None:
                 return None
-            name, number, idate, rdate, volume, pub, sname, syear, loc = r
+            name, number, idate, rdate, volume, pub, sname, syear, loc, tvol = r
             date = next((d for d in (idate, rdate) if mylar_db._valid(d)), None)
             out = dict(series=name or sname, number=str(number), year=int(date[:4]) if date else None,
                        cover_date=date, volume=volume, publisher=pub, series_name=sname,
-                       start_year=str(syear) if syear else None, location=str(loc) if loc else None, annual=annual)
+                       start_year=str(syear) if syear else None, location=str(loc) if loc else None, annual=annual,
+                       trade_volume=tvol)
             return _with_shape(out, _shape(c, comic_id))
         return self._read(q)
 
@@ -489,7 +497,7 @@ class Catalogue:
     def index_inputs(self):
         """(series rows, issue rows, assignments) as library_index.SeriesIndex.build takes them."""
         def q(c):
-            series = c.execute("select comic_id, name, location from series").fetchall()
+            series = c.execute("select comic_id, name, location, format from series").fetchall()
             issues = c.execute("select comic_id, issue_id, annual, number, issue_date, release_date, location "
                                "from issues").fetchall()
             assigned = {k: (cid, iid, a) for k, cid, iid, a in

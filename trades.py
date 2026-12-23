@@ -43,3 +43,24 @@ def pick_parent(trade: dict, candidates: list):
         if best is None or (cy or 0) > (_year(best.get("year")) or 0):
             best = c
     return best["comic_id"] if best else None
+
+
+COLLECTED = ("trade", "gn", "hc")
+
+
+def file_series(info: dict, trade_volume=None):
+    """The (series, number) values the naming template gets for this issue: a numbered run of trades is
+    "<series> Vol. NN" with no number; a one-book trade is "<parent> Vol. NN - <subtitle>" (or "<parent> - <subtitle>"
+    with no volume known), with no number; single issues and one-shots are unchanged."""
+    series, number = info["series"], str(info.get("number") or "")
+    if (info.get("format") or "issues") not in COLLECTED:
+        return series, number
+    if int(info.get("count") or 2) > 1:
+        return ("%s Vol. %02d" % (series, int(number)), "") if number.isdigit() else (series, number)
+    parts = _SPLIT.split(series, maxsplit=1)
+    if len(parts) < 2:
+        return ("%s Vol. %02d" % (series, trade_volume), "") if trade_volume else (series, "")
+    parent, sub = matcher.uninvert(parts[0].strip()), parts[1].strip()
+    if trade_volume:
+        return "%s Vol. %02d - %s" % (parent, trade_volume, sub), ""
+    return "%s - %s" % (parent, sub), ""

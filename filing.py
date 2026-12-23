@@ -19,6 +19,7 @@ import library
 import library_index
 import matcher
 import naming
+import trades
 
 log = logging.getLogger(__name__)
 HOLD_MARK = ".held"
@@ -333,7 +334,9 @@ class Filer:
         if action == "not better":
             self._bin(batch, path, name)
             return "binned", "not better than what you have (%s); the download is in the Recycle Bin" % reason, None
-        values = dict(series=info["series"], number=info["number"], year=info["year"], cover_date=info["cover_date"],
+        tvol = matcher.judge(name, info, 0, 0)[1] if not annual else None
+        series, number = trades.file_series(info, tvol or info.get("trade_volume"))
+        values = dict(series=series, number=number, year=info["year"], cover_date=info["cover_date"],
                       tags=d["tags"], group=d["grp"], height=chk.height, source=source, size=size)
         new_name = naming.render(self.template(), values, os.path.splitext(name)[1])
         folder = self._series_folder(info)
@@ -357,6 +360,8 @@ class Filer:
         except OSError as e:
             raise FilingError("%s: couldn't move it into %s: %s" % (name, self._where(folder), e)) from None
         self.lib.note(issue_id, target, chk.height, comic_id, annual)
+        if tvol:
+            self.cat.set_trade_volume(comic_id, issue_id, tvol)
         if action == "upgrade" and old and os.path.exists(old):
             h = next((x["height"] for x in have if x["path"] == old), None)
             old_desc = "%s (scan%s)" % (os.path.basename(old), ", %d px" % h if h else "")
@@ -380,7 +385,8 @@ class Filer:
         info = self.cat.filing_info(row["comic_id"], row["issue_id"], row["annual"])
         if info is None:
             return None
-        values = dict(series=info["series"], number=info["number"], year=info["year"], cover_date=info["cover_date"],
+        series, number = trades.file_series(info, info.get("trade_volume"))
+        values = dict(series=series, number=number, year=info["year"], cover_date=info["cover_date"],
                       tags=row.get("tags") or [], group=row.get("grp"), height=row.get("height"), source="",
                       size=row.get("size"))
         return naming.render(self.template(), values, os.path.splitext(row["path"])[1])
