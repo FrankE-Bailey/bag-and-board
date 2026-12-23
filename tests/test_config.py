@@ -36,6 +36,19 @@ class TestConfigCatalogue(unittest.TestCase):
     def test_library_roots_default(self):
         self.assertEqual(self.load("", "").library_roots, ())
 
+    def test_mylar_indexers_without_keys(self):
+        mi = os.path.join(self.tmp.name, "mylar.ini")
+        with open(mi, "w", encoding="utf-8") as f:
+            f.write("[Newznab]\nnewznab = True\nextra_newznabs = AltHub, https://api.althub.co.za, 0, "
+                    "KEYAAAAAAAAAAAAAAAAAAAAAAAAAAAAA, someuser, 1, 5, NZBSU, https://api.nzb.su, 0, "
+                    "KEYBBBBBBBBBBBBBBBBBBBBBBBBBBBBB, someuser, 0, 1\n")
+        got = config.mylar_indexers(mi)
+        self.assertEqual(got, [{"name": "AltHub", "url": "https://api.althub.co.za", "enabled": True},
+                               {"name": "NZBSU", "url": "https://api.nzb.su", "enabled": False}])
+        self.assertNotIn("KEY", repr(got))
+        self.assertNotIn("someuser", repr(got))
+        self.assertEqual(config.mylar_indexers(os.path.join(self.tmp.name, "missing.ini")), [])
+
     def test_no_comicvine_key(self):
         self.assertEqual(self.load("", "").comicvine_key, "")
 

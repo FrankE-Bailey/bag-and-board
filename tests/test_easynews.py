@@ -310,7 +310,9 @@ class TestEasynewsDownloads(unittest.TestCase):
         time.sleep(0.3)
         self.assertEqual(self.server.active, 2)
         self.assertEqual(self.src.progress()[folder_key(folders[2])].state, "queued")
+        self.assertTrue(self.src.busy())
         self.server.gate.set()
         for d in folders:
             self.assertEqual(self.wait(d).state, "finished")
+        self.assertFalse(self.src.busy())
         self.assertEqual(self.server.most, 2)

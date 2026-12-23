@@ -216,6 +216,9 @@ class UsenetSource:
     def statuses(self):
         return self.searcher.statuses()
 
+    def busy(self):
+        return any(n not in self.done for n in self.jobs)
+
     def download(self, hit, target_dir):
         folder = target_dir.rstrip("\\/")
         nzo = self.sab.add_url(hit.link, os.path.basename(folder))

@@ -25,6 +25,7 @@ class Config:
     app_db: str = os.path.join(HERE, "data", "app.db")
     comicvine_key: str = ""
     library_roots: tuple = ()  # empty: the deepest folder holding every series folder
+    mylar_ini: str = ""  # Mylar's config.ini, for the names and addresses of its indexers (never their keys)
 
 
 def _read_mylar_ini(path: str) -> dict:
@@ -62,4 +63,23 @@ def load(tool_ini: str = os.path.join(HERE, "config.ini"), mylar_ini: str | None
         # optional: Mylar's own ComicVine key is used when this one is blank
         comicvine_key=(g("comicvine", "api_key", "") or "").strip() or m.get("comicvine_api", ""),
         library_roots=tuple(r.strip() for r in (g("library", "roots", "") or "").split(";") if r.strip()),
+        mylar_ini=mylar_ini,
     )
+
+
+def mylar_indexers(mylar_ini: str) -> list:
+    """Mylar's Newznab indexers as [{name, url, enabled}], to show in Settings. Their API keys are skipped:
+    Frank types keys into this app himself."""
+    try:
+        raw = _read_mylar_ini(mylar_ini).get("extra_newznabs", "")
+    except OSError:
+        return []
+    parts = [p.strip() for p in raw.split(",")] if raw else []
+    # (name, host, verify, apikey, uid, enabled[, priority]): seven per indexer in Mylar 3, six in older ones
+    size = 7 if len(parts) % 7 == 0 else 6 if len(parts) % 6 == 0 else 0
+    out = []
+    for n in range(0, len(parts) if size else 0, size):
+        name, url, enabled = parts[n], parts[n + 1], parts[n + 5]
+        if name and url.startswith(("http://", "https://")):
+            out.append({"name": name, "url": url, "enabled": enabled.lower() in ("1", "true", "yes")})
+    return out

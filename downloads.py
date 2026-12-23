@@ -225,7 +225,7 @@ class DownloadManager:
         """Every enabled source's downloads by folder. A source whose progress() fails is skipped, and said once
         per change of what it says."""
         out = {}
-        for src in self.sources.enabled():
+        for src in getattr(self.sources, "watched", self.sources.enabled)():
             try:
                 got = src.progress()
             except Exception as e:  # noqa: BLE001 - one source failing never stops the others

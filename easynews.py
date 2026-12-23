@@ -161,6 +161,10 @@ class EasynewsSource:
         with self.lock:
             return dict(self.state)
 
+    def busy(self):
+        with self.lock:
+            return any(p.state in ("queued", "downloading") for p in self.state.values())
+
     def _set(self, key, state, progress, error=None):
         with self.lock:
             self.state[key] = Progress(state, progress, error)

@@ -1,0 +1,99 @@
+import os
+import tempfile
+import unittest
+
+import catalogue
+import scoring
+from source_set import DEFAULTS, SourceSet
+from sources import SourceError
+
+
+class FakeAir:
+    def status(self):
+        return "ok"
+
+
+class Cfg:
+    search_gap, collect_wait = 10, 5
+
+
+class Fake:
+    def __init__(self, name, settings):
+        self.name, self.settings, self.busy_now = name, settings, False
+
+    def busy(self):
+        return self.busy_now
+
+    def status(self):
+        return "ok"
+
+
+class TestSourceSet(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.cat = catalogue.Catalogue(os.path.join(self.tmp.name, "app.db"))
+        self.built = []
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def make(self, fake=True):
+        def build(name, settings):
+            s = Fake(name, settings)
+            self.built.append(s)
+            return s
+        return SourceSet(self.cat, FakeAir(), Cfg(), build=build if fake else None)
+
+    def test_defaults(self):
+        ss = self.make()
+        self.assertEqual([s.name for s in ss.enabled()], ["dc"])
+        self.assertEqual(ss.statuses(), {"dc": "ok", "easynews": "off", "usenet": "off"})
+        self.assertEqual(ss.rules(), scoring.DEFAULT_RULES)
+        self.assertFalse(DEFAULTS["easynews"]["enabled"])
+
+    def test_source_set_rebuilds_on_change(self):
+        ss = self.make()
+        self.cat.settings_set("sources", {"easynews": {"enabled": True, "user": "u", "password": "p"}})
+        ss.reload()
+        self.assertEqual([s.name for s in ss.enabled()], ["dc", "easynews"])
+        en = ss.get("easynews")
+        self.assertEqual(en.settings["user"], "u")
+        self.assertIs(ss.enabled()[1], en)  # unchanged settings keep the same instance
+        self.cat.settings_set("sources", {"easynews": {"enabled": False, "user": "u", "password": "p"}})
+        ss.reload()
+        self.assertEqual([s.name for s in ss.enabled()], ["dc"])
+        self.assertIs(ss.get("easynews"), en)  # its downloads in flight can still finish
+        self.assertEqual(ss.statuses()["easynews"], "off")
+
+    def test_changed_source_with_downloads_in_flight_is_still_watched(self):
+        ss = self.make()
+        self.cat.settings_set("sources", {"easynews": {"enabled": True, "user": "u", "password": "p"}})
+        ss.reload()
+        old = ss.get("easynews")
+        old.busy_now = True
+        self.cat.settings_set("sources", {"easynews": {"enabled": True, "user": "u", "password": "new"}})
+        ss.reload()
+        new = ss.get("easynews")
+        self.assertIsNot(new, old)
+        self.assertEqual(new.settings["password"], "new")
+        self.assertIn(old, ss.watched())
+        old.busy_now = False
+        self.assertNotIn(old, ss.watched())
+
+    def test_real_sources_build(self):
+        self.cat.settings_set("sources", {"dc": {"enabled": True}, "easynews": {"enabled": True, "user": "u", "password": "p"},
+                                          "usenet": {"enabled": True, "indexers": [
+                                              {"name": "AltHub", "url": "https://api.althub.example", "key": "k", "enabled": True}],
+                                              "sab": {"url": "http://localhost:1", "key": "s", "category": "comics"}}})
+        ss = self.make(fake=False)
+        self.assertEqual([type(s).__name__ for s in ss.enabled()], ["DCSource", "EasynewsSource", "UsenetSource"])
+        self.assertEqual(ss.statuses()["usenet"], "unreachable")  # nothing listens on port 1
+
+    def test_rules_from_settings(self):
+        r = [{"label": "x", "type": "contains", "value": "x", "score": 1}]
+        self.cat.settings_set("rules", r)
+        self.assertEqual(self.make().rules(), r)
+
+
+if __name__ == "__main__":
+    unittest.main()

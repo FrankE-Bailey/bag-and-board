@@ -121,9 +121,11 @@ class TestUsenetSource(unittest.TestCase):
     def test_completed_moves_files_into_staging(self):
         self.put(os.path.join("sub", "deeper", "Batman 402 (1986).cbz"))
         self.put("Batman 402.nfo", b"nfo")
+        self.assertTrue(self.src.busy())
         self.history("Completed")
         p = self.src.progress()[folder_key(self.target)]
         self.assertEqual((p.state, p.progress), ("finished", 1.0))
+        self.assertFalse(self.src.busy())
         self.assertEqual(os.listdir(self.target), ["Batman 402 (1986).cbz"])
         self.assertEqual(self.recycled, [self.storage])
         self.src.progress()

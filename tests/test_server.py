@@ -10,8 +10,11 @@ import urllib.request
 
 import catalogue
 import config
+import scoring
 from activity import Activity
 import server
+from source_set import SourceSet
+from sources import Batch, SourceError
 from tests.fakes import make_fixture_db
 
 
@@ -141,8 +144,36 @@ class FakeRefresh:
 REFRESH_OK = {"synced_at": 1.0, "sync_error": None, "series": 2, "issues": 10, "cv": "off", "cv_due": 0, "cv_added": 0}
 
 
+class FakeSource:
+    """Built from the stored settings; its test search fails with the secrets in the message, to prove they're hidden."""
+
+    def __init__(self, name, settings):
+        self.name, self.settings = name, settings
+
+    def search(self, pattern, limit, cancelled):
+        if self.name == "dc":
+            return Batch(None, [])
+        secrets = [self.settings.get("password", "")] + [i.get("key", "") for i in self.settings.get("indexers", [])] \
+            + [self.settings.get("sab", {}).get("key", "")]
+        raise SourceError("auth", "refused: " + " ".join(secrets))
+
+    def release(self, handle):
+        pass
+
+    def status(self):
+        return "ok"
+
+
+SECRETS = ["PW-easy-123", "KEY-idx-aaa", "KEY-idx-bbb", "KEY-sab-ccc"]
+SOURCES = {"easynews": {"enabled": True, "user": "frank", "password": "PW-easy-123"},
+           "usenet": {"enabled": True,
+                      "indexers": [{"name": "AltHub", "url": "https://a.example", "key": "KEY-idx-aaa", "enabled": True},
+                                   {"name": "B", "url": "https://b.example", "key": "KEY-idx-bbb", "enabled": False}],
+                      "sab": {"url": "http://localhost:8085", "key": "KEY-sab-ccc", "category": "comics"}}}
+
+
 class TestServer(unittest.TestCase):
-    def start(self, airdc_status="ok", library=None, refresh=None, cv=None, covers=False):
+    def start(self, airdc_status="ok", library=None, refresh=None, cv=None, covers=False, sources=False):
         self.tmp = tempfile.TemporaryDirectory()
         db = os.path.join(self.tmp.name, "mylar.db")
         make_fixture_db(db)
@@ -155,9 +186,10 @@ class TestServer(unittest.TestCase):
         self.feed = Activity()
         self.mylar_fake, self.opened = FakeMylar(), []
         self.covers = FakeCovers(self.tmp.name) if covers else None
+        self.sources = SourceSet(self.cat, FakeAir(airdc_status), self.cfg, build=FakeSource) if sources else None
         self.srv = server.make_server(self.cfg, FakeAir(airdc_status), self.mylar_fake, self.runner, self.dl, port=0,
                                       feed=self.feed, library=library, catalogue=self.cat, refresh=refresh,
-                                      covers=self.covers, cv=cv, open_file=self.opened.append)
+                                      covers=self.covers, cv=cv, open_file=self.opened.append, sources=self.sources)
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
         self.base = "http://127.0.0.1:%d" % self.srv.server_address[1]
         self.bodies = []
@@ -565,3 +597,89 @@ class TestServer(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestSourceSettings(unittest.TestCase):
+    start, call, tearDown = TestServer.start, TestServer.call, TestServer.tearDown
+
+    def stored(self):
+        return self.cat.settings_get("sources", {})
+
+    def test_settings_never_return_secrets(self):
+        self.start(sources=True)
+        st, b = self.call("/api/settings/sources", SOURCES)
+        self.assertEqual(st, 200, b)
+        self.assertEqual(b["easynews"]["password"], {"set": True})
+        self.assertEqual([i["key"] for i in b["usenet"]["indexers"]], [{"set": True}, {"set": True}])
+        self.assertEqual(b["usenet"]["sab"]["key"], {"set": True})
+        self.assertEqual(b["easynews"]["user"], "frank")
+        self.assertIn("statuses", b)
+        self.assertIn("mylar_indexers", b)
+        self.assertEqual(self.stored()["easynews"]["password"], "PW-easy-123")
+        self.call("/api/settings/sources")
+        self.call("/api/settings")
+        st, h = self.call("/api/health")
+        self.assertEqual(h["sources"], {"dc": "ok", "easynews": "ok", "usenet": "ok"})
+        for name in ("easynews", "usenet"):
+            st, t = self.call("/api/sources/%s/test" % name, {})
+            self.assertEqual((st, t["ok"]), (200, False))
+            self.assertIn("refused", t["message"])
+        st, t = self.call("/api/sources/dc/test", {})
+        self.assertTrue(t["ok"])
+        st, _ = self.call("/api/sources/nope/test", {})
+        self.assertEqual(st, 404)
+        for body in self.bodies:
+            for secret in SECRETS:
+                self.assertNotIn(secret, body)
+
+    def test_omitted_secret_is_kept_and_empty_clears(self):
+        self.start(sources=True)
+        self.call("/api/settings/sources", SOURCES)
+        self.call("/api/settings/sources", {"easynews": {"user": "frank2"}})
+        self.assertEqual((self.stored()["easynews"]["user"], self.stored()["easynews"]["password"]), ("frank2", "PW-easy-123"))
+        self.call("/api/settings/sources", {"easynews": {"password": {"set": True}}})
+        self.assertEqual(self.stored()["easynews"]["password"], "PW-easy-123")
+        idx = [{"name": "AltHub", "url": "https://a2.example", "key": {"set": True}, "enabled": True},
+               {"name": "C", "was": "B", "url": "https://b.example", "enabled": True}]
+        st, b = self.call("/api/settings/sources", {"usenet": {"indexers": idx}})
+        self.assertEqual(st, 200, b)
+        self.assertEqual([(i["name"], i["url"], i["key"]) for i in self.stored()["usenet"]["indexers"]],
+                         [("AltHub", "https://a2.example", "KEY-idx-aaa"), ("C", "https://b.example", "KEY-idx-bbb")])
+        self.assertEqual(self.stored()["usenet"]["sab"]["key"], "KEY-sab-ccc")
+        st, b = self.call("/api/settings/sources", {"easynews": {"password": ""}})
+        self.assertEqual(b["easynews"]["password"], {"set": False})
+        self.assertEqual(self.stored()["easynews"]["password"], "")
+
+    def test_sources_validation(self):
+        self.start(sources=True)
+        bad = [
+            {"usenet": {"indexers": [{"name": "A", "url": "ftp://a.example", "key": "k"}]}},
+            {"usenet": {"indexers": [{"name": "A", "url": "https://a.example", "key": "k"},
+                                     {"name": "a", "url": "https://b.example", "key": "k"}]}},
+            {"usenet": {"indexers": [{"name": " ", "url": "https://a.example", "key": "k"}]}},
+            {"usenet": {"sab": {"category": " Comic-Related "}}},
+            {"usenet": {"sab": {"url": "javascript:alert(1)"}}},
+            {"easynews": {"enabled": "yes"}},
+            {"easynews": {"password": 5}},
+            ["not", "a", "dict"],
+        ]
+        for body in bad:
+            st, b = self.call("/api/settings/sources", body)
+            self.assertEqual(st, 400, (body, b))
+        self.assertEqual(self.stored(), {})
+
+    def test_rules_round_trip_and_400(self):
+        self.start(sources=True)
+        st, b = self.call("/api/settings")
+        self.assertEqual((b["rules"], b["rule_types"]), (scoring.DEFAULT_RULES, list(scoring.TYPES)))
+        rules = [{"label": "c2c", "type": "contains", "value": "c2c", "score": 3}]
+        st, b = self.call("/api/settings", {"rules": rules})
+        self.assertEqual((st, b["rules"]), (200, rules))
+        self.assertEqual(self.call("/api/settings")[1]["rules"], rules)
+        self.assertEqual(self.sources.rules(), rules)
+        st, b = self.call("/api/settings", {"rules": [{"label": "oops", "type": "regex", "value": "(", "score": 1}]})
+        self.assertEqual(st, 400)
+        self.assertIn("oops", b["error"])
+        self.assertEqual(self.call("/api/settings")[1]["rules"], rules)
+        st, b = self.call("/api/settings", {"display": {"cards": ["number"], "list": ["number"]}})
+        self.assertEqual(st, 200, b)

@@ -13,6 +13,9 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import activity
+import config
+import scoring
+import source_set
 from catalogue import DEAD_END, CatalogueError
 from comicvine import ComicVineBusy, ComicVineError
 from mylar_api import MylarApiError
@@ -59,7 +62,7 @@ class ApiError(Exception):
 
 
 def make_server(cfg, airdc, mylar_api, runner, downloads, host="127.0.0.1", port=None, feed=None, library=None,
-                catalogue=None, refresh=None, covers=None, cv=None, open_file=None):
+                catalogue=None, refresh=None, covers=None, cv=None, open_file=None, sources=None):
     feed = feed or activity.FEED
     run_id = secrets.token_hex(4)  # changes on every start, so an open page can tell the finder restarted
     health_cache = {"t": 0.0, "v": None}
@@ -82,6 +85,8 @@ def make_server(cfg, airdc, mylar_api, runner, downloads, host="127.0.0.1", port
             except ApiError as e:
                 cat = str(e)
         v = {"catalogue": cat, "mylar_api": "ok" if mylar_api.ping() else "unreachable", "airdcpp": airdc.status()}
+        if sources is not None:
+            v["sources"] = sources.statuses()
         with health_lock:
             health_cache.update(t=time.monotonic(), v=v)
         return v
@@ -206,11 +211,53 @@ def make_server(cfg, airdc, mylar_api, runner, downloads, host="127.0.0.1", port
         if method == "GET" and path == "/api/settings":
             roots = list(library.roots_now()) if library is not None else list(getattr(cfg, "library_roots", ()))
             return {"display": cat_call("settings_get", "display", DISPLAY_DEFAULT), "fields": FIELDS,
-                    "library_roots": roots, "comicvine": cv is not None}
+                    "library_roots": roots, "comicvine": cv is not None,
+                    "rules": cat_call("settings_get", "rules", scoring.DEFAULT_RULES), "rule_types": list(scoring.TYPES)}
         if method == "POST" and path == "/api/settings":
-            d = display_of(body)
-            cat_call("settings_set", "display", d)
-            return {"display": d}
+            out = {}
+            if isinstance(body, dict) and "rules" in body:
+                try:
+                    rules = scoring.validate(body["rules"])
+                except ValueError as e:
+                    raise ApiError(400, str(e))
+                cat_call("settings_set", "rules", rules)
+                out["rules"] = rules
+            if not out or "display" in body:
+                d = display_of(body)
+                cat_call("settings_set", "display", d)
+                out["display"] = d
+            return out
+        return route_sources(method, path, body)
+
+    def sources_answer():
+        return dict(source_set.public(sources.settings()), statuses=sources.statuses(),
+                    indexers=sources.indexer_statuses(), mylar_indexers=config.mylar_indexers(getattr(cfg, "mylar_ini", "")))
+
+    def route_sources(method, path, body):
+        """Settings for DC, Easynews and usenet: logins and keys go in, and only {set: true/false} comes out."""
+        if not (path == "/api/settings/sources" or path.startswith("/api/sources/")):
+            return None
+        if sources is None:
+            raise ApiError(503, "Sources aren't set up")
+        if method == "GET" and path == "/api/settings/sources":
+            return sources_answer()
+        if method == "POST" and path == "/api/settings/sources":
+            try:
+                new = source_set.apply(cat_call("settings_get", "sources", {}), body)
+            except ValueError as e:
+                raise ApiError(400, str(e))
+            cat_call("settings_set", "sources", new)
+            sources.reload()
+            with health_lock:
+                health_cache["v"] = None
+            feed.add("search", "Source settings saved: %s on" % (
+                ", ".join(source_set.LABELS[n] for n in source_set.NAMES if new[n]["enabled"]) or "nothing"))
+            return sources_answer()
+        m = re.fullmatch(r"/api/sources/([^/]+)/test", path)
+        if method == "POST" and m:
+            if m.group(1) not in source_set.NAMES:
+                raise ApiError(404, "No source called %s" % m.group(1))
+            return sources.test(m.group(1))
         return None
 
     def route(method, path, q, body):
@@ -409,7 +456,6 @@ def setup_logging(folder=os.path.join(HERE, "logs")):
 
 
 def main():
-    import config
     from airdcpp import AirDC
     from catalogue import Catalogue, CatalogueRefresh
     from comicvine import ComicVine
@@ -436,10 +482,13 @@ def main():
     lib = LibraryIndex(cat, cfg.library_roots, json_cache=os.path.join(HERE, "data", "library-cache.json"),
                        annuals_on=cfg.annuals_on)
     # each finished search's outcome per issue: two empty searches in a row make a dead end
-    runner = JobRunner(airdc, cfg.search_gap, cfg.collect_wait,
+    # DC, Easynews and usenet, as turned on in Settings; every search asks all the enabled ones at once
+    srcs = source_set.SourceSet(cat, airdc, cfg)
+    runner = JobRunner(sources=srcs, rules=srcs.rules,
                        on_searched=lambda cid, out: cat.record_searches(cid, out, time.time()))
     os.makedirs(os.path.join(HERE, "data"), exist_ok=True)
-    dl = DownloadManager(airdc, mylar, runner, cfg.staging_dir, cfg.mylar_db, on_upgrade=lib.note, store=cat)
+    dl = DownloadManager(airdc, mylar, runner, cfg.staging_dir, cfg.mylar_db, on_upgrade=lib.note, store=cat,
+                         sources=srcs)
     runner.autopick = dl.queue
     runner.start()
     dl.start()
@@ -448,7 +497,8 @@ def main():
     from covers import Covers
     cov = Covers(cat, os.path.join(HERE, "data", "covers"),
                  mylar_cache_dir=os.path.join(os.path.dirname(os.path.abspath(cfg.mylar_db)), "cache"))
-    srv = make_server(cfg, airdc, mylar, runner, dl, library=lib, catalogue=cat, refresh=refresh, covers=cov, cv=cv)
+    srv = make_server(cfg, airdc, mylar, runner, dl, library=lib, catalogue=cat, refresh=refresh, covers=cov, cv=cv,
+                      sources=srcs)
     log.info("Serving on http://localhost:%d", cfg.port)
     try:
         srv.serve_forever()

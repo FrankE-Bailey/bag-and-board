@@ -1,0 +1,240 @@
+"""Which sources are on, built from the stored settings, and the point rules.
+
+Settings live in the app's catalogue under "sources" (logins and keys included: they never leave this process
+except to the source they belong to) and the point rules under "rules"."""
+import copy
+import json
+import threading
+import urllib.parse
+
+import activity
+import scoring
+from easynews import EasynewsSource
+from newznab import Indexer, NewznabSearch, UsenetSource, redact
+from sabnzbd import SAB
+from sources import LABELS, DCSource
+
+NAMES = ("dc", "easynews", "usenet")
+DEFAULTS = {
+    "dc": {"enabled": True},
+    "easynews": {"enabled": False, "user": "", "password": ""},
+    "usenet": {"enabled": False, "indexers": [], "sab": {"url": "http://localhost:8085", "key": "", "category": ""}},
+}
+MYLAR_CATEGORY = "comic-related"  # Mylar's own SAB category: Mylar would grab our downloads
+
+
+def merged(stored) -> dict:
+    out = copy.deepcopy(DEFAULTS)
+    stored = stored if isinstance(stored, dict) else {}
+    for name in NAMES:
+        part = stored.get(name)
+        if isinstance(part, dict):
+            for k, v in part.items():
+                if k == "sab" and isinstance(v, dict):
+                    out[name]["sab"].update(v)
+                elif k in out[name]:
+                    out[name][k] = v
+    return out
+
+
+def secrets(settings) -> list:
+    s = merged(settings)
+    return [x for x in [s["easynews"]["password"], s["usenet"]["sab"]["key"]]
+            + [i.get("key", "") for i in s["usenet"]["indexers"]] if x]
+
+
+def public(settings) -> dict:
+    """The settings as the page sees them: every password and key replaced by {"set": bool}."""
+    s = merged(settings)
+    s["easynews"]["password"] = {"set": bool(s["easynews"]["password"])}
+    s["usenet"]["sab"]["key"] = {"set": bool(s["usenet"]["sab"]["key"])}
+    s["usenet"]["indexers"] = [dict(i, key={"set": bool(i.get("key"))}) for i in s["usenet"]["indexers"]]
+    return s
+
+
+def _url(value, what, blank_ok=False):
+    if not isinstance(value, str):
+        raise ValueError("%s must be text" % what)
+    value = value.strip()
+    if not value and blank_ok:
+        return ""
+    u = urllib.parse.urlsplit(value)
+    if u.scheme not in ("http", "https") or not u.netloc:
+        raise ValueError("%s must be an http:// or https:// address" % what)
+    return value.rstrip("/")
+
+
+def _secret(part, field, old, what):
+    v = part.get(field, None)
+    if v is None or v == {"set": True}:
+        return old
+    if not isinstance(v, str):
+        raise ValueError("%s must be text" % what)
+    return v.strip()
+
+
+def _bool(part, field, old, what):
+    v = part.get(field, old)
+    if not isinstance(v, bool):
+        raise ValueError("%s must be true or false" % what)
+    return v
+
+
+def apply(stored, body) -> dict:
+    """The stored settings with a partial update from the page applied, or ValueError saying what's wrong.
+    An omitted secret, or {"set": true}, keeps the stored one; "" clears it."""
+    if not isinstance(body, dict) or set(body) - set(NAMES):
+        raise ValueError("Expected settings for %s" % ", ".join(NAMES))
+    out = merged(stored)
+    for name, part in body.items():
+        if not isinstance(part, dict):
+            raise ValueError("%s settings must be an object" % LABELS[name])
+        out[name]["enabled"] = _bool(part, "enabled", out[name]["enabled"], "%s on/off" % LABELS[name])
+    en = body.get("easynews") or {}
+    if "user" in en:
+        if not isinstance(en["user"], str):
+            raise ValueError("Easynews username must be text")
+        out["easynews"]["user"] = en["user"].strip()
+    out["easynews"]["password"] = _secret(en, "password", out["easynews"]["password"], "Easynews password")
+    us = body.get("usenet") or {}
+    if "indexers" in us:
+        if not isinstance(us["indexers"], list):
+            raise ValueError("indexers must be a list")
+        old = {i["name"].lower(): i for i in out["usenet"]["indexers"]}
+        new, seen = [], set()
+        for n, i in enumerate(us["indexers"], 1):
+            if not isinstance(i, dict):
+                raise ValueError("indexer %d isn't an indexer" % n)
+            name = i.get("name")
+            if not isinstance(name, str) or not name.strip() or len(name.strip()) > 40:
+                raise ValueError("indexer %d needs a name (up to 40 characters)" % n)
+            name = name.strip()
+            if name.lower() in seen:
+                raise ValueError("two indexers are called %s" % name)
+            seen.add(name.lower())
+            was = old.get(str(i.get("was") or name).strip().lower(), {})
+            new.append({"name": name, "url": _url(i.get("url", was.get("url", "")), "%s's address" % name),
+                        "key": _secret(i, "key", was.get("key", ""), "%s's API key" % name),
+                        "enabled": _bool(i, "enabled", was.get("enabled", True), "%s on/off" % name)})
+        out["usenet"]["indexers"] = new
+    sab = us.get("sab")
+    if sab is not None:
+        if not isinstance(sab, dict):
+            raise ValueError("SABnzbd settings must be an object")
+        cur = out["usenet"]["sab"]
+        if "url" in sab:
+            cur["url"] = _url(sab["url"], "SABnzbd's address", blank_ok=True)
+        cur["key"] = _secret(sab, "key", cur["key"], "SABnzbd's API key")
+        if "category" in sab:
+            if not isinstance(sab["category"], str):
+                raise ValueError("SABnzbd category must be text")
+            cur["category"] = sab["category"].strip()
+        if cur["category"].lower() == MYLAR_CATEGORY:
+            raise ValueError("SABnzbd category can't be %s: that's Mylar's, and Mylar would take these downloads"
+                             % MYLAR_CATEGORY)
+    return out
+
+
+class SourceSet:
+    def __init__(self, cat, airdc, cfg, feed=None, build=None):
+        self.cat, self.airdc, self.cfg = cat, airdc, cfg
+        self.feed = feed or activity.FEED
+        self.build = build or self._build
+        self.current = {}  # name -> (settings snapshot, source)
+        self.on = {}
+        self.retired = []  # replaced sources that may still have downloads in flight
+        self.dirty = True
+        self.lock = threading.RLock()
+
+    def _build(self, name, s):
+        if name == "dc":
+            return DCSource(self.airdc, self.cfg.search_gap, self.cfg.collect_wait, feed=self.feed)
+        if name == "easynews":
+            return EasynewsSource(s["user"], s["password"], feed=self.feed)
+        search = NewznabSearch([Indexer(i["name"], i["url"], i.get("key", ""), i.get("enabled", True))
+                                for i in s["indexers"]], feed=self.feed)
+        return UsenetSource(search, SAB(s["sab"]["url"], s["sab"]["key"], s["sab"]["category"]), feed=self.feed)
+
+    def settings(self) -> dict:
+        return merged(self.cat.settings_get("sources", {}))
+
+    def reload(self):
+        with self.lock:
+            self.dirty = True
+
+    def _refresh(self):
+        with self.lock:
+            if not self.dirty:
+                return
+            s = self.settings()
+            for name in NAMES:
+                snap = json.dumps({k: v for k, v in s[name].items() if k != "enabled"}, sort_keys=True)
+                old = self.current.get(name)
+                if old is None or old[0] != snap:
+                    if old is not None:
+                        self.retired.append(old[1])
+                    self.current[name] = (snap, self.build(name, s[name]))
+                self.on[name] = bool(s[name]["enabled"])
+            self.dirty = False
+
+    def enabled(self) -> list:
+        self._refresh()
+        with self.lock:
+            return [self.current[n][1] for n in NAMES if self.on[n]]
+
+    def get(self, name):
+        """The source by name, even when it's turned off, so downloads already queued on it can finish."""
+        self._refresh()
+        with self.lock:
+            got = self.current.get(name)
+            return got[1] if got else None
+
+    def watched(self) -> list:
+        """The sources whose downloads the queue follows: the enabled ones, and any other still busy."""
+        self._refresh()
+        with self.lock:
+            busy = lambda s: bool(getattr(s, "busy", lambda: False)())  # noqa: E731
+            self.retired = [s for s in self.retired if busy(s)]
+            out = [self.current[n][1] for n in NAMES if self.on[n]]
+            out += [self.current[n][1] for n in NAMES if not self.on[n] and busy(self.current[n][1])]
+            return out + self.retired
+
+    def statuses(self) -> dict:
+        self._refresh()
+        out = {}
+        for name in NAMES:
+            with self.lock:
+                on, src = self.on[name], self.current[name][1]
+            try:
+                out[name] = src.status() if on else "off"
+            except Exception:  # noqa: BLE001 - a status check never breaks the health poll
+                out[name] = "unreachable"
+        return out
+
+    def indexer_statuses(self) -> dict:
+        src = self.get("usenet")
+        return src.statuses() if src is not None and hasattr(src, "statuses") else {}
+
+    def rules(self) -> list:
+        return self.cat.settings_get("rules", scoring.DEFAULT_RULES)
+
+    def test(self, name) -> dict:
+        """One small search on a freshly built source (on or off), for the Settings page's Test button."""
+        s = self.settings()
+        hide = secrets(s)
+        src = self.build(name, s[name])
+        try:
+            b = src.search("Batman", 1, lambda: False)
+            if hasattr(src, "sab"):
+                src.sab.version()
+            n = len(b.hits) if b else 0
+            if b is not None:
+                src.release(b.handle)
+            ok, msg = True, "Searched for \"Batman\": %d result%s" % (n, "" if n == 1 else "s")
+        except Exception as e:  # noqa: BLE001 - the page shows what went wrong
+            ok, msg = False, str(e) or type(e).__name__
+        try:
+            status = src.status()
+        except Exception:  # noqa: BLE001
+            status = "unreachable"
+        return {"ok": ok, "status": status, "message": redact(msg, hide)}
