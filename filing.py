@@ -386,7 +386,10 @@ class Filer:
         info = self.cat.filing_info(row["comic_id"], row["issue_id"], row["annual"])
         if info is None:
             return None
-        series, number = trades.file_series(info, info.get("trade_volume"))
+        # a trade's volume from its own name when the catalogue has none: renaming never drops "Vol. 05"
+        vol = info.get("trade_volume") or (None if row["annual"] else
+                                           matcher.judge(os.path.basename(row["path"]), info, 0, 0)[1])
+        series, number = trades.file_series(info, vol)
         values = dict(series=series, number=number, year=info["year"], cover_date=info["cover_date"],
                       tags=row.get("tags") or [], group=row.get("grp"), height=row.get("height"), source="",
                       size=row.get("size"))

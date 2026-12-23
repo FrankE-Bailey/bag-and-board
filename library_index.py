@@ -105,6 +105,12 @@ class SeriesIndex:
         return idx
 
 
+def _trade_volume(path: str):
+    """A one-book trade's own volume number from its file name ("... v05 - Lost In The Plot"), or None."""
+    t = matcher.parse_trade(_as_comic(os.path.basename(path)))
+    return int(t.number) if t and t.marked and t.number and t.number.isdigit() else None
+
+
 def match_file(path: str, idx: SeriesIndex):
     """(comic_id, issue_id, annual, how, reason): how is 'assigned', 'mylar' or 'number'; reason says why not."""
     a = idx.assignments.get(_key(path))
@@ -338,6 +344,11 @@ class LibraryIndex:
                                 or os.path.exists(r["path"])}
             try:
                 self.cat.replace_files(list(rows.values()), now)
+                vols = [(r["comic_id"], r["issue_id"], v) for r in rows.values()
+                        if r.get("how") == "trade" and not r.get("variant")
+                        for v in [_trade_volume(r["path"])] if v]
+                if vols:
+                    self.cat.fill_trade_volumes(vols)
             except CatalogueError as e:
                 return self._fail("couldn't save the library index: %s" % e)
             with self.lock:

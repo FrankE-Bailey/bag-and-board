@@ -591,3 +591,15 @@ class TestConfirmTradeRuns(unittest.TestCase):
         name = "The Walking Dead Vol. 05 (2006).cbz"
         self.assertIsNone(filing.confirm(name, {"Series": "The Walking Dead", "Number": "5"}, twd))
         self.assertEqual(filing.confirm(name, {"Number": "6"}, twd), "ComicInfo.xml says #6")
+
+
+class TestRenameKeepsTradeVolume(FilerCase):
+    def test_vol_kept_when_the_catalogue_has_none(self):
+        name = "The Unbelievable Gwenpool: Lost In The Plot"
+        c = store.open_db(self.cat.path)
+        with c:
+            c.execute("update series set name = ?, format = 'trade', location = ?", (name, self.folder))
+            c.execute("update issues set series_name = ?, issue_date = '2018-01-01'", (name,))
+        c.close()
+        self.lib.add(cbz(os.path.join(self.folder, "The Unbelievable Gwenpool Vol. 05 - Lost In The Plot (2018).cbz"), 3000))
+        self.assertEqual(self.filer.rename_preview(), [])

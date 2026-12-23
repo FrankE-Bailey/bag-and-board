@@ -529,6 +529,12 @@ class Catalogue:
         """comic_id -> format, for every series."""
         return self._read(lambda c: dict(c.execute("select comic_id, format from series").fetchall()))
 
+    def fill_trade_volumes(self, vols: list):
+        """(comic_id, issue_id, volume) read from the library's files: set where the catalogue has none yet."""
+        self._read(lambda c: c.executemany(
+            "update issues set trade_volume = ? where comic_id = ? and issue_id = ? and annual = 0 "
+            "and trade_volume is null", [(int(v), cid, iid) for cid, iid, v in vols]))
+
     def series_shape(self, comic_id: str) -> dict:
         """What reading a file for this series needs: its format, issue count (annuals aside) and name."""
         return self._read(lambda c: _shape(c, comic_id))

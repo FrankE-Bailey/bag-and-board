@@ -601,3 +601,16 @@ class TestRunVolumeInIndex(unittest.TestCase):
                                    [("N", "n1", 0, "1", "1983-03-01", None, None),
                                     ("N", "n5", 0, "5", "1983-07-01", None, None)], {})
         self.assertEqual(li.match_file(r"q:\L\N\The New Mutants v1 005 (1983).cbr", idx), ("N", "n5", 0, "number", None))
+
+
+class TestIndexLearnsTradeVolumes(IndexCase):
+    def test_one_book_trade_file_sets_its_volume(self):
+        c = sqlite3.connect(self.cat.path)
+        c.execute("update series set format = 'trade', name = 'Series B: The Book' where comic_id = 'B'")
+        c.execute("delete from issues where comic_id = 'B' and issue_id != (select min(issue_id) from issues where comic_id = 'B' and annual = 0)")
+        c.commit()
+        iid = c.execute("select issue_id from issues where comic_id = 'B'").fetchone()[0]
+        c.close()
+        self.put(self.b, "Series B v04 - The Book (2019) (digital).cbz", 3000)
+        self.index(roots=(self.lib,)).run_once()
+        self.assertEqual(self.cat.filing_info("B", iid, 0)["trade_volume"], 4)
