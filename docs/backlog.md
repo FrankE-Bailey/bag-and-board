@@ -15,3 +15,17 @@ issue-by-issue searching. A good hit usually means the run is sitting right next
 ## Remember dead ends
 Record which issues came up empty, and when ("nobody has Batman #417 digital, tried
 3 days ago"). Repeat runs skip known dead ends and retry them only now and then.
+
+## Series detection and import (subproject)
+Added 2026-12-23. Mylar's new-series detection and import is weak: folders and issue files have to be named
+almost perfectly before it recognises and imports them. The app should do far better, as a subproject of its own
+with its own spec. Things to cover:
+- Find folders under the library roots that hold comics but belong to no series in the catalogue.
+- Work out the series from loose evidence: folder and file names in any common layout, `ComicInfo.xml`,
+  `cvinfo` and `series.json` files, issue numbers and years, and page counts. Then match it against ComicVine,
+  with candidates ranked and a confidence shown.
+- Let Frank confirm or correct a match in one step, then add the series and match its files to issues at once,
+  without renaming or moving anything unless he asks.
+- Handle messy cases: several series in one folder, one series split across folders, annuals and one-shots
+  mixed in, and volumes told apart by year.
+- Builds on the library index's Unmatched list and the add-series-from-ComicVine route (position 3).
