@@ -1064,3 +1064,37 @@ class TestGalleryTrades(CatalogueCase):
         self.assertEqual((a1["format"], a1["trade_volume"]), ("trade", 5))
         self.assertEqual({i["count"] for i in rows}, {sum(1 for i in rows if not i["annual"])})
         self.assertEqual({i["format"] for i in rows if i["annual"]}, {"issues"})
+
+
+
+class TestStripStateAndParents(CatalogueCase):
+    """Final review: the strip's have/wanted comes from the files on disk; a trade run is never a parent."""
+    def add(self, cid, name, year, fmt, status="Wanted"):
+        c = sqlite3.connect(self.cat.path)
+        c.execute("insert into series (comic_id, name, year, publisher, format) values (?, ?, ?, 'Pub A', ?)",
+                  (cid, name, year, fmt))
+        c.execute("insert into issues (issue_id, comic_id, series_name, number, int_number, status, issue_date, annual, "
+                  "deleted, source) values (?, ?, ?, '1', 1, ?, ?, 0, 0, 'cv')", (cid + "1", cid, name, status, year + "-01-01"))
+        c.commit()
+        c.close()
+
+    def test_have_from_files(self):
+        c = sqlite3.connect(self.cat.path)
+        c.execute("update series set name = 'Gwen' where comic_id = 'A'")
+        c.commit()
+        c.close()
+        self.add("T", "Gwen: The Book", "2021", "trade")
+        c = sqlite3.connect(self.cat.path)
+        c.execute("insert into meta (key, value) values ('library_indexed_at', '1') on conflict do nothing")
+        c.execute("insert into files (key, path, comic_id, issue_id, annual, kind) values ('k', 'x.cbz', 'T', 'T1', 0, 'digital')")
+        c.commit()
+        c.close()
+        [t] = self.cat.trades_of("A")["in_catalogue"]
+        self.assertEqual((t["have"], t["wanted"]), (1, 0))
+
+    def test_trade_run_is_not_a_parent(self):
+        self.add("W3", "Walking", "2003", "issues")
+        self.add("W4", "Walking", "2004", "trade")
+        self.add("N", "Walking: Negan", "2017", "trade")
+        self.assertEqual([t["comic_id"] for t in self.cat.trades_of("W3")["in_catalogue"]], ["N"])
+        self.assertEqual(self.cat.trades_of("W4")["in_catalogue"], [])

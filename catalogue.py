@@ -504,16 +504,25 @@ class Catalogue:
                 return None
             every = [dict(comic_id=r[0], name=r[1], year=r[2], publisher=r[3], format=r[4], cover_url=r[5])
                      for r in c.execute("select comic_id, name, year, publisher, format, cover_url from series")]
+            parents = [t for t in every if t["format"] == "issues"]  # a numbered trade run is never a parent
+            from_disk = _indexed(c)
             mine = []
             for t in every:
                 if t["format"] not in COLLECTED or trades.parent_key(t["name"]) is None:
                     continue
-                if trades.pick_parent(t, every) != comic_id:
+                if trades.pick_parent(t, parents) != comic_id:
                     continue
-                have, wanted, vol = c.execute(
-                    "select sum(location is not null), sum(status = 'Wanted'), min(trade_volume) from issues "
-                    "where comic_id = ? and annual = 0", (t["comic_id"],)).fetchone()
-                mine.append(dict(t, have=have or 0, wanted=wanted or 0, trade_volume=vol))
+                have = wanted = 0
+                for iid, status, loc, vol in c.execute("select issue_id, status, location, trade_volume from issues "
+                                                       "where comic_id = ? and annual = 0", (t["comic_id"],)).fetchall():
+                    on_disk = c.execute("select 1 from files where comic_id = ? and issue_id = ? and annual = 0 "
+                                        "and variant is null", (t["comic_id"], iid)).fetchone() is not None
+                    got = on_disk or (not from_disk and _mylar_has(status, loc))
+                    have += got
+                    wanted += (not got) and _meaning(status) == "Wanted"
+                vols = [r[0] for r in c.execute("select trade_volume from issues where comic_id = ? and annual = 0 "
+                                                "and trade_volume is not null", (t["comic_id"],))]
+                mine.append(dict(t, have=have, wanted=wanted, trade_volume=min(vols) if vols else None))
             mine.sort(key=lambda t: (t["trade_volume"] is None, t["trade_volume"] or 0, str(t["year"] or "")))
             known = {t["comic_id"] for t in every}
             hidden = {r[0] for r in c.execute("select volume_id from hidden_trades where comic_id = ?", (comic_id,))}
