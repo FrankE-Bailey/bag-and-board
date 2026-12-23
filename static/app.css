@@ -175,3 +175,11 @@ input.pick{margin:0 6px 0 0;vertical-align:middle}
 dialog.popover .form{display:grid;gap:10px}
 dialog.popover .field{display:grid;gap:2px}
 dialog.popover .field input{width:100%;box-sizing:border-box}
+/* trades: the format badge, and the Trades strip on a series page */
+.badge.fmt{color:#2f9e8f;border-color:#2f9e8f;margin-left:6px}
+.trades-strip{border-bottom:1px solid var(--line);padding:6px 12px 10px}
+.trades-strip .trades{display:flex;flex-wrap:wrap;gap:8px}
+.trades-strip .trade{display:flex;flex-direction:column;gap:2px;max-width:260px;padding:6px 10px;border:1px solid var(--line);border-radius:6px;text-decoration:none;color:inherit}
+.trades-strip .trade.have{border-color:var(--ok)} .trades-strip .trade.wanted{border-color:var(--accent)}
+.trades-strip .trade.cv{border-style:dashed}
+.trades-strip .tname{overflow-wrap:anywhere}

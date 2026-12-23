@@ -517,12 +517,17 @@ class Catalogue:
             mine.sort(key=lambda t: (t["trade_volume"] is None, t["trade_volume"] or 0, str(t["year"] or "")))
             known = {t["comic_id"] for t in every}
             hidden = {r[0] for r in c.execute("select volume_id from hidden_trades where comic_id = ?", (comic_id,))}
-            cv = [dict(volume_id=r[0], name=r[1], start_year=r[2], issues=r[3], cover_url=r[4])
-                  for r in c.execute("select volume_id, name, start_year, issues, cover_url from series_trades "
-                                     "where comic_id = ? order by start_year, name", (comic_id,))
-                  if r[0] not in known and r[0] not in hidden]
-            return dict(setting=me[0], in_catalogue=mine, on_comicvine=cv, hidden=len(hidden))
+            found = [dict(volume_id=r[0], name=r[1], start_year=r[2], issues=r[3], cover_url=r[4])
+                     for r in c.execute("select volume_id, name, start_year, issues, cover_url from series_trades "
+                                        "where comic_id = ? order by start_year, name", (comic_id,))
+                     if r[0] not in known]
+            return dict(setting=me[0], in_catalogue=mine, on_comicvine=[v for v in found if v["volume_id"] not in hidden],
+                        hidden=len(hidden), hidden_trades=[v for v in found if v["volume_id"] in hidden])
         return self._read(q)
+
+    def series_formats(self) -> dict:
+        """comic_id -> format, for every series."""
+        return self._read(lambda c: dict(c.execute("select comic_id, format from series").fetchall()))
 
     def series_shape(self, comic_id: str) -> dict:
         """What reading a file for this series needs: its format, issue count (annuals aside) and name."""
@@ -721,6 +726,9 @@ class Catalogue:
             dead = _dead_end_history(c, comic_id)
             skip = c.execute("select skip_annuals from series where comic_id = ?", (comic_id,)).fetchone()
             skip_annuals = bool(skip and skip[0])
+            shape = _shape(c, comic_id)
+            vols = dict(c.execute("select issue_id, trade_volume from issues where comic_id = ? and annual = 0 "
+                                  "and trade_volume is not null", (comic_id,)).fetchall())
             out = []
             for r, annual in _gallery_rows(c, comic_id, annuals_on):
                 iid, cid, num, status, loc, idate, rdate, source = r
@@ -729,7 +737,9 @@ class Catalogue:
                 d = mylar_db._effective_date(rdate, idate)
                 i = dict(issue_id=iid, comic_id=cid, annual=annual, number=str(num), year=int(d[:4]) if d else None,
                          cover_date=idate or None, release_date=rdate or None, source=source,
-                         files=mine, best=_best(mine), variants=variants, retry_after=None)
+                         files=mine, best=_best(mine), variants=variants, retry_after=None,
+                         format="issues" if annual else shape["format"], count=shape["count"],
+                         trade_volume=None if annual else vols.get(iid))
                 i["status"] = _issue_status(status, loc, mine, d, today, from_disk)
                 if annual and skip_annuals and i["status"] in _SEARCHABLE:
                     i["status"] = "Skipped"

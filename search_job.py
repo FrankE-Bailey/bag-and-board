@@ -129,6 +129,8 @@ class JobRunner:
                 id=j["id"], comic_id=j["comic_id"], state=j["state"], error=j["error"], progress=progress,
                 issues=[dict(issue_id=x["issue"]["issue_id"], number=x["issue"]["number"],
                              status=x["issue"]["status"], annual=x["issue"]["annual"], query=x["query"],
+                             format=x["issue"].get("format") or "issues", count=x["issue"].get("count"),
+                             sibling=bool(x["issue"].get("sibling")), series=x["issue"].get("series"),
                              results=[dict(r) for r in x["results"]], hidden=x["hidden"]) for x in j["issues"]])
 
     def lookup(self, job_id: str, rid: str):

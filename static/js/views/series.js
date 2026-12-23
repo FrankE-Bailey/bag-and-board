@@ -5,6 +5,7 @@ import {countLine, indexNote} from "../shelf.js";
 import {FIELD_NAMES, fieldValue, rawValue, badges, visible, isHad, searchable} from "../fields.js";
 import {placeholder, initials} from "./home.js";
 import {issueKey, pickRange, editable, CLOSED} from "../editing.js";
+import {FORMATS, badge, tradesSummary} from "../trades.js";
 
 const DEFAULT_DISPLAY = {cards: ["number", "year", "group", "height"], list: ["number", "year", "cover_date", "group", "height", "size", "tags"]};
 
@@ -25,8 +26,9 @@ export function render(root, params) {
              detail: null, position: 1, picked: new Set(), last: null};
   const head = el("div", {class: "bar gallery-head"});
   const pickBar = el("div", {class: "bar pickbar", hidden: true});
+  const strip = el("div", {class: "trades-strip", hidden: true});
   const body = el("div", {class: "gallery-body"});
-  root.append(el("section", {class: "panel"}, head, pickBar, body));
+  root.append(el("section", {class: "panel"}, head, strip, pickBar, body));
   body.append(el("div", {class: "empty", text: "Loading…"}));
 
   /* ---------- the header ---------- */
@@ -45,10 +47,15 @@ export function render(root, params) {
     const skipAnn = el("input", {type: "checkbox", disabled: !canEdit(),
       onchange: (e) => editSeries({skip_annuals: e.target.checked})});
     skipAnn.checked = !!d.skip_annuals;
+    const tradesSel = el("select", {disabled: !canEdit(), "aria-label": "Trades",
+      onchange: (e) => editSeries({trades: e.target.value})},
+      ...[["off", "Off"], ["show", "Show"], ["collect", "Collect"]].map(([v, t]) => el("option", {value: v, text: t})));
+    tradesSel.value = d.trades || "show";
     const missing = editableIssues();
     head.replaceChildren(cover, el("div", {class: "head-main"},
       el("div", {class: "head-text"},
         el("div", {}, el("strong", {class: "big", text: s.name}), " ", el("span", {class: "muted", text: s.year ? "(" + s.year + ")" : ""}),
+          badge(d.format) ? el("span", {class: "badge fmt", title: FORMATS[d.format], text: badge(d.format)}) : null,
           d.paused ? el("span", {class: "badge warn", text: "Paused"}) : null),
         el("div", {class: "muted small", text: [s.publisher, countLine(s), wanted ? wanted + " to search for" : "", d.paused ? "paused: not searched" : ""].filter(Boolean).join(" · ")}),
         indexNote(V.library) ? el("div", {class: "small warn", text: indexNote(V.library)}) : null,
@@ -57,7 +64,9 @@ export function render(root, params) {
           editBtn({text: d.paused ? "Resume" : "Pause", title: d.paused ? "Put this series back in Wanted and searches" : "Take this series out of Wanted and searches",
                    onclick: () => editSeries({paused: !d.paused})}),
           el("label", {title: canEdit() ? "Annuals of this series aren't wanted" : CLOSED}, skipAnn, " Skip annuals"),
-          editBtn({text: "Edit details", title: "Name, start year, publisher and folder", onclick: editDetails}),
+          (d.format || "issues") === "issues" ? el("label", {title: canEdit() ? "Off: no Trades strip. Show: list this series' trades. Collect: also add new ones as Wanted" : CLOSED},
+            "Trades ", tradesSel) : null,
+          editBtn({text: "Edit details", title: "Name, start year, publisher, folder and format", onclick: editDetails}),
           editBtn({text: "Skip all missing", disabled: !missing.some(searchable), onclick: () => setIssues(missing, "Skipped")}),
           editBtn({text: "Want all missing", disabled: !missing.some(i => !searchable(i)), onclick: () => setIssues(missing, "Wanted")}))),
       el("div", {class: "right head-tools"},
@@ -142,11 +151,14 @@ export function render(root, params) {
     const [year, yearRow] = input("Start year", d.year, {maxlength: 4, inputmode: "numeric", pattern: "\\d{4}"});
     const [pub, pubRow] = input("Publisher", d.publisher, {maxlength: 100});
     const [loc, locRow] = input("Folder (an existing folder inside the library; no files are moved)", d.location, {class: "path"});
+    const fmt = el("select", {}, ...Object.entries(FORMATS).map(([v, t]) => el("option", {value: v, text: t})));
+    fmt.value = d.format || "issues";
+    const fmtRow = el("label", {class: "field"}, el("span", {class: "small muted", text: "Format"}), fmt);
     const err = el("div", {class: "small warn"});
     const dlg = el("dialog", {class: "panel popover", "aria-label": "Edit details"},
       el("div", {class: "bar"}, el("strong", {text: "Edit details"}),
         el("button", {type: "button", class: "right", text: "Cancel", onclick: () => dlg.close()})),
-      el("div", {class: "pad form"}, nameRow, yearRow, pubRow, locRow, err,
+      el("div", {class: "pad form"}, nameRow, yearRow, pubRow, locRow, fmtRow, err,
         el("div", {class: "acts-inline"}, el("button", {type: "button", class: "primary", text: "Save", onclick: save}))));
     async function save() {
       const body = {};
@@ -154,6 +166,7 @@ export function render(root, params) {
       if (year.value.trim() !== (d.year || "")) body.year = year.value.trim();
       if (pub.value.trim() !== (d.publisher || "")) body.publisher = pub.value;
       if (loc.value.trim() !== (d.location || "")) body.location = loc.value.trim();
+      if (fmt.value !== (d.format || "issues")) body.format = fmt.value;
       if (!Object.keys(body).length) return dlg.close();
       try { await api("/api/series/" + encodeURIComponent(id) + "/edit", body); }
       catch (e) { err.textContent = e.message; return; }
@@ -173,7 +186,58 @@ export function render(root, params) {
     V.series = g.series; V.issues = g.issues; V.library = g.library; V.detail = g.detail;
     V.picked.clear(); V.last = null;
     document.querySelectorAll("dialog.lightbox").forEach(d => d.close());
-    drawHead(); draw(); drawPicks();
+    drawHead(); draw(); drawPicks(); loadTrades();
+  }
+
+  /* ---------- the Trades strip ---------- */
+  async function loadTrades() {
+    const d = V.detail || {};
+    if ((d.format || "issues") !== "issues" || d.trades === "off") { strip.hidden = true; return; }
+    let t;
+    try { t = await api("/api/series/" + encodeURIComponent(id) + "/trades"); }
+    catch (e) { strip.hidden = true; return; }
+    if (V.gone) return;
+    V.trades = t;
+    drawTrades();
+  }
+  function drawTrades() {
+    const t = V.trades;
+    const items = [];
+    for (const s of t.in_catalogue) {
+      const state = s.have ? "have" : s.wanted ? "wanted" : "skipped";
+      items.push(el("a", {class: "trade " + state, href: href("series", {id: s.comic_id}), title: s.name},
+        el("span", {class: "tname", text: s.name}), " ",
+        el("span", {class: "muted small", text: [s.year, s.trade_volume ? "Vol. " + s.trade_volume : "", state].filter(Boolean).join(" · ")})));
+    }
+    for (const v of t.on_comicvine) items.push(cvTrade(v, false));
+    if (V.showHidden) for (const v of t.hidden_trades || []) items.push(cvTrade(v, true));
+    const more = t.hidden ? el("button", {type: "button", class: "linkish small",
+      text: V.showHidden ? "hide them again" : "show " + t.hidden + " hidden",
+      onclick: () => { V.showHidden = !V.showHidden; drawTrades(); }}) : null;
+    strip.replaceChildren(el("div", {class: "bar"}, el("strong", {text: "Trades"}),
+      el("span", {class: "muted small", text: tradesSummary(t)}), more),
+      items.length ? el("div", {class: "trades"}, ...items) : null);
+    strip.hidden = false;
+  }
+  function cvTrade(v, hidden) {
+    const add = el("button", {type: "button", class: "small", text: "Add", title: "Add it as a series, format Trade, Wanted",
+      onclick: async () => {
+        add.disabled = true;
+        try { notice((await api("/api/series/add", {volume_id: v.volume_id, format: "trade"})).message || "Added"); }
+        catch (e) { add.disabled = false; return notice(e.message); }
+        loadTrades();
+      }});
+    const hide = el("button", {type: "button", class: "small", text: hidden ? "Unhide" : "Hide",
+      title: hidden ? "Show it in this strip again" : "Not this series' trade: keep it out of this strip",
+      onclick: async () => {
+        try { await api("/api/series/" + encodeURIComponent(id) + "/trades/hide", {volume_id: v.volume_id, hidden: !hidden}); }
+        catch (e) { return notice(e.message); }
+        loadTrades();
+      }});
+    return el("div", {class: "trade cv" + (hidden ? " faded" : "")},
+      el("span", {class: "tname", text: v.name}), " ",
+      el("span", {class: "muted small", text: [v.start_year, "on ComicVine"].filter(Boolean).join(" · ")}),
+      el("span", {class: "acts-inline"}, hidden ? null : add, hide));
   }
   function badgeRow(i) {
     const row = el("div", {class: "badges"});
@@ -290,7 +354,7 @@ export function render(root, params) {
     if (V.gone) return;
     V.series = g.series; V.issues = g.issues; V.library = g.library; V.detail = g.detail;
     document.title = g.series.name + " — Mylar AirDC++ Finder";
-    drawHead(); draw();
+    drawHead(); draw(); loadTrades();
   })();
   return () => { V.gone = true; document.title = "Mylar AirDC++ Finder"; document.querySelectorAll("dialog.lightbox, dialog.popover").forEach(d => d.close()); };
 }

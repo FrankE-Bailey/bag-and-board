@@ -352,6 +352,12 @@ class TestServer(unittest.TestCase):
         self.call("/api/series/A/search", {"mode": "wanted"})
         self.assertFalse(any(i.get("sibling") for i in self.runner.submitted[1][2]))
 
+    def test_series_list_carries_format(self):
+        self.start()
+        self.cat.set_series_format("A", "trade", "you")
+        rows = {r["comic_id"]: r["format"] for r in self.call("/api/series?mode=all")[1]["series"]}
+        self.assertEqual(rows["A"], "trade")
+
     def test_search_subset(self):
         self.start()
         st, b = self.call("/api/series/A/search", {"mode": "all", "issue_ids": ["a3", "aa1"]})

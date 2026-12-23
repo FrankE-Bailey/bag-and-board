@@ -547,3 +547,13 @@ class TestSiblings(unittest.TestCase):
         jid = r.submit("LP", "The Unbelievable Gwenpool: Lost In The Plot", [dict(LOST), head])
         r.run_pending()
         self.assertEqual([len(x["results"]) for x in r.get(jid)["issues"]], [1, 1])
+
+
+    def test_job_issues_carry_format_count_and_sibling(self):
+        head = dict(LOST, issue_id="H1", comic_id="HM", series="Gwenpool, The Unbelievable: Head of M.O.D.O.K.",
+                    sibling=True)
+        r = self.make()
+        jid = r.submit("LP", "The Unbelievable Gwenpool: Lost In The Plot", [dict(LOST), head])
+        r.run_pending()
+        got = [(x["format"], x["count"], x["sibling"], x["series"]) for x in r.get(jid)["issues"]]
+        self.assertEqual(got, [("trade", 1, False, LOST["series"]), ("trade", 1, True, head["series"])])

@@ -459,7 +459,9 @@ def make_server(cfg, airdc, mylar_api, runner, downloads, host="127.0.0.1", port
             mode = mode_of(q)
             if mode == "upgrade":
                 return {"series": upgrade_series()}
-            return {"series": cat_call("list_series", mode, cfg.annuals_on, today())}
+            fmts = cat_call("series_formats")
+            return {"series": [dict(r, format=fmts.get(r["comic_id"], "issues"))
+                               for r in cat_call("list_series", mode, cfg.annuals_on, today())]}
         if method == "GET" and path == "/api/catalogue":
             if refresh is None:
                 raise ApiError(503, "The catalogue refresh isn't running")

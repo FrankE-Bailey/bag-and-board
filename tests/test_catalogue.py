@@ -1026,6 +1026,7 @@ class TestTradesLookup(CatalogueCase):
         self.refresh(TrCV(GWEN_TRADES))
         self.assertNotIn("901", self.cat.comics_info())
         self.assertEqual((self.cat.trades_of("A")["on_comicvine"], self.cat.trades_of("A")["hidden"]), ([], 1))
+        self.assertEqual([v["volume_id"] for v in self.cat.trades_of("A")["hidden_trades"]], ["901"])
         self.cat.hide_trade("A", "901", False)
         self.assertEqual(self.cat.trades_of("A")["hidden"], 0)
 
@@ -1049,3 +1050,17 @@ class TestTradesLookup(CatalogueCase):
         c = sqlite3.connect(self.cat.path)
         self.assertEqual(c.execute("select count(*) from series where trades_checked_at is not null").fetchone()[0], 0)
         c.close()
+
+
+class TestGalleryTrades(CatalogueCase):
+    def test_gallery_rows_carry_format_count_and_volume(self):
+        c = sqlite3.connect(self.cat.path)
+        c.execute("update series set format = 'trade' where comic_id = 'A'")
+        c.execute("update issues set trade_volume = 5 where comic_id = 'A' and issue_id = 'a1'")
+        c.commit()
+        c.close()
+        rows = self.cat.gallery("A", TODAY, True)
+        a1 = next(i for i in rows if i["issue_id"] == "a1")
+        self.assertEqual((a1["format"], a1["trade_volume"]), ("trade", 5))
+        self.assertEqual({i["count"] for i in rows}, {sum(1 for i in rows if not i["annual"])})
+        self.assertEqual({i["format"] for i in rows if i["annual"]}, {"issues"})
