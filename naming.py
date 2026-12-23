@@ -5,6 +5,7 @@ names ("Flashpoint - Wonder Woman and the Furies 001 (2011).cbr") and keeps a re
 ("Batman 402 (1986) (digital) (Empire).cbz"). The fields are the display fields plus the series."""
 import os
 import re
+import unicodedata
 
 from sources import LABELS
 
@@ -40,10 +41,15 @@ def validate(template: str) -> str:
 
 
 def safe_component(text: str) -> str:
-    """One folder or file name Windows can hold: ":" becomes " - ", slashes "-", other forbidden characters go."""
-    s = re.sub(r"\s*:\s*", " - ", str(text))
-    s = s.replace("/", "-").replace("\\", "-")
-    s = "".join(c for c in s if c not in '*?"<>|' and ord(c) >= 32)
+    """One folder or file name Windows can hold, made the way Mylar makes them (helpers.filesafe) so new names match
+    the library it built: an em dash becomes " - ", accents go to plain letters, : ' " , ? ! and backslash are dropped,
+    / and * become "-". Then < > | and control characters go, which Windows can't hold either."""
+    s = str(text).replace("\u2014", " - ")
+    ascii_ = unicodedata.normalize("NFKD", s).encode("ascii", "ignore").decode("ascii")
+    s = ascii_ if ascii_.strip() else s  # a name with nothing in ASCII keeps its own letters
+    s = re.sub(r"[:'\",?!\\]", "", s)
+    s = re.sub(r"[/*]", "-", s)
+    s = "".join(c for c in s if c not in '<>|' and ord(c) >= 32)
     s = re.sub(r"\s+", " ", s).strip().rstrip(". ")
     if s.split(".")[0].upper() in _RESERVED:
         s = "_" + s

@@ -15,7 +15,7 @@ class TestNaming(unittest.TestCase):
 
     def test_matches_library_names(self):
         self.assertEqual(r({"series": "Flashpoint: Wonder Woman and the Furies", "number": "1", "year": 2011,
-                            "tags": []}, ".cbr"), "Flashpoint - Wonder Woman and the Furies 001 (2011).cbr")
+                            "tags": []}, ".cbr"), "Flashpoint Wonder Woman and the Furies 001 (2011).cbr")
         self.assertEqual(r({"series": "2000 AD", "number": "2039", "year": 2017}, ".cbr"), "2000 AD 2039 (2017).cbr")
 
     def test_number_padding(self):
@@ -38,13 +38,22 @@ class TestNaming(unittest.TestCase):
         self.assertEqual(safe_component("AC/DC"), "AC-DC")
         self.assertEqual(safe_component("Batman."), "Batman")
         self.assertEqual(safe_component("CON"), "_CON")
+        # Mylar's own rule (helpers.filesafe), so new names match the 24,000 files Mylar named
+        self.assertEqual(safe_component("Batman: Legends of the Dark Knight"), "Batman Legends of the Dark Knight")
+        self.assertEqual(safe_component("Terry Moore's Strangers in Paradise"), "Terry Moores Strangers in Paradise")
+        self.assertEqual(safe_component("Hey, Kids! \"Comics\""), "Hey Kids Comics")
+        self.assertEqual(safe_component("Spider-Man\u2014Noir"), "Spider-Man - Noir")
+        self.assertEqual(safe_component("Pok\u00e9mon *Adventures*"), "Pokemon -Adventures-")
+        self.assertEqual(safe_component("Spider\u2019s Web"), "Spiders Web")
+        self.assertEqual(safe_component("A <b> | c"), "A b c")
+        self.assertEqual(safe_component("\u9b3c\u6ec5"), "\u9b3c\u6ec5")  # nothing left in ASCII: keep it
         long = safe_component("word " * 40)
         self.assertLessEqual(len(long), 150)
         self.assertFalse(long.endswith(" "))
 
     def test_series_folder(self):
         self.assertEqual(series_folder("Q:\\C", "DC Comics", "Batman: Year One", 1987),
-                         "Q:\\C\\DC Comics\\Batman - Year One\\V1987")
+                         "Q:\\C\\DC Comics\\Batman Year One\\V1987")
         self.assertEqual(series_folder("Q:\\C", None, "X", "2001"), "Q:\\C\\Unknown\\X\\V2001")
         self.assertEqual(series_folder("Q:\\C", "Image", "X", None), "Q:\\C\\Image\\X")
 
