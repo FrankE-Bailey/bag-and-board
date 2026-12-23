@@ -92,7 +92,7 @@ class JobRunner:
         jid = "j%d-%s" % (next(self.ids), self.run)
         job = dict(id=jid, comic_id=comic_id, series=series, state="queued", error=None, cancel=False, auto=auto,
                    smart=smart, upgrade=upgrade, errored=False, pooled=0,
-                   progress=dict(done=0, total=len(issues), current=None), batches=[],
+                   progress=dict(done=0, total=sum(1 for i in issues if not i.get("sibling")), current=None), batches=[],
                    issues=[dict(issue=i, query=None, results=[], hidden=0, rows={}, hits={}) for i in issues])
         with self.lock:
             # The page follows one search at a time: a new search replaces any unfinished one (it would only
@@ -176,7 +176,8 @@ class JobRunner:
         try:
             if job.get("smart"):
                 self._seed(job)
-            for n, slot in enumerate(job["issues"]):
+            asked = [s for s in job["issues"] if not s["issue"].get("sibling")]  # siblings only take what's found
+            for n, slot in enumerate(asked):
                 if job["cancel"]:
                     break
                 iss = slot["issue"]
@@ -190,9 +191,11 @@ class JobRunner:
                 job["state"] = "cancelled" if job["cancel"] else "done"
             if job["cancel"]:
                 self._release_all(job)
-            found = sum(1 for x in job["issues"] if x["results"])
-            self.feed.add("search", "Search %s %s: %s — %d of %d issues have matches"
-                          % (jid, job["state"], job["series"], found, len(job["issues"])))
+            found = sum(1 for x in asked if x["results"])
+            extra = sum(1 for x in job["issues"] if x["issue"].get("sibling") and x["results"])
+            self.feed.add("search", "Search %s %s: %s — %d of %d issues have matches%s"
+                          % (jid, job["state"], job["series"], found, len(asked),
+                             ", and %d sibling trade%s" % (extra, "" if extra == 1 else "s") if extra else ""))
             if job["state"] == "done" and self.on_searched and not job.get("upgrade"):
                 self._report(job)
             if job["state"] == "done" and job["auto"]:
@@ -220,10 +223,15 @@ class JobRunner:
                 self.feed.add("search", "Search %s: %s says %s, so its empty results don't count towards dead ends"
                               % (job["id"], LABELS.get(src.name, src.name), st))
                 return
-        out = [(x["issue"]["issue_id"], bool(x["issue"].get("annual")), bool(x["results"]))
-               for x in job["issues"] if x["query"] is not None]
+        per = {}
+        for x in job["issues"]:
+            if x["query"] is not None:
+                cid = x["issue"].get("comic_id") if x["issue"].get("sibling") else job["comic_id"]
+                per.setdefault(cid, []).append(
+                    (x["issue"]["issue_id"], bool(x["issue"].get("annual")), bool(x["results"])))
         try:
-            self.on_searched(job["comic_id"], out)
+            for cid, out in per.items():
+                self.on_searched(cid, out)
         except Exception:  # noqa: BLE001 - recording outcomes must never fail the search
             log.exception("search outcomes for %s not recorded", job["id"])
 
@@ -287,11 +295,12 @@ class JobRunner:
         with self.lock:
             slot.update(query=query, results=ordered, hidden=hidden, rows={x["rid"]: x for x in ordered}, hits=hits)
 
-    def _fill_later(self, job, pairs, pat) -> list:
-        """Smart Search: give each issue of this job not yet searched any of these hits that match it."""
+    def _fill_later(self, job, pairs, pat, siblings_only=False) -> list:
+        """Smart Search: give each issue of this job not yet searched any of these hits that match it. A plain
+        search fills only sibling trades, which are never searched on their own."""
         filled = []
         for other in job["issues"]:
-            if other["query"] is not None:
+            if other["query"] is not None or (siblings_only and not other["issue"].get("sibling")):
                 continue
             ordered, hits, hidden, _ = self._match(pairs, other["issue"], job.get("upgrade"))
             if not ordered:
@@ -329,7 +338,7 @@ class JobRunner:
             return
         years = {}
         for slot in job["issues"]:
-            if slot["issue"].get("year"):
+            if slot["issue"].get("year") and not slot["issue"].get("sibling"):
                 years.setdefault(slot["issue"]["year"], []).append(slot)
         for year in sorted(years):
             slots = years[year]
@@ -417,8 +426,8 @@ class JobRunner:
             if best:
                 self.feed.add("search", "#%s pick: %s [%s] — %s" % (iss["number"], best["name"], best["label"],
                                                                     ", ".join(best["why"]) or "no points"))
-            if job.get("smart"):
-                filled = self._fill_later(job, pairs, pat)
+            if job.get("smart") or any(x["issue"].get("sibling") for x in job["issues"]):
+                filled = self._fill_later(job, pairs, pat, siblings_only=not job.get("smart"))
                 if filled:
                     self.feed.add("search", "Smart Search: \"%s\" also covered %d more issue%s — skipping their searches"
                                   % (pat, len(filled), "" if len(filled) == 1 else "s"), filled)

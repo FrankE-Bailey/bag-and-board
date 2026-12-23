@@ -510,3 +510,40 @@ class TestTradeSearch(unittest.TestCase):
         row = r.get(jid)["issues"][0]["results"][0]
         self.assertFalse(row["best"])
         self.assertEqual((row["trade_volume"], row["how"]), (None, ""))
+
+
+
+class TestSiblings(unittest.TestCase):
+    def make(self, **kw):
+        self.clock = Clock()
+        self.air = FakeAirDC(self.clock, **kw)
+        return JobRunner(self.air, gap=10, collect_wait=5, sleep=self.clock.sleep, clock=self.clock.now)
+
+    def test_sibling_slots_fill_but_never_search(self):
+        head = dict(LOST, issue_id="H1", comic_id="HM", series="Gwenpool, The Unbelievable: Head of M.O.D.O.K.",
+                    sibling=True)
+        cont = dict(LOST, issue_id="C1", comic_id="TC", series="The Unbelievable Gwenpool: Totally In Continuity",
+                    sibling=True)
+        seen = []
+        r = self.make(answers={"Unbelievable Gwenpool Lost In The Plot": [
+            R("a", "The Unbelievable Gwenpool Vol. 05 - Lost In The Plot (2018) (digital).cbz"),
+            R("b", "The Unbelievable Gwenpool Vol. 03 - Head of M.O.D.O.K. (2018) (digital).cbz")]})
+        r.on_searched = lambda cid, out: seen.append((cid, out))
+        jid = r.submit("LP", "The Unbelievable Gwenpool: Lost In The Plot", [dict(LOST), head, cont], smart=True)
+        r.run_pending()
+        j = r.get(jid)
+        self.assertEqual([p for _, _, p in self.air.searches], ["Unbelievable Gwenpool Lost In The Plot"])
+        self.assertEqual([len(x["results"]) for x in j["issues"]], [1, 1, 0])
+        self.assertEqual(j["progress"]["total"], 1)
+        self.assertEqual(sorted(seen), [("HM", [("H1", False, True)]), ("LP", [("L1", False, True)])])
+
+
+    def test_siblings_fill_without_smart_search(self):
+        head = dict(LOST, issue_id="H1", comic_id="HM", series="Gwenpool, The Unbelievable: Head of M.O.D.O.K.",
+                    sibling=True)
+        r = self.make(answers={"Unbelievable Gwenpool Lost In The Plot": [
+            R("a", "The Unbelievable Gwenpool Vol. 05 - Lost In The Plot (2018) (digital).cbz"),
+            R("b", "The Unbelievable Gwenpool Vol. 03 - Head of M.O.D.O.K. (2018) (digital).cbz")]})
+        jid = r.submit("LP", "The Unbelievable Gwenpool: Lost In The Plot", [dict(LOST), head])
+        r.run_pending()
+        self.assertEqual([len(x["results"]) for x in r.get(jid)["issues"]], [1, 1])

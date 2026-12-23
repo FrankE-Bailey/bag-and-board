@@ -401,6 +401,34 @@ class Catalogue:
             return out
         return self._read(q)
 
+    def sibling_trades(self, comic_id: str, today: str) -> list:
+        """The Wanted issues of the other one-book trades of this one's parent series (same name before the ":",
+        same publisher), so one search can fill them all. Empty unless this series is a one-book trade."""
+        import trades
+
+        def q(c):
+            shape = _shape(c, comic_id)
+            if shape["format"] not in COLLECTED or shape["count"] != 1:
+                return []
+            me = c.execute("select name, publisher from series where comic_id = ?", (comic_id,)).fetchone()
+            key = trades.parent_key(me[0])
+            if key is None:
+                return []
+            out = []
+            for cid, name, pub in c.execute("select comic_id, name, publisher from series where comic_id != ? "
+                                            "and format in ('trade', 'gn', 'hc') order by rowid", (comic_id,)).fetchall():
+                if trades.parent_key(name) != key or (pub or "").lower() != (me[1] or "").lower():
+                    continue
+                sh = _shape(c, cid)
+                if sh["count"] != 1:
+                    continue
+                for i in _missing(c, cid, "wanted", True, today):
+                    if not i["annual"]:
+                        i["volume"] = None
+                        out.append(_with_shape(i, sh))
+            return out
+        return self._read(q)
+
     def series_shape(self, comic_id: str) -> dict:
         """What reading a file for this series needs: its format, issue count (annuals aside) and name."""
         return self._read(lambda c: _shape(c, comic_id))

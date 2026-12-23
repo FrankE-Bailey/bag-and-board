@@ -1,5 +1,6 @@
 import json
 import os
+import sqlite3
 import tempfile
 import threading
 import time
@@ -332,6 +333,24 @@ class TestServer(unittest.TestCase):
         self.assertEqual(st, 409)
         self.assertEqual(b["error"], "AirDC++ isn't reachable at http://127.0.0.1:5600")
         self.assertEqual(self.runner.submitted, [])
+
+    def test_search_route_adds_siblings_for_a_one_book_trade(self):
+        self.start()
+        for cid, name in (("L", "The Unbelievable Gwenpool: Lost In The Plot"),
+                          ("H", "Gwenpool, The Unbelievable: Head of M.O.D.O.K.")):
+            self.cat.add_series(cid, name, "2018", "Marvel", "q:\\" + cid, None)
+            self.cat.add_cv_issues(cid, [dict(issue_id=cid + "1", number="1", cover_date="2018-01-01", store_date=None,
+                                             cover_url=None, name=None)], now=1.0)
+        c = sqlite3.connect(self.cat.path)
+        c.execute("update series set format = 'trade' where comic_id in ('L', 'H')")
+        c.commit()
+        c.close()
+        st, b = self.call("/api/series/L/search", {"mode": "wanted", "smart": True})
+        self.assertEqual(st, 200)
+        cid, series, issues = self.runner.submitted[0]
+        self.assertEqual([(i["issue_id"], bool(i.get("sibling"))) for i in issues], [("L1", False), ("H1", True)])
+        self.call("/api/series/A/search", {"mode": "wanted"})
+        self.assertFalse(any(i.get("sibling") for i in self.runner.submitted[1][2]))
 
     def test_search_subset(self):
         self.start()

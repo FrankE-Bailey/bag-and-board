@@ -531,6 +531,8 @@ def make_server(cfg, airdc, mylar_api, runner, downloads, host="127.0.0.1", port
                 issues = live
             if not issues:
                 raise ApiError(400, "No scans to upgrade" if mode == "upgrade" else "No missing issues to search for")
+            if mode != "upgrade":  # one search for a one-book trade also fills its wanted sibling trades
+                issues = issues + [dict(i, sibling=True) for i in cat_call("sibling_trades", m.group(1), today())]
             main = [i for i in issues if not i["annual"]] or issues
             return {"job": runner.submit(m.group(1), main[0]["series"], issues, auto=body.get("auto") is True,
                                      smart=body.get("smart") is True, upgrade=mode == "upgrade")}

@@ -940,3 +940,27 @@ class TestTradeIssueDicts(CatalogueCase):
             return c.execute("select count(*) from issues where comic_id = ? and annual = 0", (cid,)).fetchone()[0]
         finally:
             c.close()
+
+
+class TestSiblingTrades(CatalogueCase):
+    def add_trade(self, cid, name, status="Wanted", pub="Marvel", have=False):
+        self.cat.add_series(cid, name, "2018", pub, "q:\\" + cid, None)
+        self.cat.add_cv_issues(cid, [dict(issue_id=cid + "1", number="1", cover_date="2018-01-01", store_date=None,
+                                         cover_url=None, name=None)], now=1.0)
+        c = sqlite3.connect(self.cat.path)
+        c.execute("update series set format = 'trade' where comic_id = ?", (cid,))
+        c.execute("update issues set status = ? where comic_id = ?", ("Downloaded" if have else status, cid))
+        if have:
+            c.execute("update issues set location = 'x.cbz' where comic_id = ?", (cid,))
+        c.commit()
+        c.close()
+
+    def test_sibling_trades(self):
+        self.add_trade("L", "The Unbelievable Gwenpool: Lost In The Plot")
+        self.add_trade("H", "Gwenpool, The Unbelievable: Head of M.O.D.O.K.")
+        self.add_trade("T", "The Unbelievable Gwenpool: Totally In Continuity", have=True)
+        self.add_trade("X", "The Unbelievable Gwenpool: Other Publisher", pub="Elsewhere")
+        sib = self.cat.sibling_trades("L", TODAY)
+        self.assertEqual([(i["comic_id"], i["format"], i["series"]) for i in sib],
+                         [("H", "trade", "Gwenpool, The Unbelievable: Head of M.O.D.O.K.")])
+        self.assertEqual(self.cat.sibling_trades("A", TODAY), [])  # not a trade
