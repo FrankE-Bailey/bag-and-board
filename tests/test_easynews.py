@@ -133,3 +133,184 @@ class TestEasynewsSearch(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+import http.server  # noqa: E402
+import os  # noqa: E402
+import tempfile  # noqa: E402
+import threading  # noqa: E402
+import time  # noqa: E402
+
+from sources import Hit, folder_key  # noqa: E402
+
+BODY = bytes(range(256)) * (3 * 4096)  # 3 MB
+AUTH = "Basic " + base64.b64encode(b"frank:s3cret-pw").decode()
+
+
+class Server:
+    def __init__(self):
+        self.mode, self.requests, self.active, self.most = "ok", [], 0, 0
+        self.gate = threading.Event()
+        self.gate.set()
+        self.lock = threading.Lock()
+        owner = self
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_GET(self):
+                with owner.lock:
+                    owner.requests.append(dict(path=self.path, range=self.headers.get("Range")))
+                    n = len(owner.requests)
+                    owner.active += 1
+                    owner.most = max(owner.most, owner.active)
+                try:
+                    owner.gate.wait(10)
+                    if self.headers.get("Authorization") != AUTH or owner.mode == "401":
+                        self.send_response(401)
+                        self.send_header("Content-Length", "0")
+                        self.end_headers()
+                        return
+                    if owner.mode == "500":
+                        self.send_response(500)
+                        self.send_header("Content-Length", "0")
+                        self.end_headers()
+                        return
+                    start = 0
+                    rng = self.headers.get("Range")
+                    if rng:
+                        start = int(rng.split("=")[1].split("-")[0])
+                    part = BODY[start:]
+                    self.send_response(206 if rng else 200)
+                    if rng:
+                        self.send_header("Content-Range", "bytes %d-%d/%d" % (start, len(BODY) - 1, len(BODY)))
+                    self.send_header("Content-Length", str(len(part)))
+                    self.end_headers()
+                    if owner.mode == "drop" and n == 1:
+                        self.wfile.write(part[:1 << 20])
+                        self.wfile.flush()
+                        self.close_connection = True
+                        return
+                    self.wfile.write(part)
+                finally:
+                    with owner.lock:
+                        owner.active -= 1
+
+        self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self.url = "http://127.0.0.1:%d" % self.httpd.server_address[1]
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.gate.set()
+        self.httpd.shutdown()
+        self.httpd.server_close()
+
+
+class TestEasynewsDownloads(unittest.TestCase):
+    def setUp(self):
+        self.server = Server()
+        self.tmp = tempfile.TemporaryDirectory()
+        self.src, _, _, _ = make([(200, {}, reply([]))])
+
+    def tearDown(self):
+        self.server.close()
+        self.tmp.cleanup()
+
+    def folder(self, name="i1"):
+        d = os.path.join(self.tmp.name, name)
+        os.makedirs(d, exist_ok=True)
+        return d
+
+    def hit(self, name="A 001 (2001).cbz", h="h1"):
+        return Hit("easynews", h, name, len(BODY), key=h, link="%s/farm/443/%s.cbz/%s" % (self.server.url, h, urllib.parse.quote(name)))
+
+    def wait(self, folder, timeout=15):
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            p = self.src.progress().get(folder_key(folder))
+            if p and p.state in ("finished", "failed"):
+                return p
+            time.sleep(0.02)
+        self.fail("download never finished: %s" % self.src.progress())
+
+    def test_download_writes_part_then_renames(self):
+        d = self.folder()
+        self.src.download(self.hit(), d + os.sep)
+        p = self.wait(d)
+        self.assertEqual((p.state, p.progress), ("finished", 1.0))
+        self.assertEqual(os.listdir(d), ["A 001 (2001).cbz"])
+        with open(os.path.join(d, "A 001 (2001).cbz"), "rb") as f:
+            self.assertEqual(f.read(), BODY)
+
+    def test_resume_after_drop(self):
+        self.server.mode = "drop"
+        d = self.folder()
+        self.src.download(self.hit(), d)
+        self.assertEqual(self.wait(d).state, "finished")
+        self.assertEqual([r["range"] for r in self.server.requests], [None, "bytes=1048576-"])
+        with open(os.path.join(d, "A 001 (2001).cbz"), "rb") as f:
+            self.assertEqual(f.read(), BODY)
+
+    def test_part_from_earlier_run_resumes(self):
+        d = self.folder()
+        with open(os.path.join(d, "A 001 (2001).cbz.part"), "wb") as f:
+            f.write(BODY[:2 << 20])
+        self.src.download(self.hit(), d)
+        self.assertEqual(self.wait(d).state, "finished")
+        self.assertEqual([r["range"] for r in self.server.requests], ["bytes=2097152-"])
+        with open(os.path.join(d, "A 001 (2001).cbz"), "rb") as f:
+            self.assertEqual(f.read(), BODY)
+
+    def test_existing_file_is_not_overwritten(self):
+        d = self.folder()
+        with open(os.path.join(d, "A 001 (2001).cbz"), "wb") as f:
+            f.write(b"mine")
+        self.src.download(self.hit(), d)
+        p = self.wait(d)
+        self.assertEqual(p.state, "failed")
+        self.assertIn("already in the staging folder", p.error)
+        with open(os.path.join(d, "A 001 (2001).cbz"), "rb") as f:
+            self.assertEqual(f.read(), b"mine")
+        self.assertEqual(self.server.requests, [])
+
+    def test_filename_cannot_escape_folder(self):
+        d = self.folder("deep")
+        self.src.download(self.hit(name="..\\..\\evil.cbz"), d)
+        self.assertEqual(self.wait(d).state, "finished")
+        self.assertEqual(os.listdir(d), ["_.._evil.cbz"])
+        self.assertEqual(sorted(os.listdir(self.tmp.name)), ["deep"])
+
+    def test_gives_up_after_retries(self):
+        self.server.mode = "500"
+        d = self.folder()
+        self.src.download(self.hit(), d)
+        p = self.wait(d)
+        self.assertEqual(p.state, "failed")
+        self.assertIn("HTTP 500", p.error)
+        self.assertEqual(len(self.server.requests), easynews.RETRIES)
+
+    def test_401_fails_without_retrying(self):
+        self.server.mode = "401"
+        d = self.folder()
+        self.src.download(self.hit(), d)
+        p = self.wait(d)
+        self.assertEqual(p.state, "failed")
+        self.assertNotIn("s3cret", p.error)
+        self.assertEqual(len(self.server.requests), 1)
+
+    def test_two_at_a_time(self):
+        self.server.gate.clear()
+        folders = [self.folder("i%d" % n) for n in range(3)]
+        for n, d in enumerate(folders):
+            self.src.download(self.hit(h="h%d" % n), d)
+        end = time.monotonic() + 5
+        while self.server.active < 2 and time.monotonic() < end:
+            time.sleep(0.02)
+        time.sleep(0.3)
+        self.assertEqual(self.server.active, 2)
+        self.assertEqual(self.src.progress()[folder_key(folders[2])].state, "queued")
+        self.server.gate.set()
+        for d in folders:
+            self.assertEqual(self.wait(d).state, "finished")
+        self.assertEqual(self.server.most, 2)
