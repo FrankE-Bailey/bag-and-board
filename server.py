@@ -18,6 +18,7 @@ import naming
 import scoring
 import source_set
 from catalogue import DEAD_END, CatalogueError
+from editing import EditError, Editor
 import comicvine
 from comicvine import ComicVineBusy, ComicVineError
 from mylar_api import MylarApiError
@@ -66,7 +67,7 @@ class ApiError(Exception):
 
 def make_server(cfg, airdc, mylar_api, runner, downloads, host="127.0.0.1", port=None, feed=None, library=None,
                 catalogue=None, refresh=None, covers=None, cv=None, open_file=None, sources=None, position=None,
-                filer=None, journal=None):
+                filer=None, journal=None, editor=None):
     feed = feed or activity.FEED
     if position is None:
         def position():
@@ -132,6 +133,21 @@ def make_server(cfg, airdc, mylar_api, runner, downloads, host="127.0.0.1", port
             return upgrade_issues(comic_id)
         return cat_call("missing_issues", comic_id, mode, cfg.annuals_on, today())
 
+    def issue_keys(body):
+        """{issues: [{issue_id, annual}], status} as (issue_id, annual) pairs, or 400."""
+        bad = ApiError(400, 'Expected {issues: [{issue_id: "<id>", annual: false}], status: "Wanted" or "Skipped"}')
+        if not isinstance(body, dict) or not isinstance(body.get("issues"), list) or not body["issues"] \
+                or not isinstance(body.get("status"), str):
+            raise bad
+        keys = []
+        for i in body["issues"]:
+            iid = i.get("issue_id") if isinstance(i, dict) else None
+            annual = i.get("annual", False) if isinstance(i, dict) else None
+            if not isinstance(iid, str) or not re.fullmatch(r"[\w-]{1,40}", iid) or not isinstance(annual, bool):
+                raise bad
+            keys.append((iid, 1 if annual else 0))
+        return keys
+
     def cat_call(name, *a):
         if catalogue is None:
             raise ApiError(503, "The catalogue isn't loaded")
@@ -174,7 +190,7 @@ def make_server(cfg, airdc, mylar_api, runner, downloads, host="127.0.0.1", port
             if row is None:
                 raise ApiError(404, "No such series")
             return {"series": row, "issues": cat_call("gallery", m.group(1), today(), cfg.annuals_on),
-                    "library": index_state()}
+                    "detail": cat_call("series_detail", m.group(1)), "library": index_state()}
         if method == "GET" and path == "/api/dead-ends":
             return {"issues": cat_call("dead_ends", today(), cfg.annuals_on)}
         m = re.fullmatch(r"/api/cover/issue/([^/]+)/([^/]+)", path)
@@ -229,7 +245,8 @@ def make_server(cfg, airdc, mylar_api, runner, downloads, host="127.0.0.1", port
                     "library_roots": roots(), "comicvine": comicvine.ready(cv), "comicvine_from": cv_from(),
                     "rules": cat_call("settings_get", "rules", scoring.DEFAULT_RULES), "rule_types": list(scoring.TYPES),
                     "switchover": position(), "naming": cat_call("settings_get", "naming", naming.DEFAULT_TEMPLATE),
-                    "naming_default": naming.DEFAULT_TEMPLATE}
+                    "naming_default": naming.DEFAULT_TEMPLATE,
+                    "catalogue_edited": bool(cat_call("settings_get", "catalogue_edited", False))}
         if method == "POST" and path == "/api/naming/preview":
             return naming_preview(body.get("template") if isinstance(body, dict) else None)
         if method == "POST" and path == "/api/settings/comicvine":
@@ -240,6 +257,8 @@ def make_server(cfg, airdc, mylar_api, runner, downloads, host="127.0.0.1", port
                 pos = body["switchover"]
                 if type(pos) is not int or pos not in SWITCHOVER:
                     raise ApiError(400, "switchover must be 1, 2 or 3")
+                if pos < 3 and cat_call("settings_get", "catalogue_edited", False):
+                    raise ApiError(409, "Your edits would be overwritten by Mylar's")
                 cat_call("settings_set", "switchover", pos)
                 with health_lock:
                     health_cache["v"] = None
@@ -374,6 +393,21 @@ def make_server(cfg, airdc, mylar_api, runner, downloads, host="127.0.0.1", port
                 raise ApiError(404, str(e))
             except OSError as e:
                 raise ApiError(500, str(e))
+        m = re.fullmatch(r"/api/series/([^/]+)/(issues/status|edit)", path)
+        if method == "POST" and m:
+            if editor is None:
+                raise ApiError(503, "Editing isn't set up")
+            cid = m.group(1)
+            try:
+                if m.group(2) == "edit":
+                    if not isinstance(body, dict):
+                        raise ApiError(400, "Expected {paused, skip_annuals} or {name, year, publisher, location}")
+                    return editor.set_series(cid, body)
+                return editor.set_issues(cid, issue_keys(body), body["status"])
+            except EditError as e:
+                raise ApiError(e.status, str(e))
+            except CatalogueError as e:
+                raise ApiError(503, "Catalogue unreadable: %s" % e)
         if method == "GET" and path == "/api/journal":
             if journal is None:
                 raise ApiError(503, "The journal isn't set up")
@@ -695,7 +729,9 @@ def main():
                        on_searched=lambda cid, out: cat.record_searches(cid, out, time.time()))
     os.makedirs(os.path.join(HERE, "data"), exist_ok=True)
     # filing (positions 2 and 3): every folder made, file moved and file binned is journalled, so it can be undone
-    journal = Journal(cfg.app_db)
+    # editing (position 3): an edit batch is undone through the editor, which re-matches the library after a folder
+    journal = Journal(cfg.app_db, revert=lambda change: editor.revert(change))
+    editor = Editor(cat, journal, position, lib.roots_now, lib.wake)
     filer = Filer(cat, lib, journal, cfg.staging_dir, lambda: cat.settings_get("naming", naming.DEFAULT_TEMPLATE),
                   position, mylar=mylar)
     dl = DownloadManager(airdc, mylar, runner, cfg.staging_dir, cfg.mylar_db, on_upgrade=lib.note, store=cat,
@@ -709,7 +745,7 @@ def main():
     cov = Covers(cat, os.path.join(HERE, "data", "covers"),
                  mylar_cache_dir=os.path.join(os.path.dirname(os.path.abspath(cfg.mylar_db)), "cache"))
     srv = make_server(cfg, airdc, mylar, runner, dl, library=lib, catalogue=cat, refresh=refresh, covers=cov, cv=cv,
-                      sources=srcs, position=position, filer=filer, journal=journal)
+                      sources=srcs, position=position, filer=filer, journal=journal, editor=editor)
     log.info("Serving on http://localhost:%d", cfg.port)
     try:
         srv.serve_forever()

@@ -136,6 +136,14 @@ class FakeFiler:
         return ["Restore q:\\B\\b1.cbz from the Recycle Bin"]
 
 
+class UndoFiler:
+    def __init__(self, journal):
+        self.journal = journal
+
+    def undo(self, batch_id):
+        return self.journal.undo(batch_id)
+
+
 class FakeJournal:
     def batches(self, limit=100):
         return [dict(id="b1", kind="rename", title="Renamed 1 file", at=1.0, undone_at=None, entries=[])]
@@ -226,7 +234,7 @@ SOURCES = {"easynews": {"enabled": True, "user": "frank", "password": "PW-easy-1
 
 class TestServer(unittest.TestCase):
     def start(self, airdc_status="ok", library=None, refresh=None, cv=None, covers=False, sources=False, filer=None,
-              journal=None):
+              journal=None, editing=False):
         self.tmp = tempfile.TemporaryDirectory()
         db = os.path.join(self.tmp.name, "mylar.db")
         make_fixture_db(db)
@@ -240,10 +248,17 @@ class TestServer(unittest.TestCase):
         self.mylar_fake, self.opened = FakeMylar(), []
         self.covers = FakeCovers(self.tmp.name) if covers else None
         self.sources = SourceSet(self.cat, FakeAir(airdc_status), self.cfg, build=FakeSource) if sources else None
+        editor = None
+        if editing:  # the real editor and journal on this catalogue; undo goes through the filer as in the app
+            from editing import Editor
+            from journal import Journal
+            journal = Journal(self.cat.path, revert=lambda ch: editor.revert(ch))
+            editor = Editor(self.cat, journal, lambda: self.cat.settings_get("switchover", 1), lambda: (self.tmp.name,))
+            filer = UndoFiler(journal)
         self.srv = server.make_server(self.cfg, FakeAir(airdc_status), self.mylar_fake, self.runner, self.dl, port=0,
                                       feed=self.feed, library=library, catalogue=self.cat, refresh=refresh,
                                       covers=self.covers, cv=cv, open_file=self.opened.append, sources=self.sources,
-                                      filer=filer, journal=journal)
+                                      filer=filer, journal=journal, editor=editor)
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
         self.base = "http://127.0.0.1:%d" % self.srv.server_address[1]
         self.bodies = []
@@ -774,6 +789,87 @@ class TestServer(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestEditRoutes(unittest.TestCase):
+    start, call, tearDown = TestServer.start, TestServer.call, TestServer.tearDown
+
+    def open(self, position=3):
+        self.start(editing=True)
+        if position != 1:
+            self.assertEqual(self.call("/api/settings", {"switchover": position})[0], 200)
+
+    def skip(self, iid="a2", status="Skipped"):
+        return self.call("/api/series/A/issues/status", {"issues": [{"issue_id": iid, "annual": False}],
+                                                         "status": status})
+
+    def gallery_status(self, iid="a2"):
+        g = self.call("/api/series/A/gallery")[1]
+        return next(i["status"] for i in g["issues"] if i["issue_id"] == iid)
+
+    def test_edit_routes_closed_below_3(self):
+        self.open(2)
+        self.assertEqual(self.skip(), (409, {"error": "Editing opens at position 3"}))
+        self.assertEqual(self.call("/api/series/A/edit", {"paused": True})[0], 409)
+        self.assertEqual(self.gallery_status(), "Wanted")
+
+    def test_skip_and_undo_through_history(self):
+        self.open()
+        st, b = self.skip()
+        self.assertEqual((st, b["changed"]), (200, 1))
+        self.assertEqual(self.gallery_status(), "Skipped")
+        [h] = self.call("/api/journal")[1]["batches"]
+        self.assertEqual((h["id"], h["kind"], h["title"]), (b["batch"], "edit", "Skipped 1 issue of Series A (2020)"))
+        self.assertEqual(h["entries"][0]["change"]["label"], "Series A #2")
+        self.assertEqual(self.call("/api/journal/%s/undo" % b["batch"], {}), (200, {"problems": []}))
+        self.assertEqual(self.gallery_status(), "Wanted")
+
+    def test_series_edit_and_detail_in_gallery(self):
+        self.open()
+        st, b = self.call("/api/series/A/edit", {"paused": True})
+        self.assertEqual((st, b["series"]["paused"]), (200, True))
+        d = self.call("/api/series/A/gallery")[1]["detail"]
+        self.assertEqual((d["name"], d["paused"], d["skip_annuals"]), ("Series A", True, False))
+        self.assertEqual(self.call("/api/series?mode=wanted")[1]["series"], [])
+
+    def test_switch_back_blocked_after_an_edit(self):
+        self.open()
+        self.skip()
+        self.assertTrue(self.call("/api/settings")[1]["catalogue_edited"])
+        for pos in (1, 2):
+            self.assertEqual(self.call("/api/settings", {"switchover": pos}),
+                             (409, {"error": "Your edits would be overwritten by Mylar's"}))
+        self.assertEqual(self.call("/api/settings", {"switchover": 3})[0], 200)
+        self.assertEqual(self.call("/api/settings")[1]["switchover"], 3)
+
+    def test_switch_back_allowed_before_any_edit(self):
+        self.open()
+        self.assertFalse(self.call("/api/settings")[1]["catalogue_edited"])
+        self.assertEqual(self.call("/api/settings", {"switchover": 2})[0], 200)
+
+    def test_edit_routes_need_json_and_local(self):
+        self.open()
+        req = urllib.request.Request(self.base + "/api/series/A/issues/status", method="POST",
+                                     data=b'{"issues": [{"issue_id": "a2"}], "status": "Skipped"}')
+        req.add_header("Content-Type", "text/plain")
+        with self.assertRaises(urllib.error.HTTPError):
+            urllib.request.urlopen(req, timeout=10)
+        self.assertEqual(self.gallery_status(), "Wanted")
+
+    def test_bad_bodies_400(self):
+        self.open()
+        path = "/api/series/A/issues/status"
+        for body in ({"status": "Skipped"}, {"issues": [], "status": "Skipped"}, {"issues": [{"issue_id": 5}],
+                     "status": "Skipped"}, {"issues": [{"issue_id": "a2", "annual": "no"}], "status": "Skipped"},
+                     {"issues": [{"issue_id": "a2"}], "status": "Ignored"}, [1]):
+            self.assertEqual(self.call(path, body)[0], 400, body)
+        self.assertEqual(self.call("/api/series/A/edit", {"name": ""})[0], 400)
+        self.assertEqual(self.call("/api/series/nope/edit", {"paused": True})[0], 404)
+        self.assertEqual(self.gallery_status(), "Wanted")
+
+    def test_no_editor_503(self):
+        self.start()
+        self.assertEqual(self.skip()[0], 503)
 
 
 class TestSourceSettings(unittest.TestCase):

@@ -8,7 +8,7 @@ ComicVine) but cached in the scratch folder given.
 
     python tools/devserver.py <scratch folder> [port] [--filing]
 
---filing: switchover position 2 over a made-up library in the scratch folder. Two series of the copy are pointed at
+--filing: switchover position 2 (set 3 in Settings to try editing) over a made-up library in the scratch folder. Two series of the copy are pointed at
 scratch folders holding fake comics (one to rename, one duplicate, one variant), one fake download waits in scratch
 staging to be filed, and the Recycle Bin is a scratch folder. The real library, staging and Recycle Bin are never used.
 """
@@ -162,7 +162,7 @@ def main():
     cat = Catalogue(copy)
     if not cat.settings_get("catalogue_edited", False):  # an edited catalogue is no longer Mylar's to overwrite
         cat.sync_from_mylar(cfg.mylar_db)  # reads mylar.db only; brings Mylar's cover URLs into the copy
-    filer = journal = None
+    filer = journal = editor = None
     if filing_mode:
         import shutil
         from downloads import DownloadManager
@@ -184,7 +184,12 @@ def main():
 
         def position():
             return cat.settings_get("switchover", 1)
-        journal = Journal(copy, recycle=to_bin)
+        journal = Journal(copy, recycle=to_bin, revert=lambda change: editor.revert(change))
+        import threading
+        from editing import Editor
+        # editing over the scratch library; a folder edit re-matches it with one pass on a thread
+        editor = Editor(cat, journal, position, lambda: (lib_root,),
+                        lambda: threading.Thread(target=lib.run_once, daemon=True).start())
         filer = Filer(cat, lib, journal, staging, lambda: cat.settings_get("naming", __import__("naming").DEFAULT_TEMPLATE),
                       position, mylar=Mylar(), recycle=to_bin)
     else:
@@ -203,7 +208,7 @@ def main():
         dl.start()
     srv = server.make_server(cfg, Air(), Mylar(), runner, dl, port=port, library=lib, catalogue=cat, covers=cov,
                              cv=cv, open_file=lambda p: activity.FEED.add("mylar", "dev server: would open %s" % p),
-                             sources=srcs, filer=filer, journal=journal)
+                             sources=srcs, filer=filer, journal=journal, editor=editor)
     print("dev server on http://127.0.0.1:%d (catalogue copy %s)" % (port, copy), flush=True)
     srv.serve_forever()
 
