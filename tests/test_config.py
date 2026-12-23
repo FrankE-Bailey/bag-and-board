@@ -49,6 +49,24 @@ class TestConfigCatalogue(unittest.TestCase):
         self.assertNotIn("someuser", repr(got))
         self.assertEqual(config.mylar_indexers(os.path.join(self.tmp.name, "missing.ini")), [])
 
+    def test_starts_without_mylar_ini(self):
+        ti = os.path.join(self.tmp.name, "config.ini")
+        with open(ti, "w", encoding="utf-8") as f:
+            f.write(BASE + "[comicvine]\napi_key = TOOLKEY\n[app]\nannuals_on = true\n")
+        cfg = config.load(ti, os.path.join(self.tmp.name, "no-mylar", "config.ini"))
+        self.assertEqual((cfg.comicvine_key, cfg.comicvine_from, cfg.annuals_on, cfg.mylar_api_key),
+                         ("TOOLKEY", "app", True, ""))
+
+    def test_own_annuals_setting_wins(self):
+        self.assertFalse(self.load("[app]\nannuals_on = false\n", "annuals_on = True\n").annuals_on)
+        self.assertTrue(self.load("", "annuals_on = True\n").annuals_on)  # not set here: Mylar's still counts
+        self.assertFalse(self.load("", "").annuals_on)
+
+    def test_comicvine_key_says_where_it_came_from(self):
+        self.assertEqual(self.load("[comicvine]\napi_key = TOOLKEY\n", "comicvine_api = M\n").comicvine_from, "app")
+        self.assertEqual(self.load("", "comicvine_api = MYLARKEY\n").comicvine_from, "mylar")
+        self.assertEqual(self.load("", "").comicvine_from, "")
+
     def test_no_comicvine_key(self):
         self.assertEqual(self.load("", "").comicvine_key, "")
 

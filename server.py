@@ -85,7 +85,7 @@ def make_server(cfg, airdc, mylar_api, runner, downloads, host="127.0.0.1", port
             if not force and health_cache["v"] and time.monotonic() - health_cache["t"] < 15:
                 return health_cache["v"]
         err = refresh.status().get("sync_error") if refresh is not None else None
-        if err:
+        if err and position() < 3:  # at position 3 the Mylar sync is off on purpose
             cat = "Mylar sync failed: %s" % err
         else:
             try:
@@ -226,6 +226,7 @@ def make_server(cfg, airdc, mylar_api, runner, downloads, host="127.0.0.1", port
         if method == "GET" and path == "/api/settings":
             return {"display": cat_call("settings_get", "display", DISPLAY_DEFAULT), "fields": FIELDS,
                     "library_roots": roots(), "comicvine": cv is not None,
+                    "comicvine_from": getattr(cfg, "comicvine_from", ""),
                     "rules": cat_call("settings_get", "rules", scoring.DEFAULT_RULES), "rule_types": list(scoring.TYPES),
                     "switchover": position(), "naming": cat_call("settings_get", "naming", naming.DEFAULT_TEMPLATE),
                     "naming_default": naming.DEFAULT_TEMPLATE}

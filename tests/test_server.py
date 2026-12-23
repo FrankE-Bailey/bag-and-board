@@ -601,6 +601,7 @@ class TestServer(unittest.TestCase):
         self.assertEqual(b["fields"], ["number", "year", "cover_date", "tags", "group", "height", "source", "size"])
         self.assertEqual(b["display"], server.DISPLAY_DEFAULT)
         self.assertEqual((b["library_roots"], b["comicvine"]), (["q:\\Comics"], False))
+        self.assertEqual(b["comicvine_from"], "")
         new = {"cards": ["height", "number"], "list": ["size", "year", "tags"]}
         self.assertEqual(self.call("/api/settings", {"display": new}), (200, {"display": new}))
         self.assertEqual(self.call("/api/settings")[1]["display"], new)  # order kept
@@ -641,6 +642,11 @@ class TestServer(unittest.TestCase):
         self.tearDown()
         self.start(library=lib)
         self.assertEqual(self.call("/api/naming/preview", {"template": "{series} {number}"}), (200, {"old": None, "new": None}))
+
+    def test_health_catalogue_ok_with_sync_off_at_position_3(self):
+        self.start(refresh=FakeRefresh(dict(REFRESH_OK, sync_error="off (switchover position 3)")))
+        self.cat.settings_set("switchover", 3)
+        self.assertEqual(self.call("/api/health")[1]["catalogue"], "ok")  # the sync is off on purpose, not failing
 
     def test_health_mylar_off_at_position_3(self):
         self.start()

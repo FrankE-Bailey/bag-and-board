@@ -251,7 +251,9 @@ export function render(root) {
       rulesSection(),
       el("div", {class: "setting"}, el("h3", {text: "Library"}),
         el("div", {class: "small", text: "Library folders indexed: " + (S.library_roots.length ? S.library_roots.join(" ; ") : "none yet")}),
-        el("div", {class: "small", text: "ComicVine key: " + (S.comicvine ? "set" : "not set — Add series needs one in config.ini")})));
+        el("div", {class: "small", text: "ComicVine key: " + (!S.comicvine ? "not set — Add series needs one in config.ini"
+          : S.comicvine_from === "mylar" ? "borrowed from Mylar's config.ini — put your own in this app's config.ini to run without Mylar"
+          : "set")})));
   }
   Promise.all([api("/api/settings"), api("/api/settings/sources").catch(() => null)])
     .then(([s, src]) => { if (gone) return; S = s; if (src) takeSources(src); draw(); })
