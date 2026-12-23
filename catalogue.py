@@ -28,7 +28,8 @@ _CANDIDATE = "(location is null or location = '' or status = 'Wanted') and statu
 _CANDIDATE_DISK = ("status not in (?, ?) and not exists (select 1 from files f where f.comic_id = issues.comic_id "
                    "and f.issue_id = issues.issue_id and f.annual = issues.annual and f.variant is null)")
 MISSING_FILE = "Missing file"  # Mylar says Downloaded, but no file for it is on disk
-WANTED = ("Wanted", MISSING_FILE)
+WANTED = ("Wanted", "Snatched", MISSING_FILE)  # Snatched with no file: the grab never arrived, so still wanted
+PAUSED = "Paused"  # a series status (Mylar's own value): out of Wanted and searches until resumed
 DEAD_END = "Dead end"  # the last two searches found nothing: skipped by series searches for a while
 DEAD_END_FOR = 14 * 86400.0
 FILE_COLS = ("key", "path", "size", "mtime", "height", "comic_id", "issue_id", "annual", "how", "reason", "tags",
@@ -135,18 +136,19 @@ class Catalogue:
         c = self._conn()
         try:
             c.execute("begin immediate")
-            r = c.execute("select name from series where comic_id = ?", (comic_id,)).fetchone()
+            r = c.execute("select name, status from series where comic_id = ?", (comic_id,)).fetchone()
             if r is None:
                 c.execute("rollback")
                 return 0
+            status = "Skipped" if r[1] == PAUSED else "Wanted"  # a refresh racing a pause adds nothing wanted
             added = 0
             for i in issues:
                 cur = c.execute("""
                     insert into issues (issue_id, comic_id, series_name, number, int_number, status, location,
                                         issue_date, release_date, annual, deleted, cover_url, source)
-                    values (?, ?, ?, ?, ?, 'Wanted', null, ?, ?, 0, 0, ?, 'comicvine')
+                    values (?, ?, ?, ?, ?, ?, null, ?, ?, 0, 0, ?, 'comicvine')
                     on conflict(issue_id, comic_id, annual) do nothing""",
-                    (i["issue_id"], comic_id, r[0], i["number"], comicvine.int_number(i["number"]),
+                    (i["issue_id"], comic_id, r[0], i["number"], comicvine.int_number(i["number"]), status,
                      i.get("cover_date"), i.get("store_date"), i.get("cover_url")))
                 if cur.rowcount:
                     added += 1
@@ -199,6 +201,17 @@ class Catalogue:
         return self._read(lambda c: {"series": c.execute("select count(*) from series").fetchone()[0],
                                      "issues": c.execute("select count(*) from issues").fetchone()[0]})
 
+    def series_detail(self, comic_id: str):
+        """What the edit controls show: the series' details and its pause and skip-annuals flags."""
+        def q(c):
+            r = c.execute("select comic_id, name, year, publisher, location, status, skip_annuals from series "
+                          "where comic_id = ?", (comic_id,)).fetchone()
+            if r is None:
+                return None
+            return dict(comic_id=r[0], name=r[1], year=r[2], publisher=r[3], location=r[4],
+                        paused=r[5] == PAUSED, skip_annuals=bool(r[6]))
+        return self._read(q)
+
     def series_label(self, comic_id: str) -> str:
         def q(c):
             r = c.execute("select name, year from series where comic_id = ?", (comic_id,)).fetchone()
@@ -217,9 +230,9 @@ class Catalogue:
         def q(c):
             counts = {}
             for i in _missing(c, None, "all", annuals_on, today):
-                m = counts.setdefault(i["comic_id"], [0, 0])
-                m[0] += 1
-                m[1] += i["status"] in WANTED
+                counts.setdefault(i["comic_id"], [0, 0])[0] += 1
+            for i in _missing(c, None, "wanted", annuals_on, today):  # leaves out paused series, skipped annuals
+                counts[i["comic_id"]][1] += 1
             out = []
             for cid, name, year, pub, have, total in c.execute(
                     "select comic_id, name, year, publisher, have, total from series order by rowid"):
@@ -444,11 +457,11 @@ class Catalogue:
                 elif _mylar_has(status, loc):
                     n["have"] += 1
             out = []
-            for cid, name, year, pub, status in c.execute(
-                    "select comic_id, name, year, publisher, status from series order by rowid"):
+            for cid, name, year, pub, status, skip in c.execute(
+                    "select comic_id, name, year, publisher, status, skip_annuals from series order by rowid"):
                 n = counts.get(cid, dict(total=0, have=0, digital=0, scans=0, ongoing=False))
                 out.append(dict(comic_id=cid, name=name, year=year, publisher=pub, status=status,
-                                wanted=wanted.get(cid, 0), **n))
+                                paused=status == PAUSED, skip_annuals=bool(skip), wanted=wanted.get(cid, 0), **n))
             return out
         return self._read(q)
 
@@ -460,6 +473,8 @@ class Catalogue:
             from_disk = _indexed(c)
             files = _files_by_issue(c, comic_id)
             dead = _dead_end_history(c, comic_id)
+            skip = c.execute("select skip_annuals from series where comic_id = ?", (comic_id,)).fetchone()
+            skip_annuals = bool(skip and skip[0])
             out = []
             for r, annual in _gallery_rows(c, comic_id, annuals_on):
                 iid, cid, num, status, loc, idate, rdate, source = r
@@ -470,6 +485,8 @@ class Catalogue:
                          cover_date=idate or None, release_date=rdate or None, source=source,
                          files=mine, best=_best(mine), variants=variants, retry_after=None)
                 i["status"] = _issue_status(status, loc, mine, d, today, from_disk)
+                if annual and skip_annuals and i["status"] in _SEARCHABLE:
+                    i["status"] = "Skipped"
                 if i["status"] in _SEARCHABLE:
                     retry = _dead_until(dead.get((cid, iid, a), []), now)
                     if retry is not None:
@@ -587,7 +604,12 @@ def _issue_status(status, loc, files, date, today, from_disk):
         return NOT_OUT
     if from_disk and status == "Downloaded":
         return MISSING_FILE
-    return status
+    return wanted_state(status)
+
+
+def wanted_state(status) -> str:
+    """Mylar's issue statuses, read as the app's two: Wanted (Wanted, Snatched, Missing file) or Skipped."""
+    return "Wanted" if status in WANTED else "Skipped"
 
 
 def _dead_end_history(c, comic_id):
@@ -663,6 +685,10 @@ def _candidates(c, comic_id, annuals_on):
 def _missing(c, comic_id, mode, annuals_on, today):
     res = []
     from_disk = _indexed(c)
+    held = {}  # comic_id -> (paused, skip annuals): wanted mode leaves those out
+    if mode == "wanted":
+        held = {cid: (st == PAUSED, bool(sk)) for cid, st, sk in
+                c.execute("select comic_id, status, skip_annuals from series")}
     for r, annual in _candidates(c, comic_id, annuals_on):
         iid, cid, name, num, _, status, idate, rdate = r
         d = mylar_db._effective_date(rdate, idate)
@@ -670,8 +696,12 @@ def _missing(c, comic_id, mode, annuals_on, today):
             continue
         if from_disk and status == "Downloaded":  # Mylar has it, the disk doesn't
             status = MISSING_FILE
-        if mode == "wanted" and status not in WANTED:
-            continue
+        if status == "Snatched":
+            status = "Wanted"
+        if mode == "wanted":
+            paused, skip_annuals = held.get(cid, (False, False))
+            if status not in WANTED or paused or (annual and skip_annuals):
+                continue
         year = int(d[:4]) if d else None
         res.append(dict(issue_id=iid, comic_id=cid, series=name, number=str(num),
                         year=year, status=status, annual=annual))

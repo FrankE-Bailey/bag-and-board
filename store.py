@@ -52,6 +52,10 @@ MIGRATIONS = [
                           op text not null, src text, dst text);
     create index journal_by_batch on journal(batch);
     """,
+    # Editing: a series whose annuals aren't wanted (pause uses Mylar's own series status, 'Paused')
+    """
+    alter table series add column skip_annuals integer not null default 0;
+    """,
 ]
 
 

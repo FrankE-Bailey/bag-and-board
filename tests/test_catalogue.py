@@ -506,7 +506,7 @@ class TestGallery(ReadModelCase):
         g = self.gallery()
         got = {k[0]: i["status"] for k, i in g.items()}
         self.assertEqual(got, {"a1": "Have digital", "a2": "Dead end", "a3": "Have", "a4": "Not out yet",
-                               "a5": "Archived", "a6": "Skipped", "a7": "Ignored", "aa1": "Wanted"})
+                               "a5": "Skipped", "a6": "Skipped", "a7": "Skipped", "aa1": "Wanted"})
         self.assertEqual(g[("a2", False)]["retry_after"], 2000.0 + catalogue.DEAD_END_FOR)
         self.assertIsNone(g[("a1", False)]["retry_after"])
         b = {k[0]: i["status"] for k, i in self.gallery("B").items()}
@@ -599,6 +599,92 @@ class TestSettings(CatalogueCase):
         self.assertEqual(self.cat.settings_get("display", None), {"cards": ["number"], "list": ["year"]})
         self.cat.settings_set("display", {"cards": []})
         self.assertEqual(self.cat.settings_get("display", None), {"cards": []})
+
+
+class TestWantedMeaning(CatalogueCase):
+    """Two states: Wanted (Mylar's Wanted, Snatched, or Downloaded with no file) and Skipped (the rest)."""
+
+    def sql(self, q, *args):
+        c = store.open_db(self.cat.path)
+        try:
+            with c:
+                c.execute(q, args)
+        finally:
+            c.close()
+
+    def ids(self, mode, cid="A", annuals=True):
+        return [i["issue_id"] for i in self.cat.missing_issues(cid, mode, annuals, TODAY)]
+
+    def statuses(self, cid="A"):
+        return {(i["issue_id"], i["annual"]): i["status"] for i in self.cat.gallery(cid, TODAY, True, now=0.0)}
+
+    def wanted_series(self):
+        return {s["comic_id"]: s["wanted"] for s in self.cat.list_series("wanted", True, TODAY)}
+
+    def test_mylar_statuses_map_to_two_states(self):
+        self.assertEqual([catalogue.wanted_state(s) for s in ("Wanted", "Snatched", "Missing file", "Skipped",
+                                                               "Ignored", "Archived", None)],
+                         ["Wanted", "Wanted", "Wanted", "Skipped", "Skipped", "Skipped", "Skipped"])
+
+    def test_snatched_with_no_file_is_wanted(self):
+        self.sql("update issues set status = 'Snatched' where issue_id = 'a3'")
+        self.assertEqual(self.ids("wanted"), ["a2", "a3", "aa1"])
+        self.assertEqual(self.wanted_series()["A"], 3)
+        self.assertEqual(self.statuses()[("a3", False)], "Wanted")
+
+    def test_skipped_ignored_archived_leave_wanted(self):
+        for st in ("Skipped", "Ignored", "Archived"):
+            self.sql("update issues set status = ? where issue_id = 'a2'", st)
+            self.assertNotIn("a2", self.ids("wanted"), st)
+            self.assertEqual(self.statuses()[("a2", False)], "Skipped", st)
+        self.sql("update issues set status = 'Skipped' where issue_id = 'a2'")
+        self.assertIn("a2", self.ids("all"))  # "all" still lists every issue with no file
+
+    def test_paused_series_leaves_wanted(self):
+        self.sql("update series set status = 'Paused' where comic_id = 'A'")
+        self.assertEqual(self.ids("wanted"), [])
+        self.assertNotIn("A", self.wanted_series())
+        self.assertEqual(self.ids("all"), ["a2", "a3", "a6", "aa1"])
+        a = {s["comic_id"]: s for s in self.cat.shelf(TODAY, True)}["A"]
+        self.assertEqual((a["paused"], a["skip_annuals"], a["wanted"]), (True, False, 0))
+
+    def test_skip_annuals_only_series_leaves_wanted(self):
+        self.sql("update series set skip_annuals = 1 where comic_id = 'A'")
+        self.assertEqual(self.ids("wanted"), ["a2"])
+        self.assertEqual(self.statuses()[("aa1", True)], "Skipped")
+        self.sql("update issues set status = 'Skipped' where issue_id = 'a2'")
+        self.assertNotIn("A", self.wanted_series())
+        self.assertEqual(self.ids("wanted", annuals=True), [])
+
+    def test_new_issues_of_a_paused_series_arrive_skipped(self):
+        self.sql("update series set status = 'Paused' where comic_id = 'A'")
+        self.cat.add_cv_issues("A", [cvi("a9", "9")], now=1.0)
+        self.cat.add_cv_issues("B", [cvi("b9", "9")], now=1.0)
+        c = store.open_db(self.cat.path)
+        try:
+            got = dict(c.execute("select issue_id, status from issues where issue_id in ('a9', 'b9')").fetchall())
+        finally:
+            c.close()
+        self.assertEqual(got, {"a9": "Skipped", "b9": "Wanted"})
+
+    def test_cv_refresh_never_changes_series_details(self):
+        before = self.cat.series_detail("A")
+        self.cat.add_cv_issues("A", [cvi("a9", "9")], now=1.0)
+        self.cat.cv_failed("A", 2.0, "boom")
+        self.assertEqual(self.cat.series_detail("A"), before)
+
+    def test_filing_info_ignores_pause_and_skip(self):
+        before = self.cat.filing_info("A", "a2", 0)
+        self.sql("update series set status = 'Paused', skip_annuals = 1 where comic_id = 'A'")
+        self.sql("update issues set status = 'Skipped' where issue_id = 'a2'")
+        self.assertEqual(self.cat.filing_info("A", "a2", 0), before)
+
+    def test_series_detail(self):
+        d = self.cat.series_detail("A")
+        self.assertEqual(set(d), {"comic_id", "name", "year", "publisher", "location", "paused", "skip_annuals"})
+        self.assertEqual((d["name"], d["year"], d["publisher"], d["paused"], d["skip_annuals"]),
+                         ("Series A", "2020", "Pub A", False, False))
+        self.assertIsNone(self.cat.series_detail("nope"))
 
 
 class TestFilingInfo(CatalogueCase):
