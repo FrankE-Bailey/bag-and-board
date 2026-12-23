@@ -275,3 +275,22 @@ class TestOneBookRejectsSingles(unittest.TestCase):
     def test_marked_volumes_still_fine_with_a_subtitle(self):
         self.assertEqual(self.j("Gwenpool, The Unbelievable v05 - Lost In The Plot (2018) (Digital) (Kileko-Empire).cbr",
                                 series="The Unbelievable Gwenpool: Lost In The Plot", year=2018, format="trade")[1], 5)
+
+
+class TestTradeNameShapes(unittest.TestCase):
+    """Final review: dotted names, and a run volume before an issue number."""
+    NM = dict(series="The New Mutants", number="5", year=1983, format="trade", count=107)
+    TWD = dict(series="The Walking Dead", number="5", year=2006, format="trade", count=32)
+
+    def j(self, name, issue):
+        import matcher
+        return matcher.judge(name, issue, 1, 0)[0]
+
+    def test_dotted(self):
+        self.assertIsNotNone(self.j("The.New.Mutants.005.1983.cbr", self.NM))
+        self.assertIsNotNone(self.j("The.Walking.Dead.Vol.05.2006.cbz", self.TWD))
+        self.assertIsNone(self.j("The.Walking.Dead.Vol.06.2007.cbz", self.TWD))
+
+    def test_run_volume_then_issue(self):
+        self.assertIsNotNone(self.j("The New Mutants v1 005 (1983).cbr", self.NM))
+        self.assertIsNone(self.j("The New Mutants v1 006 (1983).cbr", self.NM))

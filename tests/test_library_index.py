@@ -593,3 +593,11 @@ class TestTradesInIndex(unittest.TestCase):
 
     def test_three_column_series_rows_still_build(self):
         self.assertEqual(li.match_file(r"q:\L\A\Series A 002 (2020).cbz", index()), ("A", "a2", 0, "number", None))
+
+
+class TestRunVolumeInIndex(unittest.TestCase):
+    def test_v1_issue_files_in_a_mislabelled_trade_series(self):
+        idx = li.SeriesIndex.build([("N", "The New Mutants", r"q:\L\N", "trade")],
+                                   [("N", "n1", 0, "1", "1983-03-01", None, None),
+                                    ("N", "n5", 0, "5", "1983-07-01", None, None)], {})
+        self.assertEqual(li.match_file(r"q:\L\N\The New Mutants v1 005 (1983).cbr", idx), ("N", "n5", 0, "number", None))

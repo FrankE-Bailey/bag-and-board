@@ -189,18 +189,28 @@ def parse_trade(filename: str):
     if p is None:
         return None
     base = filename.rpartition(".")[0].replace("_", " ")
+    base = re.sub(r"(\d)\.((?:19[3-9]|20[0-3])\d)(?!\d)", r"\1 \2", base)  # dotted names, as parse_filename
+    base = re.sub(r"(?<!\d)\.|\.(?!\d)", " ", base)
     text = re.sub(r"[\(\[][^\)\]]*[\)\]]", " ", base)
     text = re.sub(r"\s+of\s+\d+", " ", text, flags=re.I)
     text = re.sub(r"\s+", " ", text).strip()
+    year = p.year
+    end = re.search(r"\s((?:19[3-9]|20[0-3])\d)$", text)
+    # a bare year at the end after another number ("The.Walking.Dead.Vol.05.2006") is the date, not a number
+    if end and (int(end.group(1)) == year or (year is None and re.search(r"\d", text[:end.start()]))):
+        year, text = int(end.group(1)), text[:end.start()]
     m = _MARKER.search(text)
-    if m:
+    if m and re.fullmatch(r"\s*#?\d{1,4}(?:\.\d+)?\s*", text[m.end():]):
+        # "The New Mutants v1 005": a run volume, then the issue number
+        head, tail, number, marked = text[:m.start()], "", text[m.end():].strip(" #"), False
+    elif m:
         head, tail, number, marked = text[:m.start()], text[m.end():], m.group(1), True
     else:
         t = _TRAILING_NUMBER.search(text)
         head, tail, number, marked = (text[:t.start()], "", t.group(1), False) if t else (text, "", None, False)
     clean = lambda x: re.sub(r"\s+", " ", _FORMAT_WORDS.sub(" ", x)).strip(" -#")  # noqa: E731
     return TradeParsed(head=clean(head), tail=clean(tail), number=normalise_issue(number) if number else None,
-                       marked=marked, year=p.year, tags=p.tags, raw=filename)
+                       marked=marked, year=year, tags=p.tags, raw=filename)
 
 
 def _key(text: str) -> str:
