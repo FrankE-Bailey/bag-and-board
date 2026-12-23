@@ -29,9 +29,9 @@ UPGRADE_MARK = ".upgrade"  # in a staging folder: the scan this download replace
 
 
 def recycle(path):
-    """Send a file to the Windows Recycle Bin, so a replaced scan can still be restored."""
-    ps = ("Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile("
-          "$env:RECYCLE_PATH, 'OnlyErrorDialogs', 'SendToRecycleBin')")
+    """Send a file or folder to the Windows Recycle Bin, so a replaced scan (or SABnzbd's leftovers) can be restored."""
+    ps = ("Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::%s("
+          "$env:RECYCLE_PATH, 'OnlyErrorDialogs', 'SendToRecycleBin')" % ("DeleteDirectory" if os.path.isdir(path) else "DeleteFile"))
     subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps], check=True, timeout=120,
                    capture_output=True, env=dict(os.environ, RECYCLE_PATH=path),
                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))

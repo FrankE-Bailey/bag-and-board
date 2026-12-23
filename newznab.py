@@ -3,6 +3,9 @@
 An indexer's API key rides in every search URL and every NZB link, so everything said here (errors, the activity
 pane, logs) goes through redact() first, and only Hit.link keeps the key."""
 import logging
+import os
+import shutil
+import subprocess
 import time
 import urllib.error
 import urllib.parse
@@ -11,7 +14,8 @@ import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 
 import activity
-from sources import Hit, SourceError
+import matcher
+from sources import Batch, Hit, Progress, SourceError, folder_key
 
 log = logging.getLogger(__name__)
 
@@ -179,3 +183,99 @@ class NewznabSearch:
             kind = "auth" if kinds == {"auth failed"} else "limited" if kinds == {"limited"} else "unreachable"
             raise SourceError(kind, redact("; ".join(m for _, m in errors), self.keys))
         return hits
+
+
+class UsenetSource:
+    """Newznab indexers to search, SABnzbd to download. A finished download's comic files are moved from SAB's
+    storage folder into the staging folder, and the storage folder goes to the Recycle Bin."""
+    name = "usenet"
+
+    def __init__(self, search: NewznabSearch, sab, recycle=None, feed=None):
+        if recycle is None:
+            import downloads  # here, not at the top: downloads imports the search side of the app
+            recycle = downloads.recycle
+        self.searcher, self.sab, self.recycle = search, sab, recycle
+        self.feed = feed or activity.FEED
+        self.jobs = {}  # nzo_id -> target folder
+        self.done = {}  # nzo_id -> final Progress, so a finished download is moved only once
+
+    def search(self, pattern, limit, cancelled):
+        hits = self.searcher.search(pattern, limit, cancelled)
+        return None if hits is None else Batch(None, hits)
+
+    def release(self, handle):
+        pass
+
+    def status(self):
+        try:
+            self.sab.version()
+        except SourceError:
+            return "unreachable"
+        return self.searcher.status()
+
+    def statuses(self):
+        return self.searcher.statuses()
+
+    def download(self, hit, target_dir):
+        folder = target_dir.rstrip("\\/")
+        nzo = self.sab.add_url(hit.link, os.path.basename(folder))
+        self.jobs[nzo] = folder
+        self.feed.add("download", "Usenet: SABnzbd took %s" % redact(hit.name, self.searcher.keys))
+
+    def progress(self):
+        if not self.jobs:
+            return {}
+        out, waiting = {}, [n for n in self.jobs if n not in self.done]
+        q = self.sab.queue() if waiting else {}
+        h = self.sab.history() if waiting else {}
+        for nzo, folder in self.jobs.items():
+            key = folder_key(folder)
+            if nzo in self.done:
+                out[key] = self.done[nzo]
+            elif nzo in h:
+                st = str(h[nzo].get("status") or "")
+                if st == "Completed":
+                    self.done[nzo] = self._take(h[nzo].get("storage") or "", folder)
+                    out[key] = self.done[nzo]
+                elif st == "Failed":
+                    self.done[nzo] = Progress("failed", 0.0, "SABnzbd: %s" % (h[nzo].get("fail_message") or "failed"))
+                    out[key] = self.done[nzo]
+                else:  # Verifying, Repairing, Extracting, Moving…
+                    out[key] = Progress("downloading", 0.99)
+            elif nzo in q:
+                try:
+                    pct = float(q[nzo].get("percentage") or 0) / 100
+                except (TypeError, ValueError):
+                    pct = 0.0
+                st = str(q[nzo].get("status") or "")
+                out[key] = Progress("queued" if st in ("Queued", "Paused", "Grabbing") and not pct else "downloading", pct)
+            else:
+                out[key] = Progress("queued", 0.0)
+        return out
+
+    def _take(self, storage, folder):
+        if not storage or not os.path.isdir(storage):
+            return Progress("failed", 0.0, "SABnzbd finished but its folder isn't there: %s" % storage)
+        found = []
+        for root, _, files in os.walk(storage):
+            for f in files:
+                if f.rpartition(".")[2].lower() in matcher.EXTENSIONS:
+                    found.append((os.path.join(root, f), f))
+        if not found:
+            return Progress("failed", 0.0, "SABnzbd finished but left no comic file in %s" % storage)
+        names = [f for _, f in found]
+        clash = [f for f in names if os.path.exists(os.path.join(folder, f))] + \
+                [f for n, f in enumerate(names) if f in names[:n]]
+        if clash:
+            return Progress("failed", 0.0, "%s is already in the staging folder" % clash[0])
+        try:
+            os.makedirs(folder, exist_ok=True)
+            for src, f in found:
+                shutil.move(src, os.path.join(folder, f))
+        except OSError as e:
+            return Progress("failed", 0.0, "Couldn't move the download into staging: %s" % e)
+        try:
+            self.recycle(storage)
+        except (OSError, subprocess.SubprocessError) as e:
+            self.feed.add("download", "Usenet: moved the files, but couldn't recycle %s: %s" % (storage, e), level="error")
+        return Progress("finished", 1.0)

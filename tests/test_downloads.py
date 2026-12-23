@@ -572,3 +572,22 @@ class TestDownloadsFromSources(unittest.TestCase):
     def test_row_shows_source(self):
         self.dm.queue("j1", ["easynews:h1"])
         self.assertEqual(self.dm.items()[0]["source"], "Easynews")
+
+
+class TestRecycle(unittest.TestCase):
+    def test_recycle_picks_file_or_folder(self):
+        import downloads
+        calls, real = [], downloads.subprocess.run
+        downloads.subprocess.run = lambda args, **kw: calls.append(args[-1])
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                f = os.path.join(d, "x.cbz")
+                open(f, "w").close()
+                with self.assertRaises(OSError):  # the fake run leaves it there
+                    downloads.recycle(f)
+                with self.assertRaises(OSError):
+                    downloads.recycle(d)
+        finally:
+            downloads.subprocess.run = real
+        self.assertIn("DeleteFile(", calls[0])
+        self.assertIn("DeleteDirectory(", calls[1])
