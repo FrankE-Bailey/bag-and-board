@@ -1,0 +1,138 @@
+"""Easynews as a source: its global search over HTTPS, and plain HTTPS downloads that resume.
+
+The login goes in one Authorization header built here; it is never put in a URL, a log line, an error or the
+activity pane."""
+import base64
+import json
+import logging
+import re
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+import activity
+from sources import Batch, Hit, SourceError
+
+log = logging.getLogger(__name__)
+
+SEARCH_URL = "https://members.easynews.com/2.0/search/solr-search/advanced"
+DOWNLOAD_BASE = "https://members.easynews.com"
+GAP = 3.0  # seconds between requests
+PER_PAGE = 250
+PAGES = 2
+TIMEOUT = 30
+EXTENSIONS = (".cbr", ".cbz", ".cb7", ".pdf")
+_UNSAFE = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
+_RESERVED = {"CON", "PRN", "AUX", "NUL"} | {"COM%d" % n for n in range(1, 10)} | {"LPT%d" % n for n in range(1, 10)}
+
+
+def safe_name(name: str) -> str:
+    """A file name that stays one file name on Windows: separators and :*?"<>| become _, no leading dots,
+    no trailing dots or spaces, never a reserved device name."""
+    out = _UNSAFE.sub("_", name or "").lstrip(".").rstrip(". ")
+    stem = out.split(".", 1)[0].strip().upper()
+    if not out or stem in _RESERVED:
+        out = "_" + out
+    return out
+
+
+def _urllib_http(url, headers):
+    req = urllib.request.Request(url, headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
+            return r.status, dict(r.headers), r.read()
+    except urllib.error.HTTPError as e:
+        return e.code, dict(e.headers or {}), b""
+
+
+class EasynewsSource:
+    name = "easynews"
+
+    def __init__(self, user, password, staging_parallel=2, http=None, sleep=time.sleep, clock=time.monotonic,
+                 feed=None):
+        self.configured = bool(user and password)
+        # built once; never logged
+        self._auth = "Basic " + base64.b64encode(("%s:%s" % (user or "", password or "")).encode()).decode()
+        self.http = http or _urllib_http
+        self.sleep, self.clock = sleep, clock
+        self.feed = feed or activity.FEED
+        self.parallel = max(1, int(staging_parallel or 1))
+        self.next_allowed = None
+        self.last = "ok"  # what the last answer said: ok | auth failed | unreachable
+        self.lock = threading.Lock()
+
+    # --- search ------------------------------------------------------------
+    def _wait(self, cancelled):
+        while self.next_allowed is not None and not cancelled():
+            left = self.next_allowed - self.clock()
+            if left <= 0:
+                break
+            self.sleep(min(left, 1.0))
+        self.next_allowed = self.clock() + GAP
+
+    def _get(self, url):
+        try:
+            status, _, body = self.http(url, {"Authorization": self._auth, "Accept": "application/json"})
+        except Exception as e:  # noqa: BLE001 - urllib/socket errors; their text never holds the login
+            self.last = "unreachable"
+            raise SourceError("unreachable", "Easynews didn't answer (%s)" % type(e).__name__) from None
+        if status in (401, 403):
+            self.last = "auth failed"
+            raise SourceError("auth", "Easynews refused the login — check the username and password in Settings")
+        if status != 200:
+            self.last = "unreachable"
+            raise SourceError("unreachable", "Easynews answered HTTP %d" % status)
+        try:
+            out = json.loads(body.decode("utf-8", "replace"))
+            if not isinstance(out, dict):
+                raise ValueError
+        except ValueError:
+            self.last = "unreachable"
+            raise SourceError("unreachable", "Easynews sent something that isn't a search answer") from None
+        self.last = "ok"
+        return out
+
+    def _hits(self, reply):
+        farm, port = str(reply.get("dlFarm") or ""), str(reply.get("dlPort") or "")
+        out = []
+        for d in reply.get("data") or []:
+            if not isinstance(d, dict) or d.get("passwd") or d.get("virus"):
+                continue
+            h, ext, name = str(d.get("0") or ""), str(d.get("2") or "").lower(), str(d.get("10") or "")
+            if not re.fullmatch(r"[0-9A-Za-z]+", h) or not name or ext not in EXTENSIONS:
+                continue
+            try:
+                size = int(d.get("rawSize") or 0)
+            except (TypeError, ValueError):
+                size = 0
+            fname = safe_name(name + ext)
+            link = "%s/%s/%s/%s%s/%s" % (DOWNLOAD_BASE, urllib.parse.quote(farm, safe=""), urllib.parse.quote(port, safe=""),
+                                         h, ext, urllib.parse.quote(fname))
+            out.append(Hit("easynews", h, fname, size, key=h, link=link))
+        return out
+
+    def search(self, pattern, limit, cancelled):
+        if not self.configured:
+            raise SourceError("auth", "Easynews has no username or password — add them in Settings")
+        hits, seen = [], 0
+        for page in range(1, PAGES + 1):
+            self._wait(cancelled)
+            if cancelled():
+                return None
+            q = urllib.parse.urlencode({"gps": pattern, "fex": "cbr,cbz,cb7,pdf", "pby": PER_PAGE, "pno": page,
+                                        "s1": "dsize", "s1d": "-", "spamf": 1, "st": "adv", "sb": 1})
+            reply = self._get(SEARCH_URL + "?" + q)
+            items = reply.get("data") or []
+            seen += len(items)
+            hits += self._hits(reply)
+            if len(items) < PER_PAGE or seen >= limit:
+                break
+        return Batch(None, hits)
+
+    def release(self, handle):
+        pass
+
+    def status(self):
+        return "not configured" if not self.configured else self.last
