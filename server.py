@@ -18,6 +18,7 @@ import naming
 import scoring
 import source_set
 import catalogue as catalogue_mod
+import trades
 from catalogue import DEAD_END, CatalogueError, import_formats_once
 from editing import EditError, Editor
 import comicvine
@@ -231,13 +232,21 @@ def make_server(cfg, airdc, mylar_api, runner, downloads, host="127.0.0.1", port
             except ComicVineError as e:
                 raise ApiError(502, str(e))
             have = set(cat_call("comics_info"))
-            return {"results": [dict(r, in_catalogue=r["volume_id"] in have) for r in found]}
+            return {"results": [dict(r, in_catalogue=r["volume_id"] in have,
+                                     format=trades.guess_format(r.get("name"), r.get("deck"), r.get("issues")))
+                                for r in found]}
         if method == "POST" and path == "/api/series/add":
             vid = body.get("volume_id") if isinstance(body, dict) else None
             if not isinstance(vid, str) or not re.fullmatch(r"\d{1,12}", vid):
                 raise ApiError(400, "Expected {volume_id: \"<ComicVine volume number>\"}")
+            fmt = body.get("format")
+            if fmt is not None and fmt not in catalogue_mod.FORMATS:
+                raise ApiError(400, "format is one of %s" % ", ".join(catalogue_mod.FORMATS))
             if position() >= 3:
-                return add_series_from_cv(vid)
+                try:
+                    return {"ok": True, "message": trades.add_from_cv(cv, catalogue, roots(), vid, fmt, feed)}
+                except trades.AddError as e:
+                    raise ApiError(e.status, str(e))
             try:
                 msg = mylar_api.add_comic(vid)
             except MylarApiError as e:
@@ -336,34 +345,6 @@ def make_server(cfg, airdc, mylar_api, runner, downloads, host="127.0.0.1", port
             with health_lock:
                 health_cache["v"] = None
         return {"comicvine": comicvine.ready(cv), "comicvine_from": cv_from()}
-
-    def add_series_from_cv(vid):
-        """Position 3: the series and its issues come from ComicVine, and its folder is made up from the
-        naming rules under the first library folder."""
-        if not comicvine.ready(cv):
-            raise ApiError(503, "Adding a series needs a ComicVine key (Settings → Library)")
-        if vid in cat_call("comics_info"):
-            raise ApiError(409, "That series is already in the catalogue")
-        rts = roots()
-        if not rts:
-            raise ApiError(503, "There's no library folder to put a new series in")
-        try:
-            vol = cv.volume(vid)
-            issues = cv.volume_issues(vid)
-        except ComicVineBusy as e:
-            raise ApiError(503, str(e))
-        except ComicVineError as e:
-            raise ApiError(502, str(e))
-        folder = naming.series_folder(rts[0], vol.get("publisher"), vol.get("name") or vid, vol.get("start_year"))
-        try:
-            catalogue.add_series(vid, vol.get("name") or vid, vol.get("start_year"), vol.get("publisher"), folder,
-                                 vol.get("cover_url"))
-        except CatalogueError as e:
-            raise ApiError(409, str(e))
-        n = cat_call("add_cv_issues", vid, issues, time.time())
-        msg = "Added %s (%s) with %d issues; new files go in %s" % (vol.get("name"), vol.get("start_year") or "?", n, folder)
-        feed.add("catalogue", msg)
-        return {"ok": True, "message": msg}
 
     def route_filing(method, path, q, body):
         """The library tools (positions 2 and 3), the undo journal and Retry filing."""
@@ -501,6 +482,21 @@ def make_server(cfg, airdc, mylar_api, runner, downloads, host="127.0.0.1", port
                 library.assign(body["path"], body["comic_id"], body["issue_id"], body.get("annual") is True)
             except ValueError as e:
                 raise ApiError(400, str(e))
+            return {"ok": True}
+        m = re.fullmatch(r"/api/series/([^/]+)/trades", path)
+        if method == "GET" and m:
+            t = cat_call("trades_of", m.group(1))
+            if t is None:
+                raise ApiError(404, "No such series")
+            return t
+        m = re.fullmatch(r"/api/series/([^/]+)/trades/hide", path)
+        if method == "POST" and m:
+            vid = body.get("volume_id") if isinstance(body, dict) else None
+            if not isinstance(vid, str) or not re.fullmatch(r"\d{1,12}", vid) or not isinstance(body.get("hidden"), bool):
+                raise ApiError(400, "Expected {volume_id: \"<ComicVine volume number>\", hidden: true|false}")
+            if cat_call("series_detail", m.group(1)) is None:
+                raise ApiError(404, "No such series")
+            cat_call("hide_trade", m.group(1), vid, body["hidden"])
             return {"ok": True}
         m = re.fullmatch(r"/api/series/([^/]+)/issues", path)
         if method == "GET" and m:
@@ -724,7 +720,7 @@ def main():
     import_formats_once(cat, cfg.mylar_db, activity.FEED)
     # one client, always: a key typed in Settings later is set on it, and comicvine.ready() says whether there is one
     cv = ComicVine(cat.settings_get("comicvine_key", "") or cfg.comicvine_key)
-    refresh = CatalogueRefresh(cat, cfg.mylar_db, cv, activity.FEED, position=position)
+    refresh = CatalogueRefresh(cat, cfg.mylar_db, cv, activity.FEED, position=position, roots=lambda: lib.roots_now())
     # every comic file under the library folders, matched to its issue: "have" comes from these from the first pass
     lib = LibraryIndex(cat, cfg.library_roots, json_cache=os.path.join(HERE, "data", "library-cache.json"),
                        annuals_on=cfg.annuals_on)

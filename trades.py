@@ -1,5 +1,6 @@
 """Trade paperbacks and other collected editions: which series a trade belongs to. Pure functions."""
 import re
+import time
 
 import matcher
 
@@ -64,3 +65,83 @@ def file_series(info: dict, trade_volume=None):
     if trade_volume:
         return "%s Vol. %02d - %s" % (parent, trade_volume, sub), ""
     return "%s - %s" % (parent, sub), ""
+
+
+_GUESS = [(re.compile(r"\b(?:trade paperbacks?|tpb|collects|collected editions?|omnibus)\b", re.I), "trade"),
+          (re.compile(r"\b(?:hardcovers?|hc)\b", re.I), "hc"),
+          (re.compile(r"\b(?:graphic novels?|ogn)\b", re.I), "gn")]
+
+
+def guess_format(name, deck, count) -> str:
+    """A new ComicVine series' format from its name and deck: trade, hc or gn by their words; else one issue is a
+    one-shot and more are issues."""
+    text = " ".join(x for x in (name, deck) if x)
+    for rx, fmt in _GUESS:
+        if rx.search(text):
+            return fmt
+    return "oneshot" if int(count or 0) == 1 else "issues"
+
+
+def lookup_filter(parent: dict, volumes: list) -> list:
+    """The ComicVine volumes that are this series' trades: named "<parent>: ..." or "<parent> - ..." (an inverted
+    name either way), from the same publisher, starting within the parent's run plus two years."""
+    key = matcher.normalise_series(parent.get("name") or "")
+    pub = (parent.get("publisher") or "").strip().lower()
+    lo, hi = _year(parent.get("year")), parent.get("last_year")
+    out = []
+    for v in volumes:
+        if not key or parent_key(v.get("name")) != key:
+            continue
+        vp = (v.get("publisher") or "").strip().lower()
+        if pub and vp and vp != pub:
+            continue
+        y = _year(v.get("start_year"))
+        if y is not None and ((lo is not None and y < lo) or (hi is not None and y > int(hi) + 2)):
+            continue
+        out.append(v)
+    return out
+
+
+class AddError(Exception):
+    """Adding a series from ComicVine failed; status is the HTTP status the route answers with."""
+    def __init__(self, status: int, msg: str):
+        super().__init__(msg)
+        self.status = status
+
+
+def add_from_cv(cv, cat, roots, volume_id: str, fmt=None, feed=None) -> str:
+    """Add a ComicVine volume as a series with its issues, its folder made from the naming rules under the first
+    library folder; its format is the guess (source cv) unless fmt says otherwise (source you). The message."""
+    import comicvine
+    import naming
+    from catalogue import CatalogueError
+    if not comicvine.ready(cv):
+        raise AddError(503, "Adding a series needs a ComicVine key (Settings → Library)")
+    if volume_id in cat.comics_info():
+        raise AddError(409, "That series is already in the catalogue")
+    rts = tuple(roots or ())
+    if not rts:
+        raise AddError(503, "There's no library folder to put a new series in")
+    try:
+        vol = cv.volume(volume_id)
+        issues = cv.volume_issues(volume_id)
+    except comicvine.ComicVineBusy as e:
+        raise AddError(503, str(e))
+    except comicvine.ComicVineError as e:
+        raise AddError(502, str(e))
+    name = vol.get("name") or volume_id
+    folder = naming.series_folder(rts[0], vol.get("publisher"), name, vol.get("start_year"))
+    try:
+        cat.add_series(volume_id, name, vol.get("start_year"), vol.get("publisher"), folder, vol.get("cover_url"))
+    except CatalogueError as e:
+        raise AddError(409, str(e))
+    n = cat.add_cv_issues(volume_id, issues, time.time())
+    guess = guess_format(name, vol.get("deck"), vol.get("issues") or len(issues))
+    chosen = fmt or guess
+    cat.set_series_format(volume_id, chosen, "you" if chosen != guess else "cv")
+    label = {"trade": "trade", "gn": "graphic novel", "hc": "hardcover", "oneshot": "one-shot"}.get(chosen)
+    msg = "Added %s (%s)%s with %d issue%s; new files go in %s" % (
+        name, vol.get("start_year") or "?", " as a %s" % label if label else "", n, "" if n == 1 else "s", folder)
+    if feed is not None:
+        feed.add("catalogue", msg)
+    return msg

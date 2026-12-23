@@ -36,16 +36,21 @@ def _volume(series: str):
 
 
 _INVERTED = re.compile(r"^(.+?),\s+(the|a|an)\s+(.+?)\s*$", re.I)
+_TRAILING_ARTICLE = re.compile(r"^(.+?),\s+(the|a|an)\s*$", re.I)  # "Walking Dead, The"
 _PART = re.compile(r"\s*:\s*|\s+-\s+")
 
 
 def uninvert(name: str) -> str:
-    """A library-style "Gwenpool, The Unbelievable" read as "The Unbelievable Gwenpool" (also ", A" and ", An").
+    """A library-style "Gwenpool, The Unbelievable" read as "The Unbelievable Gwenpool", and "Walking Dead, The" as
+    "The Walking Dead" (also ", A" and ", An").
     Only the part before the first ":" or " - " is turned round; "Batman, Inc." stays as it is."""
     m = _PART.search(name)
     head, rest = (name[:m.start()], name[m.start():]) if m else (name, "")
     inv = _INVERTED.match(head)
-    if inv:
+    end = _TRAILING_ARTICLE.match(head)
+    if end:
+        head = "%s %s" % (end.group(2), end.group(1))
+    elif inv:
         head = "%s %s %s" % (inv.group(2), inv.group(3), inv.group(1))
     return head + rest
 

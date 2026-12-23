@@ -964,3 +964,88 @@ class TestSiblingTrades(CatalogueCase):
         self.assertEqual([(i["comic_id"], i["format"], i["series"]) for i in sib],
                          [("H", "trade", "Gwenpool, The Unbelievable: Head of M.O.D.O.K.")])
         self.assertEqual(self.cat.sibling_trades("A", TODAY), [])  # not a trade
+
+
+
+class TrCV:
+    """A fake ComicVine for the trades lookup."""
+    def __init__(self, found=None, busy=False):
+        self.found, self.busy, self.searched = found or [], busy, []
+
+    def volume_issues(self, vid):
+        return [cvi(vid + "-1", "1", "2018-01-01")]
+
+    def volume(self, vid):
+        return next(dict(v) for v in self.found if v["volume_id"] == vid)
+
+    def search_volumes(self, name, limit=20):
+        self.searched.append(name)
+        if self.busy:
+            raise comicvine.ComicVineBusy("busy")
+        return [dict(v) for v in self.found]
+
+
+GWEN_TRADES = [dict(volume_id="901", name="The Unbelievable Gwenpool: Lost In The Plot", start_year="2021",
+                    publisher="Pub A", issues=1, cover_url="https://cv/l.jpg", deck="Collects #20-25")]
+
+
+class TestTradesLookup(CatalogueCase):
+    def setUp(self):
+        super().setUp()
+        self.feed = Activity()
+        c = sqlite3.connect(self.cat.path)
+        c.execute("update series set name = 'The Unbelievable Gwenpool' where comic_id = 'A'")
+        c.commit()
+        c.close()
+
+    def refresh(self, cv):
+        r = catalogue.CatalogueRefresh(self.cat, self.mylar, cv, self.feed, clock=lambda: 1000.0, today=lambda: TODAY,
+                                       position=lambda: 3, roots=lambda: (self.tmp.name,))
+        r._trades_pass(1000.0)
+        return r
+
+    def test_show_caches_and_lists(self):
+        self.refresh(TrCV(GWEN_TRADES))
+        t = self.cat.trades_of("A")
+        self.assertEqual(t["setting"], "show")
+        self.assertEqual([v["volume_id"] for v in t["on_comicvine"]], ["901"])
+        self.assertNotIn("901", self.cat.comics_info())
+
+    def test_collect_adds_as_wanted_trade(self):
+        self.cat.set_series_trades("A", "collect")
+        self.refresh(TrCV(GWEN_TRADES))
+        self.assertIn("901", self.cat.comics_info())
+        self.assertEqual(self.cat.series_detail("901")["format"], "trade")
+        self.assertEqual([i["status"] for i in self.cat.missing_issues("901", "wanted", False, TODAY)], ["Wanted"])
+        t = self.cat.trades_of("A")
+        self.assertEqual(([v["comic_id"] for v in t["in_catalogue"]], t["on_comicvine"]), (["901"], []))
+
+    def test_hidden_trades_stay_out(self):
+        self.cat.hide_trade("A", "901", True)
+        self.cat.set_series_trades("A", "collect")
+        self.refresh(TrCV(GWEN_TRADES))
+        self.assertNotIn("901", self.cat.comics_info())
+        self.assertEqual((self.cat.trades_of("A")["on_comicvine"], self.cat.trades_of("A")["hidden"]), ([], 1))
+        self.cat.hide_trade("A", "901", False)
+        self.assertEqual(self.cat.trades_of("A")["hidden"], 0)
+
+    def test_off_series_never_looked_up_and_five_per_pass(self):
+        c = sqlite3.connect(self.cat.path)
+        for n in range(8):
+            c.execute("insert into series (comic_id, name, year, publisher) values (?, ?, '2020', 'Pub A')",
+                      ("Z%d" % n, "Z%d" % n))
+        c.execute("update series set trades = 'off' where comic_id = 'A'")
+        c.commit()
+        c.close()
+        cv = TrCV()
+        self.refresh(cv)
+        self.assertEqual(len(cv.searched), catalogue.TRADES_PER_PASS)
+        self.assertNotIn("The Unbelievable Gwenpool", cv.searched)
+
+    def test_busy_leaves_series_unchecked(self):  # Review Focus 5
+        cv = TrCV(busy=True)
+        self.refresh(cv)
+        self.assertEqual(len(cv.searched), 1)
+        c = sqlite3.connect(self.cat.path)
+        self.assertEqual(c.execute("select count(*) from series where trades_checked_at is not null").fetchone()[0], 0)
+        c.close()

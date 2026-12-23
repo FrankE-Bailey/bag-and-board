@@ -31,6 +31,9 @@ MISSING_FILE = "Missing file"  # Mylar says Downloaded, but no file for it is on
 WANTED = ("Wanted", "Snatched", MISSING_FILE)  # Snatched with no file: the grab never arrived, so still wanted
 COLLECTED = ("trade", "gn", "hc")  # collected editions: matched and named as trades
 FORMATS = ("issues", "trade", "oneshot", "gn", "hc")
+TRADES_SETTINGS = ("off", "show", "collect")
+TRADES_PER_PASS = 5  # series whose trades one refresh pass looks up on ComicVine
+TRADES_EVERY = 30 * 86400  # how old a trades lookup gets before it is done again
 MYLAR_FORMATS = {"TPB": "trade", "GN": "gn", "HC": "hc", "One-Shot": "oneshot"}  # anything else is issues
 PAUSED = "Paused"  # a series status (Mylar's own value): out of Wanted and searches until resumed
 DEAD_END = "Dead end"  # the last two searches found nothing: skipped by series searches for a while
@@ -435,6 +438,87 @@ class Catalogue:
             c.execute("update issues set trade_volume = ? where comic_id = ? and issue_id = ? and annual = 0",
                       (int(volume), comic_id, issue_id))
         self._read(q)
+
+    def set_series_format(self, comic_id: str, fmt: str, source: str):
+        if fmt not in FORMATS:
+            raise CatalogueError("Unknown format %r" % fmt)
+        self._read(lambda c: c.execute("update series set format = ?, format_source = ? where comic_id = ?",
+                                       (fmt, source, comic_id)))
+
+    def set_series_trades(self, comic_id: str, value: str):
+        if value not in TRADES_SETTINGS:
+            raise CatalogueError("Trades is off, show or collect")
+        self._read(lambda c: c.execute("update series set trades = ? where comic_id = ?", (value, comic_id)))
+
+    def hide_trade(self, comic_id: str, volume_id: str, hidden: bool):
+        """Hide (or show again) a ComicVine trade in this series' Trades strip; a hidden one is never collected."""
+        def q(c):
+            if hidden:
+                c.execute("insert or ignore into hidden_trades (comic_id, volume_id) values (?, ?)", (comic_id, volume_id))
+            else:
+                c.execute("delete from hidden_trades where comic_id = ? and volume_id = ?", (comic_id, volume_id))
+        self._read(q)
+
+    def save_trade_lookup(self, comic_id: str, volumes: list, now: float):
+        """What ComicVine has as this series' trades, kept until the next lookup."""
+        def q(c):
+            c.execute("delete from series_trades where comic_id = ?", (comic_id,))
+            c.executemany("insert or replace into series_trades (comic_id, volume_id, name, start_year, issues, "
+                          "cover_url) values (?, ?, ?, ?, ?, ?)",
+                          [(comic_id, v["volume_id"], v.get("name"), v.get("start_year"), v.get("issues"),
+                            v.get("cover_url")) for v in volumes])
+            c.execute("update series set trades_checked_at = ? where comic_id = ?", (now, comic_id))
+        self._read(q)
+
+    def trades_due(self, now: float, limit: int) -> list:
+        """Issue series whose trades setting isn't off and whose ComicVine trades lookup is TRADES_EVERY days old
+        or never done: {comic_id, name, publisher, year, last_year}."""
+        def q(c):
+            rows = c.execute("select comic_id, name, publisher, year from series where trades != 'off' "
+                             "and format = 'issues' and (status is null or status != 'Paused') "
+                             "and (trades_checked_at is null or ? - trades_checked_at >= ?) "
+                             "order by trades_checked_at is not null, trades_checked_at, comic_id limit ?",
+                             (now, TRADES_EVERY, limit)).fetchall()
+            out = []
+            for cid, name, pub, year in rows:
+                last = c.execute("select max(substr(coalesce(issue_date, release_date), 1, 4)) from issues "
+                                 "where comic_id = ? and annual = 0", (cid,)).fetchone()[0]
+                out.append(dict(comic_id=cid, name=name, publisher=pub, year=year,
+                                last_year=int(last) if last and last.isdigit() else None))
+            return out
+        return self._read(q)
+
+    def trades_of(self, comic_id: str):
+        """The Trades strip: {setting, in_catalogue, on_comicvine, hidden}; None for an unknown series. In the
+        catalogue: trades whose parent is this series (trades.pick_parent), with have/wanted counts. On ComicVine:
+        the last lookup's trades not in the catalogue and not hidden."""
+        import trades
+
+        def q(c):
+            me = c.execute("select trades from series where comic_id = ?", (comic_id,)).fetchone()
+            if me is None:
+                return None
+            every = [dict(comic_id=r[0], name=r[1], year=r[2], publisher=r[3], format=r[4], cover_url=r[5])
+                     for r in c.execute("select comic_id, name, year, publisher, format, cover_url from series")]
+            mine = []
+            for t in every:
+                if t["format"] not in COLLECTED or trades.parent_key(t["name"]) is None:
+                    continue
+                if trades.pick_parent(t, every) != comic_id:
+                    continue
+                have, wanted, vol = c.execute(
+                    "select sum(location is not null), sum(status = 'Wanted'), min(trade_volume) from issues "
+                    "where comic_id = ? and annual = 0", (t["comic_id"],)).fetchone()
+                mine.append(dict(t, have=have or 0, wanted=wanted or 0, trade_volume=vol))
+            mine.sort(key=lambda t: (t["trade_volume"] is None, t["trade_volume"] or 0, str(t["year"] or "")))
+            known = {t["comic_id"] for t in every}
+            hidden = {r[0] for r in c.execute("select volume_id from hidden_trades where comic_id = ?", (comic_id,))}
+            cv = [dict(volume_id=r[0], name=r[1], start_year=r[2], issues=r[3], cover_url=r[4])
+                  for r in c.execute("select volume_id, name, start_year, issues, cover_url from series_trades "
+                                     "where comic_id = ? order by start_year, name", (comic_id,))
+                  if r[0] not in known and r[0] not in hidden]
+            return dict(setting=me[0], in_catalogue=mine, on_comicvine=cv, hidden=len(hidden))
+        return self._read(q)
 
     def series_shape(self, comic_id: str) -> dict:
         """What reading a file for this series needs: its format, issue count (annuals aside) and name."""
@@ -958,8 +1042,9 @@ class CatalogueRefresh:
 
     def __init__(self, cat: Catalogue, mylar_path: str, cv, feed, sync_every: float = 120, cv_every: float = 600,
                  batch: int = 20, clock=time.time, today=lambda: datetime.date.today().isoformat(),
-                 position=lambda: 1):
+                 position=lambda: 1, roots=lambda: ()):
         self.cat, self.mylar_path, self.cv, self.feed = cat, mylar_path, cv, feed
+        self.roots = roots  # library folders, for trades a Collect series adds
         self.position = position  # switchover: at 3 Mylar is off, so there's nothing to sync from
         self.sync_every, self.cv_every, self.batch = sync_every, cv_every, batch
         self.clock, self.today = clock, today
@@ -977,6 +1062,7 @@ class CatalogueRefresh:
         if comicvine.ready(self.cv) and (self._last_cv is None or now - self._last_cv >= self.cv_every):
             self._last_cv = now
             self._cv_pass(now)
+            self._trades_pass(now)
 
     def _sync(self):
         if self.position() >= 3:
@@ -1028,6 +1114,39 @@ class CatalogueRefresh:
             # a short pass that only failed still says so; one with any success is fine
             self._cv = pending[-1][1] if pending and len(pending) == len(due) else "ok"
         self._record_failures(pending, now)
+
+    def _trades_pass(self, now):
+        """Look up the trades of up to TRADES_PER_PASS series on ComicVine; a Collect series adds new ones. Stops at
+        the first ComicVineBusy, leaving the rest due."""
+        import trades
+        try:
+            due = self.cat.trades_due(now, TRADES_PER_PASS)
+        except CatalogueError as e:
+            log.warning("Trades lookup skipped: %s", e)
+            return
+        for parent in due:
+            try:
+                found = trades.lookup_filter(parent, self.cv.search_volumes(parent["name"]))
+            except comicvine.ComicVineBusy:
+                self._cv = "busy"
+                return
+            except Exception as e:  # noqa: BLE001 - one series' lookup never stops the others
+                log.warning("Trades lookup for %s failed: %s", parent["comic_id"], e)
+                continue
+            try:
+                self.cat.save_trade_lookup(parent["comic_id"], found, now)
+                if self.cat.series_detail(parent["comic_id"])["trades"] != "collect":
+                    continue
+                strip = self.cat.trades_of(parent["comic_id"])
+                for v in strip["on_comicvine"]:
+                    try:
+                        trades.add_from_cv(self.cv, self.cat, self.roots(), v["volume_id"], fmt="trade", feed=self.feed)
+                    except trades.AddError as e:
+                        log.warning("Couldn't collect trade %s: %s", v["volume_id"], e)
+                        if e.status == 503:
+                            return
+            except CatalogueError as e:
+                log.warning("Trades lookup for %s not saved: %s", parent["comic_id"], e)
 
     def _record_failures(self, failures, now):
         for cid, msg in failures:

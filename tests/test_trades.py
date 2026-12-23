@@ -37,3 +37,26 @@ class TestFileNames(unittest.TestCase):
                          ("Batman", "402"))
         self.assertEqual(trades.file_series(dict(series="Dark Nights: X", number="1", format="oneshot", count=1), None),
                          ("Dark Nights: X", "1"))
+
+
+class TestGuess(unittest.TestCase):
+    def test_guess_format(self):
+        self.assertEqual(trades.guess_format("Batman: Year One", "Collects Batman #404-407.", 1), "trade")
+        self.assertEqual(trades.guess_format("The Walking Dead", "Trade paperback collections", 32), "trade")
+        self.assertEqual(trades.guess_format("Absolute Sandman", "Oversized hardcover.", 5), "hc")
+        self.assertEqual(trades.guess_format("Daredevil HC", None, 1), "hc")
+        self.assertEqual(trades.guess_format("Maus", "A graphic novel by Art Spiegelman", 1), "gn")
+        self.assertEqual(trades.guess_format("Dark Nights: Metal", None, 1), "oneshot")
+        self.assertEqual(trades.guess_format("Batman", None, 700), "issues")
+        self.assertEqual(trades.guess_format("Batman", "", 0), "issues")
+        self.assertEqual(trades.guess_format("Torch", "Torchwood", 1), "oneshot")  # whole words only
+
+    def test_lookup_filter(self):
+        parent = dict(name="The Unbelievable Gwenpool", publisher="Marvel", year="2016", last_year=2018)
+        vols = [dict(volume_id="1", name="Unbelievable Gwenpool, The: Lost In The Plot", publisher="Marvel", start_year="2018"),
+                dict(volume_id="2", name="The Unbelievable Gwenpool - Head of M.O.D.O.K.", publisher="Marvel", start_year="2017"),
+                dict(volume_id="3", name="The Unbelievable Gwenpool: Other", publisher="Elsewhere", start_year="2017"),
+                dict(volume_id="4", name="The Unbelievable Gwenpool: Much Later", publisher="Marvel", start_year="2025"),
+                dict(volume_id="5", name="The Unbelievable Gwenpool", publisher="Marvel", start_year="2016"),
+                dict(volume_id="6", name="The Unbelievable Gwenpoolish: X", publisher="Marvel", start_year="2017")]
+        self.assertEqual([v["volume_id"] for v in trades.lookup_filter(parent, vols)], ["1", "2"])

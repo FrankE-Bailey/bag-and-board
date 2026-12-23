@@ -241,3 +241,12 @@ class TestTrades(unittest.TestCase):
                          "The Unbelievable Gwenpool: Head of M.O.D.O.K.")
         self.assertEqual(matcher.uninvert("Tale, A Grim"), "A Grim Tale")
         self.assertEqual(matcher.uninvert("Batman, Inc."), "Batman, Inc.")
+
+
+class TestTrailingArticle(unittest.TestCase):
+    def test_article_at_the_end(self):
+        import matcher
+        self.assertEqual(matcher.uninvert("Walking Dead, The"), "The Walking Dead")
+        self.assertEqual(matcher.uninvert("Unbelievable Gwenpool, The: Lost In The Plot"),
+                         "The Unbelievable Gwenpool: Lost In The Plot")
+        self.assertEqual(matcher.uninvert("Batman, Inc."), "Batman, Inc.")

@@ -726,6 +726,23 @@ class TestServer(unittest.TestCase):
         self.cat.settings_set("switchover", 3)
         self.assertEqual(self.call("/api/series/add", {"volume_id": "17993"})[0], 503)
 
+    def test_add_series_takes_a_format(self):
+        self.start(cv=FakeCV(), library=FakeLibrary())
+        self.cat.settings_set("switchover", 3)
+        self.assertEqual(self.call("/api/series/add", {"volume_id": "17993", "format": "trade"})[0], 200)
+        self.assertEqual(self.cat.series_detail("17993")["format"], "trade")
+        self.assertEqual(self.call("/api/series/add", {"volume_id": "1", "format": "comic"})[0], 400)
+
+    def test_trades_routes(self):
+        self.start()
+        st, b = self.call("/api/series/A/trades")
+        self.assertEqual((st, b["setting"], b["in_catalogue"], b["on_comicvine"], b["hidden"]), (200, "show", [], [], 0))
+        st, b = self.call("/api/series/A/trades/hide", {"volume_id": "901", "hidden": True})
+        self.assertEqual(st, 200)
+        self.assertEqual(self.call("/api/series/A/trades")[1]["hidden"], 1)
+        self.assertEqual(self.call("/api/series/A/trades/hide", {"volume_id": "x;", "hidden": True})[0], 400)
+        self.assertEqual(self.call("/api/series/nope/trades")[0], 404)
+
     def test_add_series_at_position_2_uses_mylar(self):
         self.start(cv=FakeCV())
         self.cat.settings_set("switchover", 2)
