@@ -26,6 +26,7 @@ GAP = 3.0  # seconds between requests
 PER_PAGE = 250
 PAGES = 2
 TIMEOUT = 30
+UNREACHABLE_PAUSE = 300  # after Easynews fails to answer, searches skip it this long instead of waiting out timeouts
 RETRIES = 5  # tries per download before it fails
 CHUNK = 1 << 20
 EXTENSIONS = (".cbr", ".cbz", ".cb7", ".pdf")
@@ -66,6 +67,7 @@ class EasynewsSource:
         self.parallel = max(1, int(staging_parallel or 1))
         self.next_allowed = None
         self.last = "ok"  # what the last answer said: ok | auth failed | unreachable
+        self.down_until = None
         self.lock = threading.Lock()
         self.jobs = queue.Queue()
         self.state = {}  # folder_key(target_dir) -> Progress
@@ -81,6 +83,14 @@ class EasynewsSource:
         self.next_allowed = self.clock() + GAP
 
     def _get(self, url):
+        try:
+            return self._get_once(url)
+        except SourceError as e:
+            if e.kind == "unreachable":
+                self.down_until = self.clock() + UNREACHABLE_PAUSE
+            raise
+
+    def _get_once(self, url):
         try:
             status, _, body = self.http(url, {"Authorization": self._auth, "Accept": "application/json"})
         except Exception as e:  # noqa: BLE001 - urllib/socket errors; their text never holds the login
@@ -99,7 +109,7 @@ class EasynewsSource:
         except ValueError:
             self.last = "unreachable"
             raise SourceError("unreachable", "Easynews sent something that isn't a search answer") from None
-        self.last = "ok"
+        self.last, self.down_until = "ok", None
         return out
 
     def _hits(self, reply):
@@ -124,6 +134,9 @@ class EasynewsSource:
     def search(self, pattern, limit, cancelled):
         if not self.configured:
             raise SourceError("auth", "Easynews has no username or password — add them in Settings")
+        if self.down_until is not None and self.clock() < self.down_until:
+            raise SourceError("unreachable", "Easynews didn't answer a moment ago — skipped for %d more min"
+                              % max(1, round((self.down_until - self.clock()) / 60)))
         hits, seen = [], 0
         for page in range(1, PAGES + 1):
             self._wait(cancelled)

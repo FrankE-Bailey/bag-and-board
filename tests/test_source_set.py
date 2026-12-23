@@ -97,3 +97,19 @@ class TestSourceSet(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestKeysFollowTheirAddress(unittest.TestCase):
+    def test_key_dropped_when_address_host_changes(self):
+        import source_set
+        stored = source_set.apply({}, {"usenet": {"indexers": [{"name": "Geek", "url": "https://api.geek.example", "key": "K1"}],
+                                                  "sab": {"url": "http://localhost:8085", "key": "S1"}}})
+        moved = source_set.apply(stored, {"usenet": {"indexers": [{"name": "Geek", "url": "https://evil.example"}],
+                                                     "sab": {"url": "http://evil.example:8085"}}})
+        self.assertEqual(moved["usenet"]["indexers"][0]["key"], "")
+        self.assertEqual(moved["usenet"]["sab"]["key"], "")
+        same = source_set.apply(stored, {"usenet": {"indexers": [{"name": "Geek", "url": "https://API.geek.example/v2"}],
+                                                    "sab": {"url": "http://localhost:8085/sabnzbd"}}})
+        self.assertEqual((same["usenet"]["indexers"][0]["key"], same["usenet"]["sab"]["key"]), ("K1", "S1"))
+        fresh = source_set.apply(stored, {"usenet": {"indexers": [{"name": "Geek", "url": "https://new.example", "key": "K2"}]}})
+        self.assertEqual(fresh["usenet"]["indexers"][0]["key"], "K2")

@@ -56,7 +56,7 @@ class FakeRunner:
     def lookup(self, job, rid):
         if rid not in self.names:
             raise KeyError(rid)
-        src, _, hid = rid.partition(":") if rid.startswith("easynews:") else ("dc", "", rid)
+        src, _, hid = rid.partition(":") if rid.startswith(("easynews:", "usenet:")) else ("dc", "", rid)
         return src, Hit(src, hid, self.names[rid], 1), dict(self.issue, result_name=self.names[rid])
 
 
@@ -531,10 +531,11 @@ class TestDownloadsFromSources(unittest.TestCase):
         make_fixture_db(self.db)
         self.air, self.mylar, self.runner = FakeAir(), FakeMylar(), FakeRunner()
         self.runner.names["easynews:h1"] = "Series A 002 (2020) (digital).cbz"
-        self.en, self.feed = FakeSource("easynews"), Activity()
+        self.runner.names["usenet:AltHub|g1"] = "Series A 002 (2020) (digital) (other).cbz"
+        self.en, self.us, self.feed = FakeSource("easynews"), FakeSource("usenet"), Activity()
         self.dm = DownloadManager(self.air, self.mylar, self.runner, self.staging, self.db, poll=0.01,
                                   clock=lambda: 1000.0, feed=self.feed,
-                                  sources=Set(DCSource(self.air, 0, 0), self.en))
+                                  sources=Set(DCSource(self.air, 0, 0), self.en, self.us))
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -573,6 +574,19 @@ class TestDownloadsFromSources(unittest.TestCase):
         self.dm.queue("j1", ["easynews:h1"])
         self.assertEqual(self.dm.items()[0]["source"], "Easynews")
 
+
+    def test_retry_on_another_source_follows_its_own_progress(self):
+        key = folder_key(os.path.join(self.staging, "a2"))
+        self.dm.queue("j1", ["easynews:h1"])
+        self.en.prog = {key: Progress("failed", 0.2, "Gave up after 5 tries")}
+        self.dm.tick()
+        self.assertEqual(self.dm.items()[0]["state"], "failed")
+        out = self.dm.queue("j1", ["usenet:AltHub|g1"])
+        self.assertEqual([x["ok"] for x in out], [True])
+        self.us.prog = {key: Progress("downloading", 0.5)}
+        self.dm.tick()  # Easynews still remembers its failure for this folder
+        item = self.dm.items()[0]
+        self.assertEqual((item["state"], item["progress"], item["source"]), ("downloading", 0.5, "Usenet"))
 
 class TestRecycle(unittest.TestCase):
     def test_recycle_picks_file_or_folder(self):

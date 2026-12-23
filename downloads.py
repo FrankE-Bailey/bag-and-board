@@ -139,7 +139,7 @@ class DownloadManager:
                                                 number=iss["number"], name=iss.get("result_name", ""),
                                                 state="queued", progress=0.0, error=None, filed=False, mylar_msg=None,
                                                 since=self.wall(), upgrade_from=iss.get("upgrade_from"),
-                                                annual=bool(iss.get("annual")), source=LABELS.get(name, name))
+                                                annual=bool(iss.get("annual")), source=LABELS.get(name, name), src=name)
             out.append(dict(rid=rid, issue_id=iid, ok=True, error=None))
             self.feed.add("download", "Queued %s #%s: %s → %s" % (iss["series"], iss["number"],
                                                                  iss.get("result_name", ""), self._sub(iid)))
@@ -194,14 +194,15 @@ class DownloadManager:
                 self.feed.add("download", first, rest.splitlines(), level=level)
 
     def tick(self):
-        by_folder = self._progress()
+        per_source, by_folder = self._progress()
         with self.lock:
             tracked = list(self.items_by_issue.values())
         for item in tracked:
             if item["filed"]:
                 continue
             sub = self._sub(item["issue_id"])
-            b = by_folder.get(folder_key(sub))
+            # a row follows its own source: another source may remember an earlier, failed try for the same folder
+            b = (per_source.get(item["src"], {}) if item.get("src") else by_folder).get(folder_key(sub))
             if b:
                 with self.lock:
                     was = item["state"]
@@ -222,9 +223,9 @@ class DownloadManager:
 
     # --- internals -------------------------------------------------------
     def _progress(self):
-        """Every enabled source's downloads by folder. A source whose progress() fails is skipped, and said once
-        per change of what it says."""
-        out = {}
+        """({source name: {folder: Progress}}, every source's merged by folder) for the watched sources.
+        A source whose progress() fails is skipped, and said once per change of what it says."""
+        out, per = {}, {}
         for src in getattr(self.sources, "watched", self.sources.enabled)():
             try:
                 got = src.progress()
@@ -238,9 +239,11 @@ class DownloadManager:
                 continue
             if self._progress_errors.pop(src.name, None) is not None:
                 self.feed.add("download", "%s's downloads can be read again" % LABELS.get(src.name, src.name))
+            per[src.name] = got
             for folder, p in got.items():
-                out.setdefault(folder, p)
-        return out
+                if folder not in out or (p.state in ACTIVE and out[folder].state not in ACTIVE):
+                    out[folder] = p
+        return per, out
 
     def _said(self, item, what, level="info"):
         item["since"] = self.wall()  # every change to a row is said, so this is when it last changed

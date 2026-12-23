@@ -128,6 +128,16 @@ class TestNewznab(unittest.TestCase):
         self.assertNotIn(KEY_B, str(e.exception))
         self.assertEqual(redact("k=%s&q=%s" % (KEY_A, urllib.parse.quote(KEY_B + "/")), [KEY_A, KEY_B + "/"]), "k=•••&q=•••")
 
+    def test_unreachable_indexer_paused(self):
+        s, http, clock, _ = make({"api.althub.example": OSError("timed out"), "api.nzbsu.example": (200, {}, rss())})
+        s.search("A", 200, lambda: False)
+        n = len([c for c in http.calls if "althub" in c])
+        s.search("B", 200, lambda: False)
+        self.assertEqual(len([c for c in http.calls if "althub" in c]), n)
+        clock.t += newznab.UNREACHABLE_PAUSE + 1
+        s.search("C", 200, lambda: False)
+        self.assertEqual(len([c for c in http.calls if "althub" in c]), n + 1)
+
     def test_disabled_indexer_not_asked(self):
         s, http, _, _ = make({"api.althub.example": (200, {}, rss()), "api.nzbsu.example": (200, {}, rss())},
                              [Indexer("AltHub", "https://api.althub.example", KEY_A),

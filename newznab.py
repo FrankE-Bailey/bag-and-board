@@ -4,6 +4,7 @@ An indexer's API key rides in every search URL and every NZB link, so everything
 pane, logs) goes through redact() first, and only Hit.link keeps the key."""
 import logging
 import os
+import re
 import shutil
 import subprocess
 import time
@@ -22,6 +23,7 @@ log = logging.getLogger(__name__)
 CATEGORY = "7030"  # comics
 GAP = 5.0  # seconds between requests to one indexer
 LIMIT_PAUSE = 3600  # an indexer that says its API limit is reached is left alone this long
+UNREACHABLE_PAUSE = 300  # one that didn't answer is skipped this long, instead of waiting out its timeout per search
 TIMEOUT = 30
 MAX_RESULTS = 100  # most indexers cap a page at 100
 _ATTR = "{http://www.newznab.com/DTD/2010/feeds/attributes/}attr"
@@ -166,10 +168,13 @@ class NewznabSearch:
                     self.paused_until[ix.name] = self.clock() + LIMIT_PAUSE
                 elif e.state == "auth failed":
                     self.paused_until[ix.name] = float("inf")
+                else:
+                    self.paused_until[ix.name] = self.clock() + UNREACHABLE_PAUSE
                 msg = redact("%s %s" % (ix.name, e), self.keys)
                 errors.append((e.state, msg))
                 self._say("Usenet: %s — skipped%s" % (msg, " for an hour" if e.state == "limited" else
-                                                      " until its settings change" if e.state == "auth failed" else ""),
+                                                      " until its settings change" if e.state == "auth failed" else
+                                                      " for 5 minutes"),
                           level="error")
                 continue
             if got is None:
@@ -190,7 +195,7 @@ class UsenetSource:
     storage folder into the staging folder, and the storage folder goes to the Recycle Bin."""
     name = "usenet"
 
-    def __init__(self, search: NewznabSearch, sab, recycle=None, feed=None):
+    def __init__(self, search: NewznabSearch, sab, recycle=None, feed=None, staging=None):
         if recycle is None:
             import downloads  # here, not at the top: downloads imports the search side of the app
             recycle = downloads.recycle
@@ -198,6 +203,8 @@ class UsenetSource:
         self.feed = feed or activity.FEED
         self.jobs = {}  # nzo_id -> target folder
         self.done = {}  # nzo_id -> final Progress, so a finished download is moved only once
+        # downloads are named after their issue's staging folder, so after a restart SAB's jobs can be taken back
+        self.staging, self.adopted = staging, staging is None
 
     def search(self, pattern, limit, cancelled):
         hits = self.searcher.search(pattern, limit, cancelled)
@@ -225,7 +232,22 @@ class UsenetSource:
         self.jobs[nzo] = folder
         self.feed.add("download", "Usenet: SABnzbd took %s" % redact(hit.name, self.searcher.keys))
 
+    def _adopt(self):
+        """After a restart: SAB jobs named after an existing staging folder are this app's, so follow them again."""
+        q, h = self.sab.queue(), self.sab.history()
+        for nzo, slot in list(q.items()) + list(h.items()):
+            name = str(slot.get("name") or "")
+            if nzo in self.jobs or not re.fullmatch(r"[\w.-]+", name) or name.startswith("."):
+                continue
+            folder = os.path.join(self.staging, name)
+            if os.path.isdir(folder):
+                self.jobs[nzo] = folder
+                self.feed.add("download", "Usenet: following SABnzbd's download for %s again after a restart" % name)
+        self.adopted = True
+
     def progress(self):
+        if not self.adopted:
+            self._adopt()
         if not self.jobs:
             return {}
         out, waiting = {}, [n for n in self.jobs if n not in self.done]

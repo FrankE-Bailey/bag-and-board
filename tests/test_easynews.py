@@ -125,6 +125,18 @@ class TestEasynewsSearch(unittest.TestCase):
         self.assertEqual(e.exception.kind, "auth")
         self.assertEqual(http.calls, [])
 
+    def test_unreachable_pauses_easynews(self):
+        src, http, clock, _ = make([OSError("timed out"), (200, {}, reply([]))])
+        with self.assertRaises(SourceError):
+            src.search("A", 200, lambda: False)
+        with self.assertRaises(SourceError) as e:
+            src.search("B", 200, lambda: False)
+        self.assertEqual(e.exception.kind, "unreachable")
+        self.assertEqual(len(http.calls), 1)  # not asked again while paused
+        clock.t += easynews.UNREACHABLE_PAUSE + 1
+        src.search("C", 200, lambda: False)
+        self.assertEqual(len(http.calls), 2)
+
     def test_ok_after_a_good_answer(self):
         src, _, _, _ = make([(200, {}, reply([]))])
         src.search("A", 200, lambda: False)

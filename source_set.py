@@ -64,10 +64,16 @@ def _url(value, what, blank_ok=False):
     return value.rstrip("/")
 
 
-def _secret(part, field, old, what):
+def _host(url):
+    return (urllib.parse.urlsplit(url or "").hostname or "").lower()
+
+
+def _secret(part, field, old, what, moved=False):
+    """moved: the address this secret is sent to changed host, so the stored one isn't kept: it would go to the
+    new host (which a hostile page could have set) on the next request."""
     v = part.get(field, None)
     if v is None or v == {"set": True}:
-        return old
+        return "" if moved else old
     if not isinstance(v, str):
         raise ValueError("%s must be text" % what)
     return v.strip()
@@ -113,8 +119,10 @@ def apply(stored, body) -> dict:
                 raise ValueError("two indexers are called %s" % name)
             seen.add(name.lower())
             was = old.get(str(i.get("was") or name).strip().lower(), {})
-            new.append({"name": name, "url": _url(i.get("url", was.get("url", "")), "%s's address" % name),
-                        "key": _secret(i, "key", was.get("key", ""), "%s's API key" % name),
+            url = _url(i.get("url", was.get("url", "")), "%s's address" % name)
+            new.append({"name": name, "url": url,
+                        "key": _secret(i, "key", was.get("key", ""), "%s's API key" % name,
+                                       moved=bool(was) and _host(url) != _host(was.get("url"))),
                         "enabled": _bool(i, "enabled", was.get("enabled", True), "%s on/off" % name)})
         out["usenet"]["indexers"] = new
     sab = us.get("sab")
@@ -122,9 +130,10 @@ def apply(stored, body) -> dict:
         if not isinstance(sab, dict):
             raise ValueError("SABnzbd settings must be an object")
         cur = out["usenet"]["sab"]
+        old_host = _host(cur["url"])
         if "url" in sab:
             cur["url"] = _url(sab["url"], "SABnzbd's address", blank_ok=True)
-        cur["key"] = _secret(sab, "key", cur["key"], "SABnzbd's API key")
+        cur["key"] = _secret(sab, "key", cur["key"], "SABnzbd's API key", moved=_host(cur["url"]) != old_host)
         if "category" in sab:
             if not isinstance(sab["category"], str):
                 raise ValueError("SABnzbd category must be text")
@@ -153,7 +162,8 @@ class SourceSet:
             return EasynewsSource(s["user"], s["password"], feed=self.feed)
         search = NewznabSearch([Indexer(i["name"], i["url"], i.get("key", ""), i.get("enabled", True))
                                 for i in s["indexers"]], feed=self.feed)
-        return UsenetSource(search, SAB(s["sab"]["url"], s["sab"]["key"], s["sab"]["category"]), feed=self.feed)
+        return UsenetSource(search, SAB(s["sab"]["url"], s["sab"]["key"], s["sab"]["category"]), feed=self.feed,
+                            staging=getattr(self.cfg, "staging_dir", None))
 
     def settings(self) -> dict:
         return merged(self.cat.settings_get("sources", {}))

@@ -494,7 +494,7 @@ class TestServer(unittest.TestCase):
         err = io.StringIO()
         with self.assertNoLogs(level="WARNING"), contextlib.redirect_stderr(err):
             s = socket.create_connection(self.srv.server_address[:2], timeout=10)
-            s.sendall(("GET /api/file?path=%s HTTP/1.1\r\nHost: x\r\n\r\n" % urllib.parse.quote(real)).encode())
+            s.sendall(("GET /api/file?path=%s HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n" % urllib.parse.quote(real)).encode())
             s.recv(65536)
             s.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, b"\x01\x00\x00\x00\x00\x00\x00\x00")  # reset, not FIN
             s.close()
@@ -639,12 +639,12 @@ class TestSourceSettings(unittest.TestCase):
         self.assertEqual((self.stored()["easynews"]["user"], self.stored()["easynews"]["password"]), ("frank2", "PW-easy-123"))
         self.call("/api/settings/sources", {"easynews": {"password": {"set": True}}})
         self.assertEqual(self.stored()["easynews"]["password"], "PW-easy-123")
-        idx = [{"name": "AltHub", "url": "https://a2.example", "key": {"set": True}, "enabled": True},
+        idx = [{"name": "AltHub", "url": "https://a.example/v2", "key": {"set": True}, "enabled": True},
                {"name": "C", "was": "B", "url": "https://b.example", "enabled": True}]
         st, b = self.call("/api/settings/sources", {"usenet": {"indexers": idx}})
         self.assertEqual(st, 200, b)
         self.assertEqual([(i["name"], i["url"], i["key"]) for i in self.stored()["usenet"]["indexers"]],
-                         [("AltHub", "https://a2.example", "KEY-idx-aaa"), ("C", "https://b.example", "KEY-idx-bbb")])
+                         [("AltHub", "https://a.example/v2", "KEY-idx-aaa"), ("C", "https://b.example", "KEY-idx-bbb")])
         self.assertEqual(self.stored()["usenet"]["sab"]["key"], "KEY-sab-ccc")
         st, b = self.call("/api/settings/sources", {"easynews": {"password": ""}})
         self.assertEqual(b["easynews"]["password"], {"set": False})
@@ -696,3 +696,22 @@ class TestSourceSettings(unittest.TestCase):
         st, b = self.call("/api/series/A/search", {})
         self.assertEqual(st, 409)
         self.assertIn("AirDC++ isn't reachable", b["error"])
+
+    def test_cross_site_posts_are_refused(self):
+        import http.client
+        self.start(sources=True)
+        port = self.srv.server_address[1]
+
+        def post(headers, path="/api/settings/sources", body=b'{"easynews": {"enabled": true}}'):
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+            c.request("POST", path, body=body, headers=headers)
+            r = c.getresponse()
+            r.read()
+            c.close()
+            return r.status
+        self.assertEqual(post({"Content-Type": "text/plain"}), 403)
+        self.assertEqual(post({"Content-Type": "application/json", "Origin": "https://evil.example"}), 403)
+        self.assertEqual(post({"Content-Type": "application/json", "Host": "evil.example:%d" % port}), 403)
+        self.assertEqual(self.stored(), {})
+        self.assertEqual(post({"Content-Type": "application/json", "Origin": "http://127.0.0.1:%d" % port}), 200)
+        self.assertEqual(post({"Content-Type": "application/json; charset=utf-8", "Host": "localhost:%d" % port}), 200)

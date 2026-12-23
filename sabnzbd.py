@@ -61,12 +61,13 @@ class SAB:
 
     def queue(self) -> dict:
         slots = (self._call("queue").get("queue") or {}).get("slots") or []
-        return {s["nzo_id"]: {"percentage": s.get("percentage"), "status": s.get("status")}
+        return {s["nzo_id"]: {"percentage": s.get("percentage"), "status": s.get("status"), "name": s.get("filename")}
                 for s in slots if isinstance(s, dict) and s.get("nzo_id")}
 
     def history(self) -> dict:
         slots = (self._call("history", limit=200).get("history") or {}).get("slots") or []
-        return {s["nzo_id"]: {"status": s.get("status"), "storage": s.get("storage"), "fail_message": s.get("fail_message")}
+        return {s["nzo_id"]: {"status": s.get("status"), "storage": s.get("storage"), "fail_message": s.get("fail_message"),
+                              "name": s.get("name")}
                 for s in slots if isinstance(s, dict) and s.get("nzo_id")}
 
     def version(self) -> str:

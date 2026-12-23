@@ -50,7 +50,7 @@ class TestSAB(unittest.TestCase):
                     "history": {"history": {"slots": [{"nzo_id": "n2", "status": "Completed", "storage": "x",
                                                        "fail_message": ""}]}},
                     "version": {"version": "5.1.3"}})
-        self.assertEqual(s.queue(), {"n1": {"percentage": "42", "status": "Downloading"}})
+        self.assertEqual(s.queue(), {"n1": {"percentage": "42", "status": "Downloading", "name": None}})
         self.assertEqual(s.history()["n2"]["status"], "Completed")
         self.assertEqual(s.version(), "5.1.3")
 
@@ -165,3 +165,26 @@ class TestUsenetSource(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestUsenetAfterRestart(unittest.TestCase):
+    def test_sab_jobs_named_after_a_staging_folder_are_adopted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            staging = os.path.join(tmp, "staging")
+            os.makedirs(os.path.join(staging, "i77"))
+            storage = os.path.join(tmp, "sab", "i77")
+            os.makedirs(storage)
+            with open(os.path.join(storage, "X 001.cbz"), "wb") as f:
+                f.write(b"c")
+            s, _ = sab({"queue": {"queue": {"slots": [{"nzo_id": "q1", "filename": "unrelated", "percentage": "5",
+                                                         "status": "Downloading"}]}},
+                        "history": {"history": {"slots": [{"nzo_id": "n9", "name": "i77", "status": "Completed",
+                                                           "storage": storage, "fail_message": ""}]}}})
+            recycled = []
+            src = UsenetSource(NewznabSearch([Indexer("A", "https://x", "k")]), s, recycle=recycled.append,
+                               feed=Activity(), staging=staging)
+            got = src.progress()
+            self.assertEqual(got[folder_key(os.path.join(staging, "i77"))].state, "finished")
+            self.assertEqual(os.listdir(os.path.join(staging, "i77")), ["X 001.cbz"])
+            self.assertEqual(recycled, [storage])
+            self.assertEqual(len(got), 1)  # a SAB job not named after a staging folder isn't ours

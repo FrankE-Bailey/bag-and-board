@@ -390,7 +390,26 @@ def make_server(cfg, airdc, mylar_api, runner, downloads, host="127.0.0.1", port
             with open(full, "rb") as f:
                 self._send(200, f.read(), content_type(full))
 
+        def _foreign(self, method):
+            """Why a request may come from another web site (cross-site POST, DNS rebinding), or None. Only this
+            machine's own addresses are served; posts must be JSON from the app's own page (or no page at all)."""
+            local = ("127.0.0.1", "localhost", "[::1]", "::1")
+            host = (self.headers.get("Host") or "").strip().lower()
+            if host.rpartition(":")[0] not in local and host not in local:
+                return "Unknown host"
+            if method == "POST":
+                if not (self.headers.get("Content-Type") or "").lower().startswith("application/json"):
+                    return "Posts must be JSON"
+                origin = (self.headers.get("Origin") or "").strip().lower()
+                if origin and urllib.parse.urlsplit(origin).hostname not in ("127.0.0.1", "localhost", "::1"):
+                    return "Posts from other sites are refused"
+            return None
+
         def _handle(self, method):
+            why = self._foreign(method)
+            if why:
+                log.warning("refused %s %s: %s", method, urllib.parse.urlsplit(self.path).path, why)
+                return self._send(403, {"error": why})
             u = urllib.parse.urlsplit(self.path)
             path = urllib.parse.unquote(u.path)
             if method == "GET" and path in ("/", "/index.html"):
