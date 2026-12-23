@@ -687,6 +687,110 @@ class TestWantedMeaning(CatalogueCase):
         self.assertIsNone(self.cat.series_detail("nope"))
 
 
+class TestEdits(CatalogueCase):
+    """Edits report what they changed (old and new), lock out the Mylar sync, and revert only what's unchanged."""
+
+    def sql(self, q, *args):
+        c = store.open_db(self.cat.path)
+        try:
+            with c:
+                return c.execute(q, args).fetchall()
+        finally:
+            c.close()
+
+    def status(self, iid, annual=0):
+        return self.sql("select status from issues where issue_id = ? and annual = ?", iid, annual)[0][0]
+
+    def test_set_issue_status_returns_only_real_changes(self):
+        got = self.cat.set_issue_status("A", [("a2", 0), ("a3", 0)], "Skipped")
+        self.assertEqual([{k: g[k] for k in ("kind", "comic_id", "issue_id", "annual", "field", "old", "new")}
+                          for g in got],
+                         [dict(kind="issue", comic_id="A", issue_id="a2", annual=0, field="status",
+                               old="Wanted", new="Skipped")])
+        self.assertEqual(got[0]["label"], "Series A #2")
+        self.assertEqual((self.status("a2"), self.status("a3")), ("Skipped", "Skipped"))
+
+    def test_compares_meaning_not_stored_value(self):
+        self.sql("update issues set status = 'Snatched' where issue_id = 'a3'")
+        self.assertEqual(self.cat.set_issue_status("A", [("a3", 0)], "Wanted"), [])
+        self.assertEqual(self.status("a3"), "Snatched")
+        self.sql("update issues set location = null where issue_id = 'a5'")
+        self.assertEqual(self.cat.set_issue_status("A", [("a6", 0)], "Skipped"), [])
+        self.sql("update issues set status = 'Ignored' where issue_id = 'a6'")
+        self.assertEqual(self.cat.set_issue_status("A", [("a6", 0)], "Skipped"), [])
+        self.assertEqual(self.status("a6"), "Ignored")
+
+    def test_issue_with_a_file_left_alone(self):
+        self.assertEqual(self.cat.set_issue_status("A", [("a1", 0)], "Skipped"), [])  # Mylar's file, before the index
+        self.assertEqual(self.status("a1"), "Downloaded")
+        self.sql("update issues set location = null where issue_id = 'a1'")  # Downloaded, no file: wanted
+        self.assertEqual(len(self.cat.set_issue_status("A", [("a1", 0)], "Skipped")), 1)
+
+    def test_set_issue_status_unknown_key_changes_nothing(self):
+        with self.assertRaises(catalogue.CatalogueError):
+            self.cat.set_issue_status("A", [("a2", 0), ("zz", 0)], "Skipped")
+        self.assertEqual(self.status("a2"), "Wanted")
+        self.assertFalse(self.cat.settings_get("catalogue_edited", False))
+
+    def test_edit_sets_the_mark_and_locks_out_the_sync(self):
+        self.cat.set_issue_status("A", [("a3", 0)], "Skipped")  # no change: no mark
+        self.assertFalse(self.cat.settings_get("catalogue_edited", False))
+        self.cat.set_issue_status("A", [("a2", 0)], "Skipped")
+        self.assertTrue(self.cat.settings_get("catalogue_edited", False))
+        with self.assertRaises(catalogue.CatalogueError):
+            self.cat.sync_from_mylar(self.mylar)
+        self.assertEqual(self.status("a2"), "Skipped")
+
+    def test_refresh_at_position_1_leaves_edits_alone(self):
+        self.cat.set_series_fields("A", {"status": "Paused"})
+        r = catalogue.CatalogueRefresh(self.cat, self.mylar, None, Activity(), position=lambda: 1)
+        r.tick()
+        self.assertTrue(self.cat.series_detail("A")["paused"])
+
+    def test_rename_series_renames_main_run_issue_names_not_annuals(self):
+        got = self.cat.set_series_fields("A", {"name": "Series Alpha", "year": "2020"})
+        self.assertEqual([(g["field"], g["old"], g["new"]) for g in got], [("name", "Series A", "Series Alpha")])
+        self.assertEqual(self.cat.filing_info("A", "a2", 0)["series_name"], "Series Alpha")
+        self.assertEqual(self.cat.filing_info("A", "aa1", 1)["series"], "Series A Annual")
+
+    def test_series_flags(self):
+        got = self.cat.set_series_fields("A", {"status": "Paused", "skip_annuals": True})
+        self.assertEqual([(g["field"], g["old"], g["new"]) for g in got],
+                         [("status", None, "Paused"), ("skip_annuals", 0, 1)])  # the fixture's series have no status
+        d = self.cat.series_detail("A")
+        self.assertEqual((d["paused"], d["skip_annuals"]), (True, True))
+        with self.assertRaises(catalogue.CatalogueError):
+            self.cat.set_series_fields("nope", {"status": "Paused"})
+        with self.assertRaises(catalogue.CatalogueError):
+            self.cat.set_series_fields("A", {"have": 3})
+
+    def test_revert_restores_old_values(self):
+        changes = (self.cat.set_issue_status("A", [("a2", 0)], "Skipped")
+                   + self.cat.set_series_fields("A", {"name": "Series Alpha", "status": "Paused"}))
+        self.assertEqual([self.cat.revert_edit(ch) for ch in reversed(changes)], [None, None, None])
+        self.assertEqual(self.status("a2"), "Wanted")
+        d = self.cat.series_detail("A")
+        self.assertEqual((d["name"], d["paused"]), ("Series A", False))
+        self.assertEqual(self.cat.filing_info("A", "a2", 0)["series_name"], "Series A")
+
+    def test_revert_skips_a_value_changed_since(self):
+        [ch] = self.cat.set_issue_status("A", [("a2", 0)], "Skipped")
+        self.cat.set_issue_status("A", [("a2", 0)], "Wanted")
+        self.sql("update issues set status = 'Snatched' where issue_id = 'a2'")
+        self.assertEqual(self.cat.revert_edit(ch), "Series A #2 has changed since; left as it is")
+        self.assertEqual(self.status("a2"), "Snatched")
+        [ch] = self.cat.set_series_fields("A", {"name": "Series Alpha"})
+        self.cat.set_series_fields("A", {"name": "Series Beta"})
+        self.assertEqual(self.cat.revert_edit(ch), "The name of Series A (2020) has changed since; left as it is")
+
+    def test_revert_touches_only_journalled_rows(self):
+        changes = self.cat.set_issue_status("A", [("a2", 0), ("aa1", 1)], "Skipped")
+        self.cat.add_cv_issues("A", [cvi("a9", "9")], now=1.0)
+        for ch in changes:
+            self.assertIsNone(self.cat.revert_edit(ch))
+        self.assertEqual((self.status("a2"), self.status("aa1", 1), self.status("a9")), ("Wanted", "Wanted", "Wanted"))
+
+
 class TestFilingInfo(CatalogueCase):
     def test_filing_info(self):
         got = self.cat.filing_info("B", "b1", 0)

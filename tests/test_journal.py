@@ -136,3 +136,40 @@ class TestJournal(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestEditEntries(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.db = os.path.join(self.tmp.name, "app.db")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_edit_entries_undo_through_revert(self):
+        calls = []
+        j = Journal(self.db, revert=lambda ch: calls.append(ch) or ("x changed" if ch["new"] == "B" else None))
+        b = j.batch("edit", "Skipped 2 issues of X")
+        j.edits(b, [{"kind": "issue", "new": "A", "old": "Wanted"}, {"kind": "issue", "new": "B", "old": "Wanted"}])
+        self.assertEqual([e["change"]["new"] for e in j.batches()[0]["entries"]], ["A", "B"])
+        self.assertEqual(j.undo(b), ["x changed"])
+        self.assertEqual([c["new"] for c in calls], ["B", "A"])  # newest first
+
+    def test_a_failing_revert_doesnt_stop_the_undo(self):
+        calls = []
+
+        def revert(ch):
+            calls.append(ch["new"])
+            if ch["new"] == "B":
+                raise RuntimeError("locked")
+        j = Journal(self.db, revert=revert)
+        b = j.batch("edit", "t")
+        j.edits(b, [{"kind": "issue", "new": "A", "label": "X #1"}, {"kind": "issue", "new": "B", "label": "X #2"}])
+        self.assertEqual(j.undo(b), ["Couldn't undo X #2: locked"])
+        self.assertEqual(calls, ["B", "A"])
+
+    def test_no_revert_says_so(self):
+        j = Journal(self.db)
+        b = j.batch("edit", "t")
+        j.edits(b, [{"kind": "issue", "new": "A"}])
+        self.assertEqual(j.undo(b), ["Can't undo catalogue edits here"])

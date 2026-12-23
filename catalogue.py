@@ -79,6 +79,10 @@ class Catalogue:
         c = self._conn()
         try:
             c.execute("begin immediate")
+            if c.execute("select 1 from meta where key = ?", (EDITED,)).fetchone():
+                # checked inside the transaction, so a sync that started before the first edit can't land after it
+                c.execute("rollback")
+                raise CatalogueError("The catalogue has been edited here; Mylar's copy would overwrite the edits")
             c.executemany("""
                 insert into series (comic_id, name, year, publisher, location, have, total, volume, status, cover_url)
                 values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -116,6 +120,103 @@ class Catalogue:
             raise CatalogueError(str(e)) from e
         finally:
             c.close()
+
+    # ---------- edits (switchover position 3; editing.Editor is the only caller) ----------
+
+    def _write(self, fn):
+        """fn(c) in one immediate transaction; CatalogueError on any database error, and nothing changes."""
+        c = self._conn()
+        try:
+            c.execute("begin immediate")
+            out = fn(c)
+            c.execute("commit")
+            return out
+        except sqlite3.Error as e:
+            raise CatalogueError(str(e)) from e
+        finally:
+            if c.in_transaction:
+                c.execute("rollback")
+            c.close()
+
+    def set_issue_status(self, comic_id: str, keys: list, status: str) -> list:
+        """Mark issues (issue_id, annual) Wanted or Skipped. Only issues whose meaning flips are written: one with
+        a file is left alone, and Snatched or Downloaded-with-no-file already mean Wanted, Ignored and Archived
+        already mean Skipped. Returns one change (old and new status) per row written."""
+        if status not in ("Wanted", "Skipped"):
+            raise CatalogueError("status must be Wanted or Skipped")
+
+        def q(c):
+            indexed = _indexed(c)
+            changes = []
+            for iid, a in keys:
+                a = 1 if a else 0
+                r = c.execute("select status, location, series_name, number from issues "
+                              "where comic_id = ? and issue_id = ? and annual = ?", (comic_id, iid, a)).fetchone()
+                if r is None:
+                    raise CatalogueError("No issue %s in this series" % iid)
+                old, loc, name, num = r
+                if indexed:
+                    has = c.execute("select 1 from files where comic_id = ? and issue_id = ? and annual = ? "
+                                    "and variant is null", (comic_id, iid, a)).fetchone() is not None
+                else:
+                    has = _mylar_has(old, loc)
+                if has or _meaning(old) == status:
+                    continue
+                c.execute("update issues set status = ? where comic_id = ? and issue_id = ? and annual = ?",
+                          (status, comic_id, iid, a))
+                changes.append(dict(kind="issue", comic_id=comic_id, issue_id=iid, annual=a, field="status",
+                                    old=old, new=status, label="%s #%s" % (name, num)))
+            if changes:
+                _mark_edited(c)
+            return changes
+        return self._write(q)
+
+    def set_series_fields(self, comic_id: str, fields: dict) -> list:
+        """Change a series' name, year, publisher, location, status ('Paused' or 'Active') or skip_annuals.
+        A new name also goes on its main-run issues that carried the old one. Returns one change per field."""
+        def q(c):
+            r = c.execute("select %s from series where comic_id = ?" % ", ".join(SERIES_FIELDS), (comic_id,)).fetchone()
+            if r is None:
+                raise CatalogueError("No such series")
+            cur = dict(zip(SERIES_FIELDS, r))
+            label = "%s (%s)" % (cur["name"], cur["year"]) if cur["year"] else cur["name"]
+            changes = []
+            for f, v in fields.items():
+                if f not in SERIES_FIELDS:
+                    raise CatalogueError("%s can't be edited" % f)
+                if f == "skip_annuals":
+                    v = 1 if v else 0
+                if cur[f] == v:
+                    continue
+                _set_series_field(c, comic_id, f, cur[f], v)
+                changes.append(dict(kind="series", comic_id=comic_id, field=f, old=cur[f], new=v, label=label))
+            if changes:
+                _mark_edited(c)
+            return changes
+        return self._write(q)
+
+    def revert_edit(self, change: dict):
+        """Put one change's old value back, if the value is still the one the edit wrote. Otherwise leave it and
+        say so. None when reverted."""
+        def q(c):
+            if change["kind"] == "issue":
+                key = (change["comic_id"], change["issue_id"], change["annual"])
+                r = c.execute("select status from issues where comic_id = ? and issue_id = ? and annual = ?",
+                              key).fetchone()
+                if r is None or r[0] != change["new"]:
+                    return "%s has changed since; left as it is" % change["label"]
+                c.execute("update issues set status = ? where comic_id = ? and issue_id = ? and annual = ?",
+                          (change["old"],) + key)
+                return None
+            f = change["field"]
+            if f not in SERIES_FIELDS:
+                return "Can't undo a change to %s" % f
+            r = c.execute("select %s from series where comic_id = ?" % f, (change["comic_id"],)).fetchone()
+            if r is None or r[0] != change["new"]:
+                return "The %s of %s has changed since; left as it is" % (FIELD_NAMES[f], change["label"])
+            _set_series_field(c, change["comic_id"], f, change["new"], change["old"])
+            return None
+        return self._write(q)
 
     def add_series(self, comic_id: str, name: str, year, publisher, location, cover_url) -> None:
         """A series the app adds itself (switchover position 3), from ComicVine. Its issues come from
@@ -534,6 +635,29 @@ class Catalogue:
         self._read(lambda c: c.execute(
             "insert into meta (key, value) values (?, ?) on conflict(key) do update set value = excluded.value",
             ("setting:" + key, json.dumps(value))))
+
+
+EDITED = "setting:catalogue_edited"  # set by the first edit; from then on the Mylar sync refuses to run
+SERIES_FIELDS = ("name", "year", "publisher", "location", "status", "skip_annuals")
+FIELD_NAMES = dict(name="name", year="start year", publisher="publisher", location="folder", status="pause",
+                   skip_annuals="skip annuals setting")
+
+
+def _meaning(status) -> str:
+    """What a stored status means for an issue with no file: Downloaded with no file is a missing file, wanted."""
+    return "Wanted" if status in WANTED or status == "Downloaded" else "Skipped"
+
+
+def _mark_edited(c):
+    c.execute("insert into meta (key, value) values (?, 'true') on conflict(key) do update set value = 'true'",
+              (EDITED,))
+
+
+def _set_series_field(c, comic_id, field, old, new):
+    c.execute("update series set %s = ? where comic_id = ?" % field, (new, comic_id))
+    if field == "name":  # filing names files from the issues' series name; annuals keep their own
+        c.execute("update issues set series_name = ? where comic_id = ? and annual = 0 and series_name = ?",
+                  (new, comic_id, old))
 
 
 _SEARCHABLE = ("Wanted", MISSING_FILE)

@@ -4,6 +4,7 @@ batches (one filing, one rename run, ...) that can be undone from the page.
 Moves never overwrite. Across drives a file is copied to "<target>.partial" first and only then renamed and the
 original removed, so a failure midway leaves the original whole and nothing under the real name."""
 import errno
+import json
 import os
 import shutil
 import time
@@ -12,7 +13,7 @@ import uuid
 import store
 
 PARTIAL = ".partial"
-KINDS = ("file", "rename", "duplicate", "variant")
+KINDS = ("file", "rename", "duplicate", "variant", "edit")
 _NOT_SAME_DEVICE = 17  # Windows' ERROR_NOT_SAME_DEVICE
 
 
@@ -55,8 +56,10 @@ def safe_move(src: str, dst: str) -> None:
 
 
 class Journal:
-    def __init__(self, db_path: str, recycle=None, clock=time.time):
-        self.db_path, self._recycle, self.clock = db_path, recycle, clock
+    def __init__(self, db_path: str, recycle=None, clock=time.time, revert=None):
+        """revert(change) puts a catalogue edit back, returning a message if it couldn't (Catalogue.revert_edit,
+        through the editor)."""
+        self.db_path, self._recycle, self.clock, self._revert = db_path, recycle, clock, revert
         store.open_db(db_path).close()
 
     def _conn(self):
@@ -111,6 +114,16 @@ class Journal:
         rec(path)
         self._add(batch, "recycle", path)
 
+    def edits(self, batch: str, changes: list) -> None:
+        """Journal catalogue edits (each a dict with its old and new value), all in one transaction."""
+        c = self._conn()
+        try:
+            with c:
+                c.executemany("insert into journal (batch, op, src, dst) values (?, 'edit', ?, '')",
+                              [(batch, json.dumps(ch)) for ch in changes])
+        finally:
+            c.close()
+
     def batches(self, limit: int = 100) -> list:
         c = self._conn()
         try:
@@ -118,8 +131,9 @@ class Journal:
             for bid, kind, title, at, undone in c.execute(
                     "select id, kind, title, at, undone_at from journal_batches order by at desc, rowid desc limit ?",
                     (limit,)).fetchall():
-                entries = [dict(op=op, src=src, dst=dst) for op, src, dst in c.execute(
-                    "select op, src, dst from journal where batch = ? order by id", (bid,))]
+                entries = [dict(op=op, src=src, dst=dst, **({"change": json.loads(src)} if op == "edit" else {}))
+                           for op, src, dst in c.execute(
+                               "select op, src, dst from journal where batch = ? order by id", (bid,))]
                 out.append(dict(id=bid, kind=kind, title=title, at=at, undone_at=undone, entries=entries))
             return out
         finally:
@@ -156,6 +170,17 @@ class Journal:
                     pass
             elif op == "recycle":
                 problems.append("Restore %s from the Recycle Bin" % src)
+            elif op == "edit":
+                change = json.loads(src)
+                if self._revert is None:
+                    problems.append("Can't undo catalogue edits here")
+                    continue
+                try:
+                    msg = self._revert(change)
+                except Exception as e:  # one row that can't go back mustn't stop the rest
+                    msg = "Couldn't undo %s: %s" % (change.get("label", "an edit"), e)
+                if msg:
+                    problems.append(msg)
         c = self._conn()
         try:
             with c:
