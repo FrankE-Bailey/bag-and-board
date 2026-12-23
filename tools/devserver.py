@@ -94,6 +94,10 @@ def main():
     src = sqlite3.connect("file:%s?mode=ro" % cfg.app_db.replace("\\", "/"), uri=True)
     dst = sqlite3.connect(copy)
     src.backup(dst)
+    # the real source settings hold passwords and keys: never carry them into a scratch copy
+    dst.execute("delete from meta where key = 'setting:sources'")
+    dst.commit()
+    dst.execute("vacuum")  # so the deleted secrets don't linger in free pages
     dst.close()
     src.close()
     cat = Catalogue(copy)

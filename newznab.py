@@ -46,8 +46,11 @@ class Indexer:
     enabled: bool = True
 
 
+USER_AGENT = "mylar-airdcpp/1.0"  # Cloudflare, in front of most indexers, refuses Python's default with a 403
+
+
 def _urllib_http(url, headers):
-    req = urllib.request.Request(url, headers=headers)
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, **headers})
     try:
         with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
             return r.status, dict(r.headers), r.read()

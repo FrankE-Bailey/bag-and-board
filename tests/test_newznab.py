@@ -159,3 +159,29 @@ class TestNewznab(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestRealHttp(unittest.TestCase):
+    def test_sends_its_own_user_agent(self):
+        # Cloudflare, in front of most indexers, answers 403 to Python's default "Python-urllib/3.x"
+        from unittest import mock
+        seen = []
+
+        class Reply:
+            status, headers = 200, {}
+
+            def read(self):
+                return b"<rss/>"
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+        def urlopen(req, timeout=None):
+            seen.append(req.get_header("User-agent"))
+            return Reply()
+        with mock.patch("urllib.request.urlopen", urlopen):
+            newznab._urllib_http("https://api.example/api?t=caps", {})
+        self.assertTrue(seen[0] and not seen[0].startswith("Python-urllib"), seen)
