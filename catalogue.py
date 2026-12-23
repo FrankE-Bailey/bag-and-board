@@ -217,6 +217,10 @@ class Catalogue:
                     continue
                 _set_series_field(c, comic_id, f, cur[f], v)
                 changes.append(dict(kind="series", comic_id=comic_id, field=f, old=cur[f], new=v, label=label))
+                if f == "format" and cur["format_source"] != "you":  # set by hand: Mylar's import leaves it be
+                    _set_series_field(c, comic_id, "format_source", cur["format_source"], "you")
+                    changes.append(dict(kind="series", comic_id=comic_id, field="format_source",
+                                        old=cur["format_source"], new="you", label=label))
             if changes:
                 _mark_edited(c)
                 if journal is not None:
@@ -779,9 +783,10 @@ class Catalogue:
 
 
 EDITED = "setting:catalogue_edited"  # set by the first edit; from then on the Mylar sync refuses to run
-SERIES_FIELDS = ("name", "year", "publisher", "location", "status", "skip_annuals")
+SERIES_FIELDS = ("name", "year", "publisher", "location", "status", "skip_annuals", "format", "format_source", "trades")
 FIELD_NAMES = dict(name="name", year="start year", publisher="publisher", location="folder", status="pause",
-                   skip_annuals="skip annuals setting")
+                   skip_annuals="skip annuals setting", format="format", format_source="format source",
+                   trades="trades setting")
 
 
 def _meaning(status) -> str:

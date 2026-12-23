@@ -860,6 +860,15 @@ class TestEditRoutes(unittest.TestCase):
         self.assertEqual(self.call("/api/journal/%s/undo" % b["batch"], {}), (200, {"problems": []}))
         self.assertEqual(self.gallery_status(), "Wanted")
 
+    def test_format_and_trades_edits_through_the_route(self):
+        self.open()
+        st, b = self.call("/api/series/A/edit", {"format": "trade"})
+        self.assertEqual((st, b["series"]["format"]), (200, "trade"))
+        st, b = self.call("/api/series/A/edit", {"trades": "collect"})
+        self.assertEqual((st, b["series"]["trades"]), (200, "collect"))
+        self.assertEqual(self.call("/api/series/A/edit", {"format": "comic"})[0], 400)
+        self.assertEqual(self.call("/api/series/A/gallery")[1]["detail"]["format"], "trade")
+
     def test_series_edit_and_detail_in_gallery(self):
         self.open()
         st, b = self.call("/api/series/A/edit", {"paused": True})
