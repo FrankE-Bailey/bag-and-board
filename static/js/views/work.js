@@ -1,6 +1,7 @@
 // The work pages: Dead ends, Unmatched files, Duplicates, Variants, Rename files and Filing history.
 import {el, api, notice, agoEl} from "../core.js";
 import {describeBatch, undoLines} from "../filing.js";
+import {describeEdit} from "../editing.js";
 import {href} from "../route.js";
 import {size, day} from "../format.js";
 import {groupByFolder, groupBySeries, baseName, folderOf} from "../work.js";
@@ -198,9 +199,9 @@ export function render(root, params) {
   /* ---------- filing history ---------- */
   async function history() {
     const batches = (await api("/api/journal")).batches;
-    note.textContent = "· every folder made, file moved and file sent to the Recycle Bin, newest first";
-    if (!batches.length) return show(el("div", {class: "empty", text: "Nothing filed, renamed or moved yet."}));
-    const OPS = {mkdir: "made folder", move: "moved", recycle: "to the Recycle Bin"};
+    note.textContent = "· every folder made, file moved, file sent to the Recycle Bin and catalogue edit, newest first";
+    if (!batches.length) return show(el("div", {class: "empty", text: "Nothing filed, renamed, moved or edited yet."}));
+    const OPS = {mkdir: "made folder", move: "moved", recycle: "to the Recycle Bin", edit: "edited"};
     show(...batches.map(b => {
       const msg = el("div", {class: "small"});
       const undo = b.undone_at ? null : el("button", {type: "button", class: "right", text: "Undo", onclick: async () => {
@@ -216,7 +217,8 @@ export function render(root, params) {
       const head = el("div", {class: "group-head"}, el("strong", {class: "desc", text: describeBatch(b)}), agoEl(b.at, "muted small"), undo);
       const box = el("details", {class: "group"}, el("summary", {}, head), msg,
         ...b.entries.map(e => el("div", {class: "frow small"}, el("span", {class: "muted", text: OPS[e.op] || e.op}),
-          el("span", {class: "path", text: e.op === "move" ? e.src + "  →  " + e.dst : e.src}))));
+          el("span", {class: e.op === "edit" ? null : "path",
+                      text: e.op === "edit" ? describeEdit(e.change) : e.op === "move" ? e.src + "  →  " + e.dst : e.src}))));
       return box;
     }));
   }

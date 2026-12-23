@@ -168,3 +168,10 @@ details.group>summary .group-head{display:inline-flex;width:calc(100% - 20px)}
 
 /* naming template */
 .setting input.wide { width: 100%; max-width: 48rem; font-family: ui-monospace, Consolas, monospace; }
+/* catalogue editing */
+.pickbar{background:var(--warn-bg)} .pickbar[hidden]{display:none}
+input.pick{margin:0 6px 0 0;vertical-align:middle}
+.badge.warn{color:#d08a1a;border-color:#d08a1a;margin-left:8px}
+dialog.popover .form{display:grid;gap:10px}
+dialog.popover .field{display:grid;gap:2px}
+dialog.popover .field input{width:100%;box-sizing:border-box}

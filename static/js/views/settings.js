@@ -195,9 +195,12 @@ export function render(root) {
   function switchoverSection() {
     let chosen = S.switchover;
     const rows = POSITIONS.map(p => {
-      const radio = el("input", {type: "radio", name: "switchover", value: String(p.n), checked: p.n === S.switchover});
+      const locked = S.catalogue_edited && p.n < 3;  // Mylar's sync would overwrite the edits made here
+      const radio = el("input", {type: "radio", name: "switchover", value: String(p.n), checked: p.n === S.switchover,
+                                 disabled: locked});
       radio.addEventListener("change", () => { chosen = p.n; });
-      return el("tr", {}, el("td", {}, el("label", {}, radio, " " + p.n + ". " + p.title)),
+      return el("tr", {class: locked ? "faded" : null, title: locked ? "Your edits would be overwritten by Mylar's" : null},
+        el("td", {}, el("label", {}, radio, " " + p.n + ". " + p.title)),
         el("td", {class: "small", text: p.who}), el("td", {class: "small", text: p.mylar}));
     });
     async function save() {
@@ -207,7 +210,8 @@ export function render(root) {
       catch (e) { say(e.message); }
     }
     return el("div", {class: "setting"}, el("h3", {text: "Switchover"}),
-      el("div", {class: "muted small", text: "Who files finished downloads. A change applies to downloads that finish from now on."}),
+      el("div", {class: "muted small", text: "Who files finished downloads. A change applies to downloads that finish from now on." +
+        (S.catalogue_edited ? " Positions 1 and 2 are closed: you've edited the catalogue here, and Mylar's copy would overwrite your edits." : "")}),
       el("table", {}, el("thead", {}, el("tr", {}, el("th", {text: "Position"}), el("th", {text: "Who files"}), el("th", {text: "Mylar"}))),
         el("tbody", {}, ...rows)),
       el("div", {class: "acts"}, el("button", {type: "button", class: "primary", text: "Save switchover", onclick: save})));

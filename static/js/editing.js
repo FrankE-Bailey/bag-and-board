@@ -1,0 +1,30 @@
+// Pure: the pieces of catalogue editing the pages share. No DOM.
+export const CLOSED = "Editing opens at position 3";
+export const editable = (position) => position >= 3;
+
+// an issue and an annual can share an issue id
+export const issueKey = (i) => i.issue_id + "|" + (i.annual ? 1 : 0);
+
+// A click toggles one key; a shift-click picks every key from the last clicked to this one.
+export function pickRange(order, picked, last, key, shift) {
+  const out = new Set(picked);
+  const a = last === null ? -1 : order.indexOf(last), b = order.indexOf(key);
+  if (shift && a >= 0 && b >= 0) {
+    for (let n = Math.min(a, b); n <= Math.max(a, b); n++) out.add(order[n]);
+  } else if (out.has(key)) {
+    out.delete(key);
+  } else {
+    out.add(key);
+  }
+  return out;
+}
+
+const FIELD = {name: "name", year: "start year", publisher: "publisher", location: "folder"};
+
+// one journalled edit, as Filing history lists it
+export function describeEdit(c) {
+  if (c.kind === "issue") return c.label + ": " + c.old + " → " + c.new;
+  if (c.field === "status") return c.new === "Paused" ? "paused" : "resumed";
+  if (c.field === "skip_annuals") return c.new ? "skipping annuals" : "wanting annuals";
+  return (FIELD[c.field] || c.field) + ": " + (c.old || "none") + " → " + (c.new || "none");
+}

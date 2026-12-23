@@ -4,6 +4,7 @@ import {href} from "../route.js";
 import {countLine, indexNote} from "../shelf.js";
 import {FIELD_NAMES, fieldValue, rawValue, badges, visible, isHad, searchable} from "../fields.js";
 import {placeholder, initials} from "./home.js";
+import {issueKey, pickRange, editable, CLOSED} from "../editing.js";
 
 const DEFAULT_DISPLAY = {cards: ["number", "year", "group", "height"], list: ["number", "year", "cover_date", "group", "height", "size", "tags"]};
 
@@ -20,10 +21,12 @@ export function render(root, params) {
   const id = params.id;
   const V = {view: store.get("mad.gview", "grid"), missing: store.get("mad.gmissing", "1") === "1",
              size: Number(store.get("mad.gsize", "180")) || 180, sort: "number", dir: 1,
-             series: null, issues: [], display: DEFAULT_DISPLAY, variants: null, gone: false};
+             series: null, issues: [], display: DEFAULT_DISPLAY, variants: null, gone: false,
+             detail: null, position: 1, picked: new Set(), last: null};
   const head = el("div", {class: "bar gallery-head"});
+  const pickBar = el("div", {class: "bar pickbar", hidden: true});
   const body = el("div", {class: "gallery-body"});
-  root.append(el("section", {class: "panel"}, head, body));
+  root.append(el("section", {class: "panel"}, head, pickBar, body));
   body.append(el("div", {class: "empty", text: "Loading…"}));
 
   /* ---------- the header ---------- */
@@ -37,13 +40,26 @@ export function render(root, params) {
     miss.checked = V.missing;
     const slider = el("input", {type: "range", min: 120, max: 320, step: 10, value: V.size, "aria-label": "Cover size",
       oninput: (e) => { V.size = +e.target.value; store.set("mad.gsize", String(V.size)); body.style.setProperty("--cover", V.size + "px"); }});
-    const wanted = V.issues.filter(searchable).length;
+    const d = V.detail || {};
+    const wanted = d.paused ? 0 : V.issues.filter(searchable).length;
+    const skipAnn = el("input", {type: "checkbox", disabled: !canEdit(),
+      onchange: (e) => editSeries({skip_annuals: e.target.checked})});
+    skipAnn.checked = !!d.skip_annuals;
+    const missing = editableIssues();
     head.replaceChildren(cover, el("div", {class: "head-main"},
       el("div", {class: "head-text"},
-        el("div", {}, el("strong", {class: "big", text: s.name}), " ", el("span", {class: "muted", text: s.year ? "(" + s.year + ")" : ""})),
-        el("div", {class: "muted small", text: [s.publisher, countLine(s), wanted ? wanted + " to search for" : ""].filter(Boolean).join(" · ")}),
+        el("div", {}, el("strong", {class: "big", text: s.name}), " ", el("span", {class: "muted", text: s.year ? "(" + s.year + ")" : ""}),
+          d.paused ? el("span", {class: "badge warn", text: "Paused"}) : null),
+        el("div", {class: "muted small", text: [s.publisher, countLine(s), wanted ? wanted + " to search for" : "", d.paused ? "paused: not searched" : ""].filter(Boolean).join(" · ")}),
         indexNote(V.library) ? el("div", {class: "small warn", text: indexNote(V.library)}) : null,
-        el("div", {class: "small"}, el("a", {href: href("wanted", {series: id}), text: "Open in Wanted"}))),
+        el("div", {class: "small"}, el("a", {href: href("wanted", {series: id}), text: "Open in Wanted"})),
+        el("div", {class: "acts-inline small"},
+          editBtn({text: d.paused ? "Resume" : "Pause", title: d.paused ? "Put this series back in Wanted and searches" : "Take this series out of Wanted and searches",
+                   onclick: () => editSeries({paused: !d.paused})}),
+          el("label", {title: canEdit() ? "Annuals of this series aren't wanted" : CLOSED}, skipAnn, " Skip annuals"),
+          editBtn({text: "Edit details", title: "Name, start year, publisher and folder", onclick: editDetails}),
+          editBtn({text: "Skip all missing", disabled: !missing.some(searchable), onclick: () => setIssues(missing, "Skipped")}),
+          editBtn({text: "Want all missing", disabled: !missing.some(i => !searchable(i)), onclick: () => setIssues(missing, "Wanted")}))),
       el("div", {class: "right head-tools"},
         el("div", {class: "toggle", role: "group", "aria-label": "Grid or list"}, viewBtn("grid", "Covers"), viewBtn("list", "List")),
         el("label", {class: "small"}, miss, " Show missing"),
@@ -58,11 +74,106 @@ export function render(root, params) {
       out.push(el("a", {class: "button", href: "/api/file?path=" + encodeURIComponent(i.best.path), text: "Download",
                         onclick: (e) => e.stopPropagation()}));
     }
-    if (searchable(i)) {
+    if (searchable(i) && !(V.detail && V.detail.paused)) {
       out.push(el("a", {class: "button primary", href: href("wanted", {series: i.comic_id, issues: i.issue_id}), text: "Search",
                         onclick: (e) => e.stopPropagation()}));
     }
+    if (canToggle(i)) {
+      const annualsOff = i.annual && V.detail && V.detail.skip_annuals;
+      out.push(editBtn({text: searchable(i) ? "Skip" : "Want", disabled: annualsOff,
+        title: annualsOff ? "Annuals of this series are skipped: untick Skip annuals first" : searchable(i) ? "Don't want this issue" : "Want this issue",
+        onclick: (e) => { e.stopPropagation(); setIssues([i], searchable(i) ? "Skipped" : "Wanted"); }}));
+    }
     return out.length ? el("div", {class: "acts"}, ...out) : null;
+  }
+
+  /* ---------- editing (position 3) ---------- */
+  function canEdit() { return editable(V.position); }
+  function canToggle(i) { return !isHad(i) && i.status !== "Not out yet"; }
+  function editableIssues() { return V.issues.filter(canToggle); }
+  function editBtn(attrs) {
+    const off = !canEdit() || attrs.disabled;
+    return el("button", {type: "button", ...attrs, disabled: off, title: canEdit() ? attrs.title : CLOSED});
+  }
+  function picker(i) {
+    if (!canToggle(i) || !canEdit()) return null;
+    const k = issueKey(i);
+    const box = el("input", {type: "checkbox", class: "pick", "data-key": k, "aria-label": "Pick " + fieldValue(i, "number"),
+      onclick: (e) => {
+        e.stopPropagation();
+        V.picked = pickRange(shownIssues().filter(canToggle).map(issueKey), V.picked, V.last, k, e.shiftKey);
+        V.last = k;
+        drawPicks();
+      }});
+    box.checked = V.picked.has(k);
+    return box;
+  }
+  function drawPicks() {
+    body.querySelectorAll("input.pick").forEach(b => { b.checked = V.picked.has(b.dataset.key); });
+    const chosen = V.issues.filter(i => V.picked.has(issueKey(i)));
+    pickBar.hidden = !chosen.length;
+    pickBar.replaceChildren(el("span", {text: chosen.length + " picked (shift-click picks a range)"}),
+      el("button", {type: "button", text: "Skip " + chosen.length, onclick: () => setIssues(chosen, "Skipped")}),
+      el("button", {type: "button", text: "Want " + chosen.length, onclick: () => setIssues(chosen, "Wanted")}),
+      el("button", {type: "button", text: "Clear", onclick: () => { V.picked.clear(); V.last = null; drawPicks(); }}));
+  }
+  async function setIssues(list, status) {
+    try {
+      const r = await api("/api/series/" + encodeURIComponent(id) + "/issues/status",
+        {issues: list.map(i => ({issue_id: i.issue_id, annual: !!i.annual})), status});
+      notice(r.changed ? status + " " + r.changed + " issue" + (r.changed === 1 ? "" : "s") + ". Undo it in Filing history." : "Nothing to change.");
+    } catch (e) { return notice(e.message); }
+    reload();
+  }
+  async function editSeries(body) {
+    try {
+      const r = await api("/api/series/" + encodeURIComponent(id) + "/edit", body);
+      notice(r.batch ? "Saved. Undo it in Filing history." : "Nothing to change.");
+    } catch (e) { notice(e.message); }
+    reload();
+  }
+  function editDetails() {
+    const d = V.detail;
+    const input = (label, value, attrs) => {
+      const box = el("input", {type: "text", value: value || "", ...attrs});
+      return [box, el("label", {class: "field"}, el("span", {class: "small muted", text: label}), box)];
+    };
+    const [name, nameRow] = input("Name", d.name, {maxlength: 200, required: true});
+    const [year, yearRow] = input("Start year", d.year, {maxlength: 4, inputmode: "numeric", pattern: "\\d{4}"});
+    const [pub, pubRow] = input("Publisher", d.publisher, {maxlength: 100});
+    const [loc, locRow] = input("Folder (an existing folder inside the library; no files are moved)", d.location, {class: "path"});
+    const err = el("div", {class: "small warn"});
+    const dlg = el("dialog", {class: "panel popover", "aria-label": "Edit details"},
+      el("div", {class: "bar"}, el("strong", {text: "Edit details"}),
+        el("button", {type: "button", class: "right", text: "Cancel", onclick: () => dlg.close()})),
+      el("div", {class: "pad form"}, nameRow, yearRow, pubRow, locRow, err,
+        el("div", {class: "acts-inline"}, el("button", {type: "button", class: "primary", text: "Save", onclick: save}))));
+    async function save() {
+      const body = {};
+      if (name.value.trim() !== (d.name || "")) body.name = name.value;
+      if (year.value.trim() !== (d.year || "")) body.year = year.value.trim();
+      if (pub.value.trim() !== (d.publisher || "")) body.publisher = pub.value;
+      if (loc.value.trim() !== (d.location || "")) body.location = loc.value.trim();
+      if (!Object.keys(body).length) return dlg.close();
+      try { await api("/api/series/" + encodeURIComponent(id) + "/edit", body); }
+      catch (e) { err.textContent = e.message; return; }
+      dlg.close();
+      notice("Saved." + (body.location ? " The library is re-checked for the new folder." : "") + " Undo it in Filing history.");
+      reload();
+    }
+    dlg.addEventListener("close", () => dlg.remove());
+    document.body.append(dlg);
+    dlg.showModal();
+  }
+  async function reload() {
+    let g;
+    try { g = await api("/api/series/" + encodeURIComponent(id) + "/gallery"); }
+    catch (e) { return notice(e.message); }
+    if (V.gone) return;
+    V.series = g.series; V.issues = g.issues; V.library = g.library; V.detail = g.detail;
+    V.picked.clear(); V.last = null;
+    document.querySelectorAll("dialog.lightbox").forEach(d => d.close());
+    drawHead(); draw(); drawPicks();
   }
   function badgeRow(i) {
     const row = el("div", {class: "badges"});
@@ -83,7 +194,7 @@ export function render(root, params) {
                       "aria-label": fieldValue(i, "number") + " — " + i.status,
                       onclick: () => lightbox(n), onkeydown: (e) => { if (e.key === "Enter") lightbox(n); }},
       el("div", {class: "cover"}, img),
-      el("div", {class: "cap"}, el("div", {class: "small", text: fields.join(" · ")}), badgeRow(i), actions(i)));
+      el("div", {class: "cap"}, el("div", {class: "small"}, picker(i), fields.join(" · ")), badgeRow(i), actions(i)));
   }
 
   /* ---------- list ---------- */
@@ -100,8 +211,9 @@ export function render(root, params) {
       });
     } else if (V.dir < 0) order.reverse();
     return el("div", {class: "scroll list"}, el("table", {},
-      el("thead", {}, el("tr", {}, ...cols.map(th), el("th", {text: "Status"}), el("th", {}))),
+      el("thead", {}, el("tr", {}, el("th", {}), ...cols.map(th), el("th", {text: "Status"}), el("th", {}))),
       el("tbody", {}, ...order.map(([i, n]) => el("tr", {class: isHad(i) ? "" : "faded", onclick: () => lightbox(n)},
+        el("td", {}, picker(i)),
         ...cols.map(f => el("td", {class: f === "height" || f === "size" ? "n" : null, text: fieldValue(i, f)})),
         el("td", {}, badgeRow(i)), el("td", {}, actions(i)))))));
   }
@@ -170,11 +282,13 @@ export function render(root, params) {
   (async () => {
     let g;
     try {
-      [g, V.display] = await Promise.all([api("/api/series/" + encodeURIComponent(id) + "/gallery"),
-        api("/api/settings").then(s => s.display).catch(() => DEFAULT_DISPLAY)]);
+      let st;
+      [g, st] = await Promise.all([api("/api/series/" + encodeURIComponent(id) + "/gallery"),
+        api("/api/settings").catch(() => ({display: DEFAULT_DISPLAY, switchover: 1}))]);
+      V.display = st.display || DEFAULT_DISPLAY; V.position = st.switchover || 1;
     } catch (e) { return body.replaceChildren(el("div", {class: "empty", text: e.message})); }
     if (V.gone) return;
-    V.series = g.series; V.issues = g.issues; V.library = g.library;
+    V.series = g.series; V.issues = g.issues; V.library = g.library; V.detail = g.detail;
     document.title = g.series.name + " — Mylar AirDC++ Finder";
     drawHead(); draw();
   })();

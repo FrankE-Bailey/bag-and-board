@@ -4,6 +4,7 @@ import {el, api, store, app, on, emit, notice} from "./core.js";
 import {size, day} from "./format.js";
 import {href} from "./route.js";
 import {formatWhy} from "./rules.js";
+import {editable, CLOSED} from "./editing.js";
 
 const MODES = ["wanted", "all", "upgrade"];
 
@@ -11,7 +12,8 @@ export function render(root, params) {
   const S = {mode: MODES.includes(params.view) ? params.view : "wanted", series: [], sort: "name", dir: 1, filter: "",
              current: null, job: null, jobTimer: null, lastJob: null, picks: new Set(), expanded: new Set(),
              auto: store.get("mad.auto", "") === "1", smart: store.get("mad.smart", "1") === "1",
-             libTimer: null, libWas: null, libLoaded: 0, gone: false, timers: new Set()};
+             libTimer: null, libWas: null, libLoaded: 0, gone: false, timers: new Set(), position: 1, skipped: new Set()};
+  api("/api/settings").then(st => { S.position = st.switchover || 1; }).catch(() => {});
   const later = (fn, ms) => { const t = setTimeout(() => { S.timers.delete(t); if (!S.gone) fn(); }, ms); S.timers.add(t); return t; };
   store.set("mad.mode", S.mode);
 
@@ -208,10 +210,13 @@ export function render(root, params) {
     const bar = el("div", {class: "bar"}, el("span", {class: "small " + (j.state === "error" || j.state === "lost" ? "st-failed" : "muted"), text: status}), dlBtn);
     const list = el("div", {});
     for (const iss of j.issues) {
-      if (!iss.query) continue;
+      if (!iss.query || S.skipped.has(iss.issue_id + "|" + (iss.annual ? 1 : 0))) continue;
       const box = el("div", {class: "issue"});
       box.append(el("h3", {}, el("span", {text: (iss.annual ? "Annual #" : "#") + iss.number}),
-        el("span", {class: "muted small", text: iss.status + (iss.query.startsWith('from "') ? " · Smart Search: found in the “" + iss.query.slice(6, -1) + "” results" : " · searched “" + iss.query + "”")})));
+        el("span", {class: "muted small", text: iss.status + (iss.query.startsWith('from "') ? " · Smart Search: found in the “" + iss.query.slice(6, -1) + "” results" : " · searched “" + iss.query + "”")}),
+        S.mode === "wanted" ? el("button", {type: "button", class: "right small", text: "Skip", disabled: !editable(S.position),
+          title: editable(S.position) ? "Don't want this issue (undo in Filing history). A download already sent still arrives." : CLOSED,
+          onclick: () => skipIssue(iss)}) : null));
       if (!iss.results.length) {
         box.append(el("div", {class: "muted small", text: "Nothing found" + (iss.hidden ? " (" + iss.hidden + " non-matching hidden)" : "")}));
       } else {
@@ -247,6 +252,18 @@ export function render(root, params) {
       list.append(box);
     }
     detail(head, bar, list);
+  }
+  async function skipIssue(iss) {
+    const cid = S.current && S.current.comic_id;
+    if (!cid) return;
+    try {
+      await api("/api/series/" + encodeURIComponent(cid) + "/issues/status",
+                {issues: [{issue_id: iss.issue_id, annual: !!iss.annual}], status: "Skipped"});
+    } catch (e) { return notice(e.message); }
+    S.skipped.add(iss.issue_id + "|" + (iss.annual ? 1 : 0));
+    notice("Skipped " + (iss.annual ? "Annual #" : "#") + iss.number + ". Undo it in Filing history.");
+    if (S.lastJob) renderJob(S.lastJob);
+    loadSeries();
   }
   async function download() {
     if (!S.job || !S.picks.size) return;

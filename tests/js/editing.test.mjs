@@ -1,0 +1,39 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {issueKey, pickRange, editable, CLOSED, describeEdit} from "../../static/js/editing.js";
+
+test("issueKey tells an issue from the annual with the same id", () => {
+  assert.equal(issueKey({issue_id: "123", annual: false}), "123|0");
+  assert.equal(issueKey({issue_id: "123", annual: true}), "123|1");
+});
+
+test("pickRange: a click toggles one, a shift-click takes the range from the last click", () => {
+  const order = ["a", "b", "c", "d", "e"];
+  let p = pickRange(order, new Set(), null, "b", false);
+  assert.deepEqual([...p], ["b"]);
+  p = pickRange(order, p, "b", "b", false);
+  assert.deepEqual([...p], []);
+  p = pickRange(order, new Set(["b"]), "b", "d", true);
+  assert.deepEqual([...p].sort(), ["b", "c", "d"]);
+  p = pickRange(order, new Set(["d"]), "d", "a", true);  // backwards
+  assert.deepEqual([...p].sort(), ["a", "b", "c", "d"]);
+  p = pickRange(order, new Set(), null, "c", true);  // shift with nothing clicked yet: just that one
+  assert.deepEqual([...p], ["c"]);
+});
+
+test("editable only at position 3", () => {
+  assert.equal(editable(2), false);
+  assert.equal(editable(3), true);
+  assert.equal(CLOSED, "Editing opens at position 3");
+});
+
+test("describeEdit says what a history entry changed", () => {
+  assert.equal(describeEdit({kind: "issue", label: "Batman #12", field: "status", old: "Skipped", new: "Wanted"}),
+               "Batman #12: Skipped → Wanted");
+  assert.equal(describeEdit({kind: "series", label: "Batman", field: "name", old: "Batman", new: "Batman (1940)"}),
+               "name: Batman → Batman (1940)");
+  assert.equal(describeEdit({kind: "series", label: "X", field: "year", old: null, new: "1940"}), "start year: none → 1940");
+  assert.equal(describeEdit({kind: "series", label: "X", field: "status", old: "Active", new: "Paused"}), "paused");
+  assert.equal(describeEdit({kind: "series", label: "X", field: "status", old: "Paused", new: "Active"}), "resumed");
+  assert.equal(describeEdit({kind: "series", label: "X", field: "skip_annuals", old: 0, new: 1}), "skipping annuals");
+});
