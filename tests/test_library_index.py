@@ -551,3 +551,24 @@ class TestLibraryIndex(IndexCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestWake(IndexCase):
+    def test_wake_starts_a_pass_at_once(self):
+        import threading
+        import time
+        idx = self.index(roots=[self.lib], every=3600)
+        passes, done = [], threading.Event()
+        real = idx._pass
+
+        def counted():
+            real()
+            passes.append(1)
+            done.set()
+        idx._pass = counted
+        idx.start()
+        self.assertTrue(done.wait(10))
+        done.clear()
+        idx.wake()
+        self.assertTrue(done.wait(5), "no pass after wake()")
+        self.assertEqual(len(passes), 2)

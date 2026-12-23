@@ -160,7 +160,8 @@ def main():
     dst.close()
     src.close()
     cat = Catalogue(copy)
-    cat.sync_from_mylar(cfg.mylar_db)  # reads mylar.db only; brings Mylar's cover URLs into the copy
+    if not cat.settings_get("catalogue_edited", False):  # an edited catalogue is no longer Mylar's to overwrite
+        cat.sync_from_mylar(cfg.mylar_db)  # reads mylar.db only; brings Mylar's cover URLs into the copy
     filer = journal = None
     if filing_mode:
         import shutil

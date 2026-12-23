@@ -180,6 +180,7 @@ class LibraryIndex:
         self.lock = threading.RLock()       # self.rows and the progress fields
         self.edit_lock = threading.RLock()  # one writer of app.db's files at a time: a pass's swap, note, assign
         self.pass_lock = threading.Lock()
+        self._wake = threading.Event()  # wake(): the sleeping loop starts its next pass at once
         self.state, self.done, self.total, self.finished_at, self.error = "idle", 0, 0, None, None
         self._edits = None  # while a pass runs: changes made meanwhile, applied again to its result
         self._stats = None
@@ -362,15 +363,20 @@ class LibraryIndex:
             self.state, self.error = "error", msg
         self.feed.add("library", "Library index failed: %s" % msg, level="error")
 
+    def wake(self):
+        """Start the next pass now (after a series' folder or name was edited), or right after the running one."""
+        self._wake.set()
+
     def _loop(self):
         while True:
+            self._wake.clear()  # cleared before the pass, so a wake during it still brings the next one
             try:
                 self.run_once()
             except Exception:
                 log.exception("library index failed")
                 with self.lock:
                     self.state = "error"
-            time.sleep(self.every)
+            self._wake.wait(self.every)
 
     # --- changes between passes ----------------------------------------------
     def _put(self, row, drop=(), replaced=False):
