@@ -57,6 +57,19 @@ def folder_key(path: str) -> str:
     return os.path.normcase(os.path.normpath(path.rstrip("\\/")))
 
 
+class OneSource:
+    """A source set of one source (the DC hubs, when the runner is given an AirDC++ client)."""
+
+    def __init__(self, source):
+        self.source = source
+
+    def enabled(self):
+        return [self.source]
+
+    def get(self, name):
+        return self.source if name == self.source.name else None
+
+
 class DCSource:
     """DC hubs through AirDC++: one search instance per search, paced by AirDC++'s queue time plus gap."""
     name = "dc"

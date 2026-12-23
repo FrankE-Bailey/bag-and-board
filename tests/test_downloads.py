@@ -4,9 +4,11 @@ import tempfile
 import threading
 import unittest
 
+from activity import Activity
 from airdcpp import AirDCError, Bundle
 from downloads import DownloadManager
 from mylar_api import MylarApiError
+from sources import DCSource, Hit, Progress, SourceError, folder_key
 from tests.fakes import make_fixture_db
 
 
@@ -54,8 +56,35 @@ class FakeRunner:
     def lookup(self, job, rid):
         if rid not in self.names:
             raise KeyError(rid)
-        inst, res = rid.split(":")
-        return int(inst), res, dict(self.issue, result_name=self.names[rid])
+        src, _, hid = rid.partition(":") if rid.startswith("easynews:") else ("dc", "", rid)
+        return src, Hit(src, hid, self.names[rid], 1), dict(self.issue, result_name=self.names[rid])
+
+
+class FakeSource:
+    def __init__(self, name):
+        self.name, self.downloads, self.prog, self.fail_progress = name, [], {}, None
+
+    def download(self, hit, target):
+        self.downloads.append((hit.id, target))
+
+    def progress(self):
+        if self.fail_progress:
+            raise self.fail_progress
+        return dict(self.prog)
+
+    def status(self):
+        return "ok"
+
+
+class Set:
+    def __init__(self, *srcs):
+        self.srcs = list(srcs)
+
+    def enabled(self):
+        return self.srcs
+
+    def get(self, name):
+        return next((s for s in self.srcs if s.name == name), None)
 
 
 class TestDownloads(unittest.TestCase):
@@ -491,3 +520,55 @@ class TestWatchdog(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestDownloadsFromSources(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.staging = os.path.join(self.tmp.name, "staging")
+        os.makedirs(self.staging)
+        self.db = os.path.join(self.tmp.name, "mylar.db")
+        make_fixture_db(self.db)
+        self.air, self.mylar, self.runner = FakeAir(), FakeMylar(), FakeRunner()
+        self.runner.names["easynews:h1"] = "Series A 002 (2020) (digital).cbz"
+        self.en, self.feed = FakeSource("easynews"), Activity()
+        self.dm = DownloadManager(self.air, self.mylar, self.runner, self.staging, self.db, poll=0.01,
+                                  clock=lambda: 1000.0, feed=self.feed,
+                                  sources=Set(DCSource(self.air, 0, 0), self.en))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_queue_uses_the_hits_source(self):
+        out = self.dm.queue("j1", ["easynews:h1"])
+        self.assertEqual([x["ok"] for x in out], [True])
+        self.assertEqual(self.en.downloads, [("h1", os.path.join(self.staging, "a2") + os.sep)])
+        self.assertEqual(self.air.downloads, [])
+
+    def test_queue_reports_a_source_error(self):
+        self.en.download = lambda hit, target: (_ for _ in ()).throw(SourceError("auth", "Easynews refused the login"))
+        out = self.dm.queue("j1", ["easynews:h1"])
+        self.assertEqual((out[0]["ok"], out[0]["error"]), (False, "Easynews refused the login"))
+
+    def test_tick_reads_progress_from_every_source(self):
+        self.dm.queue("j1", ["easynews:h1"])
+        self.en.prog = {folder_key(os.path.join(self.staging, "a2")): Progress("downloading", 0.4)}
+        self.dm.tick()
+        item = self.dm.items()[0]
+        self.assertEqual((item["state"], item["progress"]), ("downloading", 0.4))
+
+    def test_source_progress_failure_skipped(self):
+        self.dm.queue("j1", ["1:R1"])
+        sub = os.path.join(self.staging, "a2")
+        self.air.bundle_list = [Bundle(1, "x.cbz", os.path.join(sub, "x.cbz"), "downloading", 0.5, None)]
+        self.en.fail_progress = SourceError("unreachable", "Easynews didn't answer")
+        self.dm.tick()
+        self.dm.tick()
+        item = self.dm.items()[0]
+        self.assertEqual((item["state"], item["progress"]), ("downloading", 0.5))
+        said = [e for e in self.feed.since(0) if "Easynews didn't answer" in e["msg"]]
+        self.assertEqual(len(said), 1)  # once per change, not every pass
+
+    def test_row_shows_source(self):
+        self.dm.queue("j1", ["easynews:h1"])
+        self.assertEqual(self.dm.items()[0]["source"], "Easynews")

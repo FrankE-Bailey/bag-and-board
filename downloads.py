@@ -1,4 +1,4 @@
-"""Queue picked results in AirDC++, watch their bundles, and hand finished files to Mylar."""
+"""Queue picked results on their source, watch every source's downloads, and hand finished files to Mylar."""
 import filecmp
 import logging
 import os
@@ -15,8 +15,8 @@ import library
 import matcher
 import mylar_db
 from catalogue import CatalogueError
-from airdcpp import AirDCError
 from mylar_api import MylarApiError
+from sources import LABELS, DCSource, OneSource, SourceError, folder_key
 
 log = logging.getLogger(__name__)
 ACTIVE = ("queued", "downloading")
@@ -68,7 +68,7 @@ class DownloadManager:
     def __init__(self, airdc, mylar_api, runner, staging_dir: str, db_path: str, poll: float = 10, feed=None,
                  clock=time.monotonic, keep_done: float = KEEP_DONE, rescan_after: float = RESCAN_AFTER,
                  verify_after: float = VERIFY_AFTER, stall_after: float = STALL_AFTER, wall=time.time,
-                 measure=library.page_height, recycle=recycle, on_upgrade=None, store=None):
+                 measure=library.page_height, recycle=recycle, on_upgrade=None, store=None, sources=None):
         # Upgrade mode: measure(path) -> page height; recycle(path) bins the replaced scan;
         # on_upgrade(issue_id, new_path, height, comic_id, annual) tells the library index about the new file
         self.measure, self.recycle, self.on_upgrade = measure, recycle, on_upgrade
@@ -76,7 +76,9 @@ class DownloadManager:
         self.stall_after, self.last_tick, self._watcher, self._stalled = stall_after, None, None, False
         self.rescan_after, self.verify_after = rescan_after, verify_after
         self.feed = feed or activity.FEED
-        self.airdc, self.mylar, self.runner = airdc, mylar_api, runner
+        self.mylar, self.runner = mylar_api, runner
+        self.sources = sources or OneSource(DCSource(airdc, 0, 0))
+        self._progress_errors = {}  # source name -> last progress() error said, so each change is said once
         self.staging, self.db, self.poll = staging_dir, db_path, poll
         # store: the app's catalogue, for series folders and issue lookups. Whether Mylar has filed an issue is
         # always asked of Mylar's own DB (self.db), because only Mylar knows that while it does the filing
@@ -102,7 +104,7 @@ class DownloadManager:
         out = []
         for rid in rids:
             try:
-                inst, res, iss = self.runner.lookup(job_id, rid)
+                name, hit, iss = self.runner.lookup(job_id, rid)
             except KeyError:
                 out.append(dict(rid=rid, issue_id=None, ok=False, error="Result not found — search this series again."))
                 continue
@@ -119,8 +121,12 @@ class DownloadManager:
                 if iss.get("upgrade_from"):
                     with open(os.path.join(self._sub(iid), UPGRADE_MARK), "w", encoding="utf-8") as f:
                         f.write(iss["upgrade_from"])
-                self.airdc.download(inst, res, self._sub(iid) + os.sep)
-            except AirDCError as e:
+                src = self.sources.get(name)
+                if src is None:
+                    raise SourceError("other", "%s is turned off — turn it on in Settings or pick another result"
+                                      % LABELS.get(name, name))
+                src.download(hit, self._sub(iid) + os.sep)
+            except SourceError as e:
                 msg = "Search expired — search this series again." if e.kind == "expired" else str(e)
                 out.append(dict(rid=rid, issue_id=iid, ok=False, error=msg))
                 self.feed.add("download", "Couldn't queue %s: %s" % (iss.get("result_name", rid), msg), level="error")
@@ -133,7 +139,7 @@ class DownloadManager:
                                                 number=iss["number"], name=iss.get("result_name", ""),
                                                 state="queued", progress=0.0, error=None, filed=False, mylar_msg=None,
                                                 since=self.wall(), upgrade_from=iss.get("upgrade_from"),
-                                                annual=bool(iss.get("annual")))
+                                                annual=bool(iss.get("annual")), source=LABELS.get(name, name))
             out.append(dict(rid=rid, issue_id=iid, ok=True, error=None))
             self.feed.add("download", "Queued %s #%s: %s → %s" % (iss["series"], iss["number"],
                                                                  iss.get("result_name", ""), self._sub(iid)))
@@ -188,24 +194,15 @@ class DownloadManager:
                 self.feed.add("download", first, rest.splitlines(), level=level)
 
     def tick(self):
-        try:
-            bundles = self.airdc.bundles()
-        except AirDCError as e:
-            log.info("bundle refresh skipped: %s", e)
-            return
-        by_folder = {}
-        for b in bundles:
-            folder = os.path.normcase(os.path.dirname(b.target.rstrip("\\/")))
-            by_folder.setdefault(folder, []).append(b)
+        by_folder = self._progress()
         with self.lock:
             tracked = list(self.items_by_issue.values())
         for item in tracked:
             if item["filed"]:
                 continue
             sub = self._sub(item["issue_id"])
-            bs = by_folder.get(os.path.normcase(sub), [])
-            if bs:
-                b = bs[0]
+            b = by_folder.get(folder_key(sub))
+            if b:
                 with self.lock:
                     was = item["state"]
                     item.update(state=b.state, progress=b.progress, error=b.error)
@@ -224,6 +221,27 @@ class DownloadManager:
         self._clear_done()
 
     # --- internals -------------------------------------------------------
+    def _progress(self):
+        """Every enabled source's downloads by folder. A source whose progress() fails is skipped, and said once
+        per change of what it says."""
+        out = {}
+        for src in self.sources.enabled():
+            try:
+                got = src.progress()
+            except Exception as e:  # noqa: BLE001 - one source failing never stops the others
+                msg = str(e) or type(e).__name__
+                if self._progress_errors.get(src.name) != msg:
+                    self._progress_errors[src.name] = msg
+                    log.info("%s progress skipped: %s", src.name, msg)
+                    self.feed.add("download", "Couldn't read %s's downloads: %s" % (LABELS.get(src.name, src.name), msg),
+                                  level="error")
+                continue
+            if self._progress_errors.pop(src.name, None) is not None:
+                self.feed.add("download", "%s's downloads can be read again" % LABELS.get(src.name, src.name))
+            for folder, p in got.items():
+                out.setdefault(folder, p)
+        return out
+
     def _said(self, item, what, level="info"):
         item["since"] = self.wall()  # every change to a row is said, so this is when it last changed
         who = ("%s #%s" % (item["series"], item["number"])) if item["series"] else "issue %s" % item["issue_id"]
@@ -410,7 +428,8 @@ class DownloadManager:
             with self.lock:
                 if iid in self.items_by_issue or not os.path.isdir(sub):
                     continue
-            if any(b.state in ACTIVE for b in by_folder.get(os.path.normcase(sub), [])):
+            b = by_folder.get(folder_key(sub))
+            if b and b.state in ACTIVE:
                 continue
             files = _comic_files(sub)
             if not files:

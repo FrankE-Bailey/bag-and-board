@@ -13,7 +13,7 @@ import time
 import activity
 import matcher
 import scoring
-from sources import LABELS, DCSource, SourceError
+from sources import LABELS, DCSource, OneSource, SourceError
 
 log = logging.getLogger(__name__)
 
@@ -34,19 +34,6 @@ def seed_patterns(series: str, year: int) -> list:
 
 
 SEED_RESULTS = 500  # a busy series in a busy year can pass the usual 200
-
-
-class OneSource:
-    """A source set of one source (the DC hubs, when the runner is given an AirDC++ client)."""
-
-    def __init__(self, source):
-        self.source = source
-
-    def enabled(self):
-        return [self.source]
-
-    def get(self, name):
-        return self.source if name == self.source.name else None
 
 
 class JobRunner:
