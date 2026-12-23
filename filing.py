@@ -173,10 +173,10 @@ def confirm(name: str, info, issue: dict):
     """None when the file is the issue, else why not. The matcher's hard rules (series, number, year, volume)
     judge the name; ComicInfo.xml, when there is one, must agree on the number and the series."""
     what = "%s #%s" % (issue["series"], issue["number"])
-    if matcher.score(matcher.parse_filename(name), issue["series"], issue["number"], issue.get("year"), 0, 0,
-                     issue.get("volume")) is None:
+    if matcher.judge(name, issue, 0, 0)[0] is None:
         return "the name doesn't match %s" % what
-    if info:
+    # a trade's ComicInfo.xml often names the parent series and the volume number: its name decides
+    if info and (issue.get("format") or "issues") not in ("trade", "gn", "hc"):
         if info.get("Number") and matcher.normalise_issue(info["Number"]) != matcher.normalise_issue(issue["number"]):
             return "ComicInfo.xml says #%s" % info["Number"]
         if info.get("Series") and matcher.normalise_series(info["Series"]) != matcher.normalise_series(issue["series"]):

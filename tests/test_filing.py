@@ -526,3 +526,19 @@ class TestLibraryTools(FilerCase):
         self.assertEqual(self.filer.undo(b), [])
         with open(os.path.join(self.staging, "i1", filing.HOLD_MARK), encoding="utf-8") as f:
             self.assertEqual(f.read(), "undone")
+
+
+LOST_INFO = {"series": "The Unbelievable Gwenpool: Lost In The Plot", "number": "1", "year": 2018, "volume": None,
+             "format": "trade", "count": 1}
+
+
+class TestConfirmTrades(unittest.TestCase):
+    def test_confirm_accepts_trade_names(self):
+        kileko = "Gwenpool, The Unbelievable v05 - Lost In The Plot (2018) (Digital) (Kileko-Empire).cbr"
+        self.assertIsNone(filing.confirm(kileko, None, LOST_INFO))
+        self.assertIn("doesn't match", filing.confirm("001 The Unbelievable Gwenpool 024.cbr", None, LOST_INFO))
+
+    def test_trade_comicinfo_names_the_parent(self):
+        # a trade's ComicInfo.xml often says the parent series and the volume number: the name already decided it
+        kileko = "Gwenpool, The Unbelievable v05 - Lost In The Plot (2018) (Digital) (Kileko-Empire).cbr"
+        self.assertIsNone(filing.confirm(kileko, {"Series": "The Unbelievable Gwenpool", "Number": "5"}, LOST_INFO))

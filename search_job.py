@@ -18,13 +18,40 @@ from sources import LABELS, DCSource, OneSource, SourceError
 log = logging.getLogger(__name__)
 
 
-def patterns(series: str, number: str) -> list:
+def patterns(issue: dict) -> list:
+    """The searches for one issue, by its series' format: a single issue by number; a numbered trade by its volume
+    ("Vol 05", "v05", "TPB 05"); a one-book trade by its name and subtitle; a one-shot by its name."""
+    series, number, fmt = issue["series"], str(issue["number"]), issue.get("format") or "issues"
     q = matcher.query_name(series)
+    if fmt == "oneshot":
+        return [q, "%s 001" % q]
+    if fmt in COLLECTED and int(issue.get("count") or 2) > 1 and re.fullmatch(r"\d+", number):
+        n = int(number)
+        return ["%s Vol %02d" % (q, n), "%s v%02d" % (q, n), "%s TPB %02d" % (q, n), "%s %03d" % (q, n)]
+    if fmt in COLLECTED:
+        parts = re.split(r"\s*:\s*|\s+-\s+", series, maxsplit=1)
+        if len(parts) == 2:
+            parent, sub = matcher.query_name(parts[0]), matcher.query_name(parts[1])
+            out = ["%s %s" % (parent, sub), "%s Vol %s" % (parent, sub)]
+            if issue.get("year"):
+                out.append("%s %s" % (sub, issue["year"]))
+            return out
+        return [q]
     out = []
     if re.fullmatch(r"\d+", number):
         out.append("%s %03d" % (q, int(number)))
     out += ["%s %s" % (q, number), "%s #%s" % (q, number)]
     return list(dict.fromkeys(out))
+
+
+COLLECTED = ("trade", "gn", "hc")
+
+
+def trade_seed(issue: dict):
+    """Smart Search's seed for a numbered run of trades: one "<name> TPB" search, instead of a search per year."""
+    if (issue.get("format") or "issues") in COLLECTED and int(issue.get("count") or 2) > 1:
+        return "%s TPB" % matcher.query_name(issue["series"])
+    return None
 
 
 def seed_patterns(series: str, year: int) -> list:
@@ -229,9 +256,7 @@ class JobRunner:
         rows, hits, hidden, lines = {}, {}, 0, []
         rules = self.rules()
         for src, h in pairs:
-            parsed = matcher.parse_filename(h.name)
-            s = matcher.score(parsed, iss["series"], iss["number"], iss.get("year"), h.sources, h.free_slots,
-                              iss.get("volume"))
+            s, tvol = matcher.judge(h.name, iss, h.sources, h.free_slots)
             if digital_only and not matcher.is_digital(h.name):
                 s = None
             label = LABELS.get(src.name, src.name)
@@ -245,8 +270,14 @@ class JobRunner:
                 rows[key]["sources"] += h.sources
                 continue
             pick, why = scoring.evaluate(rules, h.name, h.size, src.name)
+            collected = (iss.get("format") or "issues") in COLLECTED
+            vol = tvol or (int(iss["number"]) if collected and int(iss.get("count") or 2) > 1
+                           and str(iss["number"]).isdigit() else None)
+            how = ("matched as Vol. %d" % vol) if vol else ("matched as a trade" if collected else "")
             rows[key] = dict(rid=h.rid, name=h.name, size=h.size, sources=h.sources, free_slots=h.free_slots,
-                             score=s, source=src.name, label=label, pick=pick, why=why, trade=matcher.is_trade(h.name))
+                             score=s, source=src.name, label=label, pick=pick, why=why, trade_volume=tvol, how=how,
+                             # a trade is never a single issue's pick; for a trade series it's what's wanted
+                             trade=matcher.is_trade(h.name) and (iss.get("format") or "issues") == "issues")
             hits[h.rid] = (src.name, h)
         self._mark_pick(rows.values())
         ordered = sorted(rows.values(), key=lambda x: -x["score"])
@@ -285,6 +316,17 @@ class JobRunner:
     def _seed(self, job):
         """Smart Search seeds: before the per-issue searches, one search per cover year with two or more missing
         issues; the plain-year search runs too when the digital one covers under half of that year."""
+        seed = next((trade_seed(s["issue"]) for s in job["issues"] if trade_seed(s["issue"])), None)
+        if seed:
+            batches = self._pool(job, seed, "Seed", SEED_RESULTS)
+            if batches is None:
+                return
+            pairs = [(s, h) for s, b in batches for h in b.hits]
+            filled = self._fill_later(job, pairs, seed)
+            self._keep_or_release(job, batches)
+            self.feed.add("search", "Seed \"%s\" → %d results, covered %d of %d" % (
+                seed, len(pairs), sum(1 for x in job["issues"] if x["query"] is not None), len(job["issues"])), filled)
+            return
         years = {}
         for slot in job["issues"]:
             if slot["issue"].get("year"):
@@ -359,7 +401,7 @@ class JobRunner:
 
     def _search_issue(self, job, slot):
         iss = slot["issue"]
-        for pat in patterns(iss["series"], iss["number"]):
+        for pat in patterns(iss):
             if job["cancel"]:
                 return
             batches = self._pool(job, pat, "#%s" % iss["number"])

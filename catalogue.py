@@ -365,8 +365,10 @@ class Catalogue:
             out = _missing(c, comic_id, mode, annuals_on, today)
             _mark_dead_ends(c, comic_id, out, now)
             vol = _volume(c, comic_id)
+            shape = _shape(c, comic_id)
             for i in out:
                 i["volume"] = None if i["annual"] else vol  # an annual's run is numbered on its own
+                _with_shape(i, shape)
             return out
         return self._read(q)
 
@@ -398,6 +400,10 @@ class Catalogue:
                 out.append(i)
             return out
         return self._read(q)
+
+    def series_shape(self, comic_id: str) -> dict:
+        """What reading a file for this series needs: its format, issue count (annuals aside) and name."""
+        return self._read(lambda c: _shape(c, comic_id))
 
     def comics_info(self) -> dict:
         return self._read(lambda c: {
@@ -438,9 +444,10 @@ class Catalogue:
                 return None
             name, number, idate, rdate, volume, pub, sname, syear, loc = r
             date = next((d for d in (idate, rdate) if mylar_db._valid(d)), None)
-            return dict(series=name or sname, number=str(number), year=int(date[:4]) if date else None,
-                        cover_date=date, volume=volume, publisher=pub, series_name=sname,
-                        start_year=str(syear) if syear else None, location=str(loc) if loc else None)
+            out = dict(series=name or sname, number=str(number), year=int(date[:4]) if date else None,
+                       cover_date=date, volume=volume, publisher=pub, series_name=sname,
+                       start_year=str(syear) if syear else None, location=str(loc) if loc else None, annual=annual)
+            return _with_shape(out, _shape(c, comic_id))
         return self._read(q)
 
     def record_searches(self, comic_id: str, outcomes, now: float):
@@ -873,6 +880,23 @@ def _mark_dead_ends(c, comic_id, items, now):
         retry = _dead_until(hist.get((i["comic_id"], i["issue_id"], 1 if i["annual"] else 0), []), now)
         if retry is not None:
             i["status"], i["retry_after"] = DEAD_END, retry
+
+def _shape(c, comic_id) -> dict:
+    r = c.execute("select format, name from series where comic_id = ?", (comic_id,)).fetchone()
+    n = c.execute("select count(*) from issues where comic_id = ? and annual = 0", (comic_id,)).fetchone()[0]
+    return dict(format=r[0] if r else "issues", count=n, name=r[1] if r else None)
+
+
+def _with_shape(i: dict, shape: dict) -> dict:
+    """An issue dict with its series' format and count; a trade or one-shot is matched by the series' own name.
+    An annual is always numbered like an issue."""
+    annual = i.get("annual")
+    i["format"] = "issues" if annual else shape["format"]
+    i["count"] = shape["count"]
+    if not annual and shape["format"] != "issues" and shape["name"]:
+        i["series"] = shape["name"]
+    return i
+
 
 def _volume(c, comic_id):
     r = c.execute("select volume from series where comic_id = ?", (comic_id,)).fetchone()

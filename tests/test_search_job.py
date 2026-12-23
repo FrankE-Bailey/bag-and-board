@@ -458,3 +458,55 @@ class TestSearchJob(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+LOST = dict(issue_id="L1", comic_id="LP", series="The Unbelievable Gwenpool: Lost In The Plot", number="1", year=2018,
+            status="Wanted", annual=False, format="trade", count=1)
+
+
+def twd(n, year):
+    return dict(issue_id="w%d" % n, comic_id="TW", series="The Walking Dead", number=str(n), year=year,
+                status="Wanted", annual=False, format="trade", count=32)
+
+
+class TestTradeSearch(unittest.TestCase):
+    def make(self, **kw):
+        self.clock = Clock()
+        self.air = FakeAirDC(self.clock, **kw)
+        return JobRunner(self.air, gap=10, collect_wait=5, sleep=self.clock.sleep, clock=self.clock.now)
+
+    def test_patterns_per_format(self):
+        from search_job import patterns
+        self.assertEqual(patterns(twd(5, 2006)), ["Walking Dead Vol 05", "Walking Dead v05", "Walking Dead TPB 05",
+                                                  "Walking Dead 005"])
+        self.assertEqual(patterns(LOST), ["Unbelievable Gwenpool Lost In The Plot", "Unbelievable Gwenpool Vol Lost In The Plot",
+                                          "Lost In The Plot 2018"])
+        one = dict(series="Dark Nights: The Batman Who Laughs", number="1", year=2019, format="oneshot", count=1)
+        self.assertEqual(patterns(one), ["Dark Nights The Batman Who Laughs", "Dark Nights The Batman Who Laughs 001"])
+        self.assertEqual(patterns(issue(3)), ["Terra Obscura 003", "Terra Obscura 3", "Terra Obscura #3"])
+
+    def test_smart_trade_run_seeds_with_tpb(self):
+        r = self.make(answers={"Walking Dead TPB": [R("a", "The Walking Dead Vol. 05 (2006).cbz"),
+                                                    R("b", "The Walking Dead Vol. 06 (2007).cbz"),
+                                                    R("c", "The Walking Dead Vol. 07 (2007).cbz")]})
+        jid = r.submit("TW", "The Walking Dead", [twd(5, 2006), twd(6, 2007), twd(7, 2007)], smart=True)
+        r.run_pending()
+        self.assertEqual([p for _, _, p in self.air.searches], ["Walking Dead TPB"])
+        self.assertEqual([len(x["results"]) for x in r.get(jid)["issues"]], [1, 1, 1])
+
+    def test_trade_can_be_the_pick_for_a_trade_series(self):
+        r = self.make(answers={"Unbelievable Gwenpool Lost In The Plot": [
+            R("a", "Gwenpool, The Unbelievable v05 - Lost In The Plot (2018) (Digital) (Kileko-Empire).cbr")]})
+        jid = r.submit("LP", "The Unbelievable Gwenpool: Lost In The Plot", [dict(LOST)])
+        r.run_pending()
+        row = r.get(jid)["issues"][0]["results"][0]
+        self.assertTrue(row["best"])
+        self.assertEqual((row["trade_volume"], row["how"]), (5, "matched as Vol. 5"))
+
+    def test_issues_series_still_never_picks_a_trade(self):
+        r = self.make(answers={"Terra Obscura 003": [R("a", "Terra Obscura 003 (2003) (TPB).cbr")]})
+        jid = r.submit("C1", "Terra Obscura", [issue(3)])
+        r.run_pending()
+        row = r.get(jid)["issues"][0]["results"][0]
+        self.assertFalse(row["best"])
+        self.assertEqual((row["trade_volume"], row["how"]), (None, ""))

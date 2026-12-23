@@ -17,6 +17,7 @@ import config
 import naming
 import scoring
 import source_set
+import catalogue as catalogue_mod
 from catalogue import DEAD_END, CatalogueError, import_formats_once
 from editing import EditError, Editor
 import comicvine
@@ -123,9 +124,11 @@ def make_server(cfg, airdc, mylar_api, runner, downloads, host="127.0.0.1", port
 
     def upgrade_issues(comic_id):
         vol = cat_call("series_volume", comic_id)
-        return [dict(issue_id=i["issue_id"], comic_id=i["comic_id"], series=i["series"], number=i["number"],
-                     year=i["year"], annual=i["annual"], volume=None if i["annual"] else vol,
-                     status="Scan · %d px" % i["height"], height=i["height"], upgrade_from=i["path"])
+        shape = cat_call("series_shape", comic_id)
+        return [catalogue_mod._with_shape(
+                    dict(issue_id=i["issue_id"], comic_id=i["comic_id"], series=i["series"], number=i["number"],
+                         year=i["year"], annual=i["annual"], volume=None if i["annual"] else vol,
+                         status="Scan · %d px" % i["height"], height=i["height"], upgrade_from=i["path"]), shape)
                 for i in library.scans(comic_id)]
 
     def issues_for(comic_id, mode):

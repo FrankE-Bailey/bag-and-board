@@ -14,6 +14,11 @@ from tests.fakes import make_fixture_db
 TODAY = "2026-11-30"
 
 
+def plain(issues):
+    """Issue dicts without the series format and count, which Mylar's own reader doesn't give: for parity tests."""
+    return [{k: v for k, v in i.items() if k not in ("format", "count")} for i in issues]
+
+
 class CatalogueCase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -38,7 +43,7 @@ class TestCatalogueParity(CatalogueCase):
     def test_missing_issues(self):
         for mode in ("wanted", "all"):
             for ann in (True, False):
-                self.assertEqual(self.cat.missing_issues("A", mode, ann, TODAY),
+                self.assertEqual(plain(self.cat.missing_issues("A", mode, ann, TODAY)),
                                  mylar_db.missing_issues(self.mylar, "A", mode, ann, TODAY))
 
     def test_downloaded_issues(self):
@@ -163,7 +168,7 @@ class TestSharedIssueIds(CatalogueCase):
             for ann in (True, False):
                 self.assertEqual(self.cat.list_series(mode, ann, TODAY), mylar_db.list_series(self.mylar, mode, ann, TODAY))
                 for cid in ("A", "J"):
-                    self.assertEqual(self.cat.missing_issues(cid, mode, ann, TODAY),
+                    self.assertEqual(plain(self.cat.missing_issues(cid, mode, ann, TODAY)),
                                      mylar_db.missing_issues(self.mylar, cid, mode, ann, TODAY))
         key = lambda i: (i["comic_id"], i["issue_id"], i["annual"])
         for ann in (True, False):
@@ -281,7 +286,7 @@ class TestComicVineTopUp(CatalogueCase):
         c.commit()
         c.close()
         self.cat.sync_from_mylar(self.mylar)
-        self.assertEqual(self.cat.missing_issues("A", "all", True, TODAY),
+        self.assertEqual(plain(self.cat.missing_issues("A", "all", True, TODAY)),
                          mylar_db.missing_issues(self.mylar, "A", "all", True, TODAY))
 
     def test_resync_keeps_cv_issues(self):
@@ -913,3 +918,25 @@ class TestFormats(CatalogueCase):
         catalogue.import_formats_once(self.cat, os.path.join(self.tmp.name, "nope.db"), feed)
         self.assertFalse(self.cat.settings_get("formats_imported", False))
         self.assertIn("Couldn't read formats from Mylar", feed.since(0)[0]["msg"])
+
+
+class TestTradeIssueDicts(CatalogueCase):
+    def test_missing_issues_carry_format_and_count(self):
+        c = sqlite3.connect(self.cat.path)
+        c.execute("update series set format = 'trade' where comic_id = 'A'")
+        c.commit()
+        c.close()
+        out = self.cat.missing_issues("A", "wanted", True, TODAY)
+        mains = [i for i in out if not i["annual"]]
+        self.assertTrue(mains)
+        self.assertEqual({(i["format"], i["series"]) for i in mains}, {("trade", "Series A")})
+        self.assertEqual({i["count"] for i in out}, {self.main_count("A")})
+        info = self.cat.filing_info("A", mains[0]["issue_id"], 0)
+        self.assertEqual((info["format"], info["count"]), ("trade", self.main_count("A")))
+
+    def main_count(self, cid):
+        c = sqlite3.connect(self.cat.path)
+        try:
+            return c.execute("select count(*) from issues where comic_id = ? and annual = 0", (cid,)).fetchone()[0]
+        finally:
+            c.close()
