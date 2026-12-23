@@ -55,8 +55,8 @@ def uninvert(name: str) -> str:
     return head + rest
 
 
-def normalise_series(name: str) -> str:
-    s = uninvert(name).lower().replace("&", " and ")
+def normalise_series(name: str, turn: bool = True) -> str:
+    s = (uninvert(name) if turn else name).lower().replace("&", " and ")
     s = re.sub(r"[^a-z0-9]+", " ", s).strip()
     s = re.sub(r"^the\s+", "", s)
     s = _VOLSUFFIX.sub("", s)
@@ -125,7 +125,10 @@ def parse_filename(filename: str):
 def score(parsed, want_series: str, want_issue: str, want_year, sources: int, free_slots: int, want_volume=None):
     if parsed is None or parsed.issue is None:
         return None
-    if normalise_series(parsed.series) != normalise_series(want_series):
+    # both spellings: "Gwenpool, The Unbelievable" is "The Unbelievable Gwenpool", but "Sabrina, the Teenage
+    # Witch" is also plain "Sabrina the Teenage Witch"
+    if not ({normalise_series(parsed.series), normalise_series(parsed.series, False)}
+            & {normalise_series(want_series), normalise_series(want_series, False)}):
         return None
     if parsed.issue != normalise_issue(want_issue):
         return None

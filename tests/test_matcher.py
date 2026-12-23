@@ -294,3 +294,13 @@ class TestTradeNameShapes(unittest.TestCase):
     def test_run_volume_then_issue(self):
         self.assertIsNotNone(self.j("The New Mutants v1 005 (1983).cbr", self.NM))
         self.assertIsNone(self.j("The New Mutants v1 006 (1983).cbr", self.NM))
+
+
+class TestCommaTitles(unittest.TestCase):
+    """Final review: a real title with ", the" still matches its plain spelling."""
+    def test_sabrina(self):
+        import matcher
+        p = matcher.parse_filename("Sabrina the Teenage Witch 001 (1971).cbr")
+        self.assertIsNotNone(matcher.score(p, "Sabrina, the Teenage Witch", "1", 1971, 1, 0))
+        q = matcher.parse_filename("Gwenpool, The Unbelievable 024 (2017).cbr")
+        self.assertIsNotNone(matcher.score(q, "The Unbelievable Gwenpool", "24", 2017, 1, 0))
