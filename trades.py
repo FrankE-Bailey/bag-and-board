@@ -56,12 +56,13 @@ def file_series(info: dict, trade_volume=None):
     series, number = info["series"], str(info.get("number") or "")
     if (info.get("format") or "issues") not in COLLECTED:
         return series, number
+    dash = lambda x: re.sub(r"\s*:\s*", " - ", x).strip()  # noqa: E731 - a colon in a name becomes " - "
     if int(info.get("count") or 2) > 1:
-        return ("%s Vol. %02d" % (series, int(number)), "") if number.isdigit() else (series, number)
+        return ("%s Vol. %02d" % (dash(series), int(number)), "") if number.isdigit() else (dash(series), number)
     parts = _SPLIT.split(series, maxsplit=1)
     if len(parts) < 2:
-        return ("%s Vol. %02d" % (series, trade_volume), "") if trade_volume else (series, "")
-    parent, sub = matcher.uninvert(parts[0].strip()), parts[1].strip()
+        return ("%s Vol. %02d" % (series, trade_volume), "") if trade_volume else (series, "")  # no ":" here
+    parent, sub = matcher.uninvert(parts[0].strip()), dash(parts[1])
     if trade_volume:
         return "%s Vol. %02d - %s" % (parent, trade_volume, sub), ""
     return "%s - %s" % (parent, sub), ""

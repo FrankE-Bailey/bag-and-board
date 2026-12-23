@@ -60,3 +60,11 @@ class TestGuess(unittest.TestCase):
                 dict(volume_id="5", name="The Unbelievable Gwenpool", publisher="Marvel", start_year="2016"),
                 dict(volume_id="6", name="The Unbelievable Gwenpoolish: X", publisher="Marvel", start_year="2017")]
         self.assertEqual([v["volume_id"] for v in trades.lookup_filter(parent, vols)], ["1", "2"])
+
+
+class TestColons(unittest.TestCase):
+    def test_colons_become_dashes(self):
+        self.assertEqual(trades.file_series(dict(series="Batman: Detective Comics", number="5", format="trade", count=9), None),
+                         ("Batman - Detective Comics Vol. 05", ""))
+        self.assertEqual(trades.file_series(dict(series="Star Wars: Doctor Aphra: Unspeakable", number="1", format="trade",
+                                                 count=1), 2), ("Star Wars Vol. 02 - Doctor Aphra - Unspeakable", ""))
