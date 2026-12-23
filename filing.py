@@ -160,3 +160,34 @@ def check(path: str, measure=library.page_height, unrar=library.UNRAR, run=subpr
     height = measure(path) if ext in (".cbz", ".cbr") else None
     kind = library_index.describe(path, size, height)["kind"]
     return Checked(height, kind, info)
+
+
+def confirm(name: str, info, issue: dict):
+    """None when the file is the issue, else why not. The matcher's hard rules (series, number, year, volume)
+    judge the name; ComicInfo.xml, when there is one, must agree on the number and the series."""
+    what = "%s #%s" % (issue["series"], issue["number"])
+    if matcher.score(matcher.parse_filename(name), issue["series"], issue["number"], issue.get("year"), 0, 0,
+                     issue.get("volume")) is None:
+        return "the name doesn't match %s" % what
+    if info:
+        if info.get("Number") and matcher.normalise_issue(info["Number"]) != matcher.normalise_issue(issue["number"]):
+            return "ComicInfo.xml says #%s" % info["Number"]
+        if info.get("Series") and matcher.normalise_series(info["Series"]) != matcher.normalise_series(issue["series"]):
+            return "ComicInfo.xml says the series is %s, not %s" % (info["Series"], issue["series"])
+    return None
+
+
+def decide(new: Checked, variant: bool, have: list, upgrade_from=None):
+    """(action, old path, reason): file a new issue or a variant; upgrade when a digital copy replaces scans; else
+    it's not better than what's there. `have` is the issue's non-variant files as {path, kind, height}."""
+    if variant:
+        return "variant", None, "a variant cover"
+    if not have:
+        return "file", None, "a new issue"
+    if any(h["kind"] == "digital" for h in have):
+        return "not better", None, "you already have a digital copy"
+    if new.kind == "digital":
+        hinted = [h for h in have if upgrade_from and os.path.normcase(h["path"]) == os.path.normcase(upgrade_from)]
+        old = hinted[0] if hinted else max(have, key=lambda h: h["height"] or 0)
+        return "upgrade", old["path"], "digital replacing a scan"
+    return "not better", None, "it isn't digital, and you already have a copy"

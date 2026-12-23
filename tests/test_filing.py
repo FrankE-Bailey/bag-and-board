@@ -150,3 +150,41 @@ class TestUnpack(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+BATMAN = {"series": "Batman", "number": "402", "year": 1986, "volume": None}
+
+
+class TestConfirm(unittest.TestCase):
+    def test_confirm(self):
+        self.assertIsNone(filing.confirm("Batman 402 (1986) (digital).cbz", None, BATMAN))
+        for name in ("Batman 403 (1986).cbz", "Batman 402 (2016).cbz", "Superman 402 (1986).cbz"):
+            why = filing.confirm(name, None, BATMAN)
+            self.assertIn("Batman #402", why, name)
+
+    def test_confirm_comicinfo_disagrees(self):
+        name = "Batman 402 (1986).cbz"
+        self.assertEqual(filing.confirm(name, {"Number": "403"}, BATMAN), "ComicInfo.xml says #403")
+        self.assertIn("Detective Comics", filing.confirm(name, {"Series": "Detective Comics", "Number": "402"}, BATMAN))
+        self.assertIsNone(filing.confirm(name, {"Series": "Batman", "Number": "402.0"}, BATMAN))
+
+
+class TestDecide(unittest.TestCase):
+    D, S, U = Checked(3056, "digital", None), Checked(1450, "scan", None), Checked(None, "unknown", None)
+
+    def test_decide(self):
+        scan = {"path": "q:\\a.cbr", "kind": "scan", "height": 1450}
+        taller = {"path": "q:\\b.cbr", "kind": "scan", "height": 1700}
+        digital = {"path": "q:\\c.cbz", "kind": "digital", "height": 3056}
+        self.assertEqual(filing.decide(self.D, False, [])[:2], ("file", None))
+        self.assertEqual(filing.decide(self.S, False, [])[:2], ("file", None))
+        self.assertEqual(filing.decide(self.D, False, [scan])[:2], ("upgrade", "q:\\a.cbr"))
+        self.assertEqual(filing.decide(self.D, False, [scan, taller])[:2], ("upgrade", "q:\\b.cbr"))
+        self.assertEqual(filing.decide(self.D, False, [scan, taller], upgrade_from="q:\\a.cbr")[:2], ("upgrade", "q:\\a.cbr"))
+        self.assertEqual(filing.decide(self.D, False, [dict(scan, kind="unknown")])[:2], ("upgrade", "q:\\a.cbr"))
+        action, old, why = filing.decide(self.D, False, [digital])
+        self.assertEqual((action, old), ("not better", None))
+        self.assertIn("digital", why)
+        self.assertEqual(filing.decide(self.S, False, [scan])[:2], ("not better", None))
+        self.assertEqual(filing.decide(self.U, False, [scan])[:2], ("not better", None))
+        self.assertEqual(filing.decide(self.S, True, [digital])[:2], ("variant", None))
