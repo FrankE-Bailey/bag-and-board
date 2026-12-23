@@ -19,8 +19,8 @@ export function openAddSeries(prefill = "") {
         : el("button", {type: "button", class: "primary", text: "Add", onclick: async (e) => {
             const b = e.target; b.disabled = true; b.textContent = "Adding…";
             try {
-              await api("/api/series/add", {volume_id: v.volume_id});
-              b.replaceWith(el("span", {class: "st-finished small", text: "Added to Mylar — it appears here within 2 minutes"}));
+              const done = await api("/api/series/add", {volume_id: v.volume_id});
+              b.replaceWith(el("span", {class: "st-finished small", text: (done && done.message) || "Added"}));
             } catch (err) { b.disabled = false; b.textContent = "Add"; status.textContent = err.message; }
           }});
       const img = v.cover_url && /^https:\/\//.test(v.cover_url) ? el("img", {src: v.cover_url, alt: "", loading: "lazy"}) : el("div", {class: "noimg"});
