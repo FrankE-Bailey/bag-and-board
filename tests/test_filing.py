@@ -583,3 +583,11 @@ class TestTradeRename(FilerCase):
         k = self.lib.add(cbz(os.path.join(self.folder, "The Walking Dead 005 (2011).cbr"), 1450))
         self.assertEqual([(x["key"], x["new_name"]) for x in self.filer.rename_preview()],
                          [(k, "The Walking Dead Vol. 05 (2011).cbr")])
+
+
+class TestConfirmTradeRuns(unittest.TestCase):
+    def test_numbered_run_keeps_the_comicinfo_number_check(self):
+        twd = {"series": "The Walking Dead", "number": "5", "year": 2006, "volume": None, "format": "trade", "count": 32}
+        name = "The Walking Dead Vol. 05 (2006).cbz"
+        self.assertIsNone(filing.confirm(name, {"Series": "The Walking Dead", "Number": "5"}, twd))
+        self.assertEqual(filing.confirm(name, {"Number": "6"}, twd), "ComicInfo.xml says #6")

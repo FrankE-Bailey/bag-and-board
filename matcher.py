@@ -235,11 +235,16 @@ def judge(name: str, issue: dict, sources: int, free_slots: int):
         if not p.marked and (off is None or off > TRADE_BARE_YEAR_TOLERANCE):
             return None, None
         return _points(p.tags, off, sources, free_slots) + (TRADE_MARKER_BONUS if p.marked else 0), None
-    # one book: "Parent: Subtitle", whatever volume number the release gives it
+    # one book: "Parent: Subtitle", whatever volume number the release marks it with. A bare number is an issue
+    # of the miniseries it collects ("Batman - Damned 001"), never the book; a book with no subtitle is Vol. 1.
+    if p.number is not None and not p.marked:
+        return None, None
+    parts = _PART.split(want, maxsplit=1)
+    if len(parts) < 2 and p.number not in (None, "1"):
+        return None, None
     vol = int(p.number) if p.marked and p.number and p.number.isdigit() else None
     if whole == _key(want):
         return _points(p.tags, off, sources, free_slots), vol
-    parts = _PART.split(want, maxsplit=1)
     if len(parts) == 2 and not p.tail and off is not None and _key(p.head) == _key(parts[1]) and p.number in (None, "1"):
         return _points(p.tags, off, sources, free_slots), vol  # the subtitle alone, dated with the trade
     return None, None

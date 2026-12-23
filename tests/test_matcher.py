@@ -250,3 +250,28 @@ class TestTrailingArticle(unittest.TestCase):
         self.assertEqual(matcher.uninvert("Unbelievable Gwenpool, The: Lost In The Plot"),
                          "The Unbelievable Gwenpool: Lost In The Plot")
         self.assertEqual(matcher.uninvert("Batman, Inc."), "Batman, Inc.")
+
+
+class TestOneBookRejectsSingles(unittest.TestCase):
+    """Final review, critical: a one-book trade never takes its own miniseries' single issues."""
+    def j(self, name, **kw):
+        import matcher
+        return matcher.judge(name, dict(dict(number="1", year=2019, format="hc", count=1), **kw), 1, 0)
+
+    def test_bare_numbers_are_issues(self):
+        damned = dict(series="Batman: Damned")
+        self.assertIsNone(self.j("Batman - Damned 001 (2018) (digital) (Zone-Empire).cbr", **damned)[0])
+        self.assertIsNotNone(self.j("Batman - Damned (2019).cbz", **damned)[0])
+        self.assertIsNone(self.j("Watchmen 007 (1987).cbr", series="Watchmen", year=1987, format="gn")[0])
+        self.assertIsNotNone(self.j("Watchmen (1987).cbr", series="Watchmen", year=1987, format="gn")[0])
+        self.assertIsNone(self.j("The Expanse - Origins 004 (2017).cbr", series="The Expanse: Origins", year=2018)[0])
+
+    def test_no_subtitle_takes_only_volume_one(self):
+        saga = dict(series="Saga", year=2012, format="trade")
+        self.assertIsNone(self.j("Saga Vol. 02 (2013).cbz", **saga)[0])
+        self.assertEqual(self.j("Saga Vol. 01 (2012).cbz", **saga)[1], 1)
+        self.assertIsNotNone(self.j("Saga (2012) (digital).cbz", **saga)[0])
+
+    def test_marked_volumes_still_fine_with_a_subtitle(self):
+        self.assertEqual(self.j("Gwenpool, The Unbelievable v05 - Lost In The Plot (2018) (Digital) (Kileko-Empire).cbr",
+                                series="The Unbelievable Gwenpool: Lost In The Plot", year=2018, format="trade")[1], 5)
