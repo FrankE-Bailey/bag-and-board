@@ -666,9 +666,35 @@ class TestFilingPositions(unittest.TestCase):
             os.makedirs(self.sub("aa1"), exist_ok=True)
             open(os.path.join(self.sub("aa1"), "Series A Annual 001.cbz"), "wb").close()
             with open(os.path.join(self.sub("aa1"), filing.HOLD_MARK), "w") as f:
-                f.write("held")
+                f.write("path too long")
             self.dm.tick()
-            self.assertEqual((self.filer.calls, self.mylar.calls, self.dm.items()), ([], [], []), pos)
+            self.dm.tick()
+            self.assertEqual((self.filer.calls, self.mylar.calls), ([], []), pos)
+
+    def test_held_folder_after_restart_shows_held(self):
+        import filing
+        os.makedirs(self.sub("a3"))
+        open(os.path.join(self.sub("a3"), "Series A 003 (2020).cbz"), "wb").close()
+        with open(os.path.join(self.sub("a3"), filing.HOLD_MARK), "w", encoding="utf-8") as f:
+            f.write("path too long")
+        self.dm.tick()
+        [item] = self.dm.items()
+        self.assertEqual((item["issue_id"], item["state"], item["held"], item["error"]), ("a3", "failed", True, "path too long"))
+        self.assertEqual(self.filer.calls, [])
+        self.assertTrue(self.dm.retry("a3"))
+        self.dm.tick()
+        self.assertEqual(len(self.filer.calls), 1)
+
+    def test_filer_crash_holds_the_row(self):
+        def boom(*a, **k):
+            raise RuntimeError("unexpected")
+        self.filer.file = boom
+        self.dm.queue("j1", ["1:R1"])
+        self.finish()
+        self.dm.tick()  # never raises out of the watcher
+        item = self.dm.items()[0]
+        self.assertEqual((item["state"], item["held"]), ("failed", True))
+        self.assertIn("unexpected", item["error"])
 
     def test_orphan_at_position_2_goes_through_filer(self):
         os.makedirs(self.sub("a3"))

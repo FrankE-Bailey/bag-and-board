@@ -14,6 +14,7 @@ import zipfile
 from dataclasses import dataclass, field
 
 import activity
+import journal as journal_mod
 import library
 import library_index
 import matcher
@@ -276,8 +277,8 @@ class Filer:
                 comics = unpack(sub, recycle=self.recycle)
                 if not comics:
                     raise FilingError("there's no comic file in the staging folder")
-            except (FilingError, OSError) as e:
-                return self._hold(sub, what, [str(e)])
+            except Exception as e:  # noqa: BLE001 - unrar and the Recycle Bin are subprocesses: hold, never stall
+                return self._hold(sub, what, [str(e) or type(e).__name__])
             for path in comics:
                 try:
                     state, msg, target = self._one(path, info, comic_id, issue_id, annual, upgrade_from, source,
@@ -315,7 +316,7 @@ class Filer:
             for n in os.listdir(sub):
                 self.recycle(os.path.join(sub, n))
             os.rmdir(sub)
-        except OSError as e:
+        except Exception as e:  # noqa: BLE001 - leftovers in staging never undo a filing
             log.info("staging folder %s left: %s", sub, e)
 
     def _one(self, path, info, comic_id, issue_id, annual, upgrade_from, source, batch):
@@ -330,7 +331,7 @@ class Filer:
         have = [h for h in self.lib.files_for(comic_id, issue_id, 1 if annual else 0) if os.path.exists(h["path"])]
         action, old, reason = decide(chk, d["variant"] is not None, have, upgrade_from)
         if action == "not better":
-            self.journal.recycle(batch(), path)
+            self._bin(batch, path, name)
             return "binned", "not better than what you have (%s); the download is in the Recycle Bin" % reason, None
         values = dict(series=info["series"], number=info["number"], year=info["year"], cover_date=info["cover_date"],
                       tags=d["tags"], group=d["grp"], height=chk.height, source=source, size=size)
@@ -343,26 +344,35 @@ class Filer:
             raise FilingError("%s: path too long (%d characters): %s" % (name, len(target), target))
         if os.path.exists(target):
             if os.path.isfile(target) and filecmp.cmp(path, target, shallow=False):
-                self.journal.recycle(batch(), path)
+                self._bin(batch, path, name)
                 return "binned", "already filed as %s; the download is in the Recycle Bin" % new_name, None
             raise FilingError("%s: %s is already in %s" % (name, new_name, self._where(folder)))
-        old_desc = None
+        # the new copy goes in first; only then does the scan it replaces go to the Recycle Bin, so a failed move
+        # never leaves the library without the issue
+        extra = ""
+        try:
+            self.journal.move(batch(), path, target)
+        except journal_mod.SourceKept as e:
+            extra = "; the staging copy couldn't be removed (%s)" % e.strerror
+        except OSError as e:
+            raise FilingError("%s: couldn't move it into %s: %s" % (name, self._where(folder), e)) from None
+        self.lib.note(issue_id, target, chk.height, comic_id, annual)
         if action == "upgrade" and old and os.path.exists(old):
             h = next((x["height"] for x in have if x["path"] == old), None)
             old_desc = "%s (scan%s)" % (os.path.basename(old), ", %d px" % h if h else "")
             try:
                 self.journal.recycle(batch(), old)
             except Exception as e:  # noqa: BLE001 - the Recycle Bin call is a subprocess
-                raise FilingError("%s: couldn't move the scan to the Recycle Bin: %s" % (name, e)) from None
+                return "filed", "filed %s, but the scan %s couldn't go to the Recycle Bin (%s): it shows under " \
+                    "Duplicates%s" % (new_name, old_desc, e, extra), target
+            return "filed", "upgraded: replaced %s with %s%s" % (old_desc, new_name, extra), target
+        return "filed", "filed as %s in %s%s" % (new_name, self._where(folder), extra), target
+
+    def _bin(self, batch, path, name):
         try:
-            self.journal.move(batch(), path, target)
-        except OSError as e:
-            extra = " (the scan it replaces is in the Recycle Bin)" if old_desc else ""
-            raise FilingError("%s: couldn't move it into %s: %s%s" % (name, self._where(folder), e, extra)) from None
-        self.lib.note(issue_id, target, chk.height, comic_id, annual)
-        if old_desc:
-            return "filed", "upgraded: replaced %s with %s" % (old_desc, new_name), target
-        return "filed", "filed as %s in %s" % (new_name, self._where(folder)), target
+            self.journal.recycle(batch(), path)
+        except Exception as e:  # noqa: BLE001 - the Recycle Bin call is a subprocess
+            raise FilingError("%s: couldn't move it to the Recycle Bin: %s" % (name, e)) from None
 
     # --- library tools (positions 2 and 3) ----------------------------------
     def _rename_target(self, row):
@@ -429,6 +439,8 @@ class Filer:
             row = self.lib.row(key)
             if row is None or not row.get("issue_id"):
                 raise ValueError("%s isn't in the library index" % key)
+            if not os.path.isfile(row["path"]):
+                raise ValueError("%s isn't there any more: the library list is out of date" % os.path.basename(row["path"]))
             others = [h for h in self.lib.files_for(row["comic_id"], row["issue_id"], row["annual"])
                       if os.path.normcase(h["path"]) != os.path.normcase(row["path"])]
             batch, problems, n = None, [], 0

@@ -3,6 +3,7 @@ import shutil
 import struct
 import tempfile
 import unittest
+from unittest import mock
 import zipfile
 
 import filing
@@ -327,6 +328,54 @@ class TestFiler(FilerCase):
         self.assertEqual(self.file().state, "filed")
         self.assertEqual(self.binned, [])
 
+    def test_recycle_failure_holds_instead_of_raising(self):
+        import subprocess
+        have = cbz(os.path.join(self.folder, "X 001 (2011) (digital).cbz"), 3056)
+        self.lib.have[("X", "i1", 0)] = [{"path": have, "kind": "digital", "height": 3056}]
+        self.stage("X 001 (2011).cbz", 1450)
+
+        def broken(path):
+            raise subprocess.CalledProcessError(1, "powershell")
+        self.filer._recycle = broken
+        self.journal._recycle = broken
+        out = self.file()
+        self.assertEqual(out.state, "held")
+        self.assertIn("Recycle Bin", out.message)
+
+    def test_tidy_failure_still_filed(self):
+        import subprocess
+        self.stage("X 001 (2011) (digital).cbz")
+        with open(os.path.join(self.staging, "i1", "info.nfo"), "w") as f:
+            f.write("x")
+
+        def broken(path):
+            raise subprocess.TimeoutExpired("powershell", 120)
+        self.filer._recycle = broken
+        self.assertEqual(self.file().state, "filed")
+
+    def test_upgrade_keeps_the_scan_when_the_move_fails(self):
+        old = cbz(os.path.join(self.folder, "X 001 (2011).cbr"), 1450)
+        self.lib.have[("X", "i1", 0)] = [{"path": old, "kind": "scan", "height": 1450}]
+        self.stage("X 001 (2011) (digital).cbz")
+        with mock.patch.object(self.journal, "move", side_effect=OSError(28, "No space left")):
+            out = self.file()
+        self.assertEqual(out.state, "held")
+        self.assertTrue(os.path.isfile(old))
+        self.assertEqual(self.binned, [])
+
+    def test_source_kept_after_copy_counts_as_filed(self):
+        import journal as jmod
+        self.stage("X 001 (2011) (digital).cbz")
+        real = self.journal.move
+
+        def move(batch, src, dst):
+            real(batch, src, dst)
+            raise jmod.SourceKept(13, "staging copy in use")
+        with mock.patch.object(self.journal, "move", side_effect=move):
+            out = self.file()
+        self.assertEqual(out.state, "filed")
+        self.assertIn("staging copy couldn't be removed", out.message)
+
     def test_wrong_issue_is_held(self):
         self.stage("X 002 (2011).cbz")
         out = self.file()
@@ -451,6 +500,14 @@ class TestLibraryTools(FilerCase):
         self.assertEqual(self.journal.batches()[0]["kind"], "duplicate")
         self.assertEqual(self.filer.undo(out["batch"]),
                          ["Restore %s from the Recycle Bin" % os.path.join(self.folder, "X 001 (2011).cbr")])
+
+    def test_keep_duplicate_refuses_a_missing_file(self):
+        keep = self.lib.add(self.put("X 001 (2011) (digital).cbz", 3056), height=3056)
+        self.lib.add(self.put("X 001 (2011).cbr"))
+        os.remove(os.path.join(self.folder, "X 001 (2011) (digital).cbz"))  # undone, but the index still lists it
+        with self.assertRaises(ValueError):
+            self.filer.keep_duplicate(keep)
+        self.assertEqual(self.binned, [])
 
     def test_move_variant(self):
         k = self.lib.add(self.put("X 001 (VC - Z).cbz"), variant="VC - Z")

@@ -84,6 +84,22 @@ class TestJournal(unittest.TestCase):
         self.assertFalse(os.path.exists(self.dst))
         self.assertFalse(os.path.exists(self.dst + journal.PARTIAL))
 
+    def test_cross_drive_source_left_is_still_journalled(self):
+        def rename(a, b):
+            raise OSError(errno.EXDEV, "not same device")
+        real_remove = os.remove
+
+        def remove(p):
+            if p == self.src:
+                raise PermissionError(errno.EACCES, "in use")
+            real_remove(p)
+        b = self.j.batch("file", "x")
+        with mock.patch("journal.os.rename", rename), mock.patch("journal.os.remove", remove):
+            with self.assertRaises(journal.SourceKept):
+                self.j.move(b, self.src, self.dst)
+        self.assertTrue(os.path.isfile(self.dst))
+        self.assertEqual(self.j.batches()[0]["entries"][-1], {"op": "move", "src": self.src, "dst": self.dst})
+
     def test_undo_skips_what_changed(self):
         b = self.j.batch("file", "x")
         self.j.move(b, self.src, self.dst)

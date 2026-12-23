@@ -16,6 +16,10 @@ KINDS = ("file", "rename", "duplicate", "variant")
 _NOT_SAME_DEVICE = 17  # Windows' ERROR_NOT_SAME_DEVICE
 
 
+class SourceKept(OSError):
+    """The file is in place, but its original couldn't be removed afterwards (a cross-drive move)."""
+
+
 def _cross_device(e: OSError) -> bool:
     return e.errno == errno.EXDEV or getattr(e, "winerror", None) == _NOT_SAME_DEVICE
 
@@ -44,7 +48,10 @@ def safe_move(src: str, dst: str) -> None:
         except OSError:
             pass
         raise
-    os.remove(src)
+    try:
+        os.remove(src)
+    except OSError as e:
+        raise SourceKept(e.errno, "moved, but the original couldn't be removed: %s" % e, src) from None
 
 
 class Journal:
@@ -90,7 +97,11 @@ class Journal:
         for folder in reversed(missing):
             os.mkdir(folder)
             self._add(batch, "mkdir", folder)
-        safe_move(src, dst)
+        try:
+            safe_move(src, dst)
+        except SourceKept:
+            self._add(batch, "move", src, dst)  # it is in place: journal it so it can be undone
+            raise
         self._add(batch, "move", src, dst)
 
     def recycle(self, batch: str, path: str) -> None:

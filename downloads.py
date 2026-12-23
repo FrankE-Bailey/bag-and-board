@@ -184,6 +184,27 @@ class DownloadManager:
             item["held"] = True
         self._fail(item, why)
 
+    def _held_row(self, iid, sub, mark):
+        """A held folder with no row (after a restart, or a filing undone long after): show it held."""
+        try:
+            with open(mark, encoding="utf-8") as f:
+                why = f.read().strip() or "held"
+            files = filing.staged(sub)
+            key = self.store.issue_key(iid) if self.store is not None else None
+            cid, annual = (key[0], bool(key[1])) if key else (self._comic_for_issue(iid), False)
+        except (OSError, mylar_db.MylarDbError, CatalogueError):
+            return
+        if cid is None:
+            return
+        item = dict(issue_id=iid, comic_id=cid, series="", number="", name=files[0] if files else "", state="failed",
+                    progress=1.0, error=why, filed=True, mylar_msg=None, since=self.wall(), upgrade_from=None,
+                    annual=annual, held=True)
+        with self.lock:
+            if iid in self.items_by_issue:
+                return
+            self.items_by_issue[iid] = item
+        self._said(item, "held in staging: %s" % why, "error")
+
     def _app_files(self):
         return self.filer is not None and self.position() >= 2
 
@@ -201,8 +222,17 @@ class DownloadManager:
     def _file_app(self, item):
         if not self._staged(self._sub(item["issue_id"])):
             return
-        out = self.filer.file(item["issue_id"], item["comic_id"], item.get("annual", False), item.get("upgrade_from"),
-                              item.get("src") or "")
+        try:
+            out = self.filer.file(item["issue_id"], item["comic_id"], item.get("annual", False),
+                                  item.get("upgrade_from"), item.get("src") or "")
+        except Exception as e:  # noqa: BLE001 - one download going wrong never stalls the watcher
+            log.exception("filing %s failed", item["issue_id"])
+            out = filing.Outcome("held", "filing failed: %s" % (str(e) or type(e).__name__))
+            try:
+                with open(os.path.join(self._sub(item["issue_id"]), filing.HOLD_MARK), "w", encoding="utf-8") as f:
+                    f.write(out.message)
+            except OSError:
+                pass
         if out.state == "held":
             with self.lock:
                 item["held"] = True  # the page offers Retry filing
@@ -497,8 +527,10 @@ class DownloadManager:
             with self.lock:
                 if iid in self.items_by_issue or not os.path.isdir(sub):
                     continue
-            if os.path.exists(os.path.join(sub, filing.HOLD_MARK)):
-                continue  # held: only Retry filing files it again
+            mark = os.path.join(sub, filing.HOLD_MARK)
+            if os.path.exists(mark):
+                self._held_row(iid, sub, mark)  # held: shown with Retry filing, never filed by itself
+                continue
             b = by_folder.get(folder_key(sub))
             if b and b.state in ACTIVE:
                 continue
