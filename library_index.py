@@ -425,6 +425,17 @@ class LibraryIndex:
             self._put(dict(r, comic_id=comic_id, issue_id=issue_id, annual=annual, how="assigned", reason=None))
 
     # --- answers -------------------------------------------------------------
+    def row(self, key: str):
+        """One indexed file's row, by its key, or None."""
+        with self.lock:
+            r = self.rows.get(key)
+            return dict(r) if r else None
+
+    def rows_for(self, comic_id=None) -> list:
+        """Every indexed file's row, or one series' (comic_id)."""
+        with self.lock:
+            return [dict(r) for r in self.rows.values() if comic_id is None or r["comic_id"] == comic_id]
+
     def sample_file(self):
         """A matched file that isn't a variant, one with tags when there is one: what the naming preview renames."""
         with self.lock:

@@ -362,3 +362,122 @@ class Filer:
         if old_desc:
             return "filed", "upgraded: replaced %s with %s" % (old_desc, new_name), target
         return "filed", "filed as %s in %s" % (new_name, self._where(folder)), target
+
+    # --- library tools (positions 2 and 3) ----------------------------------
+    def _rename_target(self, row):
+        """The name the template gives an indexed file, or None when its issue isn't in the catalogue."""
+        info = self.cat.filing_info(row["comic_id"], row["issue_id"], row["annual"])
+        if info is None:
+            return None
+        values = dict(series=info["series"], number=info["number"], year=info["year"], cover_date=info["cover_date"],
+                      tags=row.get("tags") or [], group=row.get("grp"), height=row.get("height"), source="",
+                      size=row.get("size"))
+        return naming.render(self.template(), values, os.path.splitext(row["path"])[1])
+
+    def rename_preview(self, comic_id=None) -> list:
+        """Matched files that aren't variants and whose template name differs: {key, path, new_name}. Files stay in
+        their folder; a file whose issue is unknown is left out."""
+        out = []
+        for row in sorted(self.lib.rows_for(comic_id), key=lambda r: r["path"].lower()):
+            if not row.get("issue_id") or row.get("variant"):
+                continue
+            new = self._rename_target(row)
+            if new and new != os.path.basename(row["path"]):
+                out.append(dict(key=row["key"], path=row["path"], new_name=new))
+        return out
+
+    def rename_apply(self, keys: list) -> dict:
+        with self.lock:
+            batch, problems, renamed, series = None, [], 0, []
+            for key in keys:
+                row = self.lib.row(key)
+                if row is None or not row.get("issue_id") or row.get("variant"):
+                    problems.append("%s isn't in the library index" % key if row is None
+                                    else "%s can't be renamed" % os.path.basename(row["path"]))
+                    continue
+                new = self._rename_target(row)
+                if not new or new == os.path.basename(row["path"]):
+                    continue
+                target = os.path.join(os.path.dirname(row["path"]), new)
+                if len(target) >= MAX_PATH:
+                    problems.append("%s: path too long (%d characters)" % (new, len(target)))
+                    continue
+                if os.path.exists(target):
+                    problems.append("%s is already in %s" % (new, self._where(os.path.dirname(target))))
+                    continue
+                if batch is None:
+                    batch = self.journal.batch("rename", "Renamed files")
+                try:
+                    self.journal.move(batch, row["path"], target)
+                except OSError as e:
+                    problems.append("couldn't rename %s: %s" % (os.path.basename(row["path"]), e))
+                    continue
+                self.lib.note(row["issue_id"], target, row.get("height"), row["comic_id"], row["annual"])
+                renamed += 1
+                if row["comic_id"] not in series:
+                    series.append(row["comic_id"])
+            for cid in series:
+                self._recheck(cid, "rename")
+            if renamed:
+                self.feed.add("library", "Renamed %d file%s" % (renamed, "" if renamed == 1 else "s"))
+            return dict(renamed=renamed, problems=problems, batch=batch)
+
+    def keep_duplicate(self, key: str) -> dict:
+        """Keep one copy of an issue: its other copies (not variants) go to the Recycle Bin."""
+        with self.lock:
+            row = self.lib.row(key)
+            if row is None or not row.get("issue_id"):
+                raise ValueError("%s isn't in the library index" % key)
+            others = [h for h in self.lib.files_for(row["comic_id"], row["issue_id"], row["annual"])
+                      if os.path.normcase(h["path"]) != os.path.normcase(row["path"])]
+            batch, problems, n = None, [], 0
+            for h in others:
+                if not os.path.exists(h["path"]):
+                    continue
+                if batch is None:
+                    batch = self.journal.batch("duplicate", "Kept %s" % os.path.basename(row["path"]))
+                try:
+                    self.journal.recycle(batch, h["path"])
+                    n += 1
+                except Exception as e:  # noqa: BLE001 - the Recycle Bin call is a subprocess
+                    problems.append("couldn't move %s to the Recycle Bin: %s" % (os.path.basename(h["path"]), e))
+            self.lib.note(row["issue_id"], row["path"], row.get("height"), row["comic_id"], row["annual"])
+            if n:
+                self._recheck(row["comic_id"], "duplicates")
+            return dict(recycled=n, problems=problems, batch=batch)
+
+    def move_variant(self, key: str) -> dict:
+        """Move a variant cover into its folder's Variants subfolder."""
+        with self.lock:
+            row = self.lib.row(key)
+            if row is None or not row.get("variant"):
+                raise ValueError("%s isn't a variant in the library index" % key)
+            folder = os.path.dirname(row["path"])
+            if os.path.basename(folder).lower() == VARIANTS.lower():
+                raise ValueError("%s is already in a Variants folder" % os.path.basename(row["path"]))
+            target = os.path.join(folder, VARIANTS, os.path.basename(row["path"]))
+            if os.path.exists(target):
+                raise ValueError("%s is already in %s" % (os.path.basename(target), self._where(os.path.dirname(target))))
+            batch = self.journal.batch("variant", "Moved %s to Variants" % os.path.basename(row["path"]))
+            self.journal.move(batch, row["path"], target)
+            if row.get("issue_id"):
+                self.lib.note(row["issue_id"], target, row.get("height"), row["comic_id"], row["annual"])
+                self._recheck(row["comic_id"], "variants")
+            return dict(path=target, batch=batch)
+
+    def undo(self, batch_id: str) -> list:
+        """Undo a journal batch. A filing undone puts the download back in staging, held, so it isn't filed again
+        by itself."""
+        with self.lock:
+            kind = next((b["kind"] for b in self.journal.batches(10 ** 6) if b["id"] == batch_id), None)
+            problems = self.journal.undo(batch_id)
+            if kind == "file":
+                for b in self.journal.batches(10 ** 6):
+                    if b["id"] != batch_id:
+                        continue
+                    for e in b["entries"]:
+                        sub = os.path.dirname(e["src"] or "")
+                        if e["op"] == "move" and os.path.isfile(e["src"]) and os.path.isdir(sub):
+                            with open(os.path.join(sub, HOLD_MARK), "w", encoding="utf-8") as f:
+                                f.write("undone")
+            return problems

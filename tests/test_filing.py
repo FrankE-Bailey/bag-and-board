@@ -201,7 +201,25 @@ from journal import Journal
 
 class FakeLib:
     def __init__(self, root):
-        self.root, self.have, self.noted = root, {}, []
+        self.root, self.have, self.noted, self.rows = root, {}, [], {}
+
+    def add(self, path, iid="i1", height=1450, variant=None, tags=(), comic_id="X", annual=0):
+        import library_index
+        key = library_index._key(path)
+        self.rows[key] = dict(key=key, path=path, comic_id=comic_id, issue_id=iid, annual=annual, height=height,
+                              size=os.path.getsize(path), tags=list(tags), grp=None, variant=variant,
+                              kind="digital" if height >= 2000 else "scan")
+        if not variant:
+            self.have.setdefault((comic_id, iid, annual), []).append(
+                {"path": path, "kind": self.rows[key]["kind"], "height": height})
+        return key
+
+    def row(self, key):
+        r = self.rows.get(key)
+        return dict(r) if r else None
+
+    def rows_for(self, comic_id=None):
+        return [dict(r) for r in self.rows.values() if comic_id in (None, r["comic_id"])]
 
     def roots_now(self):
         return (self.root,)
@@ -372,3 +390,74 @@ class TestFiler(FilerCase):
         self.filer.lock.release()
         t.join(10)
         self.assertEqual(done, ["filed"])
+
+
+class TestLibraryTools(FilerCase):
+    def setUp(self):
+        super().setUp()
+        c = store.open_db(self.cat.path)
+        with c:
+            c.execute("update series set location = ?", (self.folder,))
+        c.close()
+
+    def put(self, name, height=1450, folder=None):
+        return cbz(os.path.join(folder or self.folder, name), height)
+
+    def test_rename_preview_only_lists_changes(self):
+        self.lib.add(self.put("X 001 (2011).cbz"))
+        k = self.lib.add(self.put("X 1.cbr"))
+        self.lib.add(self.put("X 001 (VC - Z).cbz", folder=os.path.join(self.folder, "Variants")), variant="VC - Z")
+        self.assertEqual(self.filer.rename_preview(), [{"key": k, "path": os.path.join(self.folder, "X 1.cbr"),
+                                                        "new_name": "X 001 (2011).cbr"}])
+        self.assertEqual(self.filer.rename_preview("other"), [])
+
+    def test_rename_apply_journals_and_undoes(self):
+        k = self.lib.add(self.put("X 1.cbr"))
+        out = self.filer.rename_apply([k])
+        self.assertEqual((out["renamed"], out["problems"]), (1, []))
+        new = os.path.join(self.folder, "X 001 (2011).cbr")
+        self.assertTrue(os.path.isfile(new))
+        self.assertEqual(self.lib.noted[-1][:2], ("i1", new))
+        self.assertEqual(self.mylar.rechecked, ["X"])
+        self.assertEqual(self.journal.batches()[0]["kind"], "rename")
+        self.assertEqual(self.filer.undo(out["batch"]), [])
+        self.assertTrue(os.path.isfile(os.path.join(self.folder, "X 1.cbr")))
+
+    def test_rename_never_overwrites(self):
+        k = self.lib.add(self.put("X 1.cbr"))
+        self.put("X 001 (2011).cbr", 3000)
+        out = self.filer.rename_apply([k])
+        self.assertEqual(out["renamed"], 0)
+        self.assertIn("already", out["problems"][0])
+        self.assertTrue(os.path.isfile(os.path.join(self.folder, "X 1.cbr")))
+        self.assertEqual(self.filer.rename_apply(["nope"])["problems"], ["nope isn't in the library index"])
+
+    def test_keep_duplicate_recycles_the_others(self):
+        keep = self.lib.add(self.put("X 001 (2011) (digital).cbz", 3056), height=3056)
+        self.lib.add(self.put("X 001 (2011).cbr"))
+        self.lib.add(self.put("X 001 (VC - Z).cbz", folder=os.path.join(self.folder, "Variants")), variant="VC - Z")
+        out = self.filer.keep_duplicate(keep)
+        self.assertEqual((out["recycled"], out["problems"]), (1, []))
+        self.assertEqual(self.binned, ["X 001 (2011).cbr"])
+        self.assertTrue(os.path.isfile(os.path.join(self.folder, "Variants", "X 001 (VC - Z).cbz")))
+        self.assertEqual(self.journal.batches()[0]["kind"], "duplicate")
+        self.assertEqual(self.filer.undo(out["batch"]),
+                         ["Restore %s from the Recycle Bin" % os.path.join(self.folder, "X 001 (2011).cbr")])
+
+    def test_move_variant(self):
+        k = self.lib.add(self.put("X 001 (VC - Z).cbz"), variant="VC - Z")
+        out = self.filer.move_variant(k)
+        target = os.path.join(self.folder, "Variants", "X 001 (VC - Z).cbz")
+        self.assertEqual(out["path"], target)
+        self.assertTrue(os.path.isfile(target))
+        self.assertEqual(self.journal.batches()[0]["kind"], "variant")
+        with self.assertRaises(ValueError):
+            self.filer.move_variant(self.lib.add(self.put("X 001 (2011).cbz")))
+
+    def test_undoing_a_filing_holds_it_in_staging(self):
+        self.stage("X 001 (2011) (digital).cbz")
+        self.file()
+        b = self.journal.batches()[0]["id"]
+        self.assertEqual(self.filer.undo(b), [])
+        with open(os.path.join(self.staging, "i1", filing.HOLD_MARK), encoding="utf-8") as f:
+            self.assertEqual(f.read(), "undone")

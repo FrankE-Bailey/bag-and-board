@@ -200,6 +200,10 @@ class TestLibraryIndex(IndexCase):
         self.assertEqual(ix.files_for("A", "a2", 0), [{"path": os.path.join(self.a, "Series A 002 (2020) (digital) (Zone-Empire).cbz"),
                                                       "kind": "digital", "height": 2500}])
         self.assertEqual(ix.files_for("A", "a9", 0), [])
+        [b1] = ix.rows_for("B")
+        self.assertEqual((b1["issue_id"], ix.row(b1["key"])["path"]), ("b1", os.path.join(self.b, "b1.cbz")))
+        self.assertEqual(len(ix.rows_for()), 4)
+        self.assertIsNone(ix.row("nope"))
 
     def test_sample_file_prefers_tags(self):
         ix = self.index()

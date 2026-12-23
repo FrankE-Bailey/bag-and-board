@@ -101,6 +101,45 @@ class FakeDownloads:
     def items(self):
         return []
 
+    def retry(self, issue_id):
+        return issue_id == "a2"
+
+
+class FakeFiler:
+    def __init__(self):
+        self.calls = []
+
+    def rename_preview(self, comic_id=None):
+        self.calls.append(("preview", comic_id))
+        return [dict(key="k1", path="q:\\B\\b1.cbz", new_name="Series B 001 (2019).cbz")]
+
+    def rename_apply(self, keys):
+        self.calls.append(("apply", keys))
+        return dict(renamed=len(keys), problems=[], batch="b1")
+
+    def keep_duplicate(self, key):
+        self.calls.append(("keep", key))
+        if key == "gone":
+            raise ValueError("gone isn't in the library index")
+        return dict(recycled=1, problems=[], batch="b2")
+
+    def move_variant(self, key):
+        self.calls.append(("variant", key))
+        return dict(path="q:\\B\\Variants\\x.cbz", batch="b3")
+
+    def undo(self, batch_id):
+        self.calls.append(("undo", batch_id))
+        if batch_id == "ffff":
+            raise KeyError(batch_id)
+        if batch_id == "dddd":
+            raise ValueError("already undone")
+        return ["Restore q:\\B\\b1.cbz from the Recycle Bin"]
+
+
+class FakeJournal:
+    def batches(self, limit=100):
+        return [dict(id="b1", kind="rename", title="Renamed 1 file", at=1.0, undone_at=None, entries=[])]
+
 
 class FakeLibrary:
     def scans(self, comic_id=None):
@@ -186,7 +225,8 @@ SOURCES = {"easynews": {"enabled": True, "user": "frank", "password": "PW-easy-1
 
 
 class TestServer(unittest.TestCase):
-    def start(self, airdc_status="ok", library=None, refresh=None, cv=None, covers=False, sources=False):
+    def start(self, airdc_status="ok", library=None, refresh=None, cv=None, covers=False, sources=False, filer=None,
+              journal=None):
         self.tmp = tempfile.TemporaryDirectory()
         db = os.path.join(self.tmp.name, "mylar.db")
         make_fixture_db(db)
@@ -202,7 +242,8 @@ class TestServer(unittest.TestCase):
         self.sources = SourceSet(self.cat, FakeAir(airdc_status), self.cfg, build=FakeSource) if sources else None
         self.srv = server.make_server(self.cfg, FakeAir(airdc_status), self.mylar_fake, self.runner, self.dl, port=0,
                                       feed=self.feed, library=library, catalogue=self.cat, refresh=refresh,
-                                      covers=self.covers, cv=cv, open_file=self.opened.append, sources=self.sources)
+                                      covers=self.covers, cv=cv, open_file=self.opened.append, sources=self.sources,
+                                      filer=filer, journal=journal)
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
         self.base = "http://127.0.0.1:%d" % self.srv.server_address[1]
         self.bodies = []
@@ -627,6 +668,40 @@ class TestServer(unittest.TestCase):
         self.cat.settings_set("switchover", 2)
         self.assertEqual(self.call("/api/series/add", {"volume_id": "17993"})[0], 200)
         self.assertEqual(self.mylar_fake.added, ["17993"])
+
+    def test_filing_routes_need_position_2(self):
+        f = FakeFiler()
+        self.start(filer=f, journal=FakeJournal())
+        calls = [("/api/rename?comic_id=B", None), ("/api/rename", {"keys": ["k1"]}),
+                 ("/api/duplicates/keep", {"key": "k1"}), ("/api/variants/move", {"key": "k1"})]
+        for path, body in calls:
+            st, b = self.call(path, body)
+            self.assertEqual((st, b["error"]), (409, "Needs switchover position 2 or 3"), path)
+        self.assertEqual(f.calls, [])
+        self.cat.settings_set("switchover", 2)
+        self.assertEqual(self.call("/api/rename?comic_id=B")[1]["items"][0]["new_name"], "Series B 001 (2019).cbz")
+        self.assertEqual(self.call("/api/rename", {"keys": ["k1"]})[1]["renamed"], 1)
+        self.assertEqual(self.call("/api/duplicates/keep", {"key": "k1"})[1]["recycled"], 1)
+        self.assertEqual(self.call("/api/duplicates/keep", {"key": "gone"})[0], 404)
+        self.assertEqual(self.call("/api/variants/move", {"key": "k1"})[1]["batch"], "b3")
+        for path, bad in (("/api/rename", {"keys": "k1"}), ("/api/rename", {"keys": [1]}), ("/api/duplicates/keep", {}),
+                          ("/api/variants/move", {"key": 5})):
+            self.assertEqual(self.call(path, bad)[0], 400, (path, bad))
+        self.assertEqual(f.calls[0], ("preview", "B"))
+
+    def test_journal_and_undo_routes(self):
+        self.start(filer=FakeFiler(), journal=FakeJournal())
+        st, b = self.call("/api/journal")
+        self.assertEqual((st, [x["id"] for x in b["batches"]]), (200, ["b1"]))
+        self.assertEqual(self.call("/api/journal/b1/undo", {}), (200, {"problems": ["Restore q:\\B\\b1.cbz from the Recycle Bin"]}))
+        self.assertEqual(self.call("/api/journal/ffff/undo", {})[0], 404)
+        self.assertEqual(self.call("/api/journal/dddd/undo", {})[0], 409)
+
+    def test_retry_route(self):
+        self.start()
+        self.assertEqual(self.call("/api/filing/retry", {"issue_id": "a2"}), (200, {"ok": True}))
+        self.assertEqual(self.call("/api/filing/retry", {"issue_id": "zz"})[0], 404)
+        self.assertEqual(self.call("/api/filing/retry", {"issue_id": 3})[0], 400)
 
     def test_js_served_as_javascript(self):
         self.start()

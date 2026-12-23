@@ -64,7 +64,8 @@ class ApiError(Exception):
 
 
 def make_server(cfg, airdc, mylar_api, runner, downloads, host="127.0.0.1", port=None, feed=None, library=None,
-                catalogue=None, refresh=None, covers=None, cv=None, open_file=None, sources=None, position=None):
+                catalogue=None, refresh=None, covers=None, cv=None, open_file=None, sources=None, position=None,
+                filer=None, journal=None):
     feed = feed or activity.FEED
     if position is None:
         def position():
@@ -311,6 +312,60 @@ def make_server(cfg, airdc, mylar_api, runner, downloads, host="127.0.0.1", port
         feed.add("catalogue", msg)
         return {"ok": True, "message": msg}
 
+    def route_filing(method, path, q, body):
+        """The library tools (positions 2 and 3), the undo journal and Retry filing."""
+        def needs_filer():
+            if filer is None:
+                raise ApiError(503, "Filing isn't set up")
+            if position() < 2:
+                raise ApiError(409, "Needs switchover position 2 or 3")
+
+        def key_of(b):
+            k = b.get("key") if isinstance(b, dict) else None
+            if not isinstance(k, str) or not k:
+                raise ApiError(400, "Expected {key: \"<library file key>\"}")
+            return k
+        if method == "GET" and path == "/api/rename":
+            needs_filer()
+            return {"items": filer.rename_preview(q.get("comic_id") or None)}
+        if method == "POST" and path == "/api/rename":
+            needs_filer()
+            keys = body.get("keys") if isinstance(body, dict) else None
+            if not isinstance(keys, list) or not all(isinstance(k, str) for k in keys):
+                raise ApiError(400, "Expected {keys: [\"<library file key>\", ...]}")
+            return filer.rename_apply(keys)
+        if method == "POST" and path in ("/api/duplicates/keep", "/api/variants/move"):
+            needs_filer()
+            k = key_of(body)
+            try:
+                return (filer.keep_duplicate if path == "/api/duplicates/keep" else filer.move_variant)(k)
+            except ValueError as e:
+                raise ApiError(404, str(e))
+            except OSError as e:
+                raise ApiError(500, str(e))
+        if method == "GET" and path == "/api/journal":
+            if journal is None:
+                raise ApiError(503, "The journal isn't set up")
+            return {"batches": journal.batches()}
+        m = re.fullmatch(r"/api/journal/([0-9a-f]{1,32})/undo", path)
+        if method == "POST" and m:
+            if filer is None:
+                raise ApiError(503, "Filing isn't set up")
+            try:
+                return {"problems": filer.undo(m.group(1))}
+            except KeyError:
+                raise ApiError(404, "No such entry in the history")
+            except ValueError as e:
+                raise ApiError(409, "That was %s" % e)
+        if method == "POST" and path == "/api/filing/retry":
+            iid = body.get("issue_id") if isinstance(body, dict) else None
+            if not isinstance(iid, str) or not re.fullmatch(r"[\w-]{1,40}", iid):
+                raise ApiError(400, "Expected {issue_id: \"<issue id>\"}")
+            if not downloads.retry(iid):
+                raise ApiError(404, "Nothing held in staging for that issue")
+            return {"ok": True}
+        return None
+
     def sources_answer():
         return dict(source_set.public(sources.settings()), statuses=sources.statuses(),
                     indexers=sources.indexer_statuses(), mylar_indexers=config.mylar_indexers(getattr(cfg, "mylar_ini", "")))
@@ -344,6 +399,9 @@ def make_server(cfg, airdc, mylar_api, runner, downloads, host="127.0.0.1", port
 
     def route(method, path, q, body):
         out = route_interface(method, path, q, body)
+        if out is not None:
+            return out
+        out = route_filing(method, path, q, body)
         if out is not None:
             return out
         if method == "GET" and path == "/api/health":
@@ -619,7 +677,7 @@ def main():
     cov = Covers(cat, os.path.join(HERE, "data", "covers"),
                  mylar_cache_dir=os.path.join(os.path.dirname(os.path.abspath(cfg.mylar_db)), "cache"))
     srv = make_server(cfg, airdc, mylar, runner, dl, library=lib, catalogue=cat, refresh=refresh, covers=cov, cv=cv,
-                      sources=srcs, position=position)
+                      sources=srcs, position=position, filer=filer, journal=journal)
     log.info("Serving on http://localhost:%d", cfg.port)
     try:
         srv.serve_forever()
