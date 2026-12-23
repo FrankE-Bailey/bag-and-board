@@ -1098,3 +1098,31 @@ class TestStripStateAndParents(CatalogueCase):
         self.add("N", "Walking: Negan", "2017", "trade")
         self.assertEqual([t["comic_id"] for t in self.cat.trades_of("W3")["in_catalogue"]], ["N"])
         self.assertEqual(self.cat.trades_of("W4")["in_catalogue"], [])
+
+
+
+class TestCollectOnlyTrades(TestTradesLookup):
+    """Final review: Collect adds only what looks collected, keeps ComicVine's guess, and catches up on later passes."""
+    MIXED = GWEN_TRADES + [dict(volume_id="902", name="The Unbelievable Gwenpool: Urban Legends", start_year="2021",
+                                publisher="Pub A", issues=20, cover_url=None, deck="An anthology series")]
+
+    def test_collect_skips_non_trades_and_keeps_the_guess(self):
+        self.cat.set_series_trades("A", "collect")
+        self.refresh(TrCV(self.MIXED))
+        have = self.cat.comics_info()
+        self.assertIn("901", have)
+        self.assertNotIn("902", have)
+        c = sqlite3.connect(self.cat.path)
+        self.assertEqual(c.execute("select format, format_source from series where comic_id = '901'").fetchone(),
+                         ("trade", "cv"))
+        c.close()
+        self.assertEqual([v["volume_id"] for v in self.cat.trades_of("A")["on_comicvine"]], ["902"])  # Add by hand
+
+    def test_collect_set_later_catches_up_without_a_new_lookup(self):
+        self.refresh(TrCV(self.MIXED))           # Show: looked up, nothing added
+        self.assertNotIn("901", self.cat.comics_info())
+        self.cat.set_series_trades("A", "collect")
+        cv = TrCV(self.MIXED)
+        self.refresh(cv)
+        self.assertEqual(cv.searched, [n for n in cv.searched if n != "The Unbelievable Gwenpool"])
+        self.assertIn("901", self.cat.comics_info())

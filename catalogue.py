@@ -468,11 +468,16 @@ class Catalogue:
         def q(c):
             c.execute("delete from series_trades where comic_id = ?", (comic_id,))
             c.executemany("insert or replace into series_trades (comic_id, volume_id, name, start_year, issues, "
-                          "cover_url) values (?, ?, ?, ?, ?, ?)",
+                          "cover_url, deck) values (?, ?, ?, ?, ?, ?, ?)",
                           [(comic_id, v["volume_id"], v.get("name"), v.get("start_year"), v.get("issues"),
-                            v.get("cover_url")) for v in volumes])
+                            v.get("cover_url"), v.get("deck")) for v in volumes])
             c.execute("update series set trades_checked_at = ? where comic_id = ?", (now, comic_id))
         self._read(q)
+
+    def collect_series(self) -> list:
+        """comic_ids of the series whose Trades setting is Collect."""
+        return self._read(lambda c: [r[0] for r in c.execute(
+            "select comic_id from series where trades = 'collect' and format = 'issues' order by comic_id")])
 
     def trades_due(self, now: float, limit: int) -> list:
         """Issue series whose trades setting isn't off and whose ComicVine trades lookup is TRADES_EVERY days old
@@ -526,8 +531,8 @@ class Catalogue:
             mine.sort(key=lambda t: (t["trade_volume"] is None, t["trade_volume"] or 0, str(t["year"] or "")))
             known = {t["comic_id"] for t in every}
             hidden = {r[0] for r in c.execute("select volume_id from hidden_trades where comic_id = ?", (comic_id,))}
-            found = [dict(volume_id=r[0], name=r[1], start_year=r[2], issues=r[3], cover_url=r[4])
-                     for r in c.execute("select volume_id, name, start_year, issues, cover_url from series_trades "
+            found = [dict(volume_id=r[0], name=r[1], start_year=r[2], issues=r[3], cover_url=r[4], deck=r[5])
+                     for r in c.execute("select volume_id, name, start_year, issues, cover_url, deck from series_trades "
                                         "where comic_id = ? order by start_year, name", (comic_id,))
                      if r[0] not in known]
             return dict(setting=me[0], in_catalogue=mine, on_comicvine=[v for v in found if v["volume_id"] not in hidden],
@@ -1165,18 +1170,32 @@ class CatalogueRefresh:
                 continue
             try:
                 self.cat.save_trade_lookup(parent["comic_id"], found, now)
-                if self.cat.series_detail(parent["comic_id"])["trades"] != "collect":
-                    continue
-                strip = self.cat.trades_of(parent["comic_id"])
-                for v in strip["on_comicvine"]:
+            except CatalogueError as e:
+                log.warning("Trades lookup for %s not saved: %s", parent["comic_id"], e)
+        self._collect()
+
+    def _collect(self):
+        """Collect series: add up to TRADES_PER_PASS of their looked-up trades that ComicVine's name or description
+        says are collected editions (format and source from the guess); the rest stay in the strip for Add. Runs
+        every pass from the saved lookups, so a series set to Collect, or an add that failed, catches up."""
+        import trades
+        budget = TRADES_PER_PASS
+        try:
+            for cid in self.cat.collect_series():
+                for v in self.cat.trades_of(cid)["on_comicvine"]:
+                    if trades.guess_format(v.get("name"), v.get("deck"), v.get("issues")) not in COLLECTED:
+                        continue
+                    if budget <= 0:
+                        return
+                    budget -= 1
                     try:
-                        trades.add_from_cv(self.cv, self.cat, self.roots(), v["volume_id"], fmt="trade", feed=self.feed)
+                        trades.add_from_cv(self.cv, self.cat, self.roots(), v["volume_id"], feed=self.feed)
                     except trades.AddError as e:
                         log.warning("Couldn't collect trade %s: %s", v["volume_id"], e)
                         if e.status == 503:
                             return
-            except CatalogueError as e:
-                log.warning("Trades lookup for %s not saved: %s", parent["comic_id"], e)
+        except CatalogueError as e:
+            log.warning("Collecting trades skipped: %s", e)
 
     def _record_failures(self, failures, now):
         for cid, msg in failures:

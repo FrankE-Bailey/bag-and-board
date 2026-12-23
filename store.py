@@ -68,6 +68,10 @@ MIGRATIONS = [
                                 issues integer, cover_url text, primary key (comic_id, volume_id));
     create table hidden_trades (comic_id text not null, volume_id text not null, primary key (comic_id, volume_id));
     """,
+    # 8: the ComicVine description of a series' trades, so Collect adds only collected editions
+    """
+    alter table series_trades add column deck text;
+    """,
 ]
 
 
