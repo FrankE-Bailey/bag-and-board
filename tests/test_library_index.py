@@ -270,8 +270,9 @@ class TestLibraryIndex(IndexCase):
         self.put(self.a, "Series A 002 (2020) (Artgerm Variant) (digital).cbz", 2500, size=4 * 2**20)
         ix = self.index()
         ix.run_once()
-        self.assertEqual(ix.variants(), [dict(path=os.path.join(self.a, "Series A 002 (2020) (Artgerm Variant) (digital).cbz"),
-                                              comic_id="A", issue_id="a2", number="2", label="Artgerm Variant")])
+        vp = os.path.join(self.a, "Series A 002 (2020) (Artgerm Variant) (digital).cbz")
+        self.assertEqual(ix.variants(), [dict(key=li._key(vp), path=vp, comic_id="A", issue_id="a2", number="2",
+                                              label="Artgerm Variant")])
         self.assertEqual(ix.variants("B"), [])
         st = ix.status()
         self.assertEqual((st["variants"], st["digital"], st["matched"]), (1, 0, 1))
@@ -287,7 +288,7 @@ class TestLibraryIndex(IndexCase):
                          ("A", "a1", False, "Series A", "1"))
         self.assertEqual(sorted(f["path"] for f in d[0]["files"]),
                          [os.path.join(self.a, "Series A 001 (2019).cbr"), os.path.join(self.a, "Series A 001 (2019).cbz")])
-        self.assertEqual(set(d[0]["files"][0]), {"path", "kind", "height", "grp", "size", "tags", "score"})
+        self.assertEqual(set(d[0]["files"][0]), {"key", "path", "kind", "height", "grp", "size", "tags", "score"})
         self.assertEqual(ix.status()["duplicates"], 1)
         self.assertEqual(ix.scans()[0]["height"], 1600)  # the tallest copy stands for the issue
 
