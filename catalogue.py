@@ -84,7 +84,8 @@ class Catalogue:
                 on conflict(comic_id) do update set name = excluded.name, year = excluded.year,
                   publisher = excluded.publisher, location = excluded.location, have = excluded.have,
                   total = excluded.total, volume = excluded.volume, status = excluded.status,
-                  cover_url = coalesce(nullif(series.cover_url, ''), excluded.cover_url)""", series)
+                  cover_url = coalesce(nullif(series.cover_url, ''), excluded.cover_url),
+                  source = null""", series)  # a series the app added is Mylar's once Mylar has it
             known = {s[0] for s in series}
             issues = [i for i in issues if i[1] in known]  # rows left behind by a series Mylar deleted
             c.executemany("""
@@ -98,7 +99,8 @@ class Catalogue:
                   source = 'mylar'""", issues)
             c.execute("create temp table seen_series (id text primary key)")
             c.executemany("insert or ignore into seen_series values (?)", [(s[0],) for s in series])
-            c.execute("delete from series where comic_id not in (select id from seen_series)")
+            c.execute("delete from series where comic_id not in (select id from seen_series) "
+                      "and coalesce(source, '') != 'app'")  # the app's own series aren't Mylar's to delete
             c.execute("create temp table seen_issues (id text, cid text, annual integer, primary key (id, cid, annual))")
             c.executemany("insert or ignore into seen_issues values (?, ?, ?)", [(i[0], i[1], i[9]) for i in issues])
             c.execute("delete from issues where source = 'mylar' and not exists (select 1 from seen_issues s "
@@ -113,6 +115,17 @@ class Catalogue:
             raise CatalogueError(str(e)) from e
         finally:
             c.close()
+
+    def add_series(self, comic_id: str, name: str, year, publisher, location, cover_url) -> None:
+        """A series the app adds itself (switchover position 3), from ComicVine. Its issues come from
+        add_cv_issues. Raises CatalogueError if the catalogue already has it."""
+        def q(c):
+            if c.execute("select 1 from series where comic_id = ?", (comic_id,)).fetchone():
+                raise CatalogueError("%s is already in the catalogue" % name)
+            c.execute("insert into series (comic_id, name, year, publisher, location, have, total, status, cover_url, "
+                      "source) values (?, ?, ?, ?, ?, 0, 0, 'Active', ?, 'app')",
+                      (comic_id, name, str(year) if year else None, publisher, location, cover_url))
+        self._read(q)
 
     # ---------- ComicVine top-up ----------
 
@@ -684,8 +697,10 @@ class CatalogueRefresh:
     a ComicVine check of up to `batch` due series. tick() does one round; start() runs rounds on a thread."""
 
     def __init__(self, cat: Catalogue, mylar_path: str, cv, feed, sync_every: float = 120, cv_every: float = 600,
-                 batch: int = 20, clock=time.time, today=lambda: datetime.date.today().isoformat()):
+                 batch: int = 20, clock=time.time, today=lambda: datetime.date.today().isoformat(),
+                 position=lambda: 1):
         self.cat, self.mylar_path, self.cv, self.feed = cat, mylar_path, cv, feed
+        self.position = position  # switchover: at 3 Mylar is off, so there's nothing to sync from
         self.sync_every, self.cv_every, self.batch = sync_every, cv_every, batch
         self.clock, self.today = clock, today
         self._last_sync = self._last_cv = None
@@ -704,6 +719,9 @@ class CatalogueRefresh:
             self._cv_pass(now)
 
     def _sync(self):
+        if self.position() >= 3:
+            self._sync_error = "off (switchover position 3)"
+            return
         try:
             self.cat.sync_from_mylar(self.mylar_path)
         except CatalogueError as e:

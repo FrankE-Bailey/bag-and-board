@@ -340,6 +340,13 @@ class TestRefresh(CatalogueCase):
     def msgs(self):
         return [e["msg"] for e in self.feed.since(0)]
 
+    def test_refresh_skips_sync_at_position_3(self):
+        r = catalogue.CatalogueRefresh(self.cat, os.path.join(self.tmp.name, "gone.db"), None, self.feed,
+                                       clock=lambda: self.now, today=lambda: TODAY, position=lambda: 3)
+        r.tick()
+        self.assertEqual(r.status()["sync_error"], "off (switchover position 3)")
+        self.assertFalse(any("Mylar sync failed" in m for m in self.msgs()))
+
     def test_tick_syncs_then_tops_up(self):
         cv = FakeCV({"A": [cvi("a7", "7")]})
         r = self.make(cv)
@@ -593,3 +600,39 @@ class TestFilingInfo(CatalogueCase):
         self.assertIn("volume", got)
         self.assertEqual(self.cat.filing_info("A", "aa1", 1)["series"], "Series A Annual")
         self.assertIsNone(self.cat.filing_info("A", "nope", 0))
+
+
+class TestAppSeries(CatalogueCase):
+    LOC = "q:\\L\\Pub Z\\Series Z\\V2021"
+
+    def source(self, cid):
+        c = sqlite3.connect(self.cat.path)
+        try:
+            r = c.execute("select source, location, status from series where comic_id = ?", (cid,)).fetchone()
+        finally:
+            c.close()
+        return r
+
+    def test_add_series(self):
+        self.cat.add_series("Z", "Series Z", "2021", "Pub Z", self.LOC, "https://cv/z.jpg")
+        self.assertEqual(self.source("Z"), ("app", self.LOC, "Active"))
+        self.assertEqual(self.cat.add_cv_issues("Z", [cvi("z1", "1"), cvi("z2", "2")], now=100.0), 2)
+        self.assertEqual([i["number"] for i in self.cat.missing_issues("Z", "all", False, TODAY)], ["1", "2"])
+        with self.assertRaises(catalogue.CatalogueError):
+            self.cat.add_series("A", "Series A", "2020", "Pub A", None, None)
+
+    def test_sync_keeps_app_series(self):
+        self.cat.add_series("Z", "Series Z", "2021", "Pub Z", self.LOC, None)
+        self.cat.add_cv_issues("Z", [cvi("z1", "1")], now=100.0)
+        self.cat.sync_from_mylar(self.mylar)
+        self.assertEqual(self.source("Z")[0], "app")
+        self.assertEqual([i["number"] for i in self.cat.missing_issues("Z", "all", False, TODAY)], ["1"])
+
+    def test_sync_takes_over_app_series_mylar_has(self):
+        self.cat.add_series("Z", "Series Z", "2021", "Pub Z", self.LOC, None)
+        m = sqlite3.connect(self.mylar)
+        m.execute("insert into comics values ('Z', 'Series Z', '2021', 'Pub Z', 0, 0, 'q:\\Z')")
+        m.commit()
+        m.close()
+        self.cat.sync_from_mylar(self.mylar)
+        self.assertEqual(self.source("Z")[:2], (None, "q:\\Z"))

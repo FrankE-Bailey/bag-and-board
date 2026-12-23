@@ -425,6 +425,13 @@ class LibraryIndex:
             self._put(dict(r, comic_id=comic_id, issue_id=issue_id, annual=annual, how="assigned", reason=None))
 
     # --- answers -------------------------------------------------------------
+    def sample_file(self):
+        """A matched file that isn't a variant, one with tags when there is one: what the naming preview renames."""
+        with self.lock:
+            rows = sorted((r for r in self.rows.values() if r["issue_id"] and not r["variant"]),
+                          key=lambda r: (not r["tags"], r["path"].lower()))
+        return dict(rows[0]) if rows else None
+
     def files_for(self, comic_id: str, issue_id: str, annual) -> list:
         """An issue's files that aren't variants, as {path, kind, height}: what filing compares a download with."""
         annual = 1 if annual else 0

@@ -28,9 +28,10 @@ class FakeAir:
 
 class FakeMylar:
     def __init__(self):
-        self.added = []
+        self.added, self.pings = [], 0
 
     def ping(self):
+        self.pings += 1
         return True
 
     def add_comic(self, comic_id):
@@ -60,6 +61,14 @@ class FakeCovers:
 
 
 class FakeCV:
+    def volume(self, vid):
+        return dict(volume_id=vid, name="Invincible", start_year="2003", publisher="Image", issues=2,
+                    cover_url="https://cv/s.jpg")
+
+    def volume_issues(self, vid):
+        return [{"issue_id": "i%d" % n, "number": str(n), "cover_date": "2003-0%d-01" % n, "store_date": None,
+                 "cover_url": None, "name": None} for n in (1, 2)]
+
     def search_volumes(self, name, limit=20):
         return [dict(volume_id="A", name="Series A", start_year="2020", publisher="Pub A", issues=6, cover_url=None),
                 dict(volume_id="17993", name="Invincible", start_year="2003", publisher="Image", issues=145,
@@ -126,6 +135,10 @@ class FakeLibrary:
 
     def roots_now(self):
         return ("q:\\Comics",)
+
+    def sample_file(self):
+        return dict(path="q:\\Comics\\Pub B\\Series B\\b1 (digital) (Zone-Empire).cbz", comic_id="B", issue_id="b1",
+                    annual=0, height=3056, size=27 * 2 ** 20, tags=["digital", "Zone-Empire"], grp="Zone-Empire")
 
     def assign(self, path, comic_id, issue_id, annual=False):
         if path != "q:\\Other\\x 001.cbz":
@@ -554,6 +567,66 @@ class TestServer(unittest.TestCase):
                     {"display": {"cards": []}}, {"display": "x"}, {}):
             self.assertEqual(self.call("/api/settings", bad)[0], 400, bad)
         self.assertEqual(self.call("/api/settings")[1]["display"], new)
+
+    def test_switchover_setting(self):
+        self.start(library=FakeLibrary())
+        st, b = self.call("/api/settings")
+        self.assertEqual((b["switchover"], b["naming"], b["naming_default"]),
+                         (1, "{series} {number} ({year}) {tags}", "{series} {number} ({year}) {tags}"))
+        self.assertEqual(self.call("/api/settings", {"switchover": 2}), (200, {"switchover": 2}))
+        self.assertEqual(self.call("/api/settings")[1]["switchover"], 2)
+        for bad in (0, 4, "2", None, True):
+            self.assertEqual(self.call("/api/settings", {"switchover": bad})[0], 400, bad)
+        self.assertEqual(self.call("/api/settings")[1]["display"], server.DISPLAY_DEFAULT)  # untouched
+
+    def test_naming_setting_validated(self):
+        self.start(library=FakeLibrary())
+        self.assertEqual(self.call("/api/settings", {"naming": "{series} - {number}"}), (200, {"naming": "{series} - {number}"}))
+        st, b = self.call("/api/settings", {"naming": "{series} {nope}"})
+        self.assertEqual(st, 400)
+        self.assertIn("nope", b["error"])
+        self.assertEqual(self.call("/api/settings")[1]["naming"], "{series} - {number}")
+
+    def test_naming_preview(self):
+        self.start(library=FakeLibrary())
+        st, b = self.call("/api/naming/preview", {"template": "{series} {number} ({year}) {tags}"})
+        self.assertEqual((st, b), (200, {"old": "b1 (digital) (Zone-Empire).cbz",
+                                         "new": "Series B 001 (2019) (digital) (Zone-Empire).cbz"}))
+        st, b = self.call("/api/naming/preview", {"template": "{series} {number} [{height}] {size}"})
+        self.assertEqual(b["new"], "Series B 001 [3056px] 27.0 MB.cbz")
+        self.assertEqual(self.call("/api/naming/preview", {"template": "{bad}"})[0], 400)
+        lib = FakeLibrary()
+        lib.sample_file = lambda: None
+        self.tearDown()
+        self.start(library=lib)
+        self.assertEqual(self.call("/api/naming/preview", {"template": "{series} {number}"}), (200, {"old": None, "new": None}))
+
+    def test_health_mylar_off_at_position_3(self):
+        self.start()
+        self.cat.settings_set("switchover", 3)
+        st, b = self.call("/api/health")
+        self.assertEqual(b["mylar_api"], "off")
+        self.assertEqual(self.mylar_fake.pings, 0)
+
+    def test_add_series_at_position_3_uses_comicvine(self):
+        self.start(cv=FakeCV(), library=FakeLibrary())
+        self.cat.settings_set("switchover", 3)
+        st, b = self.call("/api/series/add", {"volume_id": "17993"})
+        self.assertEqual((st, b["ok"]), (200, True))
+        self.assertEqual(self.mylar_fake.added, [])
+        self.assertEqual([i["number"] for i in self.cat.missing_issues("17993", "all", False, "2026-12-23")], ["1", "2"])
+        self.assertEqual(self.cat.comic_location("17993"), os.path.join("q:\\Comics", "Image", "Invincible", "V2003"))
+        self.assertEqual(self.call("/api/series/add", {"volume_id": "17993"})[0], 409)
+        self.tearDown()
+        self.start()
+        self.cat.settings_set("switchover", 3)
+        self.assertEqual(self.call("/api/series/add", {"volume_id": "17993"})[0], 503)
+
+    def test_add_series_at_position_2_uses_mylar(self):
+        self.start(cv=FakeCV())
+        self.cat.settings_set("switchover", 2)
+        self.assertEqual(self.call("/api/series/add", {"volume_id": "17993"})[0], 200)
+        self.assertEqual(self.mylar_fake.added, ["17993"])
 
     def test_js_served_as_javascript(self):
         self.start()

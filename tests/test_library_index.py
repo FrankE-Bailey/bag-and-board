@@ -201,6 +201,14 @@ class TestLibraryIndex(IndexCase):
                                                       "kind": "digital", "height": 2500}])
         self.assertEqual(ix.files_for("A", "a9", 0), [])
 
+    def test_sample_file_prefers_tags(self):
+        ix = self.index()
+        self.assertIsNone(ix.sample_file())
+        self.standard()
+        ix.run_once()
+        got = ix.sample_file()
+        self.assertEqual((got["issue_id"], got["tags"], got["grp"]), ("a2", ["digital", "Zone-Empire"], "Zone-Empire"))
+
     def test_heights_reused(self):
         self.standard()
         self.index().run_once()

@@ -58,6 +58,18 @@ class TestComicVine(unittest.TestCase):
         with self.assertRaisesRegex(comicvine.ComicVineError, "Invalid API Key"):
             cv.volume_issues("796")
 
+    def test_volume(self):
+        cv = self.make([{"status_code": 1, "error": "OK", "results": {
+            "id": 796, "name": "Batman", "start_year": "1940", "publisher": {"name": "DC Comics"},
+            "count_of_issues": 713, "image": {"small_url": "https://cv/b.jpg"}}}])
+        self.assertEqual(cv.volume("796"), {"volume_id": "796", "name": "Batman", "start_year": "1940",
+                                            "publisher": "DC Comics", "issues": 713, "cover_url": "https://cv/b.jpg"})
+        self.assertIn("/volume/4050-796/", self.urls[0])
+        bad = self.make([{"status_code": 1, "results": []}])
+        with self.assertRaises(comicvine.ComicVineError) as e:
+            bad.volume("796")
+        self.assertNotIn("KEY123", str(e.exception))
+
     def test_errors_never_contain_key(self):
         def fetch(url):
             raise OSError("HTTP 500 for %s" % url)

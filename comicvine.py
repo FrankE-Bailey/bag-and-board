@@ -97,20 +97,31 @@ class ComicVine:
             raise ComicVineError(self._redact("ComicVine: %s" % err))
         return data
 
+    VOLUME_FIELDS = "id,name,start_year,publisher,count_of_issues,image"
+
+    @staticmethod
+    def _volume(r) -> dict:
+        pub, img = r.get("publisher") or {}, r.get("image") or {}
+        return {"volume_id": str(r["id"]), "name": r.get("name"), "start_year": r.get("start_year"),
+                "publisher": pub.get("name"), "issues": int(r.get("count_of_issues") or 0),
+                "cover_url": img.get("small_url")}
+
     def search_volumes(self, name: str, limit: int = 20) -> list:
         """Volumes (series) whose name matches, as ComicVine ranks them."""
         data = self._get("search", {"resources": "volume", "query": name, "limit": limit,
-                                    "field_list": "id,name,start_year,publisher,count_of_issues,image"})
-        out = []
+                                    "field_list": self.VOLUME_FIELDS})
         try:
-            for r in data.get("results") or []:
-                pub, img = r.get("publisher") or {}, r.get("image") or {}
-                out.append({"volume_id": str(r["id"]), "name": r.get("name"), "start_year": r.get("start_year"),
-                            "publisher": pub.get("name"), "issues": int(r.get("count_of_issues") or 0),
-                            "cover_url": img.get("small_url")})
+            return [self._volume(r) for r in data.get("results") or []]
         except (KeyError, TypeError, AttributeError, ValueError) as e:
             raise ComicVineError("ComicVine sent an unexpected reply (%s)" % type(e).__name__) from None
-        return out
+
+    def volume(self, volume_id: str) -> dict:
+        """One volume (series), with the same keys as a search_volumes result."""
+        data = self._get("volume/4050-%s" % volume_id, {"field_list": self.VOLUME_FIELDS})
+        try:
+            return self._volume(data["results"])
+        except (KeyError, TypeError, AttributeError, ValueError) as e:
+            raise ComicVineError("ComicVine sent an unexpected reply (%s)" % type(e).__name__) from None
 
     def volume_issues(self, volume_id: str) -> list:
         """Every issue ComicVine lists for a volume (a series), oldest id first."""
