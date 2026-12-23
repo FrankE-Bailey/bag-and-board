@@ -17,7 +17,7 @@ import config
 import naming
 import scoring
 import source_set
-from catalogue import DEAD_END, CatalogueError
+from catalogue import DEAD_END, CatalogueError, import_formats_once
 from editing import EditError, Editor
 import comicvine
 from comicvine import ComicVineBusy, ComicVineError
@@ -716,6 +716,7 @@ def main():
             log.info("Catalogue synced from Mylar: %d series, %d issues", n["series"], n["issues"])
         except CatalogueError as e:
             log.error("First catalogue sync failed (serving the last copy): %s", e)
+    import_formats_once(cat, cfg.mylar_db, activity.FEED)
     # one client, always: a key typed in Settings later is set on it, and comicvine.ready() says whether there is one
     cv = ComicVine(cat.settings_get("comicvine_key", "") or cfg.comicvine_key)
     refresh = CatalogueRefresh(cat, cfg.mylar_db, cv, activity.FEED, position=position)

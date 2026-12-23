@@ -29,6 +29,9 @@ _CANDIDATE_DISK = ("status not in (?, ?) and not exists (select 1 from files f w
                    "and f.issue_id = issues.issue_id and f.annual = issues.annual and f.variant is null)")
 MISSING_FILE = "Missing file"  # Mylar says Downloaded, but no file for it is on disk
 WANTED = ("Wanted", "Snatched", MISSING_FILE)  # Snatched with no file: the grab never arrived, so still wanted
+COLLECTED = ("trade", "gn", "hc")  # collected editions: matched and named as trades
+FORMATS = ("issues", "trade", "oneshot", "gn", "hc")
+MYLAR_FORMATS = {"TPB": "trade", "GN": "gn", "HC": "hc", "One-Shot": "oneshot"}  # anything else is issues
 PAUSED = "Paused"  # a series status (Mylar's own value): out of Wanted and searches until resumed
 DEAD_END = "Dead end"  # the last two searches found nothing: skipped by series searches for a while
 DEAD_END_FOR = 14 * 86400.0
@@ -120,6 +123,24 @@ class Catalogue:
             raise CatalogueError(str(e)) from e
         finally:
             c.close()
+
+    def import_formats(self, mylar_path: str) -> int:
+        """Each series' format from Mylar's Type (read-only), for series whose format you haven't set. Writes only the
+        format columns, so it runs on an edited catalogue too. Returns how many series it set."""
+        try:
+            m = mylar_db._connect(mylar_path)
+            try:
+                types = m.execute("select ComicID, Type from comics").fetchall()
+            finally:
+                m.close()
+        except (sqlite3.Error, mylar_db.MylarDbError) as e:
+            raise CatalogueError("Mylar database unreadable: %s" % e) from e
+
+        def q(c):
+            rows = [(MYLAR_FORMATS.get((t or "").strip(), "issues"), str(cid)) for cid, t in types]
+            return sum(c.execute("update series set format = ?, format_source = 'mylar' where comic_id = ? "
+                                 "and coalesce(format_source, 'mylar') = 'mylar'", r).rowcount for r in rows)
+        return self._write(q)
 
     # ---------- edits (switchover position 3; editing.Editor is the only caller) ----------
 
@@ -296,12 +317,12 @@ class Catalogue:
     def series_detail(self, comic_id: str):
         """What the edit controls show: the series' details and its pause and skip-annuals flags."""
         def q(c):
-            r = c.execute("select comic_id, name, year, publisher, location, status, skip_annuals from series "
-                          "where comic_id = ?", (comic_id,)).fetchone()
+            r = c.execute("select comic_id, name, year, publisher, location, status, skip_annuals, format, trades "
+                          "from series where comic_id = ?", (comic_id,)).fetchone()
             if r is None:
                 return None
             return dict(comic_id=r[0], name=r[1], year=r[2], publisher=r[3], location=r[4],
-                        paused=r[5] == PAUSED, skip_annuals=bool(r[6]))
+                        paused=r[5] == PAUSED, skip_annuals=bool(r[6]), format=r[7], trades=r[8])
         return self._read(q)
 
     def series_label(self, comic_id: str) -> str:
@@ -549,11 +570,13 @@ class Catalogue:
                 elif _mylar_has(status, loc):
                     n["have"] += 1
             out = []
-            for cid, name, year, pub, status, skip in c.execute(
-                    "select comic_id, name, year, publisher, status, skip_annuals from series order by rowid"):
+            for cid, name, year, pub, status, skip, fmt, trades in c.execute(
+                    "select comic_id, name, year, publisher, status, skip_annuals, format, trades from series "
+                    "order by rowid"):
                 n = counts.get(cid, dict(total=0, have=0, digital=0, scans=0, ongoing=False))
                 out.append(dict(comic_id=cid, name=name, year=year, publisher=pub, status=status,
-                                paused=status == PAUSED, skip_annuals=bool(skip), wanted=wanted.get(cid, 0), **n))
+                                paused=status == PAUSED, skip_annuals=bool(skip), format=fmt, trades=trades,
+                                wanted=wanted.get(cid, 0), **n))
             return out
         return self._read(q)
 
@@ -854,6 +877,19 @@ def _mark_dead_ends(c, comic_id, items, now):
 def _volume(c, comic_id):
     r = c.execute("select volume from series where comic_id = ?", (comic_id,)).fetchone()
     return r[0] if r else None
+
+
+def import_formats_once(cat: Catalogue, mylar_path: str, feed) -> None:
+    """At startup: each series' format from Mylar, once. A failure is said in the feed and tried at the next start."""
+    if cat.settings_get("formats_imported", False):
+        return
+    try:
+        n = cat.import_formats(mylar_path)
+    except CatalogueError as e:
+        feed.add("catalogue", "Couldn't read formats from Mylar: %s" % e, level="error")
+        return
+    cat.settings_set("formats_imported", True)
+    feed.add("catalogue", "Formats read from Mylar for %d series" % n)
 
 
 class CatalogueRefresh:

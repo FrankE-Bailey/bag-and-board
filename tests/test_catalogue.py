@@ -681,7 +681,8 @@ class TestWantedMeaning(CatalogueCase):
 
     def test_series_detail(self):
         d = self.cat.series_detail("A")
-        self.assertEqual(set(d), {"comic_id", "name", "year", "publisher", "location", "paused", "skip_annuals"})
+        self.assertEqual(set(d), {"comic_id", "name", "year", "publisher", "location", "paused", "skip_annuals",
+                                  "format", "trades"})
         self.assertEqual((d["name"], d["year"], d["publisher"], d["paused"], d["skip_annuals"]),
                          ("Series A", "2020", "Pub A", False, False))
         self.assertIsNone(self.cat.series_detail("nope"))
@@ -837,3 +838,78 @@ class TestAppSeries(CatalogueCase):
         m.close()
         self.cat.sync_from_mylar(self.mylar)
         self.assertEqual(self.source("Z")[:2], (None, "q:\\Z"))
+
+
+class TestFormats(CatalogueCase):
+    """Task 1: a format per series, read once from Mylar's Type."""
+
+    def mylar_types(self, rows):
+        m = sqlite3.connect(self.mylar)
+        m.execute("alter table comics add column Type text")
+        for cid, t in rows:
+            m.execute("insert into comics (ComicID, ComicName, ComicYear, ComicPublisher, Have, Total, ComicLocation, "
+                      "Type) values (?, ?, '2020', 'Pub', 0, 1, null, ?)", (cid, "S " + cid, t))
+        m.commit()
+        m.close()
+        self.cat.sync_from_mylar(self.mylar)
+
+    def fmt(self, cid):
+        c = sqlite3.connect(self.cat.path)
+        try:
+            return c.execute("select format, format_source from series where comic_id = ?", (cid,)).fetchone()
+        finally:
+            c.close()
+
+    def test_import_maps_mylar_types(self):
+        self.mylar_types([("t", "TPB"), ("g", "GN"), ("h", "HC"), ("o", "One-Shot"), ("p", "Print"),
+                          ("d", "Digital"), ("n", None)])
+        self.assertEqual(self.cat.import_formats(self.mylar), 9)  # the fixture's A and B too
+        self.assertEqual({cid: self.fmt(cid) for cid in "tghopdnA"},
+                         {"t": ("trade", "mylar"), "g": ("gn", "mylar"), "h": ("hc", "mylar"), "o": ("oneshot", "mylar"),
+                          "p": ("issues", "mylar"), "d": ("issues", "mylar"), "n": ("issues", "mylar"),
+                          "A": ("issues", "mylar")})
+
+    def test_import_skips_series_you_set(self):
+        self.mylar_types([("t", "TPB")])
+        c = sqlite3.connect(self.cat.path)
+        c.execute("update series set format = 'issues', format_source = 'you' where comic_id = 't'")
+        c.commit()
+        c.close()
+        self.cat.import_formats(self.mylar)
+        self.assertEqual(self.fmt("t"), ("issues", "you"))
+
+    def test_import_runs_on_an_edited_catalogue(self):
+        self.mylar_types([("t", "TPB")])
+        self.cat.set_series_fields("A", {"name": "Renamed A"})
+        before = self.cat.series_detail("A")
+        self.cat.import_formats(self.mylar)
+        self.assertEqual(self.fmt("t"), ("trade", "mylar"))
+        after = self.cat.series_detail("A")
+        self.assertEqual({k: v for k, v in after.items() if k not in ("format", "trades")},
+                         {k: v for k, v in before.items() if k not in ("format", "trades")})
+
+    def test_missing_mylar_db_raises(self):
+        with self.assertRaises(catalogue.CatalogueError):
+            self.cat.import_formats(os.path.join(self.tmp.name, "nope.db"))
+
+    def test_detail_and_shelf_carry_format_and_trades(self):
+        d = self.cat.series_detail("A")
+        self.assertEqual((d["format"], d["trades"]), ("issues", "show"))
+        row = next(r for r in self.cat.shelf(TODAY, True) if r["comic_id"] == "A")
+        self.assertEqual((row["format"], row["trades"]), ("issues", "show"))
+
+    def test_import_once(self):
+        self.mylar_types([])
+        feed = Activity()
+        catalogue.import_formats_once(self.cat, self.mylar, feed)
+        self.assertTrue(self.cat.settings_get("formats_imported", False))
+        catalogue.import_formats_once(self.cat, os.path.join(self.tmp.name, "nope.db"), feed)  # already done: no read
+        lines = [e["msg"] for e in feed.since(0)]
+        self.assertEqual(len(lines), 1)
+        self.assertIn("Formats read from Mylar for", lines[0])
+
+    def test_import_once_failure_says_so_and_retries_later(self):
+        feed = Activity()
+        catalogue.import_formats_once(self.cat, os.path.join(self.tmp.name, "nope.db"), feed)
+        self.assertFalse(self.cat.settings_get("formats_imported", False))
+        self.assertIn("Couldn't read formats from Mylar", feed.since(0)[0]["msg"])
