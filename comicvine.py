@@ -28,6 +28,14 @@ class ComicVineBusy(ComicVineError):
     """This hour's request budget is used up; try again later."""
 
 
+KEY = re.compile(r"[0-9A-Fa-f]{40}")  # a ComicVine API key: 40 hexadecimal characters
+
+
+def ready(cv) -> bool:
+    """A client with a key. The key can be typed in Settings while the app runs, so this is asked each time."""
+    return cv is not None and bool(getattr(cv, "api_key", True))
+
+
 def int_number(number) -> int:
     """A sortable number for an issue number, like Mylar's Int_IssueNumber: "12.5" -> 12500. Unusual numbers
     ("AU", None) sort after everything else."""

@@ -154,7 +154,7 @@ def main():
     dst = sqlite3.connect(copy)
     src.backup(dst)
     # the real source settings hold passwords and keys: never carry them into a scratch copy
-    dst.execute("delete from meta where key = 'setting:sources'")
+    dst.execute("delete from meta where key in ('setting:sources', 'setting:comicvine_key')")
     dst.commit()
     dst.execute("vacuum")  # so the deleted secrets don't linger in free pages
     dst.close()

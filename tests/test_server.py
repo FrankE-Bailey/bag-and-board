@@ -643,6 +643,29 @@ class TestServer(unittest.TestCase):
         self.start(library=lib)
         self.assertEqual(self.call("/api/naming/preview", {"template": "{series} {number}"}), (200, {"old": None, "new": None}))
 
+    def test_comicvine_key_typed_in_settings(self):
+        cv = FakeCV()
+        cv.api_key = ""
+        self.start(cv=cv, library=FakeLibrary())
+        self.assertEqual(self.call("/api/cv/search?q=Invincible")[0], 503)
+        b = self.call("/api/settings")[1]
+        self.assertEqual((b["comicvine"], b["comicvine_from"]), (False, ""))
+        key = "0123456789abcdef0123456789ABCDEF01234567"
+        st, b = self.call("/api/settings/comicvine", {"key": "  %s " % key})
+        self.assertEqual((st, b), (200, {"comicvine": True, "comicvine_from": "settings"}))
+        self.assertEqual(cv.api_key, key)  # applied at once: no restart
+        self.assertEqual(self.call("/api/cv/search?q=Invincible")[0], 200)
+        self.assertEqual(self.cat.settings_get("comicvine_key", ""), key)
+        self.assertNotIn(key, json.dumps(self.call("/api/settings")[1]))
+        self.assertNotIn(key, json.dumps(self.call("/api/activity")[1]))
+        self.assertEqual(self.call("/api/settings/comicvine", {"key": {"set": True}})[1]["comicvine_from"], "settings")
+        for bad in ({"key": "short"}, {"key": "g" * 40}, {"key": 5}, {}, []):
+            self.assertEqual(self.call("/api/settings/comicvine", bad)[0], 400, bad)
+        self.assertEqual(cv.api_key, key)
+        st, b = self.call("/api/settings/comicvine", {"key": ""})  # cleared: back to config.ini's (none here)
+        self.assertEqual((st, b), (200, {"comicvine": False, "comicvine_from": ""}))
+        self.assertEqual((cv.api_key, self.cat.settings_get("comicvine_key", "")), ("", ""))
+
     def test_health_catalogue_ok_with_sync_off_at_position_3(self):
         self.start(refresh=FakeRefresh(dict(REFRESH_OK, sync_error="off (switchover position 3)")))
         self.cat.settings_set("switchover", 3)

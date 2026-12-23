@@ -705,7 +705,7 @@ class CatalogueRefresh:
         self.clock, self.today = clock, today
         self._last_sync = self._last_cv = None
         self._sync_error = None
-        self._cv = "off" if cv is None else "ok"
+        self._cv = "ok"  # status() says "off" while there's no key
         self._cv_added = 0
         self._lock = threading.Lock()
 
@@ -714,7 +714,7 @@ class CatalogueRefresh:
         if self._last_sync is None or now - self._last_sync >= self.sync_every:
             self._last_sync = now
             self._sync()
-        if self.cv is not None and (self._last_cv is None or now - self._last_cv >= self.cv_every):
+        if comicvine.ready(self.cv) and (self._last_cv is None or now - self._last_cv >= self.cv_every):
             self._last_cv = now
             self._cv_pass(now)
 
@@ -779,13 +779,13 @@ class CatalogueRefresh:
     def status(self) -> dict:
         try:
             counts = self.cat.counts()
-            due = len(self.cat.due_for_refresh(self.clock(), self.today(), 10 ** 9)) if self.cv else 0
+            due = len(self.cat.due_for_refresh(self.clock(), self.today(), 10 ** 9)) if comicvine.ready(self.cv) else 0
             synced = self.cat.synced_at()
         except CatalogueError as e:
             counts, due, synced = {"series": None, "issues": None}, 0, None
             log.warning("Catalogue status unreadable: %s", e)
         return dict(synced_at=synced, sync_error=self._sync_error, series=counts["series"],
-                    issues=counts["issues"], cv=self._cv, cv_due=due, cv_added=self._cv_added)
+                    issues=counts["issues"], cv=self._cv if comicvine.ready(self.cv) else "off", cv_due=due, cv_added=self._cv_added)
 
     def start(self):
         def loop():

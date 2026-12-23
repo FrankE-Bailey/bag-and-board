@@ -1,5 +1,6 @@
 // Settings: card and list fields, the sources searched (DC, Easynews, usenet) and the point rules that pick the best
-// result. Logins and keys are typed here and kept by the server: it only ever says whether one is set.
+// result, and the ComicVine key. Logins and keys are typed here and kept by the server: it only ever says whether
+// one is set.
 import {el, api} from "../core.js";
 import {FIELD_NAMES} from "../fields.js";
 import {TYPE_NAMES, SOURCE_NAMES, describe, checkRule} from "../rules.js";
@@ -9,6 +10,7 @@ const clone = (x) => JSON.parse(JSON.stringify(x));
 
 export function render(root) {
   let S = null, SRC = null, gone = false;
+  const CV = {set: false, clear: false, typed: ""};  // the ComicVine key box: blank keeps the key in use
   const msg = el("span", {class: "muted small"});
   const body = el("div", {class: "pad settings"}, el("div", {class: "muted", text: "Loading…"}));
   root.append(el("section", {class: "panel"}, el("div", {class: "bar"}, el("strong", {text: "Settings"}), msg), body));
@@ -251,9 +253,27 @@ export function render(root) {
       rulesSection(),
       el("div", {class: "setting"}, el("h3", {text: "Library"}),
         el("div", {class: "small", text: "Library folders indexed: " + (S.library_roots.length ? S.library_roots.join(" ; ") : "none yet")}),
-        el("div", {class: "small", text: "ComicVine key: " + (!S.comicvine ? "not set — Add series needs one in config.ini"
-          : S.comicvine_from === "mylar" ? "borrowed from Mylar's config.ini — put your own in this app's config.ini to run without Mylar"
-          : "set")})));
+        comicvineKey()));
+  }
+
+  /* ---------- ComicVine key ---------- */
+  const CV_FROM = {settings: "saved here", app: "from this app's config.ini", mylar: "borrowed from Mylar's config.ini — save your own here to run without Mylar"};
+  function comicvineKey() {
+    CV.set = !!S.comicvine;
+    const where = S.comicvine ? CV_FROM[S.comicvine_from] || "set" : "not set: searching ComicVine and adding series need one";
+    return el("div", {},
+      field("ComicVine key", secret("ComicVine API key", CV, v => { CV.typed = v; })),
+      el("div", {class: "muted small", text: "In use: " + where + ". Your key is on comicvine.gamespot.com/api while signed in."}),
+      el("div", {class: "acts"}, el("button", {type: "button", class: "primary", text: "Save key", onclick: saveCvKey})));
+  }
+  async function saveCvKey() {
+    const key = CV.typed ? CV.typed : CV.clear ? "" : null;
+    if (key === null) { say("type a key first"); return; }
+    try {
+      Object.assign(S, await api("/api/settings/comicvine", {key}));
+      CV.typed = ""; CV.clear = false; draw();
+      say(key ? "ComicVine key saved" : "ComicVine key cleared");
+    } catch (e) { say(e.message); }
   }
   Promise.all([api("/api/settings"), api("/api/settings/sources").catch(() => null)])
     .then(([s, src]) => { if (gone) return; S = s; if (src) takeSources(src); draw(); })

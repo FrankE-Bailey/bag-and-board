@@ -407,6 +407,17 @@ class TestRefresh(CatalogueCase):
         r.tick()
         self.assertEqual(r.status()["cv"], "off")
 
+    def test_key_added_later_turns_comicvine_on(self):
+        cv = FakeCV()
+        cv.api_key = ""
+        r = self.make(cv)
+        r.tick()
+        self.assertEqual((r.status()["cv"], cv.calls), ("off", []))  # no key: ComicVine is never asked
+        cv.api_key = "k" * 40
+        self.now += 10 ** 6
+        r.tick()
+        self.assertEqual(r.status()["cv"], "ok")
+
     def test_sync_error_is_reported_then_cleared(self):
         r = self.make(None, mylar=os.path.join(self.tmp.name, "gone.db"))
         r.tick()

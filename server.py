@@ -18,6 +18,7 @@ import naming
 import scoring
 import source_set
 from catalogue import DEAD_END, CatalogueError
+import comicvine
 from comicvine import ComicVineBusy, ComicVineError
 from mylar_api import MylarApiError
 
@@ -199,8 +200,8 @@ def make_server(cfg, airdc, mylar_api, runner, downloads, host="127.0.0.1", port
             (open_file or os.startfile)(p)
             return {"ok": True}
         if method == "GET" and path == "/api/cv/search":
-            if cv is None:
-                raise ApiError(503, "Searching ComicVine needs a ComicVine key in config.ini")
+            if not comicvine.ready(cv):
+                raise ApiError(503, "Searching ComicVine needs a ComicVine key (Settings → Library)")
             name = (q.get("q") or "").strip()
             if len(name) < 2:
                 raise ApiError(400, "Type at least 2 letters")
@@ -225,13 +226,14 @@ def make_server(cfg, airdc, mylar_api, runner, downloads, host="127.0.0.1", port
             return {"ok": True, "message": msg}
         if method == "GET" and path == "/api/settings":
             return {"display": cat_call("settings_get", "display", DISPLAY_DEFAULT), "fields": FIELDS,
-                    "library_roots": roots(), "comicvine": cv is not None,
-                    "comicvine_from": getattr(cfg, "comicvine_from", ""),
+                    "library_roots": roots(), "comicvine": comicvine.ready(cv), "comicvine_from": cv_from(),
                     "rules": cat_call("settings_get", "rules", scoring.DEFAULT_RULES), "rule_types": list(scoring.TYPES),
                     "switchover": position(), "naming": cat_call("settings_get", "naming", naming.DEFAULT_TEMPLATE),
                     "naming_default": naming.DEFAULT_TEMPLATE}
         if method == "POST" and path == "/api/naming/preview":
             return naming_preview(body.get("template") if isinstance(body, dict) else None)
+        if method == "POST" and path == "/api/settings/comicvine":
+            return set_cv_key(body)
         if method == "POST" and path == "/api/settings":
             out = {}
             if isinstance(body, dict) and "switchover" in body:
@@ -285,11 +287,39 @@ def make_server(cfg, airdc, mylar_api, runner, downloads, host="127.0.0.1", port
         name = os.path.basename(row["path"])
         return {"old": name, "new": naming.render(template, values, os.path.splitext(name)[1])}
 
+    def cv_from():
+        """Where the ComicVine key in use comes from: "settings" (typed here), "app" (config.ini), "mylar", or ""."""
+        if cat_call("settings_get", "comicvine_key", ""):
+            return "settings"
+        return getattr(cfg, "comicvine_from", "") if getattr(cfg, "comicvine_key", "") else ""
+
+    def set_cv_key(body):
+        """Settings → Library: a key typed here is kept in the catalogue (like the source logins), wins over
+        config.ini's and is used at once. "" clears it (config.ini's applies again); {"set": true} keeps it.
+        The key itself never comes back out."""
+        if not isinstance(body, dict) or "key" not in body:
+            raise ApiError(400, "Expected {key: \"<ComicVine API key>\"}")
+        v = body["key"]
+        if v != {"set": True}:
+            if not isinstance(v, str):
+                raise ApiError(400, "The ComicVine key must be text")
+            v = v.strip()
+            if v and not comicvine.KEY.fullmatch(v):
+                raise ApiError(400, "A ComicVine key is 40 letters a–f and digits")
+            cat_call("settings_set", "comicvine_key", v)
+            key = v or getattr(cfg, "comicvine_key", "")
+            if cv is not None:
+                cv.api_key = key
+            feed.add("catalogue", "ComicVine key %s" % ("saved" if v else "cleared"))
+            with health_lock:
+                health_cache["v"] = None
+        return {"comicvine": comicvine.ready(cv), "comicvine_from": cv_from()}
+
     def add_series_from_cv(vid):
         """Position 3: the series and its issues come from ComicVine, and its folder is made up from the
         naming rules under the first library folder."""
-        if cv is None:
-            raise ApiError(503, "Adding a series needs a ComicVine API key in config.ini")
+        if not comicvine.ready(cv):
+            raise ApiError(503, "Adding a series needs a ComicVine key (Settings → Library)")
         if vid in cat_call("comics_info"):
             raise ApiError(409, "That series is already in the catalogue")
         rts = roots()
@@ -652,7 +682,8 @@ def main():
             log.info("Catalogue synced from Mylar: %d series, %d issues", n["series"], n["issues"])
         except CatalogueError as e:
             log.error("First catalogue sync failed (serving the last copy): %s", e)
-    cv = ComicVine(cfg.comicvine_key) if cfg.comicvine_key else None
+    # one client, always: a key typed in Settings later is set on it, and comicvine.ready() says whether there is one
+    cv = ComicVine(cat.settings_get("comicvine_key", "") or cfg.comicvine_key)
     refresh = CatalogueRefresh(cat, cfg.mylar_db, cv, activity.FEED, position=position)
     # every comic file under the library folders, matched to its issue: "have" comes from these from the first pass
     lib = LibraryIndex(cat, cfg.library_roots, json_cache=os.path.join(HERE, "data", "library-cache.json"),
