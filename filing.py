@@ -3,21 +3,27 @@ it in the library, with every move journalled so it can be undone.
 
 A download that can't be filed stays in staging\\<IssueID>\\ with a ".held" file saying why; nothing files a held
 folder by itself."""
+import filecmp
 import logging
 import os
 import re
 import subprocess
+import threading
 import xml.etree.ElementTree as ET
 import zipfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
+import activity
 import library
 import library_index
 import matcher
+import naming
 
 log = logging.getLogger(__name__)
 HOLD_MARK = ".held"
 COMIC_EXT = tuple("." + e for e in matcher.EXTENSIONS)  # .cbr .cbz .cb7 .pdf
+VARIANTS = "Variants"  # a series folder's subfolder for variant covers
+MAX_PATH = 240  # a target path this long or longer is held: Windows tools choke near 260
 MAX_INFO = 1 << 20  # a ComicInfo.xml bigger than this is ignored
 UNRAR_TIMEOUT = 600
 # a rar set's volumes: x.rar + x.r00, x.r01 ... or x.part1.rar, x.part2.rar ...
@@ -191,3 +197,168 @@ def decide(new: Checked, variant: bool, have: list, upgrade_from=None):
         old = hinted[0] if hinted else max(have, key=lambda h: h["height"] or 0)
         return "upgrade", old["path"], "digital replacing a scan"
     return "not better", None, "it isn't digital, and you already have a copy"
+
+
+@dataclass
+class Outcome:
+    state: str  # filed | held | binned
+    message: str
+    paths: list = field(default_factory=list)
+
+
+class _Held(Exception):
+    pass
+
+
+class Filer:
+    """Files finished downloads into the library (switchover positions 2 and 3), and does the other things that
+    move library files: the rename tool, keeping one duplicate and moving a variant. One lock serialises them all."""
+
+    def __init__(self, cat, lib, journal, staging: str, template, position, mylar=None, feed=None, recycle=None,
+                 measure=library.page_height):
+        self.cat, self.lib, self.journal, self.staging = cat, lib, journal, staging
+        self.template, self.position, self.mylar = template, position, mylar
+        self.feed = feed or activity.FEED
+        self._recycle, self.measure = recycle, measure
+        self.lock = threading.Lock()
+
+    def recycle(self, path):
+        if self._recycle is not None:
+            return self._recycle(path)
+        from downloads import recycle  # late: downloads imports this module
+        return recycle(path)
+
+    def _say(self, what, msg, level="info"):
+        self.feed.add("download", "%s: %s" % (what, msg), level=level)
+
+    def _where(self, folder):
+        for root in self.lib.roots_now():
+            try:
+                rel = os.path.relpath(folder, root)
+            except ValueError:
+                continue
+            if not rel.startswith(".."):
+                return rel
+        return folder
+
+    def _recheck(self, comic_id, what):
+        if self.position() != 2 or self.mylar is None:
+            return
+        try:
+            self.mylar.recheck_files(comic_id)
+        except Exception as e:  # noqa: BLE001 - Mylar being down never undoes what was filed
+            self._say(what, "filed, but asking Mylar to recheck the series failed: %s" % e, "error")
+
+    def _series_folder(self, info):
+        if info.get("location"):
+            return info["location"]
+        roots = self.lib.roots_now()
+        if not roots:
+            raise FilingError("there's no library folder to file a new series into")
+        return naming.series_folder(roots[0], info.get("publisher"), info.get("series_name") or info["series"],
+                                    info.get("start_year"))
+
+    def file(self, issue_id: str, comic_id: str, annual: bool, upgrade_from=None, source: str = "") -> Outcome:
+        """File everything in staging\\<issue_id>. A file that can't be filed is held there with the reason."""
+        with self.lock:
+            sub = os.path.join(self.staging, issue_id)
+            info = self.cat.filing_info(comic_id, issue_id, 1 if annual else 0)
+            what = ("%s #%s" % (info["series"], info["number"])) if info else "issue %s" % issue_id
+            held, filed, binned, batch = [], [], [], []
+
+            def new_batch():
+                if not batch:
+                    batch.append(self.journal.batch("file", "Filed %s" % what))
+                return batch[0]
+            try:
+                if info is None:
+                    raise FilingError("the issue isn't in the catalogue")
+                comics = unpack(sub, recycle=self.recycle)
+                if not comics:
+                    raise FilingError("there's no comic file in the staging folder")
+            except (FilingError, OSError) as e:
+                return self._hold(sub, what, [str(e)])
+            for path in comics:
+                try:
+                    state, msg, target = self._one(path, info, comic_id, issue_id, annual, upgrade_from, source,
+                                                   new_batch)
+                except FilingError as e:
+                    held.append(str(e))
+                    continue
+                (filed if state == "filed" else binned).append((msg, target))
+                self._say(what, msg)
+            if filed:
+                self._recheck(comic_id, what)
+            if held:
+                out = self._hold(sub, what, held)
+                out.paths = [t for _, t in filed]
+                return out
+            self._tidy(sub)
+            if filed:
+                return Outcome("filed", "; ".join(m for m, _ in filed + binned), [t for _, t in filed])
+            return Outcome("binned", "; ".join(m for m, _ in binned), [])
+
+    def _hold(self, sub, what, reasons):
+        why = "; ".join(reasons)
+        try:
+            os.makedirs(sub, exist_ok=True)
+            with open(os.path.join(sub, HOLD_MARK), "w", encoding="utf-8") as f:
+                f.write(why)
+        except OSError as e:
+            log.warning("couldn't write the hold mark in %s: %s", sub, e)
+        self._say(what, "held in staging: %s" % why, "error")
+        return Outcome("held", why, [])
+
+    def _tidy(self, sub):
+        """Leftovers (.nfo, .sfv, the upgrade mark) go to the Recycle Bin, then the empty staging folder goes."""
+        try:
+            for n in os.listdir(sub):
+                self.recycle(os.path.join(sub, n))
+            os.rmdir(sub)
+        except OSError as e:
+            log.info("staging folder %s left: %s", sub, e)
+
+    def _one(self, path, info, comic_id, issue_id, annual, upgrade_from, source, batch):
+        name = os.path.basename(path)
+        chk = check(path, measure=self.measure)
+        why = confirm(name, chk.info, info)
+        if why:
+            raise FilingError("%s: %s" % (name, why))
+        size = os.path.getsize(path)
+        d = library_index.describe(path, size, chk.height)
+        have = self.lib.files_for(comic_id, issue_id, 1 if annual else 0)
+        action, old, reason = decide(chk, d["variant"] is not None, have, upgrade_from)
+        if action == "not better":
+            self.journal.recycle(batch(), path)
+            return "binned", "not better than what you have (%s); the download is in the Recycle Bin" % reason, None
+        values = dict(series=info["series"], number=info["number"], year=info["year"], cover_date=info["cover_date"],
+                      tags=d["tags"], group=d["grp"], height=chk.height, source=source, size=size)
+        new_name = naming.render(self.template(), values, os.path.splitext(name)[1])
+        folder = self._series_folder(info)
+        if action == "variant":
+            folder = os.path.join(folder, VARIANTS)
+        target = os.path.join(folder, new_name)
+        if len(target) >= MAX_PATH:
+            raise FilingError("%s: path too long (%d characters): %s" % (name, len(target), target))
+        if os.path.exists(target):
+            if os.path.isfile(target) and filecmp.cmp(path, target, shallow=False):
+                self.journal.recycle(batch(), path)
+                return "binned", "already filed as %s; the download is in the Recycle Bin" % new_name, None
+            raise FilingError("%s: %s is already in %s" % (name, new_name, self._where(folder)))
+        old_desc = None
+        if action == "upgrade" and old and os.path.exists(old):
+            h = next((x["height"] for x in have if x["path"] == old), None)
+            old_desc = "%s (scan%s)" % (os.path.basename(old), ", %d px" % h if h else "")
+            try:
+                self.journal.recycle(batch(), old)
+            except Exception as e:  # noqa: BLE001 - the Recycle Bin call is a subprocess
+                raise FilingError("%s: couldn't move the scan to the Recycle Bin: %s" % (name, e)) from None
+        try:
+            self.journal.move(batch(), path, target)
+        except OSError as e:
+            extra = " (the scan it replaces is in the Recycle Bin)" if old_desc else ""
+            raise FilingError("%s: couldn't move it into %s: %s%s" % (name, self._where(folder), e, extra)) from None
+        self.lib.note(issue_id, target, chk.height, comic_id, annual)
+        if old_desc:
+            return "filed", "upgraded: replaced %s with %s" % (old_desc, new_name), target
+        return "filed", "filed as %s in %s" % (new_name, self._where(folder)), target

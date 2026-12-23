@@ -193,6 +193,14 @@ class TestLibraryIndex(IndexCase):
         self.assertIn("Library: 4 files — 3 matched, 1 unmatched, 1 scans, 0 duplicates",
                       [e["msg"] for e in self.feed.since(0)])
 
+    def test_files_for(self):
+        self.standard()
+        ix = self.index()
+        ix.run_once()
+        self.assertEqual(ix.files_for("A", "a2", 0), [{"path": os.path.join(self.a, "Series A 002 (2020) (digital) (Zone-Empire).cbz"),
+                                                      "kind": "digital", "height": 2500}])
+        self.assertEqual(ix.files_for("A", "a9", 0), [])
+
     def test_heights_reused(self):
         self.standard()
         self.index().run_once()

@@ -581,3 +581,15 @@ class TestSettings(CatalogueCase):
         self.assertEqual(self.cat.settings_get("display", None), {"cards": ["number"], "list": ["year"]})
         self.cat.settings_set("display", {"cards": []})
         self.assertEqual(self.cat.settings_get("display", None), {"cards": []})
+
+
+class TestFilingInfo(CatalogueCase):
+    def test_filing_info(self):
+        got = self.cat.filing_info("B", "b1", 0)
+        self.assertEqual({k: got[k] for k in ("series", "number", "year", "cover_date", "publisher", "series_name",
+                                              "start_year", "location")},
+                         {"series": "Series B", "number": "1", "year": 2019, "cover_date": "2019-01-01",
+                          "publisher": "Pub B", "series_name": "Series B", "start_year": "2019", "location": "q:\\B"})
+        self.assertIn("volume", got)
+        self.assertEqual(self.cat.filing_info("A", "aa1", 1)["series"], "Series A Annual")
+        self.assertIsNone(self.cat.filing_info("A", "nope", 0))

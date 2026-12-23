@@ -188,3 +188,187 @@ class TestDecide(unittest.TestCase):
         self.assertEqual(filing.decide(self.S, False, [scan])[:2], ("not better", None))
         self.assertEqual(filing.decide(self.U, False, [scan])[:2], ("not better", None))
         self.assertEqual(filing.decide(self.S, True, [digital])[:2], ("variant", None))
+
+
+import threading
+import time
+
+import catalogue
+import store
+from activity import Activity
+from journal import Journal
+
+
+class FakeLib:
+    def __init__(self, root):
+        self.root, self.have, self.noted = root, {}, []
+
+    def roots_now(self):
+        return (self.root,)
+
+    def files_for(self, comic_id, issue_id, annual):
+        return list(self.have.get((comic_id, issue_id, annual), []))
+
+    def note(self, issue_id, path, height, comic_id=None, annual=None):
+        self.noted.append((issue_id, path, height, comic_id, annual))
+        if os.path.basename(os.path.dirname(path)).lower() != "variants":
+            self.have.setdefault((comic_id, issue_id, 1 if annual else 0), []).append(
+                {"path": path, "kind": "digital" if (height or 0) >= 2000 else "scan", "height": height})
+
+
+class FakeMylar:
+    def __init__(self):
+        self.rechecked = []
+
+    def recheck_files(self, comic_id):
+        self.rechecked.append(comic_id)
+        return "ok"
+
+
+class FilerCase(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        t = self.tmp.name
+        self.root, self.staging = os.path.join(t, "lib"), os.path.join(t, "staging")
+        os.makedirs(os.path.join(t, "bin"))
+        self.binned = []
+
+        def recycle(path):
+            self.binned.append(os.path.basename(path))
+            shutil.move(path, os.path.join(t, "bin", "%d-%s" % (len(self.binned), os.path.basename(path))))
+        self.recycle = recycle
+        db = os.path.join(t, "app.db")
+        self.cat = catalogue.Catalogue(db)
+        c = store.open_db(db)
+        with c:
+            c.execute("insert into series (comic_id, name, year, publisher, location) values ('X', 'X', '2011', 'Image', null)")
+            c.execute("insert into issues (issue_id, comic_id, series_name, number, int_number, status, issue_date, "
+                      "release_date, annual, deleted, source) values ('i1', 'X', 'X', '1', 1, 'Wanted', '2011-06-01', "
+                      "'2011-04-20', 0, 0, 'mylar')")
+        c.close()
+        self.lib, self.mylar, self.feed = FakeLib(self.root), FakeMylar(), Activity()
+        self.journal = Journal(db, recycle=recycle)
+        self.position = 2
+        self.filer = filing.Filer(self.cat, self.lib, self.journal, self.staging, lambda: filing.naming.DEFAULT_TEMPLATE,
+                                  lambda: self.position, mylar=self.mylar, feed=self.feed, recycle=recycle)
+        self.folder = os.path.join(self.root, "Image", "X", "V2011")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def stage(self, name, height=3056, extra=None):
+        return cbz(os.path.join(self.staging, "i1", name), height, extra=extra)
+
+    def file(self, **kw):
+        return self.filer.file("i1", "X", False, **kw)
+
+    def said(self):
+        return [e["msg"] for e in self.feed.since(0)]
+
+
+class TestFiler(FilerCase):
+    def test_new_issue_filed(self):
+        self.stage("X 001 (2011) (digital).cbz")
+        out = self.file(source="dc")
+        target = os.path.join(self.folder, "X 001 (2011) (digital).cbz")
+        self.assertEqual((out.state, out.paths), ("filed", [target]))
+        self.assertTrue(os.path.isfile(target))
+        self.assertFalse(os.path.exists(os.path.join(self.staging, "i1")))
+        self.assertEqual(self.lib.noted, [("i1", target, 3056, "X", False)])
+        [b] = self.journal.batches()
+        self.assertEqual(b["kind"], "file")
+        self.assertEqual([e["op"] for e in b["entries"]], ["mkdir", "mkdir", "mkdir", "mkdir", "move"])
+        self.assertTrue(any("filed as X 001 (2011) (digital).cbz in " + os.path.join("Image", "X", "V2011") in m
+                            for m in self.said()))
+
+    def test_upgrade_replaces_scan(self):
+        old = cbz(os.path.join(self.folder, "X 001 (2011).cbr"), 1450)
+        self.lib.have[("X", "i1", 0)] = [{"path": old, "kind": "scan", "height": 1450}]
+        self.stage("X 001 (2011) (digital).cbz")
+        out = self.file()
+        self.assertEqual(out.state, "filed")
+        self.assertFalse(os.path.exists(old))
+        self.assertEqual(self.binned, ["X 001 (2011).cbr"])
+        self.assertTrue(os.path.isfile(os.path.join(self.folder, "X 001 (2011) (digital).cbz")))
+        self.assertTrue(any("upgraded: replaced X 001 (2011).cbr (scan, 1450 px) with X 001 (2011) (digital).cbz" in m
+                            for m in self.said()))
+
+    def test_not_better_is_binned(self):
+        self.lib.have[("X", "i1", 0)] = [{"path": "q:\\x.cbz", "kind": "digital", "height": 3056}]
+        self.stage("X 001 (2011).cbz", 1450)
+        out = self.file()
+        self.assertEqual(out.state, "binned")
+        self.assertIn("you already have a digital copy", out.message)
+        self.assertEqual(self.binned, ["X 001 (2011).cbz"])
+
+    def test_wrong_issue_is_held(self):
+        self.stage("X 002 (2011).cbz")
+        out = self.file()
+        self.assertEqual(out.state, "held")
+        with open(os.path.join(self.staging, "i1", filing.HOLD_MARK), encoding="utf-8") as f:
+            self.assertIn("doesn't match X #1", f.read())
+        self.assertTrue(os.path.isfile(os.path.join(self.staging, "i1", "X 002 (2011).cbz")))
+
+    def test_issue_and_variant_in_one_folder(self):
+        self.stage("X 001 (2011) (digital).cbz")
+        self.stage("X 001 (2011) (VC - Greg Capullo).cbz")
+        self.assertEqual(self.file().state, "filed")
+        self.assertTrue(os.path.isfile(os.path.join(self.folder, "X 001 (2011) (digital).cbz")))
+        self.assertTrue(os.path.isfile(os.path.join(self.folder, "Variants", "X 001 (2011) (VC - Greg Capullo).cbz")))
+
+    def test_one_bad_file_holds_without_blocking_the_other(self):
+        self.stage("X 001 (2011) (digital).cbz")
+        self.stage("Y 009 (1999).cbz")
+        out = self.file()
+        self.assertEqual(out.state, "held")
+        self.assertTrue(os.path.isfile(os.path.join(self.folder, "X 001 (2011) (digital).cbz")))
+        self.assertEqual(sorted(os.listdir(os.path.join(self.staging, "i1"))), [filing.HOLD_MARK, "Y 009 (1999).cbz"])
+
+    def test_target_exists_is_held(self):
+        cbz(os.path.join(self.folder, "X 001 (2011).cbz"), 1000)  # different bytes, and not in the index
+        self.stage("X 001 (2011).cbz", 1450)
+        out = self.file()
+        self.assertEqual(out.state, "held")
+        self.assertIn("already in", out.message)
+
+    def test_identical_target_is_binned(self):
+        p = self.stage("X 001 (2011).cbz", 1450)
+        os.makedirs(self.folder)
+        shutil.copy(p, os.path.join(self.folder, "X 001 (2011).cbz"))
+        out = self.file()
+        self.assertEqual(out.state, "binned")
+        self.assertIn("already filed", out.message)
+
+    def test_path_too_long_is_held(self):
+        c = store.open_db(self.cat.path)
+        with c:
+            c.execute("update series set location = ?", (os.path.join(self.root, "d" * 120, "e" * 120),))
+        c.close()
+        self.stage("X 001 (2011).cbz")
+        out = self.file()
+        self.assertEqual(out.state, "held")
+        self.assertIn("path too long", out.message)
+
+    def test_position_2_rechecks_mylar_once(self):
+        self.stage("X 001 (2011) (digital).cbz")
+        self.stage("X 001 (2011) (VC - Greg Capullo).cbz")
+        self.file()
+        self.assertEqual(self.mylar.rechecked, ["X"])
+
+    def test_position_3_never_calls_mylar(self):
+        self.position = 3
+        self.stage("X 001 (2011) (digital).cbz")
+        self.assertEqual(self.file().state, "filed")
+        self.assertEqual(self.mylar.rechecked, [])
+
+    def test_filing_and_rename_share_one_lock(self):
+        self.stage("X 001 (2011) (digital).cbz")
+        done = []
+        self.filer.lock.acquire()
+        t = threading.Thread(target=lambda: done.append(self.file().state))
+        t.start()
+        time.sleep(0.3)
+        self.assertEqual(done, [])
+        self.filer.lock.release()
+        t.join(10)
+        self.assertEqual(done, ["filed"])

@@ -284,6 +284,26 @@ class Catalogue:
             return str(r[0]) if r and r[0] else None
         return self._read(q)
 
+    def filing_info(self, comic_id: str, issue_id: str, annual: int):
+        """What filing an issue needs: its series name (an annual's own, "Batman Annual"), number, cover year and
+        date (the library names files by cover year, falling back to the store date), and the series' publisher,
+        name, start year, volume and folder. None when the issue isn't in the catalogue."""
+        def q(c):
+            r = c.execute("""
+                select i.series_name, i.number, i.issue_date, i.release_date, s.volume, s.publisher, s.name, s.year,
+                       s.location
+                from issues i join series s on s.comic_id = i.comic_id
+                where i.comic_id = ? and i.issue_id = ? and i.annual = ?""",
+                          (comic_id, issue_id, 1 if annual else 0)).fetchone()
+            if r is None:
+                return None
+            name, number, idate, rdate, volume, pub, sname, syear, loc = r
+            date = next((d for d in (idate, rdate) if mylar_db._valid(d)), None)
+            return dict(series=name or sname, number=str(number), year=int(date[:4]) if date else None,
+                        cover_date=date, volume=volume, publisher=pub, series_name=sname,
+                        start_year=str(syear) if syear else None, location=str(loc) if loc else None)
+        return self._read(q)
+
     def record_searches(self, comic_id: str, outcomes, now: float):
         """[(issue_id, annual, found)] from one finished search."""
         self._read(lambda c: c.executemany(
