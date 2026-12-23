@@ -38,6 +38,21 @@ class TestStore(unittest.TestCase):
         finally:
             c.close()
 
+    def test_migration_5(self):
+        import sqlite3
+        p = os.path.join(self.tmp.name, "v4.db")
+        c = sqlite3.connect(p)
+        for i, m in enumerate(store.MIGRATIONS[:4]):
+            c.executescript("begin;" + m + "pragma user_version = %d; commit;" % (i + 1))
+        c.close()
+        c = store.open_db(p)
+        try:
+            self.assertIn("source", [r[1] for r in c.execute("pragma table_info(series)")])
+            names = {r[0] for r in c.execute("select name from sqlite_master where type='table'")}
+            self.assertTrue({"journal", "journal_batches"} <= names)
+        finally:
+            c.close()
+
     def test_reopen_is_idempotent(self):
         p = os.path.join(self.tmp.name, "app.db")
         store.open_db(p).close()

@@ -42,6 +42,16 @@ MIGRATIONS = [
     """
     alter table series add column cover_url text;
     """,
+    # Filing: series the app added itself ('app'; the Mylar sync never deletes those), and the undo journal of
+    # every folder made, file moved and file sent to the Recycle Bin
+    """
+    alter table series add column source text;
+    create table journal_batches (id text primary key, kind text not null, title text not null,
+                                  at real not null, undone_at real);
+    create table journal (id integer primary key, batch text not null references journal_batches(id),
+                          op text not null, src text, dst text);
+    create index journal_by_batch on journal(batch);
+    """,
 ]
 
 
