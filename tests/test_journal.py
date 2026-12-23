@@ -148,25 +148,22 @@ class TestEditEntries(unittest.TestCase):
 
     def test_edit_entries_undo_through_revert(self):
         calls = []
-        j = Journal(self.db, revert=lambda ch: calls.append(ch) or ("x changed" if ch["new"] == "B" else None))
+        j = Journal(self.db, revert=lambda chs: calls.append([c["new"] for c in chs]) or ["x changed", None])
         b = j.batch("edit", "Skipped 2 issues of X")
         j.edits(b, [{"kind": "issue", "new": "A", "old": "Wanted"}, {"kind": "issue", "new": "B", "old": "Wanted"}])
         self.assertEqual([e["change"]["new"] for e in j.batches()[0]["entries"]], ["A", "B"])
         self.assertEqual(j.undo(b), ["x changed"])
-        self.assertEqual([c["new"] for c in calls], ["B", "A"])  # newest first
+        self.assertEqual(calls, [["B", "A"]])  # one call, newest first
+        self.assertEqual(j.kind_of(b), "edit")
 
-    def test_a_failing_revert_doesnt_stop_the_undo(self):
-        calls = []
-
-        def revert(ch):
-            calls.append(ch["new"])
-            if ch["new"] == "B":
-                raise RuntimeError("locked")
+    def test_a_failing_revert_leaves_the_batch_to_try_again(self):
+        def revert(chs):
+            raise RuntimeError("locked")
         j = Journal(self.db, revert=revert)
         b = j.batch("edit", "t")
-        j.edits(b, [{"kind": "issue", "new": "A", "label": "X #1"}, {"kind": "issue", "new": "B", "label": "X #2"}])
-        self.assertEqual(j.undo(b), ["Couldn't undo X #2: locked"])
-        self.assertEqual(calls, ["B", "A"])
+        j.edits(b, [{"kind": "issue", "new": "A", "label": "X #1"}])
+        self.assertEqual(j.undo(b), ["Couldn't undo the edits: locked. Nothing was changed; try again."])
+        self.assertIsNone(j.batches()[0]["undone_at"])
 
     def test_no_revert_says_so(self):
         j = Journal(self.db)

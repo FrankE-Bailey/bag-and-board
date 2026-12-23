@@ -730,7 +730,7 @@ def main():
     os.makedirs(os.path.join(HERE, "data"), exist_ok=True)
     # filing (positions 2 and 3): every folder made, file moved and file binned is journalled, so it can be undone
     # editing (position 3): an edit batch is undone through the editor, which re-matches the library after a folder
-    journal = Journal(cfg.app_db, revert=lambda change: editor.revert(change))
+    journal = Journal(cfg.app_db, revert=lambda changes: editor.revert(changes))
     editor = Editor(cat, journal, position, lib.roots_now, lib.wake)
     filer = Filer(cat, lib, journal, cfg.staging_dir, lambda: cat.settings_get("naming", naming.DEFAULT_TEMPLATE),
                   position, mylar=mylar)

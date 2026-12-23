@@ -37,13 +37,13 @@ class Editor:
             raise EditError(400, "No issues given")
         with self.lock:
             label = self._open(comic_id)
+            batch = []
+            title = lambda ch: "%s %d issue%s of %s" % (status, len(ch), "" if len(ch) == 1 else "s", label)
             try:
-                changes = self.cat.set_issue_status(comic_id, keys, status)
+                changes = self.cat.set_issue_status(comic_id, keys, status, journal=self._journal(batch, title))
             except CatalogueError as e:
                 raise EditError(400, str(e)) from e
-            n = len(changes)
-            batch = self._journal(changes, "%s %d issue%s of %s" % (status, n, "" if n == 1 else "s", label))
-            return {"changed": n, "batch": batch}
+            return {"changed": len(changes), "batch": batch[0] if batch else None}
 
     # --- series ----------------------------------------------------------
     def set_series(self, comic_id: str, body: dict) -> dict:
@@ -57,21 +57,24 @@ class Editor:
         with self.lock:
             label = self._open(comic_id)
             fields = self._fields(comic_id, body)
+            batch = []
             try:
-                changes = self.cat.set_series_fields(comic_id, fields)
+                changes = self.cat.set_series_fields(comic_id, fields,
+                                                     journal=self._journal(batch, lambda ch: self._title(label, ch)))
             except CatalogueError as e:
                 raise EditError(400, str(e)) from e
-            batch = self._journal(changes, self._title(label, changes))
             if any(ch["field"] in ("location", "name") for ch in changes):
                 self.wake()  # the index re-matches files to the series' new folder or name
-            return {"series": self.cat.series_detail(comic_id), "batch": batch}
+            return {"series": self.cat.series_detail(comic_id), "batch": batch[0] if batch else None}
 
-    def revert(self, change: dict):
-        """Journal.undo's revert: puts one change back, and re-matches the library after a folder or name."""
-        msg = self.cat.revert_edit(change)
-        if msg is None and change.get("kind") == "series" and change.get("field") in ("location", "name"):
+    def revert(self, changes: list) -> list:
+        """Journal.undo's revert: puts a batch's changes back in one transaction, and re-matches the library after
+        a folder or name went back. Returns a message per change left as it is."""
+        results = self.cat.revert_edits(changes)
+        if any(m is None and ch.get("kind") == "series" and ch.get("field") in ("location", "name")
+               for ch, m in zip(changes, results)):
             self.wake()
-        return msg
+        return [m for m in results if m]
 
     # --- helpers ---------------------------------------------------------
     def _open(self, comic_id):
@@ -81,12 +84,9 @@ class Editor:
             raise EditError(404, "No such series")
         return self.cat.series_label(comic_id)
 
-    def _journal(self, changes, title):
-        if not changes:
-            return None
-        batch = self.journal.batch("edit", title)
-        self.journal.edits(batch, changes)
-        return batch
+    def _journal(self, out, title):
+        """The catalogue's journal callback: the batch is written in the edit's own transaction; its id lands in out."""
+        return lambda c, changes: out.append(self.journal.record_edits(c, title(changes), changes))
 
     def _fields(self, comic_id, body) -> dict:
         out = {}

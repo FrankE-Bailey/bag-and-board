@@ -252,7 +252,7 @@ class TestServer(unittest.TestCase):
         if editing:  # the real editor and journal on this catalogue; undo goes through the filer as in the app
             from editing import Editor
             from journal import Journal
-            journal = Journal(self.cat.path, revert=lambda ch: editor.revert(ch))
+            journal = Journal(self.cat.path, revert=lambda changes: editor.revert(changes))
             editor = Editor(self.cat, journal, lambda: self.cat.settings_get("switchover", 1), lambda: (self.tmp.name,))
             filer = UndoFiler(journal)
         self.srv = server.make_server(self.cfg, FakeAir(airdc_status), self.mylar_fake, self.runner, self.dl, port=0,

@@ -138,10 +138,11 @@ class Catalogue:
                 c.execute("rollback")
             c.close()
 
-    def set_issue_status(self, comic_id: str, keys: list, status: str) -> list:
+    def set_issue_status(self, comic_id: str, keys: list, status: str, journal=None) -> list:
         """Mark issues (issue_id, annual) Wanted or Skipped. Only issues whose meaning flips are written: one with
         a file is left alone, and Snatched or Downloaded-with-no-file already mean Wanted, Ignored and Archived
-        already mean Skipped. Returns one change (old and new status) per row written."""
+        already mean Skipped. Returns one change (old and new status) per row written. journal(c, changes), if
+        given, records them in the same transaction, so an edit never lands without its undo."""
         if status not in ("Wanted", "Skipped"):
             raise CatalogueError("status must be Wanted or Skipped")
 
@@ -168,10 +169,12 @@ class Catalogue:
                                     old=old, new=status, label="%s #%s" % (name, num)))
             if changes:
                 _mark_edited(c)
+                if journal is not None:
+                    journal(c, changes)
             return changes
         return self._write(q)
 
-    def set_series_fields(self, comic_id: str, fields: dict) -> list:
+    def set_series_fields(self, comic_id: str, fields: dict, journal=None) -> list:
         """Change a series' name, year, publisher, location, status ('Paused' or 'Active') or skip_annuals.
         A new name also goes on its main-run issues that carried the old one. Returns one change per field."""
         def q(c):
@@ -192,31 +195,19 @@ class Catalogue:
                 changes.append(dict(kind="series", comic_id=comic_id, field=f, old=cur[f], new=v, label=label))
             if changes:
                 _mark_edited(c)
+                if journal is not None:
+                    journal(c, changes)
             return changes
         return self._write(q)
 
     def revert_edit(self, change: dict):
         """Put one change's old value back, if the value is still the one the edit wrote. Otherwise leave it and
         say so. None when reverted."""
-        def q(c):
-            if change["kind"] == "issue":
-                key = (change["comic_id"], change["issue_id"], change["annual"])
-                r = c.execute("select status from issues where comic_id = ? and issue_id = ? and annual = ?",
-                              key).fetchone()
-                if r is None or r[0] != change["new"]:
-                    return "%s has changed since; left as it is" % change["label"]
-                c.execute("update issues set status = ? where comic_id = ? and issue_id = ? and annual = ?",
-                          (change["old"],) + key)
-                return None
-            f = change["field"]
-            if f not in SERIES_FIELDS:
-                return "Can't undo a change to %s" % f
-            r = c.execute("select %s from series where comic_id = ?" % f, (change["comic_id"],)).fetchone()
-            if r is None or r[0] != change["new"]:
-                return "The %s of %s has changed since; left as it is" % (FIELD_NAMES[f], change["label"])
-            _set_series_field(c, change["comic_id"], f, change["new"], change["old"])
-            return None
-        return self._write(q)
+        return self.revert_edits([change])[0]
+
+    def revert_edits(self, changes: list) -> list:
+        """revert_edit for many changes in one transaction (a bulk edit's undo). One result per change."""
+        return self._write(lambda c: [_revert_one(c, ch) for ch in changes])
 
     def add_series(self, comic_id: str, name: str, year, publisher, location, cover_url) -> None:
         """A series the app adds itself (switchover position 3), from ComicVine. Its issues come from
@@ -658,6 +649,25 @@ def _set_series_field(c, comic_id, field, old, new):
     if field == "name":  # filing names files from the issues' series name; annuals keep their own
         c.execute("update issues set series_name = ? where comic_id = ? and annual = 0 and series_name = ?",
                   (new, comic_id, old))
+
+
+def _revert_one(c, change):
+    if change["kind"] == "issue":
+        key = (change["comic_id"], change["issue_id"], change["annual"])
+        r = c.execute("select status from issues where comic_id = ? and issue_id = ? and annual = ?", key).fetchone()
+        if r is None or r[0] != change["new"]:
+            return "%s has changed since; left as it is" % change["label"]
+        c.execute("update issues set status = ? where comic_id = ? and issue_id = ? and annual = ?",
+                  (change["old"],) + key)
+        return None
+    f = change["field"]
+    if f not in SERIES_FIELDS:
+        return "Can't undo a change to %s" % f
+    r = c.execute("select %s from series where comic_id = ?" % f, (change["comic_id"],)).fetchone()
+    if r is None or r[0] != change["new"]:
+        return "The %s of %s has changed since; left as it is" % (FIELD_NAMES[f], change["label"])
+    _set_series_field(c, change["comic_id"], f, change["new"], change["old"])
+    return None
 
 
 _SEARCHABLE = ("Wanted", MISSING_FILE)

@@ -26,7 +26,7 @@ class EditorCase(unittest.TestCase):
         self.sql("update series set location = ? where comic_id = 'B'", self.b)
         self.pos = 3
         self.wakes = 0
-        self.journal = Journal(self.cat.path, revert=lambda ch: self.ed.revert(ch))
+        self.journal = Journal(self.cat.path, revert=lambda changes: self.ed.revert(changes))
         self.ed = Editor(self.cat, self.journal, lambda: self.pos, lambda: (self.root,), self.wake)
 
     def tearDown(self):
@@ -132,3 +132,28 @@ class TestEditor(EditorCase):
         self.assertEqual(self.journal.batches(), [])
         self.ed.set_series("A", {"year": ""})
         self.assertIsNone(self.cat.series_detail("A")["year"])
+
+
+class TestAtomicAndBatched(EditorCase):
+    def test_edit_and_its_history_are_one_write(self):
+        self.sql("drop table journal")  # the history can't be written: the edit mustn't land either
+        with self.assertRaises(Exception):
+            self.ed.set_issues("A", [("a2", 0)], "Skipped")
+        self.assertEqual(self.status("a2"), "Wanted")
+        self.assertFalse(self.cat.settings_get("catalogue_edited", False))
+        self.assertEqual(self.sql("select count(*) from journal_batches")[0][0], 0)
+
+    def test_undoing_a_big_bulk_edit_is_one_transaction(self):
+        from unittest import mock
+        c = store.open_db(self.cat.path)
+        with c:
+            c.executemany("insert into issues (issue_id, comic_id, series_name, number, int_number, status, annual, "
+                          "deleted, source) values (?, 'A', 'Series A', ?, ?, 'Wanted', 0, 0, 'mylar')",
+                          [("x%d" % n, str(100 + n), (100 + n) * 1000) for n in range(300)])
+        c.close()
+        b = self.ed.set_issues("A", [("x%d" % n, 0) for n in range(300)], "Skipped")["batch"]
+        with mock.patch.object(store, "open_db", wraps=store.open_db) as opened:
+            self.assertEqual(self.journal.undo(b), [])
+        self.assertLessEqual(opened.call_count, 6)
+        self.assertEqual(self.sql("select count(*) from issues where issue_id like 'x%' and status = 'Wanted'")[0][0],
+                         300)

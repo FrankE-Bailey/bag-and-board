@@ -187,7 +187,7 @@ def main():
 
         def position():
             return cat.settings_get("switchover", 1)
-        journal = Journal(copy, recycle=to_bin, revert=lambda change: editor.revert(change))
+        journal = Journal(copy, recycle=to_bin, revert=lambda changes: editor.revert(changes))
         import threading
         from editing import Editor
         # editing over the scratch library; a folder edit re-matches it with one pass on a thread

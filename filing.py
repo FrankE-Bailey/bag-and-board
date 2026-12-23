@@ -482,7 +482,7 @@ class Filer:
         """Undo a journal batch. A filing undone puts the download back in staging, held, so it isn't filed again
         by itself."""
         with self.lock:
-            kind = next((b["kind"] for b in self.journal.batches(10 ** 6) if b["id"] == batch_id), None)
+            kind = self.journal.kind_of(batch_id)
             problems = self.journal.undo(batch_id)
             if kind == "file":
                 for b in self.journal.batches(10 ** 6):

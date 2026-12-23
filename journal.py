@@ -57,8 +57,8 @@ def safe_move(src: str, dst: str) -> None:
 
 class Journal:
     def __init__(self, db_path: str, recycle=None, clock=time.time, revert=None):
-        """revert(change) puts a catalogue edit back, returning a message if it couldn't (Catalogue.revert_edit,
-        through the editor)."""
+        """revert(changes) puts a batch's catalogue edits back in one go and returns a message for each one it
+        couldn't (Catalogue.revert_edits, through the editor)."""
         self.db_path, self._recycle, self.clock, self._revert = db_path, recycle, clock, revert
         store.open_db(db_path).close()
 
@@ -124,6 +124,22 @@ class Journal:
         finally:
             c.close()
 
+    def record_edits(self, c, title: str, changes: list) -> str:
+        """An edit batch and its entries, written on c inside the caller's transaction (the edit's own)."""
+        bid = uuid.uuid4().hex[:12]
+        c.execute("insert into journal_batches (id, kind, title, at) values (?, 'edit', ?, ?)", (bid, title, self.clock()))
+        c.executemany("insert into journal (batch, op, src, dst) values (?, 'edit', ?, '')",
+                      [(bid, json.dumps(ch)) for ch in changes])
+        return bid
+
+    def kind_of(self, batch_id: str):
+        c = self._conn()
+        try:
+            r = c.execute("select kind from journal_batches where id = ?", (batch_id,)).fetchone()
+            return r[0] if r else None
+        finally:
+            c.close()
+
     def batches(self, limit: int = 100) -> list:
         c = self._conn()
         try:
@@ -152,7 +168,7 @@ class Journal:
                                 (batch_id,)).fetchall()
         finally:
             c.close()
-        problems = []
+        problems, edits = [], []
         for op, src, dst in entries:
             if op == "move":
                 if os.path.isfile(dst) and not os.path.exists(src):
@@ -171,16 +187,14 @@ class Journal:
             elif op == "recycle":
                 problems.append("Restore %s from the Recycle Bin" % src)
             elif op == "edit":
-                change = json.loads(src)
-                if self._revert is None:
-                    problems.append("Can't undo catalogue edits here")
-                    continue
-                try:
-                    msg = self._revert(change)
-                except Exception as e:  # one row that can't go back mustn't stop the rest
-                    msg = "Couldn't undo %s: %s" % (change.get("label", "an edit"), e)
-                if msg:
-                    problems.append(msg)
+                edits.append(json.loads(src))  # newest first; put back together, in one transaction
+        if edits:
+            if self._revert is None:
+                return problems + ["Can't undo catalogue edits here"]
+            try:
+                problems += [m for m in self._revert(edits) if m]
+            except Exception as e:  # nothing went back: leave the batch to be undone again
+                return problems + ["Couldn't undo the edits: %s. Nothing was changed; try again." % e]
         c = self._conn()
         try:
             with c:
