@@ -4,7 +4,7 @@
 import {el, api} from "../core.js";
 import {FIELD_NAMES} from "../fields.js";
 import {TYPE_NAMES, SOURCE_NAMES, describe, checkRule} from "../rules.js";
-import {POSITIONS, switchoverDone} from "../filing.js";
+import {POSITIONS, switchoverDone, estimateText} from "../filing.js";
 
 const clone = (x) => JSON.parse(JSON.stringify(x));
 
@@ -257,42 +257,30 @@ export function render(root) {
       el("div", {class: "acts"}, el("button", {type: "button", class: "primary", text: "Save fields", onclick: saveDisplay})),
       SRC ? sourcesSection() : el("div", {class: "muted small", text: "Sources aren't available."}),
       rulesSection(),
-      filingSection(),
+      detailsSection(),
       el("div", {class: "setting"}, el("h3", {text: "Library"}),
         el("div", {class: "small", text: "Library folders indexed: " + (S.library_roots.length ? S.library_roots.join(" ; ") : "none yet")}),
         comicvineKey(), backupsBlock()));
   }
 
-  /* ---------- filing: CBZ, ComicInfo.xml and the Convert & tag tool ---------- */
-  function filingSection() {
-    const box = (key, label) => {
-      const c = el("input", {type: "checkbox"});
-      c.checked = !!S[key];
-      c.onchange = async () => {
-        try { S[key] = (await api("/api/settings", {[key]: c.checked}))[key]; say(label.toLowerCase() + (c.checked ? ": on" : ": off")); }
-        catch (e) { c.checked = !c.checked; say(e.message); }
-      };
-      return el("label", {class: "small"}, c, el("span", {text: " " + label}));
+  /* ---------- ComicVine's details, kept in the app (never written into the comic files) ---------- */
+  function detailsSection() {
+    const state = el("div", {class: "small muted", text: "…"});
+    api("/api/metadata").then(d => {
+      state.textContent = !d.comicvine ? "Needs a ComicVine key (below)."
+        : d.total === d.fetched ? `All ${d.total} issues in your library have their details.`
+        : `${d.fetched} of ${d.total} issues in your library have their details; the rest take ${estimateText(d.estimate_hours)} in the background.`;
+    }).catch(e => { state.textContent = e.message; });
+    const c = el("input", {type: "checkbox"});
+    c.checked = !!S.fetch_details;
+    c.onchange = async () => {
+      try { S.fetch_details = (await api("/api/settings", {fetch_details: c.checked})).fetch_details; say("ComicVine details: " + (c.checked ? "on" : "off")); }
+      catch (e) { c.checked = !c.checked; say(e.message); }
     };
-    const num = (key, label, unit) => {
-      const i = el("input", {type: "number", min: "0", step: "1", value: String(S[key]), "aria-label": label, class: "short"});
-      return el("label", {class: "field"}, el("span", {class: "small", text: label}), el("span", {}, i, el("span", {class: "muted small", text: " " + unit})));
-    };
-    const free = num("min_free_gb", "Stop converting when a drive has less free than", "GB");
-    const keep = num("originals_keep_days", "Keep converted originals for", "days");
-    async function save() {
-      const v = (f) => Number(f.querySelector("input").value);
-      try {
-        Object.assign(S, await api("/api/settings", {min_free_gb: v(free), originals_keep_days: v(keep)}));
-        say("convert & tag settings saved");
-      } catch (e) { say(e.message); }
-    }
-    return el("div", {class: "setting"}, el("h3", {text: "Filing"}),
-      el("div", {class: "muted small", text: "At position 3, when a download is filed. Convert & tag (in the menu) does the same for the library you already have."}),
-      el("div", {}, box("convert_cbr", "Convert CBR to CBZ when filing")),
-      el("div", {}, box("write_comicinfo", "Write ComicInfo.xml when filing")),
-      free, keep,
-      el("div", {class: "acts"}, el("button", {type: "button", class: "primary", text: "Save", onclick: save})));
+    return el("div", {class: "setting"}, el("h3", {text: "ComicVine details"}),
+      el("div", {class: "muted small", text: "Writers, artists, characters, teams, story arcs and summaries for every issue, kept in the app's own database. Comic files are never changed: on the DC++ hubs an altered file is a repack."}),
+      el("label", {class: "small"}, c, el("span", {text: " Fetch them for queued downloads and, in the background, for the library"})),
+      state);
   }
 
   /* ---------- backups of the app database ---------- */

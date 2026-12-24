@@ -28,7 +28,7 @@ export function undoLines(problems) {
   return problems && problems.length ? ["Undone, except:", ...problems] : ["Undone."];
 }
 
-// How long the tag-everything run will take at the hourly ComicVine allowance, in words.
+// How long fetching the rest of ComicVine's details will take at the hourly allowance, in words.
 export function estimateText(hours) {
   if (!(hours > 0)) return "nothing to do";
   const min = hours * 60;
@@ -39,6 +39,5 @@ export function estimateText(hours) {
   return `about ${d} day${d === 1 ? "" : "s"}`;
 }
 
-const OPS = {mkdir: "made folder", move: "moved", recycle: "to the Recycle Bin", edit: "edited", created: "made",
-             retag: "wrote ComicInfo.xml into"};
+const OPS = {mkdir: "made folder", move: "moved", recycle: "to the Recycle Bin", edit: "edited"};
 export function opLabel(op) { return OPS[op] || op; }

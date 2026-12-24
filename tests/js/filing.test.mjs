@@ -38,13 +38,12 @@ test("queue wording never names Mylar once it's switched off", async () => {
   assert.doesNotMatch(switchoverDone(3, true), /Mylar/);
 });
 
-test("filing history names convert, tag and import batches by their title", async () => {
+test("filing history names import batches by their title", async () => {
   const {describeBatch} = await import("../../static/js/filing.js");
-  assert.match(describeBatch({kind: "convert", title: "Converted 2 files in X", entries: [{}, {}]}), /^Converted 2 files in X · 2 changes/);
   assert.match(describeBatch({kind: "import", title: "Imported Concrete (1987)", entries: [{}]}), /^Imported Concrete/);
 });
 
-test("how long tagging the library will take, in words", async () => {
+test("how long fetching ComicVine's details will take, in words", async () => {
   const {estimateText} = await import("../../static/js/filing.js");
   assert.equal(estimateText(0), "nothing to do");
   assert.equal(estimateText(0.6), "about 40 min");
@@ -53,10 +52,9 @@ test("how long tagging the library will take, in words", async () => {
   assert.equal(estimateText(70), "about 3 days");
 });
 
-test("filing history says what convert and tag entries did", async () => {
+test("filing history says what each entry did", async () => {
   const {opLabel} = await import("../../static/js/filing.js");
-  assert.equal(opLabel("created"), "made");
-  assert.equal(opLabel("retag"), "wrote ComicInfo.xml into");
   assert.equal(opLabel("move"), "moved");
+  assert.equal(opLabel("recycle"), "to the Recycle Bin");
   assert.equal(opLabel("odd"), "odd");
 });

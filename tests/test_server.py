@@ -235,7 +235,7 @@ SOURCES = {"easynews": {"enabled": True, "user": "frank", "password": "PW-easy-1
 
 class TestServer(unittest.TestCase):
     def start(self, airdc_status="ok", library=None, refresh=None, cv=None, covers=False, sources=False, filer=None,
-              journal=None, editing=False, backup=None, tools=None):
+              journal=None, editing=False, backup=None, details=None):
         self.tmp = tempfile.TemporaryDirectory()
         db = os.path.join(self.tmp.name, "mylar.db")
         make_fixture_db(db)
@@ -260,7 +260,7 @@ class TestServer(unittest.TestCase):
                                       feed=self.feed, library=library, catalogue=self.cat, refresh=refresh,
                                       covers=self.covers, cv=cv, open_file=self.opened.append, sources=self.sources,
                                       filer=filer, journal=journal, editor=editor,
-                                      backup=backup(self) if backup else None, tools=tools)
+                                      backup=backup(self) if backup else None, details=details)
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
         self.base = "http://127.0.0.1:%d" % self.srv.server_address[1]
         self.bodies = []
@@ -1063,60 +1063,23 @@ class TestBackupRoutes(TestServer):
         self.assertEqual(self.call("/api/settings", {"backup_dir": "relative"})[0], 400)
 
 
-class TestFilingSwitches(TestServer):
-    def test_convert_and_tag_switches(self):
+class FakeDetails:
+    def status(self):
+        return {"fetched": 10, "total": 40, "enabled": True, "comicvine": True, "estimate_hours": 0.3}
+
+
+class TestMetadataRoutes(TestServer):
+    def test_status_and_switch(self):
+        self.start(details=FakeDetails())
+        self.assertEqual(self.call("/api/metadata")[1]["fetched"], 10)
+        self.assertTrue(self.call("/api/settings")[1]["fetch_details"])
+        self.assertEqual(self.call("/api/settings", {"fetch_details": False}), (200, {"fetch_details": False}))
+        self.assertFalse(self.call("/api/settings")[1]["fetch_details"])
+        self.assertEqual(self.call("/api/settings", {"fetch_details": "no"})[0], 400)
+
+    def test_removed_settings_are_gone(self):
         self.start()
         b = self.call("/api/settings")[1]
-        self.assertEqual((b["convert_cbr"], b["write_comicinfo"]), (True, True))
-        self.assertEqual(self.call("/api/settings", {"convert_cbr": False}), (200, {"convert_cbr": False}))
-        self.assertEqual(self.call("/api/settings", {"write_comicinfo": False}), (200, {"write_comicinfo": False}))
-        b = self.call("/api/settings")[1]
-        self.assertEqual((b["convert_cbr"], b["write_comicinfo"]), (False, False))
-        self.assertEqual(self.call("/api/settings", {"convert_cbr": "yes"})[0], 400)
-
-
-class FakeTools:
-    def __init__(self, at3=True):
-        self.at3, self.started = at3, []
-
-    def summary(self):
-        return {"convert": [{"comic_id": "1", "series": "X", "count": 2}], "tag": [], "estimate_hours": 0.0,
-                "running": None, "last": None, "keep_days": 30}
-
-    def start(self, kind, comic_id=None, limit=50):
-        import libtools as tools
-        if not self.at3:
-            raise tools.NotAtPosition3("Needs switchover position 3")
-        self.started.append((kind, comic_id, limit))
-        return len(self.started) == 1
-
-
-class TestToolRoutes(TestServer):
-    def test_summary_and_start(self):
-        t = FakeTools()
-        self.start(tools=t)
-        st, b = self.call("/api/tools")
-        self.assertEqual((st, b["convert"][0]["count"]), (200, 2))
-        self.assertEqual(self.call("/api/tools/convert", {"comic_id": "1", "limit": 10}), (200, {"started": True}))
-        self.assertEqual(self.call("/api/tools/tag", {"comic_id": None}), (200, {"started": False}))
-        self.assertEqual(t.started, [("convert", "1", 10), ("tag", None, 50)])
-        self.assertEqual(self.call("/api/tools/convert", {"limit": "lots"})[0], 400)
-
-    def test_position_2_refused(self):
-        self.start(tools=FakeTools(at3=False))
-        st, b = self.call("/api/tools/convert", {})
-        self.assertEqual((st, b["error"]), (409, "Needs switchover position 3"))
-
-
-class TestToolNumbers(TestServer):
-    def test_free_space_and_keep_days(self):
-        self.start()
-        b = self.call("/api/settings")[1]
-        self.assertEqual((b["min_free_gb"], b["originals_keep_days"]), (20, 30))
-        self.assertEqual(self.call("/api/settings", {"min_free_gb": 50, "originals_keep_days": 7}),
-                         (200, {"min_free_gb": 50, "originals_keep_days": 7}))
-        b = self.call("/api/settings")[1]
-        self.assertEqual((b["min_free_gb"], b["originals_keep_days"]), (50, 7))
-        for bad in ({"min_free_gb": -1}, {"originals_keep_days": 0}, {"originals_keep_days": "7"},
-                    {"min_free_gb": True}):
-            self.assertEqual(self.call("/api/settings", bad)[0], 400, bad)
+        for k in ("convert_cbr", "write_comicinfo", "min_free_gb", "originals_keep_days"):
+            self.assertNotIn(k, b)
+        self.assertEqual(self.call("/api/tools")[0], 404)

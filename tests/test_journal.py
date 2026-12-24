@@ -172,56 +172,12 @@ class TestEditEntries(unittest.TestCase):
         self.assertEqual(j.undo(b), ["Can't undo catalogue edits here"])
 
 
-class TestCreatedAndRetag(unittest.TestCase):
-    """Spec 0b: convert and tag batches undo cleanly."""
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        t = self.tmp.name
-        self.writes = []
-        self.j = Journal(os.path.join(t, "app.db"), clock=lambda: 1000.0,
-                         write_info=lambda path, data: self.writes.append((os.path.basename(path), data)))
-        self.cbz = write(os.path.join(t, "lib", "X", "X 001.cbz"))
-        self.park = os.path.join(t, "lib", ".bagboard-originals", "b1")
-
-    def tearDown(self):
-        self.tmp.cleanup()
-
-    def test_new_kinds(self):
-        for k in ("convert", "tag", "import"):
-            self.j.batch(k, "x")
-
-    def test_created_undo_parks_the_file(self):
-        b = self.j.batch("convert", "Converted 1 file in X")
-        self.j.created(b, self.cbz, self.park)
-        self.assertEqual(self.j.undo(b), [])
-        self.assertFalse(os.path.exists(self.cbz))
-        self.assertTrue(os.path.isfile(os.path.join(self.park, "X 001.cbz")))
-
-    def test_created_missing_file(self):
-        b = self.j.batch("convert", "x")
-        self.j.created(b, self.cbz, self.park)
-        os.remove(self.cbz)
-        self.assertEqual(self.j.undo(b), ["%s is no longer there; left as it is" % self.cbz])
-
-    def test_retag_undo_writes_previous_back(self):
-        b = self.j.batch("tag", "Tagged 2 files in X")
-        self.j.retag(b, self.cbz, b"<ComicInfo>old</ComicInfo>")
-        other = write(os.path.join(self.tmp.name, "lib", "X", "X 002.cbz"))
-        self.j.retag(b, other, None)
-        self.assertEqual(self.j.undo(b), [])
-        self.assertEqual(sorted(self.writes), [("X 001.cbz", b"<ComicInfo>old</ComicInfo>"), ("X 002.cbz", None)])
-
-    def test_retag_of_a_moved_file(self):
-        b = self.j.batch("tag", "x")
-        self.j.retag(b, self.cbz, None)
-        os.remove(self.cbz)
-        self.assertEqual(self.j.undo(b), ["%s was renamed, converted or removed since; its old ComicInfo.xml wasn't "
-                                          "put back" % self.cbz])
-
-    def test_batches_hold_no_blobs(self):
-        import json
-        b = self.j.batch("tag", "x")
-        self.j.retag(b, self.cbz, os.urandom(50_000))
-        self.assertLess(len(json.dumps(self.j.batches())), 2000)
-        self.assertEqual([e["op"] for e in self.j.entries(b)], ["retag"])
-        self.assertEqual(self.j.entries("nope"), [])
+class TestKinds(unittest.TestCase):
+    def test_import_kind_and_entries(self):
+        with tempfile.TemporaryDirectory() as t:
+            j = Journal(os.path.join(t, "app.db"))
+            b = j.batch("import", "Imported X")
+            self.assertEqual(j.entries(b), [])
+            for gone in ("convert", "tag"):  # nothing alters a comic file, so these batches never exist
+                with self.assertRaises(ValueError):
+                    j.batch(gone, "x")

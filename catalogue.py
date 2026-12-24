@@ -816,20 +816,8 @@ class Catalogue:
             "insert into cv_issue_details (issue_id, json, fetched_at) values (?, ?, ?) on conflict(issue_id) do "
             "update set json = excluded.json, fetched_at = excluded.fetched_at", (str(issue_id), json.dumps(details), now)))
 
-    def tag_later_add(self, comic_id: str, issue_id: str, annual, path: str, now: float):
-        """A filed CBZ whose ComicInfo.xml waits for ComicVine's details."""
-        self._read(lambda c: c.execute(
-            "insert into tag_later (comic_id, issue_id, annual, path, at) values (?, ?, ?, ?, ?) on conflict "
-            "(comic_id, issue_id, annual) do update set path = excluded.path, at = excluded.at",
-            (str(comic_id), str(issue_id), 1 if annual else 0, path, now)))
-
-    def tag_later_take(self, limit: int) -> list:
-        return self._read(lambda c: [dict(comic_id=a, issue_id=b, annual=n, path=p) for a, b, n, p in c.execute(
-            "select comic_id, issue_id, annual, path from tag_later order by at limit ?", (limit,))])
-
-    def tag_later_done(self, comic_id: str, issue_id: str, annual):
-        self._read(lambda c: c.execute("delete from tag_later where comic_id = ? and issue_id = ? and annual = ?",
-                                       (str(comic_id), str(issue_id), 1 if annual else 0)))
+    def cv_issue_cached_ids(self) -> set:
+        return self._read(lambda c: {r[0] for r in c.execute("select issue_id from cv_issue_details")})
 
     def settings_set(self, key: str, value):
         self._read(lambda c: c.execute(

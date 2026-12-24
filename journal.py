@@ -9,12 +9,11 @@ import os
 import shutil
 import time
 import uuid
-import zlib
 
 import store
 
 PARTIAL = ".partial"
-KINDS = ("file", "rename", "duplicate", "variant", "edit", "convert", "tag", "import")
+KINDS = ("file", "rename", "duplicate", "variant", "edit", "import")
 _NOT_SAME_DEVICE = 17  # Windows' ERROR_NOT_SAME_DEVICE
 
 
@@ -57,56 +56,25 @@ def safe_move(src: str, dst: str) -> None:
 
 
 class Journal:
-    def __init__(self, db_path: str, recycle=None, clock=time.time, revert=None, write_info=None):
+    def __init__(self, db_path: str, recycle=None, clock=time.time, revert=None):
         """revert(changes) puts a batch's catalogue edits back in one go and returns a message for each one it
         couldn't (Catalogue.revert_edits, through the editor)."""
         self.db_path, self._recycle, self.clock, self._revert = db_path, recycle, clock, revert
-        self._write_info = write_info  # (zip path, ComicInfo bytes or None) -> None: comicinfo.restore
         store.open_db(db_path).close()
 
     def _conn(self):
         return store.open_db(self.db_path)
 
-    def _add(self, batch, op, src, dst=None, blob=None) -> int:
+    def _add(self, batch, op, src, dst=None):
         c = self._conn()
         try:
             with c:
-                eid = c.execute("insert into journal (batch, op, src, dst) values (?, ?, ?, ?)",
-                                (batch, op, src, dst)).lastrowid
-                if blob is not None:
-                    c.execute("insert into journal_blobs (entry_id, data) values (?, ?)", (eid, zlib.compress(blob)))
-            return eid
+                c.execute("insert into journal (batch, op, src, dst) values (?, ?, ?, ?)", (batch, op, src, dst))
         finally:
             c.close()
-
-    def retitle(self, batch: str, title: str) -> None:
-        """A batch's title once its work is done ("Converted 12 files in X")."""
-        c = self._conn()
-        try:
-            with c:
-                c.execute("update journal_batches set title = ? where id = ?", (title, batch))
-        finally:
-            c.close()
-
-    def is_undone(self, batch: str) -> bool:
-        c = self._conn()
-        try:
-            r = c.execute("select undone_at from journal_batches where id = ?", (batch,)).fetchone()
-            return bool(r and r[0])
-        finally:
-            c.close()
-
-    def created(self, batch: str, path: str, park_dir: str) -> None:
-        """A file the app made (a converted CBZ): undo moves it into park_dir."""
-        self._add(batch, "created", path, park_dir)
-
-    def retag(self, batch: str, path: str, previous) -> None:
-        """A ComicInfo.xml the app wrote into path; previous is the one it replaced (bytes) or None. The old
-        bytes live in journal_blobs, never in the rows batches() returns."""
-        self._add(batch, "retag", path, "none" if previous is None else "blob", blob=previous)
 
     def entries(self, batch_id: str) -> list:
-        """One batch's entries, oldest first, without any blob."""
+        """One batch's entries, oldest first."""
         c = self._conn()
         try:
             return [dict(op=op, src=src, dst=dst) for op, src, dst in c.execute(
@@ -205,39 +173,12 @@ class Journal:
                 raise KeyError(batch_id)
             if r[0] is not None:
                 raise ValueError("already undone")
-            entries = c.execute("select j.op, j.src, j.dst, b.data from journal j left join journal_blobs b "
-                                "on b.entry_id = j.id where j.batch = ? order by j.id desc", (batch_id,)).fetchall()
+            entries = c.execute("select op, src, dst from journal where batch = ? order by id desc",
+                                (batch_id,)).fetchall()
         finally:
             c.close()
         problems, edits = [], []
-        for op, src, dst, blob in entries:
-            if op == "created":
-                if not os.path.isfile(src):
-                    problems.append("%s is no longer there; left as it is" % src)
-                    continue
-                try:
-                    os.makedirs(dst, exist_ok=True)
-                    base, ext = os.path.splitext(os.path.basename(src))
-                    target, n = os.path.join(dst, base + ext), 2
-                    while os.path.exists(target):
-                        target, n = os.path.join(dst, "%s (%d)%s" % (base, n, ext)), n + 1
-                    safe_move(src, target)
-                except OSError as e:
-                    problems.append("Couldn't move %s out of the way: %s" % (src, e))
-                continue
-            if op == "retag":
-                if not os.path.isfile(src):
-                    problems.append("%s was renamed, converted or removed since; its old ComicInfo.xml wasn't put "
-                                    "back" % src)
-                    continue
-                if self._write_info is None:
-                    problems.append("Can't put back the old ComicInfo.xml of %s here" % src)
-                    continue
-                try:
-                    self._write_info(src, zlib.decompress(blob) if blob is not None else None)
-                except Exception as e:  # noqa: BLE001 - one file failing never stops the rest of the undo
-                    problems.append("Couldn't put back the old ComicInfo.xml of %s: %s" % (src, e))
-                continue
+        for op, src, dst in entries:
             if op == "move":
                 if os.path.isfile(dst) and not os.path.exists(src):
                     try:

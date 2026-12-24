@@ -1,6 +1,6 @@
-// The work pages: Dead ends, Unmatched files, Duplicates, Variants, Rename files, Convert & tag and Filing history.
+// The work pages: Dead ends, Unmatched files, Duplicates, Variants, Rename files and Filing history.
 import {el, api, notice, agoEl} from "../core.js";
-import {describeBatch, undoLines, estimateText, opLabel} from "../filing.js";
+import {describeBatch, undoLines, opLabel} from "../filing.js";
 import {describeEdit} from "../editing.js";
 import {href} from "../route.js";
 import {size, day} from "../format.js";
@@ -14,7 +14,7 @@ const seriesName = (folder) => {
   return name.replace(/\s*\(\d{4}\)\s*$/, "");
 };
 const TITLES = {"dead-ends": "Dead ends", unmatched: "Unmatched files", duplicates: "Duplicates", variants: "Variants",
-                rename: "Rename files", convert: "Convert & tag", history: "Filing history"};
+                rename: "Rename files", history: "Filing history"};
 // the switchover position: the library tools that move files need 2 or 3
 const position = () => api("/api/settings").then(s => s.switchover).catch(() => 1);
 const NEEDS_2 = "Needs switchover position 2 or 3 (Settings → Switchover): while Mylar files, it owns the library.";
@@ -31,7 +31,7 @@ export function render(root, params) {
   let gone = false;
   const show = (...kids) => { if (!gone) body.replaceChildren(...kids.filter(Boolean)); };
   const fail = (e) => show(el("div", {class: "empty", text: e.message}));
-  ({"dead-ends": deadEnds, unmatched, duplicates, variants, rename, convert, history})[view]().catch(fail);
+  ({"dead-ends": deadEnds, unmatched, duplicates, variants, rename, history})[view]().catch(fail);
   return () => { gone = true; };
 
   /* ---------- dead ends ---------- */
@@ -197,53 +197,6 @@ export function render(root, params) {
   }
 
   /* ---------- filing history ---------- */
-  /* ---------- convert & tag ---------- */
-  async function convert() {
-    if (await position() < 3) {
-      note.textContent = "";
-      return show(el("div", {class: "empty", text: "Needs switchover position 3 (Settings → Switchover)."}));
-    }
-    const s = await api("/api/tools");
-    note.textContent = `· CBRs made into CBZs and CBZs given a full ComicInfo.xml, a batch at a time; every batch can be undone from Filing history. Converted originals are kept ${s.keep_days} days in .bagboard-originals in each library folder.`;
-    const msg = el("div", {class: "small"});
-    const start = async (kind, comicId, btn) => {
-      btn.disabled = true;
-      try {
-        const r = await api("/api/tools/" + kind, {comic_id: comicId, limit: 50});
-        msg.textContent = r.started ? "Started." : "Another run is going: wait for it to finish.";
-      } catch (e) { msg.textContent = e.message; }
-      setTimeout(() => { if (!gone) convert().catch(fail); }, 1500);
-    };
-    const table = (kind, rows, verb, empty) => {
-      if (!rows.length) return el("div", {class: "muted small", text: empty});
-      const total = rows.reduce((n, r) => n + r.count, 0);
-      const all = el("button", {type: "button", text: `${verb} next 50 of ${total}`});
-      all.onclick = () => start(kind, null, all);
-      return el("div", {},
-        el("div", {class: "acts"}, all),
-        ...rows.map(r => {
-          const b = el("button", {type: "button", class: "right", text: r.count > 50 ? `${verb} 50` : verb});
-          b.onclick = () => start(kind, r.comic_id, b);
-          return el("div", {class: "frow small"}, seriesLink(r.comic_id, r.series),
-                    el("span", {class: "muted", text: `${r.count} file${r.count === 1 ? "" : "s"}`}), b);
-        }));
-    };
-    const run = s.running;
-    const state = run ? el("div", {class: "st-downloading small", text: `${run.kind === "convert" ? "Converting" : "Tagging"}: ${run.done} of ${run.total}…`})
-      : s.last ? el("div", {class: s.last.problems.length && !s.last.done ? "st-failed small" : "st-finished small",
-                            text: `Last run: ${s.last.done} done${s.last.stopped ? "; stopped: " + s.last.stopped : ""}${s.last.problems.length ? "; " + s.last.problems.length + " skipped" : ""}`},
-                    ...s.last.problems.slice(0, 20).map(p => el("div", {class: "muted", text: p})))
-      : null;
-    show(state, msg,
-      el("h3", {text: "CBR files to convert"}),
-      table("convert", s.convert, "Convert", "No CBR files in the library."),
-      el("h3", {text: "CBZ files without a full ComicInfo.xml"}),
-      s.surveying ? el("div", {class: "st-downloading small", text: "Checking which CBZ files already have a full ComicInfo.xml… (the list grows as it goes)"}) : null,
-      el("div", {class: "muted small", text: `Tagging them all takes ${estimateText(s.estimate_hours)} at the ComicVine allowance it can use.`}),
-      table("tag", s.tag, "Tag", "Every CBZ has a ComicInfo.xml from Bag & Board."));
-    if (run || s.surveying) setTimeout(() => { if (!gone) convert().catch(fail); }, 3000);
-  }
-
   async function history() {
     const batches = (await api("/api/journal")).batches;
     note.textContent = "· every folder made, file moved, file sent to the Recycle Bin and catalogue edit, newest first";

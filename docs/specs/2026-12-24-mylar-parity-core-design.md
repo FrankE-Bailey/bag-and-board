@@ -1,5 +1,13 @@
 # Mylar parity, core: design
 
+> **Hard rule (Frank, 2026-12-24): never alter a downloaded archive.** On the DC++ hubs (Comic Shack, Prime) an
+> altered file is a repack, punished by a warning or ban: added metadata, removed ads or scanner pages, a format
+> change. Filing and every library tool may move and rename files (the contents and so the DC++ hash stay the same)
+> and may unpack a multi-part RAR download, but never rewrite, convert or tag one. CBR→CBZ (2b) is dropped.
+> ComicInfo.xml writing (2c) is replaced by keeping ComicVine's details in the app database (`cv_issue_details`,
+> `issue_details.py`), fetched on queue and in the background; a misnamed archive is only renamed (`sniff.py`).
+> Anything below that writes into a comic file is superseded by this rule.
+
 **Goal.** Bag & Board stops needing Mylar for anything, and does the core jobs better. Seven features, built as
 five sub-projects in this order; each one ships working on its own.
 

@@ -34,7 +34,7 @@ SKIP_FOLDERS = {"$recycle.bin", "system volume information"}  # and any folder n
 
 
 def skip_dir(name: str) -> bool:
-    """Folders the index never walks: system ones, and any named ".x" or "$x" (".bagboard-originals")."""
+    """Folders the index never walks: system ones, and any named ".x" or "$x"."""
     return name.lower() in SKIP_FOLDERS or name.startswith((".", "$"))
 _NOT_GROUP = {"digital", "c2c", "noads", "webrip", "hybrid", "hd", "f", "fixed", "cover only"}
 

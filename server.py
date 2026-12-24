@@ -14,7 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import activity
 import backups
-import comicinfo
+import issue_details
 import config
 import naming
 import scoring
@@ -71,7 +71,7 @@ class ApiError(Exception):
 
 def make_server(cfg, airdc, mylar_api, runner, downloads, host="127.0.0.1", port=None, feed=None, library=None,
                 catalogue=None, refresh=None, covers=None, cv=None, open_file=None, sources=None, position=None,
-                filer=None, journal=None, editor=None, backup=None, tools=None):
+                filer=None, journal=None, editor=None, backup=None, details=None):
     feed = feed or activity.FEED
     if position is None:
         def position():
@@ -272,10 +272,7 @@ def make_server(cfg, airdc, mylar_api, runner, downloads, host="127.0.0.1", port
                     "naming_default": naming.DEFAULT_TEMPLATE,
                     "catalogue_edited": bool(cat_call("settings_get", "catalogue_edited", False)),
                     "backup_dir": backup.folder_fn() if backup else None,
-                    "convert_cbr": bool(cat_call("settings_get", "convert_cbr", True)),
-                    "write_comicinfo": bool(cat_call("settings_get", "write_comicinfo", True)),
-                    "min_free_gb": cat_call("settings_get", "min_free_gb", 20),
-                    "originals_keep_days": cat_call("settings_get", "originals_keep_days", 30)}
+                    "fetch_details": bool(cat_call("settings_get", "fetch_details", True))}
         if method == "POST" and path == "/api/naming/preview":
             return naming_preview(body.get("template") if isinstance(body, dict) else None)
         if method == "POST" and path == "/api/settings/comicvine":
@@ -300,14 +297,7 @@ def make_server(cfg, airdc, mylar_api, runner, downloads, host="127.0.0.1", port
                     raise ApiError(400, str(e))
                 cat_call("settings_set", "naming", body["naming"])
                 out["naming"] = body["naming"]
-            for key, low, high in (("min_free_gb", 0, 10000), ("originals_keep_days", 1, 3650)):
-                if isinstance(body, dict) and key in body:
-                    v = body[key]
-                    if type(v) is not int or not low <= v <= high:
-                        raise ApiError(400, "%s must be a whole number from %d to %d" % (key, low, high))
-                    cat_call("settings_set", key, v)
-                    out[key] = v
-            for key in ("convert_cbr", "write_comicinfo"):
+            for key in ("fetch_details",):
                 if isinstance(body, dict) and key in body:
                     if not isinstance(body[key], bool):
                         raise ApiError(400, "%s must be true or false" % key)
@@ -442,25 +432,10 @@ def make_server(cfg, airdc, mylar_api, runner, downloads, host="127.0.0.1", port
                 raise ApiError(404, "No such entry in the history")
             except ValueError as e:
                 raise ApiError(409, "That was %s" % e)
-        if path == "/api/tools" and method == "GET":
-            if tools is None:
-                raise ApiError(503, "The library tools aren't set up")
-            return tools.summary()
-        m = re.fullmatch(r"/api/tools/(convert|tag)", path)
-        if method == "POST" and m:
-            if tools is None:
-                raise ApiError(503, "The library tools aren't set up")
-            b = body if isinstance(body, dict) else {}
-            cid, limit = b.get("comic_id"), b.get("limit", 50)
-            if cid is not None and not (isinstance(cid, str) and re.fullmatch(r"[\w-]{1,40}", cid)):
-                raise ApiError(400, "comic_id must be a series id or null")
-            if type(limit) is not int or not 1 <= limit <= 500:
-                raise ApiError(400, "limit must be a whole number from 1 to 500")
-            import libtools as tools_mod
-            try:
-                return {"started": tools.start(m.group(1), cid, limit)}
-            except tools_mod.NotAtPosition3 as e:
-                raise ApiError(409, str(e))
+        if path == "/api/metadata" and method == "GET":
+            if details is None:
+                raise ApiError(503, "ComicVine details aren't set up")
+            return details.status()
         if method == "POST" and path == "/api/filing/retry":
             iid = body.get("issue_id") if isinstance(body, dict) else None
             if not isinstance(iid, str) or not re.fullmatch(r"[\w-]{1,40}", iid):
@@ -789,21 +764,20 @@ def main():
     os.makedirs(os.path.join(HERE, "data"), exist_ok=True)
     # filing (positions 2 and 3): every folder made, file moved and file binned is journalled, so it can be undone
     # editing (position 3): an edit batch is undone through the editor, which re-matches the library after a folder
-    journal = Journal(cfg.app_db, revert=lambda changes: editor.revert(changes), write_info=comicinfo.restore)
+    journal = Journal(cfg.app_db, revert=lambda changes: editor.revert(changes))
     editor = Editor(cat, journal, position, lib.roots_now, lib.wake)
-    def switch(key):
-        def on():
-            try:
-                return bool(cat.settings_get(key, True))
-            except CatalogueError:
-                return True
-        return on
-    tagger = comicinfo.Tagger(cat, cv)
+    def fetching():
+        try:
+            return bool(cat.settings_get("fetch_details", True))
+        except CatalogueError:
+            return True
+    # ComicVine's details for each issue live in the database, never in the files (an altered file is a repack)
+    details = issue_details.Fetcher(cat, cv, lib, enabled=fetching)
     filer = Filer(cat, lib, journal, cfg.staging_dir, lambda: cat.settings_get("naming", naming.DEFAULT_TEMPLATE),
-                  position, mylar=mylar, convert=switch("convert_cbr"), tag=switch("write_comicinfo"), tagger=tagger)
+                  position, mylar=mylar)
     dl = DownloadManager(airdc, mylar, runner, cfg.staging_dir, cfg.mylar_db, on_upgrade=lib.note, store=cat,
                          sources=srcs, filer=filer, position=position,
-                         on_queued=lambda iid: tagger.prefetch(iid) if position() >= 3 else None)
+                         on_queued=lambda iid: details.prefetch(iid) if fetching() else None)
     runner.autopick = dl.queue
     runner.start()
     dl.start()
@@ -821,12 +795,10 @@ def main():
             return default_backups
     backup = backups.Scheduler(cfg.app_db, backup_dir, activity.FEED)
     backup.start()
-    import libtools as tools_mod
-    lib_tools = tools_mod.LibraryTools(cat, lib, journal, cv, filer.lock, position)
-    lib_tools.start_background()
+    details.start_background()
     srv = make_server(cfg, airdc, mylar, runner, dl, library=lib, catalogue=cat, refresh=refresh, covers=cov, cv=cv,
                       sources=srcs, position=position, filer=filer, journal=journal, editor=editor, backup=backup,
-                      tools=lib_tools)
+                      details=details)
     log.info("Serving on http://localhost:%d", cfg.port)
     try:
         srv.serve_forever()

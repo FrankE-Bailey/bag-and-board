@@ -80,6 +80,12 @@ MIGRATIONS = [
     create table tag_later (comic_id text not null, issue_id text not null, annual integer not null default 0,
       path text not null, at real not null, primary key (comic_id, issue_id, annual));
     """,
+    # 10: nothing writes into comic files any more (an altered download is a repack on the DC++ hubs), so the old
+    # ComicInfo.xml store and the tag-later list go; ComicVine's issue details stay, in cv_issue_details
+    """
+    drop table journal_blobs;
+    drop table tag_later;
+    """,
 ]
 
 

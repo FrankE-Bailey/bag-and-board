@@ -171,7 +171,6 @@ details.group>summary .group-head{display:inline-flex;width:calc(100% - 20px)}
 
 /* naming template */
 .setting input.wide { width: 100%; max-width: 48rem; font-family: ui-monospace, Consolas, monospace; }
-.setting input.short { width: 6rem; }
 /* catalogue editing */
 .pickbar{background:var(--warn-bg)} .pickbar[hidden]{display:none}
 input.pick{margin:0 6px 0 0;vertical-align:middle}

@@ -1,0 +1,98 @@
+import os
+import tempfile
+import unittest
+
+import comicvine
+import issue_details
+from catalogue import Catalogue
+
+CV = {"id": 702390, "name": "Part One", "issue_number": "1", "person_credits": [{"name": "Jai Nitz", "role": "writer"}],
+      "character_credits": [{"name": "Astro Hustle"}], "story_arc_credits": []}
+
+
+class FakeCV:
+    api_key, per_hour = "K", 180
+
+    def __init__(self):
+        self.calls, self.fail = [], None
+
+    def issue(self, issue_id, priority="filing"):
+        self.calls.append((issue_id, priority))
+        if self.fail:
+            raise self.fail
+        return dict(CV, id=issue_id)
+
+
+class Lib:
+    def __init__(self, ids):
+        self.ids = ids
+
+    def rows_for(self, comic_id=None):
+        return [dict(issue_id=i, path="x%s.cbz" % i) for i in self.ids] + [dict(issue_id=None, path="loose.cbz")]
+
+
+class TestIssueFields(unittest.TestCase):
+    def test_issue_fields_requested(self):
+        urls = []
+
+        def fetch(url):
+            urls.append(url)
+            return {"status_code": 1, "error": "OK", "results": CV}
+        cv = comicvine.ComicVine("KEY", fetch=fetch, clock=lambda: 0.0, sleep=lambda s: None)
+        self.assertEqual(cv.issue("702390")["name"], "Part One")
+        self.assertIn("issue/4000-702390", urls[0])
+        self.assertIn("field_list=" + comicvine.ComicVine.ISSUE_FIELDS + "&", urls[0])
+
+
+class TestFetcher(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.cat = Catalogue(os.path.join(self.tmp.name, "app.db"))
+        self.cv, self.on = FakeCV(), True
+        self.f = issue_details.Fetcher(self.cat, self.cv, Lib(["i1", "i2", "i3"]), enabled=lambda: self.on,
+                                       clock=lambda: 50.0, inline=True)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_cache(self):
+        self.assertIsNone(self.cat.cv_issue_cached("i9"))
+        self.cat.cache_cv_issue("i9", CV, 1.0)
+        self.assertEqual(self.cat.cv_issue_cached("i9")["name"], "Part One")
+        self.assertEqual(self.cat.cv_issue_cached_ids(), {"i9"})
+
+    def test_prefetch_caches_once(self):
+        self.f.prefetch("i1")
+        self.f.prefetch("i1")
+        self.assertEqual(self.cv.calls, [("i1", "filing")])
+
+    def test_prefetch_failure_is_quiet(self):
+        self.cv.fail = comicvine.ComicVineBusy("budget")
+        self.f.prefetch("i1")
+        self.assertIsNone(self.cat.cv_issue_cached("i1"))
+
+    def test_fill_pass_fetches_what_you_have_at_bulk_priority(self):
+        self.f.prefetch("i1")
+        self.assertEqual(self.f.fill_pass(limit=1), 1)
+        self.assertEqual(self.cv.calls[-1], ("i2", "bulk"))
+        self.assertEqual(self.f.status()["fetched"], 2)
+        self.assertEqual(self.f.status()["total"], 3)
+        self.assertEqual(self.f.fill_pass(), 1)
+        self.assertEqual(self.f.fill_pass(), 0)
+
+    def test_fill_pass_stops_on_budget_and_outage(self):
+        for fail in (comicvine.ComicVineBusy("budget"), comicvine.ComicVineError("timed out")):
+            self.cv.fail = fail
+            self.assertEqual(self.f.fill_pass(), 0)
+            self.assertEqual(len(self.cv.calls), 1)
+            self.cv.calls.clear()
+
+    def test_switched_off(self):
+        self.on = False
+        self.assertEqual(self.f.fill_pass(), 0)
+        self.assertFalse(self.f.status()["enabled"])
+
+    def test_no_comicvine(self):
+        f = issue_details.Fetcher(self.cat, None, Lib(["i1"]), inline=True)
+        f.prefetch("i1")
+        self.assertEqual(f.fill_pass(), 0)
