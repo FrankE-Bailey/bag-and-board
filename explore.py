@@ -18,6 +18,7 @@ KEEP_JOBS = 200  # finished jobs remembered for polling
 WAITING = "waiting for ComicVine — resuming ~%s"
 STILL_BUSY = "ComicVine is still busy — try again later"
 KINDS = ("person", "character", "team")  # what ComicVine.entity fetches
+SEARCH_KINDS = KINDS + ("arc",)  # what a name search finds
 STUB_BATCH = 100  # ids per stub request, as ComicVine's filter takes them
 _ID = re.compile(r"[0-9]{1,12}")
 
@@ -156,11 +157,15 @@ class Explore:
                                      if r["roles"] is None)}
 
     def fetch_stubs(self, kind: str, entity_id: str) -> str:
-        """Fetch short records (series, number, date) for the entity's issues outside the catalogue that have
+        """Fetch short records (series, number, date) for the entity's (or arc's) issues outside the catalogue that have
         none, STUB_BATCH per request. Each batch is saved as it arrives, so a busy wait never asks twice. An id
         ComicVine doesn't answer for gets an empty record, so it isn't asked for again. A job; its result is
         {"fetched": n}."""
-        self._check(kind, entity_id)
+        if kind == "arc":
+            if not _ID.fullmatch(str(entity_id)):
+                raise ValueError("not a ComicVine id: %r" % (entity_id,))
+        else:
+            self._check(kind, entity_id)
         entity_id = str(entity_id)
         fetched = [0]
 

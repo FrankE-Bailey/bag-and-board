@@ -296,12 +296,18 @@ class CvStore:
             [(str(s["issue_id"]),) + tuple(s.get(k) for k in STUB_COLS) + (now,) for s in stubs]))
 
     def missing_without_stub(self, kind: str, entity_id: str) -> list:
-        """The entity's issue ids that the catalogue doesn't hold and that have no stub yet."""
+        """The entity's (or, for kind "arc", the arc's) issue ids that the catalogue doesn't hold and that have no
+        stub yet."""
+        if kind == "arc":
+            members, params = "select arc_id as entity_id, issue_id from cv_arc_issue where arc_id = ?", (str(entity_id),)
+        else:
+            members = "select entity_id, issue_id from cv_entity_issue where kind = ? and entity_id = ?"
+            params = (kind, str(entity_id))
         return self._read(lambda c: [r[0] for r in c.execute(
-            "select ei.issue_id from cv_entity_issue ei where ei.kind = ? and ei.entity_id = ? "
-            "and not exists (select 1 from issues where issues.issue_id = ei.issue_id and %s) "
+            "select ei.issue_id from (%s) ei where "
+            "not exists (select 1 from issues where issues.issue_id = ei.issue_id and %s) "
             "and not exists (select 1 from cv_issue_stub st where st.issue_id = ei.issue_id) "
-            "order by length(ei.issue_id), ei.issue_id" % _COUNTS, (kind, str(entity_id)))])
+            "order by length(ei.issue_id), ei.issue_id" % (members, _COUNTS), params)])
 
     # ---------- reading ----------
 

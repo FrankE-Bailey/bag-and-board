@@ -342,6 +342,18 @@ class TestExplore(ExploreCase):
         self.assertEqual(self.cv.stub_calls, [])
         self.assertEqual(self.jobs.get(jid)["result"], {"fetched": 0})
 
+    def test_arc_stubs_fill_members_outside_the_catalogue(self):
+        self.issue("1", "A", "Wanted")
+        self.cv.arc = arc_detail(["1", "70", "71"])
+        self.ex.fetch_arc("55")
+        self.assertEqual(self.db.missing_without_stub("arc", "55"), ["70", "71"])
+        jid = self.ex.fetch_stubs("arc", "55")
+        self.assertEqual(self.jobs.get(jid)["result"], {"fetched": 2})
+        self.assertEqual([i for b, _ in self.cv.stub_calls for i in b], ["70", "71"])
+        self.assertEqual(self.db.missing_without_stub("arc", "55"), [])
+        missing = [m for m in self.ex.arc_view("55")["members"] if m["group"] == "missing"]
+        self.assertEqual([m["series"] for m in missing], ["Vol 70", "Vol 71"])
+
     def test_stub_not_returned_is_not_asked_again(self):
         self.link(["5"])
         self.cv.issues_by_ids = lambda ids, priority="user": self.cv.stub_calls.append(ids) or []

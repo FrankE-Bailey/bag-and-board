@@ -14,6 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import activity
 import backups
+import explore as explore_mod
 import issue_details
 import config
 import naming
@@ -74,7 +75,7 @@ class ApiError(Exception):
 
 def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed=None, library=None,
                 catalogue=None, refresh=None, covers=None, cv=None, open_file=None, sources=None,
-                filer=None, journal=None, editor=None, backup=None, details=None):
+                filer=None, journal=None, editor=None, backup=None, details=None, explore=None, vpass=None):
     feed = feed or activity.FEED
     run_id = secrets.token_hex(4)  # changes on every start, so an open page can tell the finder restarted
     health_cache = {"t": 0.0, "v": None}
@@ -465,6 +466,100 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
         return dict(source_set.public(sources.settings()), statuses=sources.statuses(),
                     indexers=sources.indexer_statuses())
 
+    def route_explore(method, path, q, body):
+        """Explore: look up creators, characters, teams and story arcs from ComicVine's data kept in the database."""
+        if not path.startswith("/api/explore/"):
+            return None
+        if explore is None:
+            raise ApiError(503, "Explore isn't set up")
+
+        def say(e):  # failure text with the ComicVine key taken out, whatever raised it
+            text = str(e) if isinstance(e, ComicVineError) else "%s: %s" % (type(e).__name__, e)
+            redact = getattr(cv, "_redact", None)
+            return redact(text) if redact else text
+
+        def need_key():
+            if not comicvine.ready(cv):
+                raise ApiError(503, "Fetching from ComicVine needs a ComicVine key (Settings → Library)")
+
+        def post_dict():
+            if not isinstance(body, dict):
+                raise ApiError(400, "Expected a JSON object")
+            return body
+
+        def entity_ref(kind, entity_id):
+            if kind not in explore_mod.KINDS:
+                raise ApiError(400, "kind is one of %s" % ", ".join(explore_mod.KINDS))
+            if not re.fullmatch(r"[0-9]{1,12}", entity_id):
+                raise ApiError(400, "Not a ComicVine id")
+
+        if method == "GET" and path == "/api/explore/search":
+            kind, name = q.get("kind") or "", (q.get("q") or "").strip()
+            if kind not in explore_mod.SEARCH_KINDS:
+                raise ApiError(400, "kind is one of %s" % ", ".join(explore_mod.SEARCH_KINDS))
+            if len(name) < 2:
+                raise ApiError(400, "Type at least 2 letters")
+            return {"results": explore.cvdb.search_names(name, kind)}
+        if method == "POST" and path == "/api/explore/search-cv":
+            name = post_dict().get("q")
+            if not comicvine.ready(cv):
+                raise ApiError(503, "Searching ComicVine needs a ComicVine key (Settings → Library)")
+            if not isinstance(name, str) or len(name.strip()) < 2:
+                raise ApiError(400, "Type at least 2 letters")
+            try:
+                return {"results": explore.search_cv(name.strip())}
+            except ComicVineBusy as e:
+                raise ApiError(503, say(e))
+            except Exception as e:  # noqa: BLE001 - answered as a bad gateway, with the key redacted
+                raise ApiError(502, say(e))
+        m = re.fullmatch(r"/api/explore/entity/([^/]+)/([^/]+)(/fetch|/stubs)?", path)
+        if m:
+            kind, entity_id, action = m.groups()
+            entity_ref(kind, entity_id)
+            if method == "GET" and not action:
+                v = explore.entity_view(kind, entity_id)
+                if v is None:
+                    raise ApiError(404, "ComicVine entity not known here yet")
+                return v
+            if method == "POST" and action:
+                post_dict()
+                need_key()
+                return {"job": (explore.fetch_entity if action == "/fetch" else explore.fetch_stubs)(kind, entity_id)}
+        m = re.fullmatch(r"/api/explore/arc/([^/]+)(/fetch)?", path)
+        if m:
+            if not re.fullmatch(r"[0-9]{1,12}", m.group(1)):
+                raise ApiError(400, "Not a ComicVine id")
+            if method == "GET" and not m.group(2):
+                v = explore.arc_view(m.group(1))
+                if v is None:
+                    raise ApiError(404, "ComicVine story arc not known here yet")
+                return v
+            if method == "POST" and m.group(2):
+                post_dict()
+                need_key()
+                return {"job": explore.fetch_arc(m.group(1))}
+        if method == "GET" and path == "/api/explore/firsts":
+            kind = q.get("kind") or None
+            if kind is not None and kind not in explore_mod.SEARCH_KINDS:
+                raise ApiError(400, "kind is one of %s" % ", ".join(explore_mod.SEARCH_KINDS))
+            return {"firsts": explore.cvdb.firsts(kind)}
+        m = re.fullmatch(r"/api/explore/series/([^/]+)", path)
+        if method == "GET" and m:
+            return explore.cvdb.series_credits(m.group(1))
+        if method == "GET" and path == "/api/explore/status":
+            return {"budgets": cv.budgets() if hasattr(cv, "budgets") else None,
+                    "volume_pass": vpass.status() if vpass is not None else None,
+                    "details": details.status() if details is not None else None}
+        if method == "POST" and path == "/api/explore/volume-pass":
+            run = post_dict().get("run")
+            if vpass is None:
+                raise ApiError(503, "The volume pass isn't set up")
+            if not isinstance(run, bool):
+                raise ApiError(400, "Expected {run: true|false}")
+            vpass.set_running(run)
+            return vpass.status()
+        return None
+
     def route_sources(method, path, body):
         """Settings for DC, Easynews, usenet and GetComics: logins and keys go in, and only {set: true/false} comes out."""
         if not (path == "/api/settings/sources" or path.startswith("/api/sources/")):
@@ -497,6 +592,9 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
         if out is not None:
             return out
         out = route_filing(method, path, q, body)
+        if out is not None:
+            return out
+        out = route_explore(method, path, q, body)
         if out is not None:
             return out
         if method == "GET" and path == "/api/health":
@@ -581,6 +679,11 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
             return {"job": runner.submit(m.group(1), main[0]["series"], issues, auto=body.get("auto") is True,
                                      smart=body.get("smart") is True, upgrade=mode == "upgrade")}
         m = re.fullmatch(r"/api/jobs/([^/]+)", path)
+        if method == "GET" and m and m.group(1).startswith("x") and explore is not None:  # an Explore job
+            j = explore.jobs.get(m.group(1))
+            if j is None:
+                raise ApiError(404, "No such job")
+            return j
         if method == "GET" and m:
             j = runner.get(m.group(1))
             if j is None:
@@ -686,7 +789,7 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                     self._send(200, out)
                 # the open page polls these every few seconds, and a gallery asks for hundreds of covers:
                 # logging them would rotate real history out of the log
-                if not (method == "GET" and (path in ("/api/activity", "/api/queue", "/api/health")
+                if not (method == "GET" and (path in ("/api/activity", "/api/queue", "/api/health", "/api/explore/status")
                                              or path.startswith(("/api/jobs/", "/api/cover/")))):
                     log.info("%s %s 200", method, path)
             except ConnectionError:  # the browser went away (a cancelled download, a page left): nothing to answer
@@ -755,6 +858,7 @@ def main():
     cvdb = CvStore(cfg.app_db)
     vpass = volume_pass.VolumePass(cat, cv, cvdb)  # off until Start is pressed on the Explore page
     vpass.start_background()
+    explore_jobs = explore_mod.Jobs()
     refresh = CatalogueRefresh(cat, cv, activity.FEED, roots=lambda: lib.roots_now())
     # every comic file under the library folders, matched to its issue: "have" comes from these from the first pass
     lib = LibraryIndex(cat, cfg.library_roots, json_cache=os.path.join(HERE, "data", "library-cache.json"),
@@ -797,9 +901,10 @@ def main():
     backup = backups.Scheduler(cfg.app_db, backup_dir, activity.FEED)
     backup.start()
     details.start_background()
+    exp = explore_mod.Explore(cat, cv, cvdb, details, explore_jobs)
     srv = make_server(cfg, airdc, runner, dl, library=lib, catalogue=cat, refresh=refresh, covers=cov, cv=cv,
                       sources=srcs, filer=filer, journal=journal, editor=editor, backup=backup,
-                      details=details)
+                      details=details, explore=exp, vpass=vpass)
     log.info("Serving on http://localhost:%d", cfg.port)
     try:
         srv.serve_forever()
