@@ -29,3 +29,10 @@ with its own spec. Things to cover:
 - Handle messy cases: several series in one folder, one series split across folders, annuals and one-shots
   mixed in, and volumes told apart by year.
 - Builds on the library index's Unmatched list and the add-series-from-ComicVine route (position 3).
+
+## Batman (Novaro): Spanish-language issues
+Added 2026-12-24 (Frank: "the Batman (Novaro) issues _es _en Espanol_"). The Batman (Novaro) issues are
+Mexican Spanish-language editions (Editorial Novaro), not the English DC run. No Novaro series is in the
+catalogue, so check whether these files are being matched to, or searched as, the English Batman issues. Later
+tweak: tell foreign-language editions apart (publisher Novaro, "Español"/"es" in names) so they are neither
+filed as nor counted against the English run, and decide where they live.
