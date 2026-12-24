@@ -496,12 +496,9 @@ class Filer:
             kind = self.journal.kind_of(batch_id)
             problems = self.journal.undo(batch_id)
             if kind == "file":
-                for b in self.journal.batches(10 ** 6):
-                    if b["id"] != batch_id:
-                        continue
-                    for e in b["entries"]:
-                        sub = os.path.dirname(e["src"] or "")
-                        if e["op"] == "move" and os.path.isfile(e["src"]) and os.path.isdir(sub):
-                            with open(os.path.join(sub, HOLD_MARK), "w", encoding="utf-8") as f:
-                                f.write("undone")
+                for e in self.journal.entries(batch_id):
+                    sub = os.path.dirname(e["src"] or "")
+                    if e["op"] == "move" and os.path.isfile(e["src"]) and os.path.isdir(sub):
+                        with open(os.path.join(sub, HOLD_MARK), "w", encoding="utf-8") as f:
+                            f.write("undone")
             return problems

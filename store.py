@@ -72,6 +72,14 @@ MIGRATIONS = [
     """
     alter table series_trades add column deck text;
     """,
+    # 9: parity 1 - old ComicInfo.xml kept for undo out of the journal's own rows; ComicVine issue details; files
+    # whose tags wait for ComicVine
+    """
+    create table journal_blobs (entry_id integer primary key, data blob not null);
+    create table cv_issue_details (issue_id text primary key, json text not null, fetched_at real not null);
+    create table tag_later (comic_id text not null, issue_id text not null, annual integer not null default 0,
+      path text not null, at real not null, primary key (comic_id, issue_id, annual));
+    """,
 ]
 
 

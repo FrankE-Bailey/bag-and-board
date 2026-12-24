@@ -37,3 +37,9 @@ test("queue wording never names Mylar once it's switched off", async () => {
   assert.equal(switchoverDone(2, true), null);
   assert.doesNotMatch(switchoverDone(3, true), /Mylar/);
 });
+
+test("filing history names convert, tag and import batches by their title", async () => {
+  const {describeBatch} = await import("../../static/js/filing.js");
+  assert.match(describeBatch({kind: "convert", title: "Converted 2 files in X", entries: [{}, {}]}), /^Converted 2 files in X · 2 changes/);
+  assert.match(describeBatch({kind: "import", title: "Imported Concrete (1987)", entries: [{}]}), /^Imported Concrete/);
+});
