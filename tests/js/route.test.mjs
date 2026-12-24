@@ -7,6 +7,7 @@ test("every route round-trips", () => {
     ["home", {}], ["series", {id: "796"}], ["wanted", {}], ["all", {}], ["upgrade", {}], ["dead-ends", {}],
     ["unmatched", {}], ["duplicates", {}], ["variants", {}], ["rename", {}], ["rename", {comic_id: "796"}],
     ["history", {}], ["settings", {}],
+    ["explore", {}], ["explore", {tab: "arcs"}], ["explore", {kind: "person", id: "1234"}],
     ["wanted", {series: "796", issues: "1,2"}], ["series", {id: "a b/c"}],
   ];
   for (const [view, params] of cases) {
@@ -22,6 +23,11 @@ test("hrefs", () => {
   assert.equal(href("series", {id: "796"}), "#/series/796");
   assert.equal(href("wanted", {series: "796", issues: "1,2"}), "#/wanted?series=796&issues=1%2C2");
   assert.equal(href("wanted", {series: null, issues: ""}), "#/wanted");
+});
+
+test("explore addresses", () => {
+  assert.deepEqual(parse("#/explore?kind=person&id=1234"), {view: "explore", params: {kind: "person", id: "1234"}});
+  assert.equal(href("explore", {tab: "creators"}), "#/explore?tab=creators");
 });
 
 test("unknown routes go home", () => {
