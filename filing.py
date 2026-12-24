@@ -179,7 +179,8 @@ def confirm(name: str, info, issue: dict):
     # a trade's ComicInfo.xml often names the parent series and the volume number: its name decides
     one_book = (issue.get("format") or "issues") in ("trade", "gn", "hc") and int(issue.get("count") or 2) == 1
     if info and not one_book:  # a numbered trade's Number is its volume: still a useful check
-        if info.get("Number") and matcher.normalise_issue(info["Number"]) != matcher.normalise_issue(issue["number"]):
+        number = re.sub(r"\(?\s*of\s+\d+\s*\)?\s*$", "", info.get("Number") or "", flags=re.I).strip()  # "01 (of 04)"
+        if number and matcher.normalise_issue(number) != matcher.normalise_issue(issue["number"]):
             return "ComicInfo.xml says #%s" % info["Number"]
         if info.get("Series") and matcher.normalise_series(info["Series"]) != matcher.normalise_series(issue["series"]):
             return "ComicInfo.xml says the series is %s, not %s" % (info["Series"], issue["series"])

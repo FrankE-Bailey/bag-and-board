@@ -603,3 +603,12 @@ class TestRenameKeepsTradeVolume(FilerCase):
         c.close()
         self.lib.add(cbz(os.path.join(self.folder, "The Unbelievable Gwenpool Vol. 05 - Lost In The Plot (2018).cbz"), 3000))
         self.assertEqual(self.filer.rename_preview(), [])
+
+
+class TestConfirmOfCount(unittest.TestCase):
+    def test_number_with_an_of_count(self):
+        astro = {"series": "Astro Hustle", "number": "1", "year": 2019, "volume": None}
+        name = "Astro Hustle 01 (of 04) (2019) (digital) (Son of Ultron-Empire).cbr"
+        for n in ("01 (of 04)", "1 of 4", "#1 (of 4)"):
+            self.assertIsNone(filing.confirm(name, {"Number": n, "Series": "Astro Hustle"}, astro), n)
+        self.assertEqual(filing.confirm(name, {"Number": "02 (of 04)"}, astro), "ComicInfo.xml says #02 (of 04)")
