@@ -35,7 +35,7 @@ class PassCase(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def fetch(self, url):
+    def fetch(self, url, **kw):
         self.urls.append(url)
         vid = url.split("/volume/4050-")[1].split("/")[0]
         if vid in self.errors:
@@ -70,10 +70,11 @@ class PassCase(unittest.TestCase):
 
 class TestVolumeCredits(unittest.TestCase):
     def make(self, data):
-        self.urls = []
+        self.urls, self.kws = [], []
 
-        def fetch(url):
+        def fetch(url, **kw):
             self.urls.append(url)
+            self.kws.append(kw)
             return data
         return comicvine.ComicVine(KEY, fetch=fetch, clock=lambda: 0.0, sleep=lambda s: None, gap=0)
 
@@ -89,6 +90,11 @@ class TestVolumeCredits(unittest.TestCase):
         for k in ("character", "location", "concept", "object"):
             self.assertEqual(got[k], [])
         self.assertEqual(sorted(got), ["character", "concept", "location", "object", "person", "team"])
+
+    def test_volume_credits_long_timeout(self):
+        # a big volume's credit lists (Detective Comics) are slow to come back, like a person's
+        self.make(reply()).volume_credits("18058")
+        self.assertEqual(self.kws, [{"timeout": comicvine.LONG_TIMEOUT}])
 
     def test_null_list_and_missing_count(self):
         got = self.make(reply({"person_credits": None, "object_credits": [{"id": 1, "name": None}]})) \
@@ -254,8 +260,8 @@ class TestPass(PassCase):
         vp = self.vp()
         real = self.fetch
 
-        def fetch_then_stop(url):
-            out = real(url)
+        def fetch_then_stop(url, **kw):
+            out = real(url, **kw)
             vp.set_running(False)
             return out
         vp.cv.fetch = fetch_then_stop
@@ -271,6 +277,51 @@ class TestPass(PassCase):
         self.assertEqual(self.db.volume_fetches(), {})
         self.assertEqual(vp.status()["failed"], 0)
         self.assertEqual(vp.due(self.now), ["1", "2", "3"])
+
+    def test_unreachable_three_times_marks_failed(self):
+        # a volume that never answers usably (too slow, not JSON) is failed after 3 tries in a row, so the pass
+        # moves on instead of asking for it first every round
+        self.series("1", "2", "3")
+        self.errors["1"] = urllib.error.URLError("timed out " + KEY)
+        vp = self.vp()
+        for _ in range(2):
+            with self.assertLogs("mylar-airdcpp", level="WARNING"):
+                self.assertEqual(vp.run_pass(), 0)
+            self.assertEqual(self.db.volume_fetches(), {})
+        self.urls.clear()
+        with self.assertLogs("mylar-airdcpp", level="WARNING") as logs:
+            self.assertEqual(vp.run_pass(), 2)
+        self.assertEqual(self.fetched_ids(), ["1", "2", "3"])
+        f = self.db.volume_fetches()
+        self.assertTrue(f["1"][1])
+        self.assertNotIn(KEY, f["1"][1])
+        self.assertNotIn(KEY, "\n".join(r.getMessage() for r in logs.records))
+        self.assertEqual((f["2"][1], f["3"][1]), (None, None))
+        self.assertEqual(vp.status()["failed"], 1)
+        del self.errors["1"]
+        self.assertEqual(vp.due(self.now + DAY), ["1"])  # retried like any failure
+        self.now += DAY
+        self.assertEqual(vp.run_pass(), 1)
+        self.assertEqual(self.db.volume_fetches()["1"], (self.now, None))
+
+    def test_unreachable_count_resets_on_success(self):
+        self.series("1")
+        self.now = 10 * DAY
+        vp = self.vp()
+        err = urllib.error.URLError("timed out")
+        for _ in range(2):
+            self.errors["1"] = err
+            with self.assertLogs("mylar-airdcpp", level="WARNING"):
+                vp.run_pass()
+        del self.errors["1"]
+        self.db.volume_failed("1", 0.0, "old")  # make it due again at once after the success below
+        self.assertEqual(vp.run_pass(), 1)
+        self.db.volume_failed("1", 0.0, "old")
+        for _ in range(2):
+            self.errors["1"] = err
+            with self.assertLogs("mylar-airdcpp", level="WARNING"):
+                self.assertEqual(vp.run_pass(), 0)
+        self.assertEqual(self.db.volume_fetches()["1"], (0.0, "old"))  # 2 in a row since the success: not failed
 
     def test_http_error_still_marks_that_volume(self):
         self.series("1", "2")

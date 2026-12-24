@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import {creditLabel, roleText, newViewState, setOpen, TABS, ROLE_CHIPS, roleMatches, rolesNote, truncatedNote, bySeries, missingBySeries, stubRequests, statusLines}
+import {creditLabel, roleText, newViewState, setOpen, TABS, ROLE_CHIPS, roleMatches, rolesNote, truncatedNote, bySeries, missingBySeries, stubRequests, pressText, MORE_TEXT, statusLines}
   from "../../static/js/explore.js";
 
 test("tabs and chips", () => {
@@ -82,6 +82,14 @@ test("stub requests", () => {
   assert.equal(stubRequests(1), 1);
   assert.equal(stubRequests(0), 0);
   assert.equal(stubRequests(101), 2);
+});
+
+test("one press asks for at most 10 requests", () => {
+  assert.equal(pressText(1), "about 1 request");
+  assert.equal(pressText(1000), "about 10 requests");
+  assert.equal(pressText(1001), "up to 10 requests");   // the server stops at 10; Show more carries on
+  assert.equal(pressText(25456), "up to 10 requests");
+  assert.equal(MORE_TEXT, "Show more (up to 10 requests)");
 });
 
 test("status lines", () => {

@@ -20,6 +20,7 @@ STILL_BUSY = "ComicVine is still busy — try again later"
 KINDS = ("person", "character", "team")  # what ComicVine.entity fetches
 SEARCH_KINDS = KINDS + ("arc",)  # what a name search finds
 STUB_BATCH = 100  # ids per stub request, as ComicVine's filter takes them
+STUB_PRESS = 10  # stub requests per press of Show: one press must not drain the hour's issue budget
 _ID = re.compile(r"[0-9]{1,12}")
 
 
@@ -35,9 +36,14 @@ class Jobs:
         self._n = itertools.count(1)
         self._jobs, self._lock = {}, threading.Lock()
 
-    def submit(self, label: str, work) -> str:
-        """Run work() (which returns a dict) as a job; returns its id at once (inline: after it has finished)."""
+    def submit(self, label: str, work, reuse: bool = False) -> str:
+        """Run work() (which returns a dict) as a job; returns its id at once (inline: after it has finished).
+        reuse: when a job with the same label is still running or waiting, return its id and start nothing."""
         with self._lock:
+            if reuse:
+                for j in self._jobs.values():
+                    if j["label"] == label and j["state"] in ("running", "waiting"):
+                        return j["id"]
             job_id = "x%d-%s" % (next(self._n), self.run)
             self._jobs[job_id] = {"id": job_id, "label": label, "state": "running", "message": None, "result": None}
             self._prune()
@@ -158,9 +164,10 @@ class Explore:
 
     def fetch_stubs(self, kind: str, entity_id: str) -> str:
         """Fetch short records (series, number, date) for the entity's (or arc's) issues outside the catalogue that have
-        none, STUB_BATCH per request. Each batch is saved as it arrives, so a busy wait never asks twice. An id
-        ComicVine doesn't answer for gets an empty record, so it isn't asked for again. A job; its result is
-        {"fetched": n}."""
+        none, STUB_BATCH per request and at most STUB_PRESS requests (the rest wait for the next press), at "explore"
+        priority so user and filing keep their share. Each batch is saved as it arrives, so a busy wait never asks
+        twice. An id ComicVine doesn't answer for gets an empty record, so it isn't asked for again. A press while
+        the same group's job runs gets that job. A job; its result is {"fetched": n}."""
         if kind == "arc":
             if not _ID.fullmatch(str(entity_id)):
                 raise ValueError("not a ComicVine id: %r" % (entity_id,))
@@ -170,15 +177,15 @@ class Explore:
         fetched = [0]
 
         def work():
-            todo = self.cvdb.missing_without_stub(kind, entity_id)
+            todo = self.cvdb.missing_without_stub(kind, entity_id)[:STUB_BATCH * STUB_PRESS]
             for i in range(0, len(todo), STUB_BATCH):
                 batch = todo[i:i + STUB_BATCH]
-                stubs = self.cv.issues_by_ids(batch, priority="user")
+                stubs = self.cv.issues_by_ids(batch, priority="explore")
                 got = {s["issue_id"] for s in stubs}
                 self.cvdb.save_stubs(stubs + [{"issue_id": x} for x in batch if x not in got], self.clock())
                 fetched[0] += len(stubs)
             return {"fetched": fetched[0]}
-        return self.jobs.submit("stubs %s %s" % (kind, entity_id), self._guard(work))
+        return self.jobs.submit("stubs %s %s" % (kind, entity_id), self._guard(work), reuse=True)
 
     def fetch_arc(self, arc_id: str) -> str:
         """Fetch a story arc's name and its issues in ComicVine's order (1 request). A job; its result is

@@ -10,6 +10,7 @@ const BUCKETS = [["issue", "issues"], ["volume", "series"], ["person", "creators
                  ["team", "teams"], ["story_arc", "arcs"], ["search", "searches"], ["other", "other"]];
 const ROLES_PER_HOUR = 160;  // issue details ComicVine lets us fetch in an hour, as the server's estimate assumes
 const STUBS_PER_REQUEST = 100;  // the server's STUB_BATCH
+const STUB_PRESS = 10;  // the server's STUB_PRESS: requests one press of Show sends at most
 
 // artist is the chip for the art in general: artist, penciler or inker. The others match exactly.
 export function roleMatches(roles, chip) {
@@ -78,6 +79,13 @@ export function missingBySeries(missing) {
 }
 
 export function stubRequests(n) { return n > 0 ? Math.ceil(n / STUBS_PER_REQUEST) : 0; }
+
+// what one press costs for n ids without records: the server stops at STUB_PRESS requests
+export function pressText(n) {
+  const r = stubRequests(n);
+  return r > STUB_PRESS ? "up to " + STUB_PRESS + " requests" : "about " + r + (r === 1 ? " request" : " requests");
+}
+export const MORE_TEXT = "Show more (up to " + STUB_PRESS + " requests)";
 
 // "Alpha Flight #2 · Wings"; a record with nothing in it is "no details"
 export function stubLabel(stub) {

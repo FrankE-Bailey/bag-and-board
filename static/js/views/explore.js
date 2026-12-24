@@ -2,7 +2,7 @@
 // sorted into what the library has, wants, skips, and doesn't have in the catalogue.
 import {el, api, agoEl} from "../core.js";
 import {href} from "../route.js";
-import {TABS, ROLE_CHIPS, statusLines, roleText, newViewState, setOpen, roleMatches, rolesNote, truncatedNote, countText, bySeries, missingBySeries, stubRequests, stubLabel}
+import {TABS, ROLE_CHIPS, statusLines, roleText, newViewState, setOpen, roleMatches, rolesNote, truncatedNote, countText, bySeries, missingBySeries, pressText, MORE_TEXT, stubLabel}
   from "../explore.js";
 import {openAddSeries} from "../addseries.js";
 
@@ -161,6 +161,7 @@ export function render(root, params) {
 
     const VS = viewState;
     const groupsBox = el("div", {class: "ex-groups"});
+    const mline = el("div", {class: "muted small"});  // the stubs job's progress: kept when the groups are redrawn
     const chipBar = kind === "person" ? el("div", {class: "ex-chips"}) : null;
     const note = kind === "person" ? rolesNote(v.groups) : "";
 
@@ -203,24 +204,25 @@ export function render(root, params) {
         el("summary", {text: GROUP_NAMES.missing + " (" + n + ")"}));
       if (VS.chip !== "any") { open.append(el("div", {class: "muted small", text: "Issues outside your catalogue have no roles yet. Choose Any to see them."})); return open; }
       if (!n) { open.append(el("div", {class: "muted small", text: "None."})); return open; }
-      const mline = el("div", {class: "muted small"});
+      const stubs = () => startJob("/api/explore/entity/" + encodeURIComponent(kind) + "/" + encodeURIComponent(id) + "/stubs", mline, () => entityPage(true));
       if (!VS.showMissing) {
-        const reqs = stubRequests(m.unfetched);
         open.append(el("div", {class: "muted small"}, plural(n, "issue") + " · ",
-          el("button", {type: "button", class: "small", text: m.unfetched ? "Show (about " + plural(reqs, "request") + ")" : "Show", onclick: () => {
+          el("button", {type: "button", class: "small", text: m.unfetched ? "Show (" + pressText(m.unfetched) + ")" : "Show", onclick: () => {
             VS.showMissing = true;
-            if (m.unfetched) startJob("/api/explore/entity/" + encodeURIComponent(kind) + "/" + encodeURIComponent(id) + "/stubs", mline, () => entityPage(true));
             drawGroups();
+            if (m.unfetched) stubs();
           }})), mline);
         return open;
       }
       open.open = true;
+      const moreBtn = m.unfetched ? el("button", {type: "button", class: "small", text: MORE_TEXT, onclick: () => { moreBtn.disabled = true; stubs(); }}) : null;
       open.append(mline, ...m.series.map((s) => el("div", {class: "ex-sgroup"},
         el("strong", {text: s.name || "?"}), el("span", {class: "muted small", text: " · " + plural(s.rows.length, "issue") + " "}),
         s.volume_id != null ? el("button", {type: "button", class: "small", text: "Add series", onclick: () => openAddSeries(s.name || "", {volume_id: s.volume_id, name: s.name || ""})}) : null,
         el("div", {class: "ex-nums"}, ...s.rows.map((r) => el("span", {class: "badge", title: stubLabel(r.stub),
           text: r.stub.number != null ? "#" + r.stub.number : "no number"}))))));
       if (m.unknown && !m.unfetched) open.append(el("div", {class: "muted small", text: plural(m.unknown, "issue") + " ComicVine gave no details for"}));
+      if (moreBtn) open.append(el("div", {class: "muted small"}, plural(m.unfetched, "issue") + " not fetched yet · ", moreBtn));
       return open;
     }
     put(header(e, "ComicVine " + id), info, line, note ? el("div", {class: "muted small"}, note) : null, seriesBox, chipBar, groupsBox);
@@ -247,7 +249,7 @@ export function render(root, params) {
     for (const m of v.members) counts[m.group] = (counts[m.group] || 0) + 1;
     const missing = v.members.filter((m) => m.group === "missing" && m.series == null && m.number == null).length;
     const stubsLine = el("div", {class: "muted small"});
-    const stubsBtn = missing ? el("button", {type: "button", class: "small", text: "Get details (about " + plural(stubRequests(missing), "request") + ")", onclick: () => {
+    const stubsBtn = missing ? el("button", {type: "button", class: "small", text: "Get details (" + pressText(missing) + ")", onclick: () => {
       stubsBtn.disabled = true;
       startJob("/api/explore/entity/arc/" + encodeURIComponent(id) + "/stubs", stubsLine, () => arcPage(true));
     }}) : null;

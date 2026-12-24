@@ -15,6 +15,7 @@ log = logging.getLogger("mylar-airdcpp")
 CONTINUING_EVERY = 30 * 86400
 ENDED_EVERY = 365 * 86400
 RETRY_FAILED = 86400
+UNREACHABLE_TRIES = 3  # a volume unreachable this many passes in a row is recorded failed, so the pass moves on
 VOLUME_EVERY = 300  # seconds between passes
 _VOLUME_ID = re.compile(r"\d{1,12}")
 
@@ -25,6 +26,7 @@ class VolumePass:
     def __init__(self, cat, cv, cvdb, clock=time.time, today=lambda: date.today().isoformat()):
         self.cat, self.cv, self.cvdb, self.clock, self.today = cat, cv, cvdb, clock, today
         self._wait_until = 0.0  # ComicVine's resume time after a Busy; in memory only
+        self._unreachable = {}  # volume id -> Unreachable results in a row; in memory only
 
     def running(self) -> bool:
         return bool(self.cat.settings_get(self.SETTING, False))
@@ -71,14 +73,22 @@ class VolumePass:
                 self._wait_until = e.resume_at or 0.0
                 break
             except comicvine.ComicVineUnreachable as e:
-                log.warning("Volume pass stopped, ComicVine unreachable: %s", e)  # not this volume's fault
-                break
+                tries = self._unreachable.get(vid, 0) + 1
+                if tries < UNREACHABLE_TRIES:
+                    self._unreachable[vid] = tries
+                    log.warning("Volume pass stopped, ComicVine unreachable: %s", e)  # maybe not this volume's fault
+                    break
+                self._unreachable.pop(vid, None)  # never a usable answer: fail it (retried in a day) and go on
+                log.warning("Volume %s credits failed %d times in a row: %s", vid, tries, e)
+                self.cvdb.volume_failed(vid, self.clock(), str(e))
+                continue
             except Exception as e:
                 msg = str(e) if isinstance(e, comicvine.ComicVineError) else \
                     self.cv._redact("%s: %s" % (type(e).__name__, e))
                 log.warning("Volume %s credits failed: %s", vid, msg)
                 self.cvdb.volume_failed(vid, self.clock(), msg)
                 continue
+            self._unreachable.pop(vid, None)
             done += 1
         return done
 

@@ -82,7 +82,7 @@ _PLURALS = {"issues": "issue", "volumes": "volume", "people": "person", "charact
             "teams": "team", "story_arcs": "story_arc"}
 BACKOFF = (600, 1800, 3600)  # seconds every bucket pauses after the 1st, 2nd, 3rd+ rate-limit reply in a row
 BACKOFF_RESET = 3600  # the step starts over once this long has passed after a pause ended with no new rate limit
-LONG_TIMEOUT = 120  # seconds, for person/character details: long credit lists are slow to come back
+LONG_TIMEOUT = 120  # seconds, for person/character details and volume credits: long lists are slow to come back
 HOUR = 3600
 
 
@@ -256,7 +256,8 @@ class ComicVine:
         """Who is credited in a volume, by kind: {"person": [{"entity_id", "name", "count"}], "character": [...],
         "team", "location", "concept", "object"}. count is the number of the volume's issues they are in."""
         data = self._get("volume/4050-%s" % volume_id,
-                         {"field_list": "id," + ",".join(self.CREDIT_KEYS.values())}, priority)
+                         {"field_list": "id," + ",".join(self.CREDIT_KEYS.values())}, priority,
+                         timeout=LONG_TIMEOUT)  # a long-running volume's credit lists are slow to come back
         try:
             r = data["results"]
             if not isinstance(r, dict):

@@ -97,8 +97,10 @@ When a person opens an entity on the Explore page:
    - `cv_issue_credit` is rebuilt from `cv_issue_details.json` whenever a row is written.
    - A role string is split on commas and lower-cased, so `"writer, artist"` makes two rows.
 5. **Not in catalogue** issues are only ids until the person expands that group. Then the app sends
-   `issues?filter=id:a|b|…` in batches of 100, as Mylar does in production [M], at "user" priority on the issue
-   bucket. The rows are stored in `cv_issue_stub`.
+   `issues?filter=id:a|b|…` in batches of 100, as Mylar does in production [M], at "explore" priority on the issue
+   bucket, at most 10 requests per press ("Show more (up to 10 requests)" carries on; a press while that group's job
+   runs reuses it). The rows are stored in `cv_issue_stub`. Not "user" priority: one press for a big character
+   (Batman, ~25,000 issues) must not drain the hourly issue budget that Add series and filing need.
    - Cost: ~10 requests for ~1,000 issues.
 
 ### 5. Story arcs (step 5a)

@@ -336,7 +336,7 @@ class TestExplore(ExploreCase):
         asked = [i for batch, _ in self.cv.stub_calls for i in batch]
         self.assertEqual(sorted(asked), sorted(ids[1:] + ["9999"]))
         self.assertEqual(len(asked), 250)
-        self.assertTrue(all(len(b) <= 100 and p == "user" for b, p in self.cv.stub_calls))
+        self.assertTrue(all(len(b) <= 100 and p == "explore" for b, p in self.cv.stub_calls))
         self.assertEqual(self.jobs.get(jid)["result"], {"fetched": 250})
         missing = self.groups()["missing"]
         self.assertEqual(missing[0]["stub"]["volume_name"], "Vol 1001")
@@ -357,6 +357,58 @@ class TestExplore(ExploreCase):
         self.assertEqual(self.db.missing_without_stub("arc", "55"), [])
         missing = [m for m in self.ex.arc_view("55")["members"] if m["group"] == "missing"]
         self.assertEqual([m["series"] for m in missing], ["Vol 70", "Vol 71"])
+
+    def test_stubs_capped_per_press(self):
+        # one press sends at most STUB_PRESS requests (1,000 ids) at "explore" priority, so the issue bucket keeps
+        # room for user and filing; the rest stay unfetched for "Show more"
+        self.assertEqual(explore.STUB_PRESS, 10)
+        ids = [str(1000 + n) for n in range(1250)]
+        self.link(ids)
+        jid = self.ex.fetch_stubs("person", "40439")
+        self.assertEqual(len(self.cv.stub_calls), 10)
+        self.assertTrue(all(p == "explore" for _, p in self.cv.stub_calls))
+        self.assertEqual(self.jobs.get(jid)["result"], {"fetched": 1000})
+        self.assertEqual(len(self.db.missing_without_stub("person", "40439")), 250)
+        self.cv.stub_calls.clear()
+        self.ex.fetch_stubs("person", "40439")  # "Show more"
+        self.assertEqual(len(self.cv.stub_calls), 3)
+        self.assertEqual(self.db.missing_without_stub("person", "40439"), [])
+
+    def test_stubs_press_reuses_running_job(self):
+        import threading
+        self.link(["5", "6"])
+        go, started = threading.Event(), threading.Event()
+        calls = []
+
+        def slow(ids, priority="user"):
+            calls.append(list(ids))
+            started.set()
+            go.wait(5)
+            return []
+        self.cv.issues_by_ids = slow
+        jobs = explore.Jobs(clock=lambda: self.now, sleep=self.slept.append)
+        ex = explore.Explore(self.cat, self.cv, self.db, self.fetcher, jobs, clock=lambda: self.now)
+        a = ex.fetch_stubs("person", "40439")
+        self.assertTrue(started.wait(5))
+        b = ex.fetch_stubs("person", "40439")
+        self.assertEqual(a, b)  # a second press while the first runs: the same job, no second request
+        other = ex.fetch_stubs("person", "7")  # another entity's group is its own job
+        self.assertNotEqual(other, a)
+        go.set()
+        for _ in range(500):
+            if jobs.get(a)["state"] == "done" and jobs.get(other)["state"] == "done":
+                break
+            threading.Event().wait(0.01)
+        self.assertEqual(jobs.get(a)["state"], "done")
+        self.assertEqual(calls, [["5", "6"]])
+        self.link(["8"])
+        c = ex.fetch_stubs("person", "40439")
+        self.assertNotEqual(c, a)  # finished: a new press is a new job
+        for _ in range(500):
+            if jobs.get(c)["state"] == "done":
+                break
+            threading.Event().wait(0.01)
+        self.assertEqual(calls[-1], ["8"])
 
     def test_stub_not_returned_is_not_asked_again(self):
         self.link(["5"])
@@ -727,6 +779,20 @@ class TestJobs(unittest.TestCase):
                 break
             threading.Event().wait(0.01)
         self.assertEqual(jobs.get(jid)["result"], {"ok": True})
+
+    def test_reuse_only_while_running(self):
+        import threading
+        go = threading.Event()
+        jobs = explore.Jobs()
+        a = jobs.submit("t", lambda: go.wait(5) and {"ok": True}, reuse=True)
+        self.assertEqual(jobs.submit("t", lambda: {"ok": 2}, reuse=True), a)
+        self.assertNotEqual(jobs.submit("t", lambda: {"ok": 3}), a)  # without reuse: always a new job
+        go.set()
+        for _ in range(500):
+            if jobs.get(a)["state"] == "done":
+                break
+            threading.Event().wait(0.01)
+        self.assertNotEqual(jobs.submit("t", lambda: {"ok": 4}, reuse=True), a)
 
 
 if __name__ == "__main__":
