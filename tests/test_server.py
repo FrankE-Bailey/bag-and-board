@@ -712,6 +712,14 @@ class TestServer(unittest.TestCase):
         self.start()
         self.assertEqual(self.call("/api/series/add", {"volume_id": "17993"})[0], 503)
 
+    def test_adding_a_series_wakes_the_library(self):
+        lib = FakeLibrary()
+        self.start(cv=FakeCV(), library=lib)
+        self.assertEqual(self.call("/api/series/add", {"volume_id": "17993"})[0], 200)
+        self.assertEqual(lib.woken, 1)
+        self.assertEqual(self.call("/api/series/add", {"volume_id": "17993"})[0], 409)
+        self.assertEqual(lib.woken, 1)
+
     def test_add_series_takes_a_format(self):
         self.start(cv=FakeCV(), library=FakeLibrary())
         self.assertEqual(self.call("/api/series/add", {"volume_id": "17993", "format": "trade"})[0], 200)

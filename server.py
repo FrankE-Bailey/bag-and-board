@@ -243,7 +243,10 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
             if fmt is not None and fmt not in catalogue_mod.FORMATS:
                 raise ApiError(400, "format is one of %s" % ", ".join(catalogue_mod.FORMATS))
             try:
-                return {"ok": True, "message": trades.add_from_cv(cv, catalogue, roots(), vid, fmt, feed)}
+                message = trades.add_from_cv(cv, catalogue, roots(), vid, fmt, feed)
+                if library is not None:
+                    library.wake()
+                return {"ok": True, "message": message}
             except trades.AddError as e:
                 raise ApiError(e.status, str(e))
         if path == "/api/backups" and method in ("GET", "POST"):

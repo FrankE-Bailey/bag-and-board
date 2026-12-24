@@ -374,6 +374,68 @@ class TestLibraryIndex(IndexCase):
         self.assertEqual({r["path"] for r in self.cat.files() if r["issue_id"] == "a1"}, {new})
         self.assertEqual(ix.scans(), [])
 
+    def test_rematch_a_folder_after_its_series_got_it(self):
+        self.standard()
+        ix = self.index()
+        ix.run_once()
+        other = os.path.join(self.lib, "Other")
+        self.cat.set_series_fields("B", {"location": other})
+        r = ix.rematch(other)
+        self.assertEqual(r["matched"], 1)
+        self.assertEqual(r["left"], [])
+        self.assertEqual(ix.status()["unmatched"], 0)
+
+    def test_rematch_leaves_what_still_doesnt_match(self):
+        self.standard()
+        ix = self.index()
+        ix.run_once()
+        other = os.path.join(self.lib, "Other")
+        r = ix.rematch(other)
+        self.assertEqual(r, {"matched": 0, "left": [{"path": os.path.join(other, "x 001.cbz"),
+                                                      "reason": "folder isn't a series"}]})
+
+    def test_rematch_takes_the_variants_subfolder_too(self):
+        self.standard()
+        v = self.put(os.path.join(self.lib, "Other", "Variants"), "x 001 (VC - Foo).cbz", 1500)
+        ix = self.index()
+        ix.run_once()
+        other = os.path.join(self.lib, "Other")
+        self.cat.set_series_fields("B", {"location": other})
+        self.assertEqual(ix.rematch(other)["matched"], 2)
+        self.assertEqual(ix.row(li._key(v))["issue_id"], "b1")
+
+    def test_rematch_survives_a_running_pass(self):
+        self.standard()
+        ix = self.index()
+        ix.run_once()
+        x = os.path.join(self.lib, "Other", "x 001.cbz")
+        other = os.path.dirname(x)
+        reached, release = threading.Event(), threading.Event()
+
+        def walk(top, onerror=None):  # the second pass is held mid-walk while the folder is linked
+            for step in os.walk(top, onerror=onerror):
+                yield step
+            reached.set()
+            release.wait(10)
+        ix.walk = walk
+        t = threading.Thread(target=ix.run_once)
+        t.start()
+        self.assertTrue(reached.wait(10))
+        self.cat.set_series_fields("B", {"location": other})
+        ix.rematch(other)
+        release.set()
+        t.join(10)
+        self.assertEqual({r["issue_id"] for r in self.cat.files() if r["path"] == x}, {"b1"})
+        self.assertEqual(ix.status()["unmatched"], 0)
+
+    def test_rematch_spelling(self):
+        self.standard()
+        ix = self.index()
+        ix.run_once()
+        other = os.path.join(self.lib, "Other")
+        self.cat.set_series_fields("B", {"location": other})
+        self.assertEqual(ix.rematch(other.upper().replace("\\", "/") + "/")["matched"], 1)
+
     def test_unreadable_root_keeps_last_index(self):
         self.standard()
         ix = self.index()

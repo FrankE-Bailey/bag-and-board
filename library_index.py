@@ -65,6 +65,12 @@ def _in_variants_folder(path: str) -> bool:
     return variants.is_variant_folder(os.path.basename(os.path.dirname(path)))
 
 
+def _folder_of(path: str) -> str:
+    """The folder a file belongs to for matching: a variants folder's files belong to its parent."""
+    folder = os.path.dirname(path)
+    return os.path.dirname(folder) if _in_variants_folder(path) else folder
+
+
 def _as_comic(name: str) -> str:
     stem, ext = os.path.splitext(name)
     return stem + _PARSE_EXT.get(ext.lower(), ext)
@@ -121,10 +127,7 @@ def match_file(path: str, idx: SeriesIndex):
     a = idx.assignments.get(_key(path))
     if a:
         return a[0], a[1], 1 if a[2] else 0, "assigned", None
-    folder = os.path.dirname(path)
-    if _in_variants_folder(path):
-        folder = os.path.dirname(folder)
-    cid = idx.by_folder.get(_key(folder))
+    cid = idx.by_folder.get(_key(_folder_of(path)))
     if cid is None:
         return None, None, None, None, "folder isn't a series"
     return match_in_series(os.path.basename(path), cid, idx)
@@ -464,6 +467,24 @@ class LibraryIndex:
                 raise ValueError("issue %s isn't in that series" % issue_id)
             self.cat.set_assignment(key, comic_id, issue_id, annual)
             self._put(dict(r, comic_id=comic_id, issue_id=issue_id, annual=annual, how="assigned", reason=None))
+
+    def rematch(self, folder: str) -> dict:
+        """Match again the indexed files in one folder (and its variant-cover subfolder), now: for a folder
+        just given to a series. {"matched": n, "left": [{"path", "reason"}, ...]}."""
+        want = _key(folder)
+        with self.edit_lock:
+            idx = SeriesIndex.build(*self.cat.index_inputs())
+            with self.lock:
+                rows = [r for r in self.rows.values() if _key(_folder_of(r["path"])) == want]
+            matched, left = 0, []
+            for r in rows:
+                cid, iid, annual, how, reason = match_file(r["path"], idx)
+                self._put(dict(r, comic_id=cid, issue_id=iid, annual=annual, how=how, reason=reason))
+                if iid:
+                    matched += 1
+                else:
+                    left.append({"path": r["path"], "reason": reason})
+        return {"matched": matched, "left": left}
 
     # --- answers -------------------------------------------------------------
     def row(self, key: str):
