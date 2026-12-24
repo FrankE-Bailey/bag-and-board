@@ -29,6 +29,15 @@ def _items(details):
                 yield kind, str(it["id"]), it
 
 
+def _name(v):
+    """A usable name: str stays, a number becomes its text, anything else (dict, list, bool, None) is no name."""
+    if isinstance(v, str):
+        return v
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        return str(v)
+    return None
+
+
 def credit_rows(details: dict) -> list:
     """Sorted, deduplicated (kind, entity_id, role); only people carry a role."""
     out = set()
@@ -42,5 +51,5 @@ def names(details: dict) -> list:
     """(kind, entity_id, name) for each credited entity, once each."""
     out = {}
     for kind, eid, it in _items(details):
-        out.setdefault((kind, eid), it.get("name"))
+        out.setdefault((kind, eid), _name(it.get("name")))
     return [(k, i, n) for (k, i), n in sorted(out.items())]

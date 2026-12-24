@@ -100,6 +100,38 @@ class CatalogueCreditsTest(unittest.TestCase):
         self.assertEqual(rows[("person", "40439")], ("Fetched Name", 5.0))
         self.assertEqual(rows[("team", "5")], ("JLA", None))
 
+    def test_non_string_name_still_saves(self):
+        d = {"person_credits": [{"id": 3, "name": {"x": 1}, "role": "Writer"}, {"id": 4, "name": 12}]}
+        self.assertEqual(credits.names(d), [("person", "3", None), ("person", "4", "12")])
+        self.cat.cache_cv_issue("10", d, 1.0)
+        self.assertEqual(len(self.sql("select 1 from cv_issue_details where issue_id = '10'")), 1)
+        self.assertEqual(self.credit_rows(), [("person", "3", "writer"), ("person", "4", "")])
+        self.assertEqual(self.sql("select name from cv_entity where entity_id = '3'"), [(None,)])
+
+    def test_rebuild_in_batches(self):
+        for n in range(450):
+            self.cat.cache_cv_issue(str(n), {"character_credits": [{"id": n, "name": "c%d" % n}]}, 1.0)
+        c = store.open_db(self.path)
+        with c:
+            c.execute("delete from cv_issue_credit")
+        c.close()
+        writes = []
+        real = self.cat._write
+        self.cat._write = lambda fn: (writes.append(1), real(fn))[1]
+        self.assertEqual(self.cat.rebuild_cv_credits(), 450)
+        self.assertEqual(len(writes), 3)
+        self.assertEqual(self.sql("select count(distinct issue_id) from cv_issue_credit"), [(450,)])
+
+    def test_rebuild_skips_bad_json(self):
+        self.cat.cache_cv_issue("10", {"team_credits": [{"id": 5, "name": "JLA"}]}, 1.0)
+        c = store.open_db(self.path)
+        with c:
+            c.execute("update cv_issue_details set json = '{bad'")
+        c.close()
+        with self.assertLogs("catalogue", "WARNING"):
+            self.assertEqual(self.cat.rebuild_cv_credits(), 0)
+        self.assertEqual(self.credit_rows(), [("team", "5", "")])
+
 
 if __name__ == "__main__":
     unittest.main()

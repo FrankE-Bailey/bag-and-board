@@ -17,6 +17,7 @@ import cvdb
 import store
 
 log = logging.getLogger(__name__)
+CREDIT_BATCH = 200
 ONGOING_WINDOW = 365  # days: a series with an issue dated this close to today is ongoing
 ONGOING_EVERY = 7 * 86400.0  # how often ongoing series are checked on ComicVine
 ENDED_EVERY = 90 * 86400.0
@@ -748,17 +749,29 @@ class Catalogue:
         self._write(w)
 
     def rebuild_cv_credits(self) -> int:
-        """Re-derive every issue's credit rows from its stored details; returns how many issues were done."""
-        def w(c):
-            rows = c.execute("select issue_id, json from cv_issue_details").fetchall()
-            for issue_id, raw in rows:
+        """Re-derive every issue's credit rows from its stored details, CREDIT_BATCH issues per write so the write
+        lock is never held for the whole cache; returns how many issues were done."""
+        ids = self._read(lambda c: [r[0] for r in c.execute("select issue_id from cv_issue_details order by 1")])
+        done = 0
+        for i in range(0, len(ids), CREDIT_BATCH):
+            chunk = ids[i:i + CREDIT_BATCH]
+            raws = self._read(lambda c: c.execute(
+                "select issue_id, json from cv_issue_details where issue_id in (%s)" % ",".join("?" * len(chunk)),
+                chunk).fetchall())
+            parsed = []
+            for issue_id, raw in raws:
                 try:
-                    d = json.loads(raw)
+                    parsed.append((issue_id, json.loads(raw)))
                 except ValueError:
-                    d = {}
-                _write_credits(c, issue_id, d)
-            return len(rows)
-        return self._write(w)
+                    log.warning("ComicVine details for issue %s are not valid JSON; its credits are left as they were",
+                                issue_id)
+
+            def w(c, parsed=parsed):
+                for issue_id, d in parsed:
+                    _write_credits(c, issue_id, d)
+            self._write(w)
+            done += len(parsed)
+        return done
 
     def cv_issue_versions(self) -> dict:
         """issue id -> fields_version of every stored details row."""
