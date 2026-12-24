@@ -6,7 +6,7 @@ independent of the others except where noted. Same ground rules as the core spec
 journal + Recycle Bin, secrets never shown or logged, position-3 only, ComicVine budget respected).
 
 **Recommended order.** F search extras → G notifications → H remote access → I reading (needs H for tablets) →
-J story arcs and reading lists → K more sources. Two Mylar features are deliberately dropped (end of document).
+J story arcs and reading lists → K more sources → L drop folder. Two Mylar features are deliberately dropped (end of document).
 
 ---
 
@@ -74,6 +74,12 @@ J story arcs and reading lists → K more sources. Two Mylar features are delibe
 - **GetComics (direct download):** optional, off by default; scrapes the post page for the main download link and
   downloads over HTTPS into staging. Fragile by nature: a parse failure turns the source off with a clear message.
 - Tests: Torznab XML parsing, qBittorrent API fakes (add, progress, complete), GetComics parser fixtures.
+
+## L. Drop folder
+- Mylar's check-folder / manual post-process: a setting `drop_folder`; every few minutes its comic files are matched
+  to catalogue issues (`matcher` + the library index's rules) and filed through the normal filing order (sniff,
+  check, convert, tag, place). Files that don't match stay where they are and are listed on the Unmatched page with
+  an Assign button. Useful for files fetched outside the app.
 
 ---
 
