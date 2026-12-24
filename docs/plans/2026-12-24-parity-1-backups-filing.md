@@ -15,6 +15,8 @@ existing Filer, Journal, ComicVine client, CatalogueRefresh and server. The Jour
 
 **Spec:** `docs/specs/2026-12-24-mylar-parity-core-design.md` (revision 3, adf3609) — sections 0a, 0b, 1, 2.
 
+**Approved** by the Opus adjudicator standing in for Frank, with P1–P6 and S1–S5 applied.
+
 ## Global Constraints
 
 - Standard library only. Pages build DOM with `el()`; `grep -rc innerHTML static/js` sums to 0.
@@ -82,15 +84,21 @@ existing Filer, Journal, ComicVine client, CatalogueRefresh and server. The Jour
 - `Journal.created(batch, path, park_dir)` — records op `created` (src=path, dst=park_dir). Undo moves `path`
   into `park_dir` (made if needed, `safe_move`, name kept; on clash suffix ` (2)`); a missing file → problem
   "<path> is no longer there; left as it is".
-- `Journal.retag(batch, path, previous: bytes | None)` — op `retag`, src=path, dst=base64 of previous bytes or
-  `""` for none. Undo calls `self._write_info(path, previous)` (constructor kwarg `write_info=None`, a callable
+- Migration 9 (shared with Task 5, which adds its tables to the same migration) adds `create table journal_blobs
+  (entry_id integer primary key, data blob not null)` [P3].
+- `Journal.retag(batch, path, previous: bytes | None)` — op `retag`, src=path, dst=`"none"` or `"blob"`; when
+  there are previous bytes they are zlib-compressed into `journal_blobs` keyed by the entry id. `batches()` never
+  reads `journal_blobs`. Undo reads the blob and calls `self._write_info(path, previous)` (constructor kwarg `write_info=None`, a callable
   `(zip_path, bytes|None) -> None`, wired to `comicinfo.restore`); if the file is gone → problem
   "<path> was renamed, converted or removed since; its old ComicInfo.xml wasn't put back".
+- `Journal.entries(batch_id) -> list[dict(op, src, dst)]` for one batch; `Filer.undo` uses it instead of
+  `batches(10**6)` [P3].
 - `describeBatch` renders kinds convert/tag/import with the batch title as given ("Converted 12 files in …").
 
 - [ ] **Step 1: Failing tests** `TestCreatedAndRetag`: batch("convert") accepted; created+undo moves the file to
   park; retag+undo calls write_info with the original bytes (and with None for `""`); missing file → problem text
-  above. Node: `describeBatch({kind:"convert", title:"Converted 2 files in X"})` contains that title.
+  above; `test_batches_hold_no_blobs` (a retag with 50 KB previous bytes: `batches()` JSON is under 2 KB and has
+  no blob); `Journal.entries` returns only that batch. Node: `describeBatch({kind:"convert", title:"Converted 2 files in X"})` contains that title.
 - [ ] **Step 2: Run** → FAIL.
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run** `tests.test_journal`, node tests → PASS.
@@ -155,7 +163,8 @@ existing Filer, Journal, ComicVine client, CatalogueRefresh and server. The Jour
 `catalogue.py` (cache + tag_later accessors). Test `tests/test_comicinfo.py`, `tests/test_comicvine.py`.
 
 **Interfaces — Produces:**
-- Migration 9: `create table cv_issue_details (issue_id text primary key, json text not null, fetched_at real
+- Migration 9 (also holds Task 2's `journal_blobs`; Task 2 creates the migration, Task 5 appends to it before
+  either ships): `create table cv_issue_details (issue_id text primary key, json text not null, fetched_at real
   not null); create table tag_later (comic_id text, issue_id text, annual integer, path text, at real,
   primary key (comic_id, issue_id, annual));`
 - `ComicVine.ISSUE_FIELDS = "id,name,issue_number,description,cover_date,store_date,person_credits,
@@ -196,18 +205,27 @@ existing Filer, Journal, ComicVine client, CatalogueRefresh and server. The Jour
 - `comicinfo.Tagger(cat, cv, clock)` with `prefetch(issue_id)` (background single worker thread; fetch at
   `priority="filing"` unless cached; failures logged quietly) and `xml(info, comic_id, issue_id, annual,
   page_count, fmt) -> (bytes, full: bool)` using only the cache.
-- `Filer(..., convert=lambda: True, tag=lambda: True, tagger=None)`. In `file()`, after `unpack`, each comic path
-  goes through `fix_extension` first. In `_one`: check → confirm (unchanged) → if `.cbr` and `convert()`:
-  `to_cbz` in staging; on ConvertError say "kept as CBR: <why>" and continue with the CBR; on success the CBR is
-  deleted from staging (it never reached the library) → if `.cbz` and `tag()` and tagger: `write` the xml; if not
-  `full` or write fails → `cat.tag_later_add(...)` after placing (path = target) → place as today.
+- `Filer(..., convert=lambda: True, tag=lambda: True, tagger=None)`. Conversion and tagging happen only when
+  `position() >= 3` [P6]. In `file()`, after `unpack`, each comic path goes through `fix_extension` first.
+- New order in `_one` [P1][P2]: check → confirm → `decide()` (unchanged: "not better" bins the download without
+  converting) → the existing-target `filecmp` test against the **as-downloaded** file (identical → binned, as
+  today) → convert (if `.cbr`, `convert()` and position 3): `to_cbz` in staging; ConvertError → say "kept as CBR:
+  <why>" and go on with the CBR; success → the CBR is deleted from staging (it never reached the library) → tag
+  (if `.cbz`, `tag()`, tagger, position 3): `write` the xml → **recompute** `name`, extension, `size` and
+  `library_index.describe()` from the converted/tagged file → render the target name and place as today; after
+  placing, if the tag wasn't `full` or the write failed, `cat.tag_later_add(..., path=target)`.
+- Files found in staging after a restart (`_orphans`) were never prefetched: they get basic tags and a
+  `tag_later` entry; that is expected [S4].
 - `DownloadManager(..., on_queued=None)`: called with `(issue_id)` after a successful `queue`.
 
 - [ ] **Step 1: Failing tests** (FilerCase with a fake tagger and stub converter injected via module attrs):
   `test_cbr_is_filed_as_cbz_and_tagged` (library gets `.cbz` with our ComicInfo, staging empty),
   `test_conversion_failure_files_cbr` (outcome filed, message contains "kept as CBR"),
   `test_misnamed_rar_is_converted` (`x.cbz` with RAR magic → converted, not held),
-  `test_basics_tag_goes_to_tag_later`, `test_switches_off` (convert/tag False → CBR filed untouched, no
+  `test_basics_tag_goes_to_tag_later`, `test_filed_name_and_size_are_the_cbz` (library file ends `.cbz`;
+  `lib.note` got the CBZ's size) [P1], `test_redownload_of_filed_issue_is_binned` (same CBR filed twice → second
+  binned, not held) [P2], `test_position_2_files_untouched` (no conversion, no tag) [P6],
+  `test_orphan_gets_basics_and_tag_later` [S4], `test_switches_off` (convert/tag False → CBR filed untouched, no
   ComicInfo written), downloads: `on_queued` called with the issue id once.
 - [ ] **Step 2: Run** `tests.test_filing tests.test_downloads` → FAIL.
 - [ ] **Step 3: Implement**; server wires `Tagger(cat, cv)`, `on_queued=tagger.prefetch`, the two settings
@@ -231,14 +249,21 @@ existing Filer, Journal, ComicVine client, CatalogueRefresh and server. The Jour
     estimate = untagged files / max(1, per_hour - FLOORS["bulk"]).
   - `start(kind: "convert"|"tag", comic_id: str|None, limit: int=50) -> bool` (False if one is running);
     runs in a thread, one file at a time.
+  - Every per-file step runs holding `filer.lock` (passed in as `lock`), released between files [P4]; the tools
+    act only at position 3, and `tag_later_pass`/`tidy_originals` are no-ops below it [P6].
   - convert run: batch `convert` titled "Converted <n> files in <series>" (or "in <k> series"); per file: free
     space on that drive < `min_free_gb` → stop, say "stopped: less than N GB free on Q:"; `.cbz` of the same
-    stem exists → skip; `to_cbz` into a temp under the drive's originals folder; `journal.move(original →
-    <root>\.bagboard-originals\<batch>\<relative path>)`, `journal.created(new_cbz, park)`; tell the index
-    (`lib.note`/rescan of that file). Errors per file (locked, ConvertError) are listed and the batch continues.
+    stem exists → skip. Order [P5]: `to_cbz` writes **beside the source** (its documented interface; the
+    `.partial` name until verified) → `os.replace` into place → `journal.created(new_cbz, park)` at once →
+    `journal.move(original → <root>\.bagboard-originals\<batch>\<relative path>)`; if that path would reach
+    `filing.MAX_PATH`, use `<batch>\<n>-<basename>` (the journal records the real original path) [S1]. If moving
+    the original fails (locked by a reader), the new CBZ is moved to the park folder (journalled) and the file is
+    listed as skipped [S3]. On start the tool deletes leftover `*.cbz.partial` files it finds in the series it
+    works on. Tell the index after each file and after an undo (`lib.note` with new size/mtime; `lib.wake()`)
+    [S2]. Errors per file are listed and the batch continues.
   - tag run: batch `tag`; per file: previous = `comicinfo.read`; CV details at `priority="bulk"` (cache first);
     `ComicVineBusy` → stop quietly, say "paused: ComicVine budget"; `write`; `journal.retag(batch, path,
-    previous)`.
+    previous)`; `lib.note` with the new size/mtime [S2].
   - `tag_later_pass(limit=20)` — same as tag for `tag_later` rows, called by CatalogueRefresh after its passes.
   - `tidy_originals(now)` — folders under each root's `.bagboard-originals` older than `originals_keep_days` go
     to the Recycle Bin; daily, from the same thread as backups' scheduler tick.
@@ -248,9 +273,13 @@ existing Filer, Journal, ComicVine client, CatalogueRefresh and server. The Jour
 - [ ] **Step 1: Failing tests**: `test_convert_batch_and_undo` (2 CBRs → 2 CBZs, originals in
   `.bagboard-originals/<batch>/…`, undo restores CBRs and parks CBZs), `test_existing_cbz_skipped`,
   `test_low_space_stops` (free_bytes stub below floor → nothing converted, message), `test_locked_file_skipped`
-  (to_cbz raising PermissionError for one file → other converted, journal lists only it),
+  (the move of one original raises PermissionError after its CBZ was made → that CBZ parked, the CBR untouched,
+  the other file converted) [S3],
   `test_tag_batch_and_undo` (previous ComicInfo restored), `test_tag_stops_on_budget`, `test_tag_later_pass`,
-  `test_tidy_originals_age`, `test_summary_estimate`, `test_index_skips_originals` (a file under
+  `test_tidy_originals_age`, `test_summary_estimate`, `test_waits_for_filer_lock` (lock held by the test → no
+  file changes until released) [P4], `test_crash_after_cbz_before_move_undoes_cleanly` (move of original raises
+  after the CBZ is in place → undo leaves only the CBR) [P5], `test_long_original_path_flattened` [S1],
+  `test_position_2_noop` [P6], `test_index_skips_originals` (a file under
   `.bagboard-originals` never appears in index rows — the existing dot-folder rule; pin it).
 - [ ] **Step 2: Run** `tests.test_tools` → FAIL.
 - [ ] **Step 3: Implement.**
@@ -281,5 +310,6 @@ after Rename files), `static/js/views/work.js` (convert view), `static/js/views/
 - [ ] **Step 2:** Dev server (launcher `T:\AI\tmp\claude\s\001094334209\scratchpad\launch\dev_trades.py` pointed
   at the main checkout, scratch staging/library/bin, logins stripped): Back up now creates a file in the scratch
   backup folder; a scratch CBR in staging files as CBZ with ComicInfo (basics, no CV key in dev); Convert & tag
-  converts a scratch-library CBR and Filing history undo restores it.
+  converts a scratch-library CBR and Filing history undo restores it; a misnamed-RAR `.cbz` files as a CBZ; a tag
+  batch on scratch files is undone and the old ComicInfo.xml comes back [S5].
 - [ ] **Step 3:** Ledger the results; commit any fixes RED→GREEN.
