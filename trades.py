@@ -110,7 +110,7 @@ class AddError(Exception):
         self.status = status
 
 
-def add_from_cv(cv, cat, roots, volume_id: str, fmt=None, feed=None) -> str:
+def add_from_cv(cv, cat, roots, volume_id: str, fmt=None, feed=None, priority: str = "user") -> str:
     """Add a ComicVine volume as a series with its issues, its folder made from the naming rules under the first
     library folder; its format is the guess (source cv) unless fmt says otherwise (source you). The message."""
     import comicvine
@@ -124,8 +124,8 @@ def add_from_cv(cv, cat, roots, volume_id: str, fmt=None, feed=None) -> str:
     if not rts:
         raise AddError(503, "There's no library folder to put a new series in")
     try:
-        vol = cv.volume(volume_id)
-        issues = cv.volume_issues(volume_id)
+        vol = cv.volume(volume_id, priority=priority)
+        issues = cv.volume_issues(volume_id, priority=priority)
     except comicvine.ComicVineBusy as e:
         raise AddError(503, str(e))
     except comicvine.ComicVineError as e:

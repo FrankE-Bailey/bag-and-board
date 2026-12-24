@@ -242,7 +242,7 @@ class FakeCV:
     def __init__(self, by_volume=None, fail=None):
         self.by_volume, self.fail, self.calls = by_volume or {}, fail or {}, []
 
-    def volume_issues(self, vid):
+    def volume_issues(self, vid, priority="user"):
         self.calls.append(vid)
         if vid in self.fail:
             raise self.fail[vid]
@@ -972,13 +972,13 @@ class TrCV:
     def __init__(self, found=None, busy=False):
         self.found, self.busy, self.searched = found or [], busy, []
 
-    def volume_issues(self, vid):
+    def volume_issues(self, vid, priority="user"):
         return [cvi(vid + "-1", "1", "2018-01-01")]
 
-    def volume(self, vid):
+    def volume(self, vid, priority="user"):
         return next(dict(v) for v in self.found if v["volume_id"] == vid)
 
-    def search_volumes(self, name, limit=20):
+    def search_volumes(self, name, limit=20, priority="user"):
         self.searched.append(name)
         if self.busy:
             raise comicvine.ComicVineBusy("busy")

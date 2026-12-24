@@ -58,6 +58,11 @@ def _fetch(url: str) -> dict:
         return json.load(r)
 
 
+# Calls left this hour below which each kind of work stops, so background passes always leave room for what a
+# person is doing (spec 0a). "user" stops only when the budget is spent.
+FLOORS = {"user": 0, "filing": 10, "releases": 30, "refresh": 40, "import": 60, "bulk": 80}
+
+
 class ComicVine:
     def __init__(self, api_key: str, fetch=None, clock=time.monotonic, sleep=time.sleep,
                  per_hour: int = 180, gap: float = 1.1):
@@ -74,8 +79,21 @@ class ComicVine:
                 text = text.replace(k, "***")
         return text
 
-    def _get(self, path: str, params: dict) -> dict:
+    def remaining(self) -> int:
+        """Requests left in the current rolling hour."""
+        with self._lock:
+            now = self.clock()
+            return self.per_hour - sum(1 for t in self._sent if now - t < 3600)
+
+    def _get(self, path: str, params: dict, priority: str = "user") -> dict:
+        if priority not in FLOORS:
+            raise ValueError("unknown ComicVine priority %r" % priority)
         with self._lock:  # one request at a time, so the gap and the hourly budget hold across threads
+            if priority != "user":
+                now = self.clock()
+                left = self.per_hour - sum(1 for t in self._sent if now - t < 3600)
+                if left <= FLOORS[priority]:
+                    raise ComicVineBusy("ComicVine budget kept for other work (%d left this hour)" % left)
             return self._get_locked(path, params)
 
     def _get_locked(self, path: str, params: dict) -> dict:
@@ -114,30 +132,30 @@ class ComicVine:
                 "publisher": pub.get("name"), "issues": int(r.get("count_of_issues") or 0),
                 "cover_url": img.get("small_url"), "deck": r.get("deck")}
 
-    def search_volumes(self, name: str, limit: int = 20) -> list:
+    def search_volumes(self, name: str, limit: int = 20, priority: str = "user") -> list:
         """Volumes (series) whose name matches, as ComicVine ranks them."""
         data = self._get("search", {"resources": "volume", "query": name, "limit": limit,
-                                    "field_list": self.VOLUME_FIELDS})
+                                    "field_list": self.VOLUME_FIELDS}, priority)
         try:
             return [self._volume(r) for r in data.get("results") or []]
         except (KeyError, TypeError, AttributeError, ValueError) as e:
             raise ComicVineError("ComicVine sent an unexpected reply (%s)" % type(e).__name__) from None
 
-    def volume(self, volume_id: str) -> dict:
+    def volume(self, volume_id: str, priority: str = "user") -> dict:
         """One volume (series), with the same keys as a search_volumes result."""
-        data = self._get("volume/4050-%s" % volume_id, {"field_list": self.VOLUME_FIELDS})
+        data = self._get("volume/4050-%s" % volume_id, {"field_list": self.VOLUME_FIELDS}, priority)
         try:
             return self._volume(data["results"])
         except (KeyError, TypeError, AttributeError, ValueError) as e:
             raise ComicVineError("ComicVine sent an unexpected reply (%s)" % type(e).__name__) from None
 
-    def volume_issues(self, volume_id: str) -> list:
+    def volume_issues(self, volume_id: str, priority: str = "user") -> list:
         """Every issue ComicVine lists for a volume (a series), oldest id first."""
         out, offset = [], 0
         while True:
             data = self._get("issues", {"filter": "volume:%s" % volume_id,
                                         "field_list": "id,issue_number,cover_date,store_date,image,name",
-                                        "sort": "id:asc", "limit": PAGE, "offset": offset})
+                                        "sort": "id:asc", "limit": PAGE, "offset": offset}, priority)
             try:
                 results = data.get("results") or []
                 for r in results:

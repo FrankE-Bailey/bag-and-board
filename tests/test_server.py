@@ -62,15 +62,15 @@ class FakeCovers:
 
 
 class FakeCV:
-    def volume(self, vid):
+    def volume(self, vid, priority="user"):
         return dict(volume_id=vid, name="Invincible", start_year="2003", publisher="Image", issues=2,
                     cover_url="https://cv/s.jpg")
 
-    def volume_issues(self, vid):
+    def volume_issues(self, vid, priority="user"):
         return [{"issue_id": "i%d" % n, "number": str(n), "cover_date": "2003-0%d-01" % n, "store_date": None,
                  "cover_url": None, "name": None} for n in (1, 2)]
 
-    def search_volumes(self, name, limit=20):
+    def search_volumes(self, name, limit=20, priority="user"):
         return [dict(volume_id="A", name="Series A", start_year="2020", publisher="Pub A", issues=6, cover_url=None),
                 dict(volume_id="17993", name="Invincible", start_year="2003", publisher="Image", issues=145,
                      cover_url="https://cv/s.jpg")]

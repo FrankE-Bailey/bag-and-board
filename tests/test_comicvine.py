@@ -159,3 +159,40 @@ class TestSearchVolumes(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestBudget(unittest.TestCase):
+    """Spec 0a: background work leaves ComicVine calls for what a person is doing."""
+    def make(self):
+        self.now = 0.0
+
+        def fetch(url):
+            self.now += 2
+            return {"status_code": 1, "error": "OK", "results": {"id": 1, "name": "X", "publisher": None,
+                                                                 "count_of_issues": 1, "image": None}}
+        return comicvine.ComicVine("KEY", fetch=fetch, clock=lambda: self.now, sleep=lambda s: None, per_hour=100)
+
+    def spend(self, cv, n):
+        for _ in range(n):
+            cv.volume("1")
+
+    def test_remaining(self):
+        cv = self.make()
+        self.spend(cv, 15)
+        self.assertEqual(cv.remaining(), 85)
+
+    def test_floors(self):
+        cv = self.make()
+        self.spend(cv, 21)
+        self.assertEqual(cv.remaining(), 79)
+        with self.assertRaises(comicvine.ComicVineBusy):
+            cv.volume("1", priority="bulk")
+        cv.volume("1", priority="refresh")
+        self.spend(cv, 77)
+        cv.volume("1", priority="user")  # a person's own action only stops at 0
+        with self.assertRaises(ValueError):
+            cv.volume("1", priority="whenever")
+
+    def test_floor_values(self):
+        self.assertEqual(comicvine.FLOORS, {"user": 0, "filing": 10, "releases": 30, "refresh": 40, "import": 60,
+                                            "bulk": 80})

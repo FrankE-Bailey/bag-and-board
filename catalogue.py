@@ -1126,7 +1126,7 @@ class CatalogueRefresh:
         pending = []
         for cid in due:
             try:
-                issues = self.cv.volume_issues(cid)
+                issues = self.cv.volume_issues(cid, priority="refresh")
                 added = self.cat.add_cv_issues(cid, issues, now)
             except comicvine.ComicVineBusy:
                 self._cv = "busy"
@@ -1161,7 +1161,7 @@ class CatalogueRefresh:
             return
         for parent in due:
             try:
-                found = trades.lookup_filter(parent, self.cv.search_volumes(parent["name"]))
+                found = trades.lookup_filter(parent, self.cv.search_volumes(parent["name"], priority="refresh"))
             except comicvine.ComicVineBusy:
                 self._cv = "busy"
                 return
@@ -1189,7 +1189,7 @@ class CatalogueRefresh:
                         return
                     budget -= 1
                     try:
-                        trades.add_from_cv(self.cv, self.cat, self.roots(), v["volume_id"], feed=self.feed)
+                        trades.add_from_cv(self.cv, self.cat, self.roots(), v["volume_id"], feed=self.feed, priority="refresh")
                     except trades.AddError as e:
                         log.warning("Couldn't collect trade %s: %s", v["volume_id"], e)
                         if e.status == 503:
