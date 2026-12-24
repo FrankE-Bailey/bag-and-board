@@ -52,9 +52,9 @@ export function countLine(r) {
 // Where the counts on the home page and a gallery come from, as one line; "" when the index is settled.
 export function indexNote(lib) {
   if (!lib) return "";
-  const from = lib.indexed ? "counts are from the last pass" : "counts come from Mylar";
+  const from = lib.indexed ? "counts are from the last pass" : "counts come from the catalogue";
   if (lib.state === "error") return "Library index failed: " + (lib.error || "unknown error") + " — " + from;
   if (lib.indexed) return lib.state === "running" ? "· library index running: counts update when it finishes" : "";
-  if (lib.state === "running") return "Library index: first pass running — counts come from Mylar until it finishes";
-  return "Library index: not run yet — counts come from Mylar";
+  if (lib.state === "running") return "Library index: first pass running — counts come from the catalogue until it finishes";
+  return "Library index: not run yet — counts come from the catalogue";
 }

@@ -27,3 +27,13 @@ test("undoLines", () => {
   assert.deepEqual(undoLines(["Restore q:\\a.cbr from the Recycle Bin", "q:\\b.cbz has changed since; left as it is"]),
                    ["Undone, except:", "Restore q:\\a.cbr from the Recycle Bin", "q:\\b.cbz has changed since; left as it is"]);
 });
+
+test("queue wording never names Mylar once it's switched off", async () => {
+  const {handOff, switchoverDone} = await import("../../static/js/filing.js");
+  assert.equal(handOff(true), "filing…");
+  assert.equal(handOff(false), "handing to Mylar…");
+  assert.equal(switchoverDone(3, true), "Bag & Board runs on its own: it searches, downloads, files and adds series itself.");
+  assert.equal(switchoverDone(3, false), null);  // positions 1 and 2 still open: show the table
+  assert.equal(switchoverDone(2, true), null);
+  assert.doesNotMatch(switchoverDone(3, true), /Mylar/);
+});

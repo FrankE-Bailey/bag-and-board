@@ -781,3 +781,32 @@ class TestRecycle(unittest.TestCase):
             downloads.subprocess.run = real
         self.assertIn("DeleteFile(", calls[0])
         self.assertIn("DeleteDirectory(", calls[1])
+
+
+
+class TestRestoredRowsKeepTheirTitles(TestFilingPositions):
+    """After a restart, a row rebuilt from the staging folder shows its series and number."""
+    def setUp(self):
+        TestFilingPositions.setUp(self)
+        import catalogue
+        cat = catalogue.Catalogue(os.path.join(self.tmp.name, "app.db"))
+        cat.sync_from_mylar(self.db)
+        self.dm = DownloadManager(self.air, self.mylar, self.runner, self.staging, self.db, poll=0.01,
+                                  clock=lambda: self.now, filer=self.filer, position=lambda: self.position, store=cat)
+
+    def test_held_row(self):
+        import filing
+        os.makedirs(self.sub("a3"))
+        open(os.path.join(self.sub("a3"), "Series A 003 (2020).cbz"), "wb").close()
+        with open(os.path.join(self.sub("a3"), filing.HOLD_MARK), "w", encoding="utf-8") as f:
+            f.write("path too long")
+        self.dm.tick()
+        [item] = self.dm.items()
+        self.assertEqual((item["series"], item["number"]), ("Series A", "3"))
+
+    def test_left_in_staging_row(self):
+        os.makedirs(self.sub("a3"))
+        open(os.path.join(self.sub("a3"), "Series A 003 (2020).cbz"), "wb").close()
+        self.dm.tick()
+        [item] = self.dm.items()
+        self.assertEqual((item["series"], item["number"]), ("Series A", "3"))

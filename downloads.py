@@ -101,6 +101,14 @@ class DownloadManager:
             return self.store.comic_for_issue(issue_id)
         return mylar_db.comic_for_issue(self.db, issue_id)
 
+    def _title(self, cid, iid, annual):
+        """(series, number) for a row rebuilt from the staging folder, so the queue names it after a restart."""
+        try:
+            info = self.store.filing_info(cid, iid, annual) if self.store is not None else None
+        except CatalogueError:
+            info = None
+        return (info["series"], str(info["number"])) if info else ("", "")
+
     def _sub(self, issue_id):
         return os.path.join(self.staging, issue_id)
 
@@ -196,7 +204,8 @@ class DownloadManager:
             return
         if cid is None:
             return
-        item = dict(issue_id=iid, comic_id=cid, series="", number="", name=files[0] if files else "", state="failed",
+        series, number = self._title(cid, iid, annual)
+        item = dict(issue_id=iid, comic_id=cid, series=series, number=number, name=files[0] if files else "", state="failed",
                     progress=1.0, error=why, filed=True, mylar_msg=None, since=self.wall(), upgrade_from=None,
                     annual=annual, held=True)
         with self.lock:
@@ -257,7 +266,7 @@ class DownloadManager:
             if self._stalled:
                 return None
             self._stalled = True
-            return "error", "Download watcher thread has stopped — finished downloads won't reach Mylar until the finder is restarted"
+            return "error", "Download watcher thread has stopped — finished downloads won't be filed until the app is restarted"
         age = self.clock() - (self.last_tick or 0)
         if age < self.stall_after:
             if self._stalled:
@@ -548,7 +557,8 @@ class DownloadManager:
                 continue
             if cid is None:
                 continue
-            item = dict(issue_id=iid, comic_id=cid, series="", number="", name=files[0], state="finished",
+            series, number = self._title(cid, iid, annual)
+            item = dict(issue_id=iid, comic_id=cid, series=series, number=number, name=files[0], state="finished",
                         progress=1.0, error=None, filed=False, mylar_msg=None, since=self.wall(), upgrade_from=None,
                         annual=annual)
             try:

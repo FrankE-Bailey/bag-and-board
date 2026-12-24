@@ -65,11 +65,11 @@ test("indexNote says where the counts come from", async () => {
   assert.equal(indexNote({state: null, indexed: true, error: null}), "");
   assert.match(indexNote({state: "running", indexed: true, error: null}), /running: counts update/);
   assert.equal(indexNote({state: "running", indexed: false, error: null}),
-               "Library index: first pass running — counts come from Mylar until it finishes");
+               "Library index: first pass running — counts come from the catalogue until it finishes");
   assert.equal(indexNote({state: null, indexed: false, error: null}),
-               "Library index: not run yet — counts come from Mylar");
+               "Library index: not run yet — counts come from the catalogue");
   assert.equal(indexNote({state: "error", indexed: false, error: "q: gone"}),
-               "Library index failed: q: gone — counts come from Mylar");
+               "Library index failed: q: gone — counts come from the catalogue");
   assert.equal(indexNote({state: "error", indexed: true, error: "q: gone"}),
                "Library index failed: q: gone — counts are from the last pass");
   assert.equal(indexNote(undefined), "");

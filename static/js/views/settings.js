@@ -4,7 +4,7 @@
 import {el, api} from "../core.js";
 import {FIELD_NAMES} from "../fields.js";
 import {TYPE_NAMES, SOURCE_NAMES, describe, checkRule} from "../rules.js";
-import {POSITIONS} from "../filing.js";
+import {POSITIONS, switchoverDone} from "../filing.js";
 
 const clone = (x) => JSON.parse(JSON.stringify(x));
 
@@ -101,7 +101,7 @@ export function render(root) {
     });
     if (!us.indexers.length) list.append(el("div", {class: "muted small", text: "No indexers yet."}));
     const have = new Set(us.indexers.map(i => i.name.toLowerCase()));
-    const mylar = SRC.mylar_indexers.filter(m => !have.has(m.name.toLowerCase()));
+    const mylar = S.switchover >= 3 ? [] : SRC.mylar_indexers.filter(m => !have.has(m.name.toLowerCase()));
     const fromMylar = el("select", {"aria-label": "Add one of Mylar's indexers"},
       el("option", {value: "", text: mylar.length ? "Add Mylar's…" : "Mylar's indexers are all here"}),
       ...mylar.map((m, n) => el("option", {value: String(n), text: m.name + " — " + m.url})));
@@ -113,7 +113,7 @@ export function render(root) {
     return el("div", {}, el("div", {class: "small", text: "Newznab indexers"}), list,
       el("div", {class: "acts-inline"},
         el("button", {type: "button", text: "Add indexer", onclick: () => { us.indexers.push({name: "", url: "", enabled: true, keyState: {set: false, clear: false, typed: ""}}); draw(); }}),
-        fromMylar, el("span", {class: "muted small", text: "Mylar's keys aren't copied: paste each key yourself."})));
+        ...(S.switchover >= 3 ? [] : [fromMylar, el("span", {class: "muted small", text: "Mylar's keys aren't copied: paste each key yourself."})])));
   }
   function sourcesSection() {
     const d = SRC.draft;
@@ -124,7 +124,7 @@ export function render(root) {
         sourceBox("easynews", "Easynews", "Searches Easynews and downloads over HTTPS, two at a time, resuming if cut off.",
           textInput("Username", d.easynews.user, v => { d.easynews.user = v; }),
           field("Password", secret("Easynews password", d.easynews.pwState, v => { d.easynews.pwState.typed = v; }))),
-        sourceBox("usenet", "Usenet", "Newznab indexers to search; SABnzbd downloads. Use a SABnzbd category of its own, not Mylar's comic-related.",
+        sourceBox("usenet", "Usenet", "Newznab indexers to search; SABnzbd downloads. Use a SABnzbd category of its own.",
           indexerRows(),
           el("div", {class: "small", text: "SABnzbd"}),
           textInput("Address", d.usenet.sab.url, v => { d.usenet.sab.url = v; }, "url"),
@@ -193,6 +193,8 @@ export function render(root) {
 
   /* ---------- switchover ---------- */
   function switchoverSection() {
+    const done = switchoverDone(S.switchover, S.catalogue_edited);
+    if (done) return el("div", {class: "setting"}, el("h3", {text: "Switchover"}), el("div", {class: "muted small", text: done}));
     let chosen = S.switchover;
     const rows = POSITIONS.map(p => {
       const locked = S.catalogue_edited && p.n < 3;  // Mylar's sync would overwrite the edits made here

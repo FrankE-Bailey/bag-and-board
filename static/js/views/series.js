@@ -353,8 +353,8 @@ export function render(root, params) {
     } catch (e) { return body.replaceChildren(el("div", {class: "empty", text: e.message})); }
     if (V.gone) return;
     V.series = g.series; V.issues = g.issues; V.library = g.library; V.detail = g.detail;
-    document.title = g.series.name + " — Mylar AirDC++ Finder";
+    document.title = g.series.name + " — Bag & Board";
     drawHead(); draw(); loadTrades();
   })();
-  return () => { V.gone = true; document.title = "Mylar AirDC++ Finder"; document.querySelectorAll("dialog.lightbox, dialog.popover").forEach(d => d.close()); };
+  return () => { V.gone = true; document.title = "Bag & Board"; document.querySelectorAll("dialog.lightbox, dialog.popover").forEach(d => d.close()); };
 }

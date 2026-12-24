@@ -2,6 +2,7 @@
 import {$, el, api, store, app, emit, on, agoEl} from "./core.js";
 import {ago} from "./format.js";
 import {parse, href} from "./route.js";
+import {handOff} from "./filing.js";
 
 const finder = () => import("./finder.js");
 const work = () => import("./views/work.js");
@@ -17,7 +18,7 @@ const NAV = [["home", "Library"], ["wanted", "Wanted"], ["upgrade", "Upgrade"], 
              ["rename", "Rename files"], ["history", "Filing history"], ["settings", "Settings"]];
 
 /* ---------- router ---------- */
-let cleanup = null, seq = 0;
+let cleanup = null, seq = 0, mylarOff = false;
 async function show() {
   const {view, params} = parse(location.hash);
   const mine = ++seq;
@@ -44,6 +45,7 @@ async function health() {
   try { h = await api("/api/health"); } catch (e) { h = {catalogue: "server not reachable", mylar_api: "?", airdcpp: "?"}; }
   const box = $("#health"); box.replaceChildren();
   const add = (label, v) => box.append(el("span", {class: "pill " + (v === "ok" ? "ok" : "bad"), text: label + ": " + v}));
+  mylarOff = h.mylar_api === "off";
   const src = h.sources || {dc: h.airdcpp};
   add("Catalogue", h.catalogue === "ok" ? "ok" : "error");
   if (h.mylar_api !== "off") add("Mylar API", h.mylar_api);  // off: switched over, Mylar isn't used
@@ -87,7 +89,7 @@ async function loadQueue() {
     } else if (it.state === "failed") st = el("span", {class: "st-failed", text: "failed: " + (it.error || "")});
     else if (it.filed && it.filed_by === "app") st = el("span", {class: "st-finished", text: "✓ " + (it.mylar_msg || "filed")});
     else if (it.filed) st = el("span", {class: "st-finished", text: "handed to Mylar ✓"});
-    else if (it.state === "finished") st = el("span", {class: it.mylar_msg ? "st-failed" : "muted", text: it.mylar_msg || "handing to Mylar…"});
+    else if (it.state === "finished") st = el("span", {class: it.mylar_msg ? "st-failed" : "muted", text: it.mylar_msg || handOff(mylarOff)});
     else st = el("span", {class: "muted", text: it.state});
     const pct = Math.round((it.progress || 0) * 100);
     return el("div", {class: "row"},
