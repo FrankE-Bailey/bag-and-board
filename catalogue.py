@@ -12,6 +12,8 @@ import threading
 import time
 
 import comicvine
+import credits
+import cvdb
 import store
 
 log = logging.getLogger(__name__)
@@ -737,10 +739,26 @@ class Catalogue:
 
     def cache_cv_issue(self, issue_id: str, details: dict, now: float, version: int = comicvine.FIELDS_VERSION):
         """Keep an issue's details (one transaction, so later credit rows can join it)."""
-        self._write(lambda c: c.execute(
-            "insert into cv_issue_details (issue_id, json, fetched_at, fields_version) values (?, ?, ?, ?) "
-            "on conflict(issue_id) do update set json = excluded.json, fetched_at = excluded.fetched_at, "
-            "fields_version = excluded.fields_version", (str(issue_id), json.dumps(details), now, version)))
+        def w(c):
+            c.execute(
+                "insert into cv_issue_details (issue_id, json, fetched_at, fields_version) values (?, ?, ?, ?) "
+                "on conflict(issue_id) do update set json = excluded.json, fetched_at = excluded.fetched_at, "
+                "fields_version = excluded.fields_version", (str(issue_id), json.dumps(details), now, version))
+            _write_credits(c, str(issue_id), details)
+        self._write(w)
+
+    def rebuild_cv_credits(self) -> int:
+        """Re-derive every issue's credit rows from its stored details; returns how many issues were done."""
+        def w(c):
+            rows = c.execute("select issue_id, json from cv_issue_details").fetchall()
+            for issue_id, raw in rows:
+                try:
+                    d = json.loads(raw)
+                except ValueError:
+                    d = {}
+                _write_credits(c, issue_id, d)
+            return len(rows)
+        return self._write(w)
 
     def cv_issue_versions(self) -> dict:
         """issue id -> fields_version of every stored details row."""
@@ -765,6 +783,14 @@ SERIES_FIELDS = ("name", "year", "publisher", "location", "status", "skip_annual
 FIELD_NAMES = dict(name="name", year="start year", publisher="publisher", location="folder", status="pause",
                    skip_annuals="skip annuals setting", format="format", format_source="format source",
                    trades="trades setting")
+
+
+def _write_credits(c, issue_id, details):
+    """Replace one issue's credit rows with those its details give, and note the credited names."""
+    c.execute("delete from cv_issue_credit where issue_id = ?", (issue_id,))
+    c.executemany("insert or ignore into cv_issue_credit (issue_id, kind, entity_id, role) values (?, ?, ?, ?)",
+                  [(issue_id, k, i, r) for k, i, r in credits.credit_rows(details)])
+    cvdb.CvStore.touch_entities(c, credits.names(details))
 
 
 def _meaning(status) -> str:

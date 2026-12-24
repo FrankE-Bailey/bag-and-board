@@ -81,6 +81,10 @@ class Fetcher:
 
     def start_background(self, sleep=time.sleep):
         def loop():
+            try:
+                self.cat.rebuild_cv_credits()
+            except Exception:  # noqa: BLE001 - the background pass never dies
+                log.exception("ComicVine credits rebuild failed")
             while True:
                 sleep(BACKGROUND_EVERY)
                 try:

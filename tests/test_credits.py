@@ -1,0 +1,105 @@
+import os
+import tempfile
+import unittest
+
+import catalogue
+import credits
+import store
+
+MOORE = {"id": 40439, "name": "Alan Moore", "role": "Writer, Artist"}
+
+
+class CreditRowsTest(unittest.TestCase):
+    def test_roles_split_and_lowercased(self):
+        self.assertEqual(credits.credit_rows({"person_credits": [MOORE]}),
+                         [("person", "40439", "artist"), ("person", "40439", "writer")])
+
+    def test_split_roles_blank(self):
+        self.assertEqual(credits.split_roles(None), [""])
+        self.assertEqual(credits.split_roles(""), [""])
+        self.assertEqual(credits.split_roles(" Writer ,, Inker "), ["writer", "inker"])
+
+    def test_non_person_role_blank(self):
+        self.assertEqual(credits.credit_rows({"character_credits": [{"id": 1699, "name": "Batman"}]}),
+                         [("character", "1699", "")])
+
+    def test_all_kinds(self):
+        d = {k: [{"id": i + 1, "name": "n%d" % i}] for i, k in enumerate(credits.LISTS)}
+        rows = credits.credit_rows(d)
+        self.assertEqual(sorted(r[0] for r in rows),
+                         sorted(["person", "character", "team", "location", "concept", "object", "arc"]))
+        self.assertIn(("arc", "7", ""), rows)
+        self.assertEqual(len(credits.names(d)), 7)
+        self.assertIn(("arc", "7", "n6"), credits.names(d))
+
+    def test_duplicate_credit_once(self):
+        self.assertEqual(len(credits.credit_rows({"person_credits": [MOORE, MOORE]})), 2)
+
+    def test_odd_shapes(self):
+        d = {"person_credits": None, "team_credits": {"id": 5, "name": "JLA"},
+             "character_credits": [{"name": "no id"}, "junk"]}
+        self.assertEqual(credits.credit_rows(d), [("team", "5", "")])
+        self.assertEqual(credits.names(d), [("team", "5", "JLA")])
+        self.assertEqual(credits.as_list([{"a": 1}, 2]), [{"a": 1}])
+        self.assertEqual(credits.as_list({"a": 1}), [{"a": 1}])
+        self.assertEqual(credits.as_list("x"), [])
+
+
+class CatalogueCreditsTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.path = os.path.join(self.tmp.name, "app.db")
+        self.cat = catalogue.Catalogue(self.path)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def sql(self, q, *a):
+        c = store.open_db(self.path)
+        try:
+            return c.execute(q, a).fetchall()
+        finally:
+            c.close()
+
+    def credit_rows(self, issue="10"):
+        return self.sql("select kind, entity_id, role from cv_issue_credit where issue_id = ? order by 1,2,3", issue)
+
+    def test_cache_rebuilds_credits(self):
+        self.cat.cache_cv_issue("10", {"person_credits": [MOORE]}, 1.0)
+        self.assertEqual(self.credit_rows(), [("person", "40439", "artist"), ("person", "40439", "writer")])
+        self.cat.cache_cv_issue("10", {"person_credits": [{"id": 9, "name": "Bob", "role": "Inker"}]}, 2.0)
+        self.assertEqual(self.credit_rows(), [("person", "9", "inker")])
+
+    def test_duplicate_person_still_saves(self):
+        self.cat.cache_cv_issue("10", {"person_credits": [MOORE, MOORE], "first_appearance_characters": None}, 1.0)
+        self.assertEqual(len(self.credit_rows()), 2)
+        self.assertEqual(len(self.sql("select 1 from cv_issue_details where issue_id = '10'")), 1)
+
+    def test_rebuild_idempotent(self):
+        self.cat.cache_cv_issue("10", {"person_credits": [MOORE]}, 1.0)
+        self.cat.cache_cv_issue("11", {"team_credits": [{"id": 5, "name": "JLA"}]}, 1.0)
+        self.sql  # noqa
+        c = store.open_db(self.path)
+        with c:
+            c.execute("delete from cv_issue_credit")
+        c.close()
+        self.assertEqual(self.cat.rebuild_cv_credits(), 2)
+        first = self.sql("select * from cv_issue_credit order by 1,2,3,4")
+        self.assertEqual(self.cat.rebuild_cv_credits(), 2)
+        self.assertEqual(self.sql("select * from cv_issue_credit order by 1,2,3,4"), first)
+        self.assertEqual(len(first), 3)
+
+    def test_names_added_not_overwriting(self):
+        c = store.open_db(self.path)
+        with c:
+            c.execute("insert into cv_entity (kind, entity_id, name, fetched_at) values ('person', '40439', 'Fetched Name', 5.0)")
+        c.close()
+        self.cat.cache_cv_issue("10", {"person_credits": [MOORE], "team_credits": [{"id": 5, "name": "JLA"}]}, 1.0)
+        rows = dict(((k, i), (n, f)) for k, i, n, f in
+                    self.sql("select kind, entity_id, name, fetched_at from cv_entity"))
+        self.assertEqual(rows[("person", "40439")], ("Fetched Name", 5.0))
+        self.assertEqual(rows[("team", "5")], ("JLA", None))
+
+
+if __name__ == "__main__":
+    unittest.main()

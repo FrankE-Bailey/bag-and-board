@@ -1,0 +1,46 @@
+"""Who and what an issue credits, read from its cached ComicVine details (pure: no database, no network)."""
+
+LISTS = {"person_credits": "person", "character_credits": "character", "team_credits": "team",
+         "location_credits": "location", "concept_credits": "concept", "object_credits": "object",
+         "story_arc_credits": "arc"}
+
+
+def as_list(v) -> list:
+    """The dict items of v: a list keeps its dicts, one dict becomes [dict], anything else is []."""
+    if isinstance(v, dict):
+        return [v]
+    if isinstance(v, list):
+        return [x for x in v if isinstance(x, dict)]
+    return []
+
+
+def split_roles(role) -> list:
+    """'Writer, Artist' -> ['writer', 'artist']; None or '' -> ['']."""
+    parts = [p.strip().lower() for p in str(role or "").split(",")]
+    return [p for p in parts if p] or [""]
+
+
+def _items(details):
+    if not isinstance(details, dict):
+        return
+    for key, kind in LISTS.items():
+        for it in as_list(details.get(key)):
+            if it.get("id") not in (None, ""):
+                yield kind, str(it["id"]), it
+
+
+def credit_rows(details: dict) -> list:
+    """Sorted, deduplicated (kind, entity_id, role); only people carry a role."""
+    out = set()
+    for kind, eid, it in _items(details):
+        for role in (split_roles(it.get("role")) if kind == "person" else [""]):
+            out.add((kind, eid, role))
+    return sorted(out)
+
+
+def names(details: dict) -> list:
+    """(kind, entity_id, name) for each credited entity, once each."""
+    out = {}
+    for kind, eid, it in _items(details):
+        out.setdefault((kind, eid), it.get("name"))
+    return [(k, i, n) for (k, i), n in sorted(out.items())]
