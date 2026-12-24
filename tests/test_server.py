@@ -199,6 +199,12 @@ class FakeLibrary:
             raise ValueError("%s isn't in the library index" % path)
         self.assigned.append((path, comic_id, issue_id, annual))
 
+    def rows_for(self, comic_id=None):
+        return []
+
+    def rematch(self, folder):
+        return {"matched": 1, "left": []}
+
 
 class FakeRefresh:
     def __init__(self, st):
@@ -387,6 +393,47 @@ class TestServer(unittest.TestCase):
     def test_library_lists_need_the_index(self):
         self.start()
         self.assertEqual(self.call("/api/library/unmatched")[0], 503)
+
+    def test_folder_routes(self):
+        self.start(library=FakeLibrary())
+        q = urllib.parse.quote
+        st, b = self.call("/api/library/folders")
+        self.assertEqual((st, list(b), [p["folder"] for p in b["folders"]]), (200, ["folders"], ["q:\\Other"]))
+        st, b = self.call("/api/library/folders/plan?path=%s&comic_id=A" % q("q:\\Other"))
+        self.assertEqual((st, b["suggestion"]["comic_id"], b["action"]), (200, "A", "link"))
+        self.assertEqual(self.call("/api/library/folders/plan?path=%s&comic_id=A" % q("q:\\Nope"))[0], 400)
+        self.assertEqual(self.call("/api/library/folders/plan?path=%s&comic_id=ZZ" % q("q:\\Other"))[0], 404)
+        self.assertEqual(self.call("/api/library/folders/plan?comic_id=A")[0], 400)
+        st, b = self.call("/api/library/folders/cv?path=%s" % q("q:\\Other"))
+        self.assertEqual((st, b["error"]), (503, "Searching ComicVine needs a ComicVine key (Settings \u2192 Library)"))
+        st, b = self.call("/api/library/folders/apply", {"path": "q:\\Nope", "action": "rematch"})
+        self.assertEqual((st, b["error"]), (409, "Nothing left to match in that folder"))
+        st, b = self.call("/api/library/folders/apply", {"path": "q:\\Other", "action": "link", "comic_id": "A"})
+        self.assertEqual((st, b["error"]), (503, "Editing isn't set up"))
+        st, b = self.call("/api/library/folders/apply", {"path": "q:\\other", "action": "rematch"})
+        self.assertEqual((st, b["ok"], b["matched"], b["left"], b["batch"]), (200, True, 1, [], None))
+        for bad in ({"path": "q:\\Other", "action": "burn"}, {"action": "rematch"}, {"path": "", "action": "rematch"}):
+            self.assertEqual(self.call("/api/library/folders/apply", bad)[0], 400)
+
+    def test_folder_cv_errors(self):
+        class Busy(FakeCV):
+            fail = comicvine.ComicVineBusy("ComicVine is busy")
+
+            def search_volumes(self, name, limit=20, priority="user"):
+                raise self.fail
+        cv = Busy()
+        self.start(library=FakeLibrary(), cv=cv)
+        path = "/api/library/folders/cv?path=%s" % urllib.parse.quote("q:\\Other")
+        self.assertEqual(self.call(path), (503, {"error": "ComicVine is busy"}))
+        cv.fail = comicvine.ComicVineError("bad reply")
+        self.assertEqual(self.call(path), (502, {"error": "bad reply"}))
+        cv.search_volumes = FakeCV().search_volumes
+        st, b = self.call(path)
+        self.assertEqual((st, [r["in_catalogue"] for r in b["results"]], b["best"]), (200, [True, False], None))
+
+    def test_folder_routes_need_the_index(self):
+        self.start()
+        self.assertEqual(self.call("/api/library/folders")[0], 503)
 
     def test_assign_validates(self):
         lib = FakeLibrary()

@@ -27,6 +27,7 @@ import variants
 import volume_pass
 from catalogue import DEAD_END, CatalogueError
 from editing import EditError, Editor
+from unmatched import ApplyError, UnmatchedFolders
 import comicvine
 from comicvine import ComicVineBusy, ComicVineError
 
@@ -327,6 +328,40 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
 
     def roots():
         return list(library.roots_now()) if library is not None else list(getattr(cfg, "library_roots", ()))
+
+    folders = UnmatchedFolders(library, catalogue, editor, cv, roots, feed) \
+        if library is not None and catalogue is not None else None
+
+    def route_folders(method, path, q, body):
+        """The Unmatched files page's folders: plans, ComicVine's volumes, and applying one plan."""
+        if folders is None:
+            raise ApiError(503, "The catalogue isn't loaded")
+        if method == "GET" and path == "/api/library/folders":
+            return folders.folders()
+        if method == "GET" and path in ("/api/library/folders/plan", "/api/library/folders/cv"):
+            folder = q.get("path")
+            if not isinstance(folder, str) or not folder.strip():
+                raise ApiError(400, "Expected ?path=<folder>")
+            try:
+                if path.endswith("/plan"):
+                    return folders.plan(folder, q.get("comic_id") or "")
+                return folders.cv(folder)
+            except ComicVineBusy as e:
+                raise ApiError(503, str(e))
+            except ComicVineError as e:
+                raise ApiError(502, str(e))
+            except RuntimeError as e:
+                raise ApiError(503, str(e))
+            except LookupError as e:
+                raise ApiError(404, str(e))
+            except ValueError as e:
+                raise ApiError(400, str(e))
+        if method == "POST" and path == "/api/library/folders/apply":
+            try:
+                return folders.apply(body if isinstance(body, dict) else {})
+            except ApplyError as e:
+                raise ApiError(e.status, e.message)
+        return None
 
     def naming_preview(template):
         """A real file in the library and the name the template would give it."""
@@ -641,6 +676,10 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
             except ValueError as e:
                 raise ApiError(400, str(e))
             return {"ok": True}
+        if path == "/api/library/folders" or path.startswith("/api/library/folders/"):
+            out = route_folders(method, path, q, body)
+            if out is not None:
+                return out
         m = re.fullmatch(r"/api/series/([^/]+)/trades", path)
         if method == "GET" and m:
             t = cat_call("trades_of", m.group(1))

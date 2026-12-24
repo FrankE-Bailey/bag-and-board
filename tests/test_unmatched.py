@@ -1,8 +1,13 @@
 """Planning how to match a whole unmatched folder to a series."""
+import os
+import tempfile
 import unittest
 
+import catalogue
 import library_index as li
-from unmatched import best_volume, folder_identity, folder_plan, order_plans
+from editing import EditError, Editor
+from journal import Journal
+from unmatched import ApplyError, UnmatchedFolders, best_volume, folder_identity, folder_plan, order_plans
 
 PROV = r"q:\L\Avatar Press\Providence\V2015"
 IMAGE_INV = r"q:\L\Image\Invincible\V2003"
@@ -141,6 +146,185 @@ class TestOrder(unittest.TestCase):
             return {"folder": folder, "confidence": conf, "count": count}
         plans = [mk("b", "low", 9), mk("z", "medium", 1), mk("a", "high", 1), mk("c", "high", 5), mk("A2", "high", 5)]
         self.assertEqual([p["folder"] for p in order_plans(plans)], ["A2", "c", "a", "z", "b"])
+
+
+class StubCV:
+    """ComicVine, never the network: one volume, Groo (1985) from Epic, with two issues."""
+    api_key = "k"
+
+    def __init__(self):
+        self.searches = 0
+
+    def search_volumes(self, name, limit=20, priority="user"):
+        self.searches += 1
+        return [vol("2", "Groo", "1985", "Epic", 2), vol("9", "Groo", "2001", "Image", 1)]
+
+    def volume(self, vid, priority="user"):
+        return vol(vid, "Groo", "1985", "Epic", 2)
+
+    def volume_issues(self, vid, priority="user"):
+        return [{"issue_id": "g%d" % n, "number": str(n), "cover_date": "1985-0%d-01" % n, "store_date": None,
+                 "cover_url": None, "name": None} for n in (1, 2)]
+
+
+class FoldersCase(unittest.TestCase):
+    """A real library in a temp folder: Providence linked after the last pass (stale), Invincible matched in its
+    Image folder with more of it in a Skybound folder, Zot with odd files, and Groo in no series."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.lib = os.path.join(self.tmp.name, "Comics")
+        j = lambda *a: os.path.join(self.lib, *a)
+        self.prov, self.image, self.sky = j("Avatar Press", "Providence", "V2015"), j("Image", "Invincible", "V2003"), \
+            j("Skybound", "Invincible", "V2003")
+        self.zot, self.groo = j("Eclipse", "Zot", "V1984"), j("Epic", "Groo", "V1985")
+        self.cat = catalogue.Catalogue(os.path.join(self.tmp.name, "app.db"))
+        self.series("INV", "Invincible", "2003", "Image", self.image, 4)
+        self.series("ZOT", "Zot", "1984", "Eclipse", self.zot, 2)
+        for n in (1, 2, 3):
+            self.put(self.prov, "Providence %03d (2015).cbz" % n)
+        self.put(self.image, "Invincible 001.cbz")
+        self.put(self.image, "Invincible 002.cbz")
+        self.put(self.sky, "Invincible 003.cbz")
+        self.put(self.sky, "Invincible 004.cbz")
+        self.zot1, self.zot2 = self.put(self.zot, "Zot 001.cbz"), self.put(self.zot, "Zot 010.cbz")  # no #10: hand-matched
+        self.zot_x = self.put(self.zot, "Zot Special.cbz")
+        self.put(self.groo, "Groo 001.cbz")
+        self.put(os.path.join(self.groo, "Variants"), "Groo 002 (Variant).cbz")
+        self.ix = li.LibraryIndex(self.cat, (self.lib,), measure=lambda p: None)
+        self.ix.run_once()
+        self.series("PROV", "Providence", "2015", "Avatar Press", self.prov, 3)  # linked after the pass: stale
+        self.woken = []
+        journal = Journal(self.cat.path, revert=lambda changes: editor.revert(changes))
+        editor = self.editor = Editor(self.cat, journal, lambda: (self.lib,), lambda: self.woken.append(1))
+        self.stub = StubCV()
+        self.svc = UnmatchedFolders(self.ix, self.cat, editor, self.stub, lambda: (self.lib,))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def series(self, cid, name, year, publisher, location, n):
+        self.cat.add_series(cid, name, year, publisher, location, None)
+        self.cat.add_cv_issues(cid, [{"issue_id": "%s%d" % (cid.lower(), i), "number": str(i),
+                                      "cover_date": "%s-01-01" % year, "store_date": None, "cover_url": None}
+                                     for i in range(1, n + 1)], 0.0)
+
+    def put(self, folder, name):
+        os.makedirs(folder, exist_ok=True)
+        p = os.path.join(folder, name)
+        with open(p, "wb") as f:
+            f.truncate(30 * 2 ** 20)  # sparse: big without the disk
+        return p
+
+    def unmatched_in(self, folder):
+        return [f["path"] for f in self.ix.unmatched() if li._key(li._folder_of(f["path"])) == li._key(folder)]
+
+
+class TestFolders(FoldersCase):
+    def test_one_plan_per_series_folder(self):
+        plans = {li._key(p["folder"]): p for p in self.svc.folders()["folders"]}
+        self.assertEqual(set(plans), {li._key(f) for f in (self.prov, self.sky, self.zot, self.groo)})
+        self.assertEqual(plans[li._key(self.groo)]["count"], 2)  # the variant cover joins its series folder
+        self.assertEqual((plans[li._key(self.sky)]["action"], plans[li._key(self.sky)]["pinned_from"]),
+                         ("link", self.image))
+        self.assertEqual(plans[li._key(self.prov)]["action"], "rematch")
+        self.assertEqual(self.svc.folders()["folders"][0]["confidence"], "high")
+
+    def test_plan_for_a_series_picked_by_hand(self):
+        self.assertEqual(self.svc.plan(self.groo, "ZOT")["suggestion"]["comic_id"], "ZOT")
+        with self.assertRaises(LookupError):
+            self.svc.plan(self.groo, "NOPE")
+        with self.assertRaises(ValueError):
+            self.svc.plan(self.image, "INV")  # nothing unmatched there
+
+    def test_rematch_resolves_a_stale_folder(self):
+        r = self.svc.apply({"path": self.prov, "action": "rematch"})
+        self.assertEqual((r["ok"], r["matched"], r["left"], r["batch"]), (True, 3, [], None))
+        self.assertEqual(self.unmatched_in(self.prov), [])
+
+    def test_twice_is_409(self):
+        self.svc.apply({"path": self.prov, "action": "rematch"})
+        with self.assertRaises(ApplyError) as e:
+            self.svc.apply({"path": self.prov, "action": "rematch"})
+        self.assertEqual((e.exception.status, e.exception.message), (409, "Nothing left to match in that folder"))
+
+    def test_link_pins_the_old_folders_matches_first(self):
+        r = self.svc.apply({"path": self.sky, "action": "link", "comic_id": "INV"})
+        self.assertEqual(self.cat.series_detail("INV")["location"], self.sky)
+        self.assertEqual({x["how"] for x in self.ix.rows_for("INV") if x["path"].startswith(self.image)}, {"assigned"})
+        self.assertEqual((r["matched"], r["left"]), (2, []))
+        self.assertTrue(r["batch"])  # journaled: undone from Filing history
+        self.assertIn("Invincible", r["message"])
+        self.ix.run_once()
+        self.assertEqual(self.unmatched_in(self.sky) + self.unmatched_in(self.image), [])
+        self.assertEqual(len([x for x in self.ix.rows_for("INV") if x["issue_id"]]), 4)
+
+    def test_link_refused_leaves_the_folder(self):
+        class Refuses:
+            def set_series(self, cid, body):
+                raise EditError(409, "Series X (2001) already uses that folder")
+        svc = UnmatchedFolders(self.ix, self.cat, Refuses(), None, lambda: (self.lib,))
+        with self.assertRaises(ApplyError) as e:
+            svc.apply({"path": self.sky, "action": "link", "comic_id": "INV"})
+        self.assertEqual((e.exception.status, e.exception.message), (409, "Series X (2001) already uses that folder"))
+        self.assertEqual(self.cat.series_detail("INV")["location"], self.image)  # pinned hand matches may stay
+        self.assertEqual(len(self.unmatched_in(self.sky)), 2)
+
+    def test_link_checks_before_pinning(self):
+        for svc, body, status in (
+                (UnmatchedFolders(self.ix, self.cat, None, None, lambda: ()), {"comic_id": "INV"}, 503),
+                (self.svc, {"comic_id": "NOPE"}, 404), (self.svc, {}, 400)):
+            with self.assertRaises(ApplyError) as e:
+                svc.apply(dict(body, path=self.sky, action="link"))
+            self.assertEqual(e.exception.status, status)
+        self.assertEqual({x["how"] for x in self.ix.rows_for("INV")}, {"number"})  # nothing pinned
+
+    def test_add_links_this_folder(self):
+        r = self.svc.apply({"path": self.groo, "action": "add", "volume_id": "2"})
+        self.assertEqual(self.cat.series_detail("2")["location"], self.groo)
+        self.assertEqual((r["matched"], r["left"], r["batch"]), (2, [], None))
+        self.assertIn("Added Groo (1985)", r["message"])
+
+    def test_add_refused(self):
+        with self.assertRaises(ApplyError) as e:
+            self.svc.apply({"path": self.groo, "action": "add", "volume_id": "INV"})
+        self.assertEqual(e.exception.status, 409)  # already in the catalogue
+
+    def test_files_all_or_nothing(self):
+        before = self.ix.status()["unmatched"]
+        good = {"path": self.zot2, "comic_id": "ZOT", "issue_id": "zot2", "annual": 0}
+        for bad in ({"path": self.zot_x, "comic_id": "ZOT", "issue_id": "nope", "annual": 0},
+                    {"path": os.path.join(self.zot, "gone.cbz"), "comic_id": "ZOT", "issue_id": "zot1", "annual": 0},
+                    {"path": self.zot_x, "comic_id": "ZOT"}):
+            with self.assertRaises(ApplyError) as e:
+                self.svc.apply({"path": self.zot, "action": "files", "issues": [good, bad]})
+            self.assertEqual(e.exception.status, 400)
+            self.assertEqual(self.ix.status()["unmatched"], before)
+        with self.assertRaises(ApplyError) as e:
+            self.svc.apply({"path": self.zot, "action": "files", "issues": [
+                good, {"path": os.path.join(self.prov, "Providence 001 (2015).cbz"), "comic_id": "ZOT", "issue_id": "zot1"}]})
+        self.assertIn("isn't in that folder", e.exception.message)
+
+    def test_files_assigns(self):
+        r = self.svc.apply({"path": self.zot, "action": "files",
+                            "issues": [{"path": self.zot2, "comic_id": "ZOT", "issue_id": "zot2", "annual": 0}]})
+        self.assertEqual((r["matched"], r["left"]), (1, [{"path": self.zot_x, "reason": "no issue number in the name"}]))
+        self.assertEqual(self.ix.row(li._key(self.zot2))["how"], "assigned")
+
+    def test_unknown_action(self):
+        with self.assertRaises(ApplyError) as e:
+            self.svc.apply({"path": self.zot, "action": "burn"})
+        self.assertEqual(e.exception.status, 400)
+
+    def test_cv_is_cached_and_keyless_is_clear(self):
+        r = self.svc.cv(self.groo)
+        self.svc.cv(self.groo.upper())
+        self.assertEqual(self.stub.searches, 1)
+        self.assertEqual(r["best"], "2")
+        self.assertEqual([(x["format"], x["in_catalogue"]) for x in r["results"]], [("issues", False), ("oneshot", False)])
+        with self.assertRaises(RuntimeError) as e:
+            UnmatchedFolders(self.ix, self.cat, self.editor, None, lambda: ()).cv(self.groo)
+        self.assertIn("needs a ComicVine key", str(e.exception))
 
 
 if __name__ == "__main__":

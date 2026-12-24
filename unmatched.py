@@ -1,13 +1,18 @@
 """Plan how to match a whole unmatched library folder to a series: which series, what to do, file-to-issue pairs.
 
-Pure functions over the series index and the catalogue's series; nothing here touches the files or the database.
+Pure functions over the series index and the catalogue's series, and UnmatchedFolders, which applies a plan.
+Nothing here opens, moves or renames a file: matching is metadata in the database only.
 """
 import collections
 import os
 import re
+import threading
 
+import comicvine
 import matcher
-from library_index import _key, _parse, match_in_series
+import trades
+from editing import EditError
+from library_index import SeriesIndex, _folder_of, _key, _parse, match_in_series
 
 _VFOLDER = re.compile(r"^v(\d{4})$", re.I)
 _PAREN_YEAR = re.compile(r"^(.*?)\s*\((\d{4})\)\s*$")
@@ -140,3 +145,168 @@ def best_volume(results: list, name: str, year, publisher):
         return (year is not None and str(r.get("start_year")) == str(year),
                 _publisher_match(r.get("publisher"), publisher), r.get("issues") or 0)
     return max(found, key=rank)["volume_id"]
+
+
+ACTIONS = ("rematch", "link", "add", "files")
+NO_KEY = "Searching ComicVine needs a ComicVine key (Settings \u2192 Library)"
+
+
+class ApplyError(Exception):
+    """A folder's plan not applied, with the HTTP status to answer and a message for Frank."""
+
+    def __init__(self, status: int, message: str):
+        super().__init__(message)
+        self.status, self.message = status, message
+
+
+def _label(folder: str) -> str:
+    name, year, _ = folder_identity(folder)
+    return "%s (%s)" % (name, year) if year else name
+
+
+class UnmatchedFolders:
+    """The Unmatched files page's folders: a plan for each, ComicVine's likely volumes, and one call to apply one."""
+
+    def __init__(self, library, cat, editor, cv, roots_fn, feed=None):
+        self.library, self.cat, self.editor, self._cv, self.roots_fn, self.feed = \
+            library, cat, editor, cv, roots_fn, feed
+        self._cv_cache = {}
+        self._locks = collections.defaultdict(threading.Lock)
+        self._locks_lock = threading.Lock()
+
+    # --- reading ---------------------------------------------------------
+    def _grouped(self) -> dict:
+        """_key(series folder) -> (its spelling in the index, its unmatched files)."""
+        out = {}
+        for f in self.library.unmatched():
+            folder = _folder_of(f["path"])
+            out.setdefault(_key(folder), (folder, []))[1].append(f)
+        return out
+
+    def _series(self):
+        rows = self.cat.index_inputs()
+        info = self.cat.comics_info()
+        series = {cid: {"name": i["name"], "year": i["year"], "publisher": i["publisher"], "location": None}
+                  for cid, i in info.items()}
+        for cid, _name, location, *_ in rows[0]:
+            if cid in series:
+                series[cid]["location"] = location
+        return SeriesIndex.build(*rows), series
+
+    def folders(self) -> dict:
+        """One plan for every folder with unmatched files, surest first."""
+        idx, series = self._series()
+        return {"folders": order_plans([folder_plan(folder, files, idx, series)
+                                        for folder, files in self._grouped().values()])}
+
+    def plan(self, folder: str, comic_id: str) -> dict:
+        """The plan for a folder with a series picked by hand."""
+        folder, files = self._grouped().get(_key(folder), (folder, []))
+        if not files:
+            raise ValueError("Nothing left to match in that folder")
+        idx, series = self._series()
+        if comic_id not in series:
+            raise LookupError("No such series")
+        return folder_plan(folder, files, idx, series, comic_id)
+
+    def cv(self, folder: str) -> dict:
+        """ComicVine's volumes named like the folder, and the likeliest; kept for the process's life."""
+        if not comicvine.ready(self._cv):
+            raise RuntimeError(NO_KEY)
+        k = _key(folder)
+        if k in self._cv_cache:
+            return self._cv_cache[k]
+        name, year, publisher = folder_identity(folder)
+        found = self._cv.search_volumes(name)
+        have = self.cat.comics_info()
+        results = [dict(r, in_catalogue=r["volume_id"] in have,
+                        format=trades.guess_format(r.get("name"), r.get("deck"), r.get("issues"))) for r in found]
+        out = self._cv_cache[k] = {"results": results, "best": best_volume(results, name, year, publisher)}
+        return out
+
+    # --- applying --------------------------------------------------------
+    def apply(self, body: dict) -> dict:
+        """Apply one plan to a folder: {ok, matched, left, batch, message}."""
+        path, action = body.get("path"), body.get("action")
+        if not isinstance(path, str) or not path.strip():
+            raise ApplyError(400, "Expected a folder path")
+        if action not in ACTIONS:
+            raise ApplyError(400, "action is one of %s" % ", ".join(ACTIONS))
+        with self._locks_lock:
+            lock = self._locks[_key(path)]
+        with lock:
+            folder, files = self._grouped().get(_key(path), (path, []))
+            if not files:
+                raise ApplyError(409, "Nothing left to match in that folder")
+            return getattr(self, "_" + action)(folder, body)
+
+    @staticmethod
+    def _reply(done, message, batch=None):
+        return {"ok": True, "matched": done["matched"], "left": done["left"], "batch": batch, "message": message}
+
+    @staticmethod
+    def _tally(done) -> str:
+        left = len(done["left"])
+        return "%d matched%s" % (done["matched"], ", %d left" % left if left else "")
+
+    def _rematch(self, folder, body):
+        done = self.library.rematch(folder)
+        return self._reply(done, "Re-matched %s: %s" % (_label(folder), self._tally(done)))
+
+    def _link(self, folder, body):
+        cid = body.get("comic_id")
+        if self.editor is None:
+            raise ApplyError(503, "Editing isn't set up")
+        if not isinstance(cid, str) or not cid:
+            raise ApplyError(400, "Expected a comic_id")
+        if cid not in self.cat.comics_info():
+            raise ApplyError(404, "No such series")
+        here = _key(folder)
+        # the series' matches elsewhere become hand matches first, so they stay matched once its folder moves here
+        for r in self.library.rows_for(cid):
+            if r["issue_id"] and r["how"] != "assigned" and _key(_folder_of(r["path"])) != here:
+                self.library.assign(r["path"], cid, r["issue_id"], r["annual"])
+        try:
+            out = self.editor.set_series(cid, {"location": folder})
+        except EditError as e:
+            raise ApplyError(e.status, str(e))
+        done = self.library.rematch(folder)
+        return self._reply(done, "Linked %s to %s: %s" % (_label(folder), self.cat.series_label(cid), self._tally(done)),
+                           out["batch"])
+
+    def _add(self, folder, body):
+        vid, fmt = body.get("volume_id"), body.get("format")
+        if not isinstance(vid, str) or not vid:
+            raise ApplyError(400, "Expected a volume_id")
+        try:
+            message = trades.add_from_cv(self._cv, self.cat, tuple(self.roots_fn() or ()), vid, fmt, self.feed,
+                                         folder=folder)
+        except trades.AddError as e:
+            raise ApplyError(e.status, str(e))
+        done = self.library.rematch(folder)
+        self.library.wake()
+        return self._reply(done, message)
+
+    def _files(self, folder, body):
+        items = body.get("issues")
+        if not isinstance(items, list) or not items:
+            raise ApplyError(400, "Expected issues: [{path, comic_id, issue_id, annual}]")
+        here, checked = _key(folder), []
+        for it in items:
+            if not isinstance(it, dict) or not all(isinstance(it.get(k), str) and it.get(k)
+                                                   for k in ("path", "comic_id", "issue_id")):
+                raise ApplyError(400, "Expected issues: [{path, comic_id, issue_id, annual}]")
+            p, annual = it["path"], 1 if it.get("annual") else 0
+            if self.library.row(_key(p)) is None:
+                raise ApplyError(400, "%s: it isn't in the library index" % p)
+            if _key(_folder_of(p)) != here:
+                raise ApplyError(400, "%s: it isn't in that folder" % p)
+            if not self.cat.has_issue(it["comic_id"], it["issue_id"], annual):
+                raise ApplyError(400, "%s: issue %s isn't in that series" % (p, it["issue_id"]))
+            checked.append((p, it["comic_id"], it["issue_id"], annual))
+        for p, cid, iid, annual in checked:
+            self.library.assign(p, cid, iid, annual)
+        left = [{"path": f["path"], "reason": f["reason"]} for f in self.library.unmatched()
+                if _key(_folder_of(f["path"])) == here]
+        done = {"matched": len(checked), "left": left}
+        return self._reply(done, "Matched files in %s by hand: %s" % (_label(folder), self._tally(done)))
