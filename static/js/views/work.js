@@ -4,7 +4,7 @@ import {describeBatch, undoLines, opLabel} from "../filing.js";
 import {describeEdit} from "../editing.js";
 import {href} from "../route.js";
 import {size, day} from "../format.js";
-import {groupByFolder, groupBySeries, baseName, folderOf, isVariantFolder} from "../work.js";
+import {groupByFolder, groupBySeries, baseName, folderOf, isVariantFolder, collectSummary} from "../work.js";
 import {openAddSeries} from "../addseries.js";
 
 let forms = 0;
@@ -154,13 +154,55 @@ export function render(root, params) {
     }});
     const names = new Map(shelf.map(s => [s.comic_id, s.name + (s.year ? " (" + s.year + ")" : "")]));
     note.textContent = "· " + files.length + " variant cover files, kept apart from the issues they belong to";
-    if (!files.length) return show(el("div", {class: "empty", text: "No variant covers found in the library."}));
-    const rows = files.map(f => ({...f, series: names.get(f.comic_id), annual: false}));
-    show(...groupBySeries(rows).map(g => el("div", {class: "group"},
+    const collect = collectPanel();
+    if (!files.length) return show(collect, el("div", {class: "empty", text: "No variant covers found in the library."}));
+    const rows = files.map(f => ({...f, series: names.get(f.comic_id)}));
+    show(collect, ...groupBySeries(rows).map(g => el("div", {class: "group"},
       el("div", {class: "group-head"}, seriesLink(g.comic_id, g.series)),
       el("table", {}, el("tbody", {}, ...g.items.map(v => el("tr", {},
         el("td", {text: "#" + (v.number || "?")}), el("td", {text: v.label || "Variant"}),
         el("td", {class: "muted small path", text: baseName(v.path)}), el("td", {class: "n"}, openBtn(v.path), moveBtn(v)))))))));
+  }
+
+  /* ---------- collect variants from outside their series ---------- */
+  function collectPanel() {
+    const out = el("div", {class: "pad"});
+    const preview = el("button", {type: "button", text: "Look for variants", onclick: async () => {
+      preview.disabled = true;
+      out.replaceChildren(el("div", {class: "muted small", text: "Looking through the collect folders… (Settings → Library)"}));
+      try { drawFound(await api("/api/variants/collect")); }
+      catch (e) { out.replaceChildren(el("div", {class: "err small", text: e.message})); }
+      preview.disabled = false;
+    }});
+    function drawFound(r) {
+      const ticks = r.matched.map(() => el("input", {type: "checkbox", checked: true}));
+      const all = el("input", {type: "checkbox", checked: true, "aria-label": "Tick all"});
+      all.addEventListener("change", () => ticks.forEach(t => { t.checked = all.checked; }));
+      const said = el("div", {class: "small"});
+      const go = el("button", {type: "button", class: "primary", text: "Move ticked", onclick: async () => {
+        const keys = r.matched.filter((_, n) => ticks[n].checked).map(m => m.key);
+        if (!keys.length) return;
+        go.disabled = true;
+        try {
+          const done = await api("/api/variants/collect", {keys});
+          said.replaceChildren(el("span", {text: "Moved " + done.moved + (done.recycled ? ", " + done.recycled + " already there (sent to the Recycle Bin)" : "") +
+            (done.skipped.length ? ", " + done.skipped.length + " skipped: " + done.skipped.map(s => baseName(s.path) + " (" + s.reason + ")").join("; ") : "") + ". "}),
+            done.batch ? el("a", {href: href("history"), text: "Undo in Filing history"}) : "");
+        } catch (e) { said.textContent = e.message; go.disabled = false; }
+      }});
+      out.replaceChildren(el("div", {class: "small", text: collectSummary(r)}),
+        r.matched.length ? el("table", {}, el("thead", {}, el("tr", {}, el("th", {}, all), el("th", {text: "File"}), el("th", {text: "Issue"}), el("th", {text: "Moves to"}))),
+          el("tbody", {}, ...r.matched.map((m, n) => el("tr", {},
+            el("td", {}, ticks[n]), el("td", {class: "small path", text: baseName(m.path)}),
+            el("td", {}, seriesLink(m.comic_id, m.series), el("span", {text: " #" + (m.number || "?")})),
+            el("td", {class: "muted small path", text: folderOf(m.target)}))))) : null,
+        r.matched.length ? el("div", {class: "acts"}, go) : null, said,
+        r.unmatched.length ? el("details", {}, el("summary", {class: "small", text: r.unmatched.length + " left where they are"}),
+          el("table", {}, el("tbody", {}, ...r.unmatched.map(u => el("tr", {},
+            el("td", {class: "small path", text: u.path}), el("td", {class: "muted small", text: u.reason})))))) : null);
+    }
+    return el("div", {class: "group"}, el("div", {class: "group-head"}, el("strong", {text: "Collect variants"}),
+      el("span", {class: "muted small", text: " · variant covers outside their series, moved into its Variants folder (undoable)"}), " ", preview), out);
   }
 
   /* ---------- rename files ---------- */

@@ -569,7 +569,8 @@ class LibraryIndex:
             rows = [r for r in self.rows.values() if r["issue_id"] and r["variant"]
                     and (comic_id is None or r["comic_id"] == comic_id)]
         return [dict(key=r["key"], path=r["path"], comic_id=r["comic_id"], issue_id=r["issue_id"],
-                     number=info.get((r["comic_id"], r["issue_id"], r["annual"]), {}).get("number"), label=r["variant"])
+                     number=info.get((r["comic_id"], r["issue_id"], r["annual"]), {}).get("number"), label=r["variant"],
+                     annual=1 if r["annual"] else 0, size=r.get("size"))
                 for r in sorted(rows, key=lambda r: r["path"].lower())]
 
     def unmatched(self) -> list:

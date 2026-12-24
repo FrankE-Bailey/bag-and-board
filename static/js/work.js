@@ -4,6 +4,12 @@ import {fold} from "./shelf.js";
 const cut = (p) => Math.max(p.lastIndexOf("\\"), p.lastIndexOf("/"));
 export const folderOf = (p) => (cut(p) < 0 ? "" : p.slice(0, cut(p)));
 export const baseName = (p) => p.slice(cut(p) + 1);
+// the Collect variants preview in a line
+export function collectSummary(r) {
+  const m = r.matched.length, u = r.unmatched.length;
+  if (!m && !u) return "Nothing to collect";
+  return m + " to collect · " + u + " left where " + (u === 1 ? "it is" : "they are");
+}
 // a series folder's subfolder of variant covers, by any of these names (variants.VARIANT_FOLDERS)
 export const isVariantFolder = (name) => ["variants", "variant covers", "variant"].includes(String(name || "").trim().toLowerCase());
 

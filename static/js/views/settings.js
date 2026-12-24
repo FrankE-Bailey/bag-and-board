@@ -220,7 +220,7 @@ export function render(root) {
       detailsSection(),
       el("div", {class: "setting"}, el("h3", {text: "Library"}),
         el("div", {class: "small", text: "Library folders indexed: " + (S.library_roots.length ? S.library_roots.join(" ; ") : "none yet")}),
-        comicvineKey(), backupsBlock()));
+        variantSources(), comicvineKey(), backupsBlock()));
   }
 
   /* ---------- ComicVine's details, kept in the app (never written into the comic files) ---------- */
@@ -241,6 +241,26 @@ export function render(root) {
       el("div", {class: "muted small", text: "Writers, artists, characters, teams, story arcs and summaries for every issue, kept in the app's own database. Comic files are never changed: on the DC++ hubs an altered file is a repack."}),
       el("label", {class: "small"}, c, el("span", {text: " Fetch them for queued downloads and, in the background, for the library"})),
       state);
+  }
+
+  /* ---------- where Collect variants looks ---------- */
+  function variantSources() {
+    const box = el("div", {});
+    const rows = (S.variant_sources || []).map(v => v);
+    function draw() {
+      box.replaceChildren(...rows.map((v, n) => el("div", {class: "vsrc"},
+        el("input", {type: "text", value: v, class: "wide", spellcheck: "false", "aria-label": "Folder " + (n + 1),
+          oninput: (e) => { rows[n] = e.target.value; }}),
+        el("button", {type: "button", text: "Remove", onclick: () => { rows.splice(n, 1); draw(); }}))),
+        el("div", {class: "acts"},
+          el("button", {type: "button", text: "Add folder", onclick: () => { rows.push(""); draw(); }}),
+          el("button", {type: "button", class: "primary", text: "Save folders", onclick: async () => {
+            try { S.variant_sources = (await api("/api/settings", {variant_sources: rows.filter(r => r.trim())})).variant_sources; say("collect folders saved"); }
+            catch (e) { say(e.message); }
+          }})));
+    }
+    draw();
+    return el("div", {}, el("div", {class: "small", text: "Collect variants from (the Variants page looks here for variant covers outside their series):"}), box);
   }
 
   /* ---------- backups of the app database ---------- */

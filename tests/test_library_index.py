@@ -287,7 +287,7 @@ class TestLibraryIndex(IndexCase):
         ix.run_once()
         vp = os.path.join(self.a, "Series A 002 (2020) (Artgerm Variant) (digital).cbz")
         self.assertEqual(ix.variants(), [dict(key=li._key(vp), path=vp, comic_id="A", issue_id="a2", number="2",
-                                              label="Artgerm Variant")])
+                                              label="Artgerm Variant", annual=0, size=4 * 2**20)])
         self.assertEqual(ix.variants("B"), [])
         st = ix.status()
         self.assertEqual((st["variants"], st["digital"], st["matched"]), (1, 0, 1))

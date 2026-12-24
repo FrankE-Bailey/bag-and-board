@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {groupByFolder, groupBySeries, folderOf, baseName, isVariantFolder} from "../../static/js/work.js";
+import {groupByFolder, groupBySeries, folderOf, baseName, isVariantFolder, collectSummary} from "../../static/js/work.js";
 
 test("folders and names from Windows and / paths", () => {
   assert.equal(folderOf("q:\\Comics\\Other\\x 001.cbz"), "q:\\Comics\\Other");
@@ -40,4 +40,10 @@ test("groupBySeries", () => {
 test("variant folders", () => {
   for (const n of ["Variants", "Variant Covers", "variant"]) assert.equal(isVariantFolder(n), true);
   for (const n of ["V2024", "Covers", ""]) assert.equal(isVariantFolder(n), false);
+});
+
+test("collect summary", () => {
+  assert.equal(collectSummary({matched: [1, 2], unmatched: [1]}), "2 to collect · 1 left where it is");
+  assert.equal(collectSummary({matched: [1], unmatched: [1, 2, 3]}), "1 to collect · 3 left where they are");
+  assert.equal(collectSummary({matched: [], unmatched: []}), "Nothing to collect");
 });

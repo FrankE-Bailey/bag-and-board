@@ -35,3 +35,10 @@ test("params are decoded", () => {
   assert.deepEqual(parse("#/wanted?series=7&issues=1%2C2"), {view: "wanted", params: {series: "7", issues: "1,2"}});
   assert.deepEqual(parse("/upgrade"), {view: "upgrade", params: {}});
 });
+
+test("variant view route", () => {
+  assert.deepEqual(parse("#/series/A/variants?issue=a2&annual=0"), {view: "variants-of", params: {id: "A", issue: "a2", annual: "0"}});
+  assert.equal(href("variants-of", {id: "A", issue: "a2", annual: "0"}), "#/series/A/variants?issue=a2&annual=0");
+  assert.deepEqual(parse(href("variants-of", {id: "A b", issue: "x/1", annual: "1"})),
+                   {view: "variants-of", params: {id: "A b", issue: "x/1", annual: "1"}});
+});

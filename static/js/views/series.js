@@ -22,7 +22,7 @@ export function render(root, params) {
   const id = params.id;
   const V = {view: store.get("mad.gview", "grid"), missing: store.get("mad.gmissing", "1") === "1",
              size: Number(store.get("mad.gsize", "180")) || 180, sort: "number", dir: 1,
-             series: null, issues: [], display: DEFAULT_DISPLAY, variants: null, gone: false,
+             series: null, issues: [], display: DEFAULT_DISPLAY, gone: false,
              detail: null, picked: new Set(), last: null};
   const head = el("div", {class: "bar gallery-head"});
   const pickBar = el("div", {class: "bar pickbar", hidden: true});
@@ -241,7 +241,8 @@ export function render(root, params) {
     const row = el("div", {class: "badges"});
     for (const b of badges(i)) {
       row.append(b.variants
-        ? el("button", {type: "button", class: "badge " + b.cls, text: b.text, onclick: (e) => { e.stopPropagation(); showVariants(i, e.target); }})
+        ? el("a", {class: "badge " + b.cls, text: b.text, title: "See this issue's variant covers",
+            href: href("variants-of", {id, issue: i.issue_id, annual: i.annual ? "1" : "0"}), onclick: (e) => e.stopPropagation()})
         : el("span", {class: "badge " + b.cls, text: b.text}));
     }
     return row;
@@ -288,24 +289,6 @@ export function render(root, params) {
       return body.replaceChildren(el("div", {class: "empty", text: V.issues.length ? "You have none of these yet. Tick Show missing to see the rest." : "No issues in the catalogue for this series."}));
     }
     body.replaceChildren(V.view === "list" ? table(shown) : el("div", {class: "igrid"}, ...shown.map(card)));
-  }
-
-  /* ---------- variants popover ---------- */
-  async function showVariants(i, anchor) {
-    if (!V.variants) {
-      try { V.variants = (await api("/api/library/variants?comic_id=" + encodeURIComponent(id))).files; }
-      catch (e) { return notice(e.message); }
-    }
-    const mine = V.variants.filter(v => v.issue_id === i.issue_id);
-    const dlg = el("dialog", {class: "panel popover", "aria-label": "Variants"},
-      el("div", {class: "bar"}, el("strong", {text: fieldValue(i, "number") + " variants"}),
-        el("button", {type: "button", class: "right", text: "Close", onclick: () => dlg.close()})),
-      el("div", {class: "pad"}, ...(mine.length ? mine.map(v => el("div", {class: "vrow"},
-        el("div", {}, el("div", {text: v.label || "Variant"}), el("div", {class: "muted small path", text: v.path})),
-        el("button", {type: "button", text: "Open", onclick: () => openFile(v.path)}))) : [el("div", {class: "muted", text: "None found."})])));
-    dlg.addEventListener("close", () => dlg.remove());
-    document.body.append(dlg);
-    dlg.showModal();
   }
 
   /* ---------- lightbox ---------- */

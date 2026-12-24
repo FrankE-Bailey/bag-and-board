@@ -1,0 +1,77 @@
+// One issue's variant covers: its own cover first, then every variant file the library has tied to it.
+import {el, api, notice} from "../core.js";
+import {href} from "../route.js";
+import {size} from "../format.js";
+import {baseName} from "../work.js";
+
+const open = async (path) => { try { await api("/api/open", {path}); } catch (e) { notice(e.message); } };
+
+export function render(root, params) {
+  const id = params.id, iid = params.issue, annual = params.annual === "1";
+  const head = el("div", {class: "bar"});
+  const body = el("div", {class: "vgrid"}, el("div", {class: "empty", text: "Loading…"}));
+  root.append(el("section", {class: "panel"}, head, body));
+  load().catch(e => body.replaceChildren(el("div", {class: "empty", text: e.message})));
+
+  async function load() {
+    const [g, v] = await Promise.all([api("/api/series/" + encodeURIComponent(id) + "/gallery"),
+                                      api("/api/library/variants?comic_id=" + encodeURIComponent(id))]);
+    const issue = g.issues.find(i => i.issue_id === iid && !!i.annual === annual);
+    const mine = v.files.filter(f => f.issue_id === iid && !!f.annual === annual);
+    const name = g.detail ? g.detail.name : "Series";
+    const num = issue ? (annual ? "Annual #" : "#") + issue.number : "";
+    head.replaceChildren(el("a", {href: href("series", {id}), text: "← " + name}),
+      el("strong", {text: " " + name + " " + num}),
+      el("span", {class: "muted small", text: " · " + mine.length + " variant cover" + (mine.length === 1 ? "" : "s")}));
+    const cards = [];
+    const issueSrc = (sz) => "/api/cover/issue/" + encodeURIComponent(id) + "/" + encodeURIComponent(iid) +
+      "?annual=" + (annual ? 1 : 0) + "&size=" + sz;
+    cards.push({src: issueSrc, title: "Main cover", sub: issue && issue.best ? baseName(issue.best.path) : "", path: issue && issue.best ? issue.best.path : null});
+    for (const f of mine) {
+      const src = (sz) => "/api/cover/file?key=" + encodeURIComponent(f.key) + "&size=" + sz;
+      cards.push({src, title: f.label && f.label !== "variant" ? f.label : "Variant", sub: baseName(f.path) + (f.size ? " · " + size(f.size) : ""), path: f.path});
+    }
+    if (!mine.length) {
+      body.replaceChildren(card(cards[0], 0), el("div", {class: "empty", text: "No variant covers of this issue in the library."}));
+      return;
+    }
+    body.replaceChildren(...cards.map(card));
+
+    function card(c, n) {
+      const img = el("img", {src: c.src("small"), alt: c.title, loading: "lazy"});
+      img.addEventListener("error", () => img.replaceWith(el("div", {class: "vnocover", text: "No cover"})));
+      return el("div", {class: "vcard"},
+        el("button", {type: "button", class: "vcover", "aria-label": "Zoom " + c.title, onclick: () => zoom(n)}, img),
+        el("div", {class: "vtitle", text: c.title}),
+        el("div", {class: "muted small path", text: c.sub}),
+        c.path ? el("button", {type: "button", text: "Open", onclick: () => open(c.path)}) : null);
+    }
+
+    function zoom(start) {
+      let n = start;
+      const img = el("img", {alt: ""});
+      const info = el("div", {class: "lb-info"});
+      const dlg = el("dialog", {class: "lightbox", "aria-label": "Cover"},
+        el("button", {type: "button", class: "lb-nav lb-prev", "aria-label": "Previous", text: "‹", onclick: () => go(n - 1)}),
+        el("div", {class: "lb-main"}, img, info),
+        el("button", {type: "button", class: "lb-nav lb-next", "aria-label": "Next", text: "›", onclick: () => go(n + 1)}),
+        el("button", {type: "button", class: "lb-close", "aria-label": "Close", text: "×", onclick: () => dlg.close()}));
+      function go(k) {
+        n = Math.max(0, Math.min(cards.length - 1, k));
+        const c = cards[n];
+        img.src = c.src("large");
+        img.alt = c.title;
+        info.replaceChildren(el("div", {}, el("strong", {text: c.title}), el("span", {class: "muted", text: "  " + (n + 1) + " of " + cards.length})),
+          el("div", {class: "small muted", text: c.sub}));
+      }
+      dlg.addEventListener("keydown", (e) => {
+        if (e.key === "ArrowLeft") go(n - 1);
+        if (e.key === "ArrowRight") go(n + 1);
+      });
+      dlg.addEventListener("close", () => dlg.remove());
+      document.body.append(dlg);
+      go(start);
+      dlg.showModal();
+    }
+  }
+}
