@@ -48,7 +48,7 @@ tbody tr{cursor:pointer} tbody tr:hover,tbody tr.cur{background:var(--sel)}
 .res .best{font-weight:600}
 .res{display:grid;grid-template-columns:22px 1fr auto auto auto auto auto auto;gap:4px 10px;align-items:center;font-size:13px}
 .res .why{grid-column:2/-1;margin:-2px 0 4px}
-.badge.src-easynews{color:#2a8fbd;border-color:#2a8fbd} .badge.src-usenet{color:#b26bd6;border-color:#b26bd6}
+.badge.src-easynews{color:#2a8fbd;border-color:#2a8fbd} .badge.src-usenet{color:#b26bd6;border-color:#b26bd6} .badge.src-getcomics{color:#c0392b;border-color:#c0392b}
 .res .name{overflow-wrap:anywhere}
 .res .num{font-variant-numeric:tabular-nums;color:var(--muted);text-align:right}
 .linkish{background:none;border:0;color:var(--accent);padding:2px 0;cursor:pointer}

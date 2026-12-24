@@ -11,7 +11,7 @@ import activity
 
 log = logging.getLogger(__name__)
 
-LABELS = {"dc": "DC", "easynews": "Easynews", "usenet": "Usenet"}
+LABELS = {"dc": "DC", "easynews": "Easynews", "usenet": "Usenet", "getcomics": "GetComics"}
 EXTENSIONS = ("cbr", "cbz", "cb7", "pdf")
 
 
@@ -33,6 +33,8 @@ class Hit:
     free_slots: int = 0
     key: str = ""  # same file within one source (DC: TTH)
     link: str = ""  # where to fetch it: may hold a secret (an indexer key), so never log or return it
+    mirrors: tuple = ()  # other links to the same file, tried in order when `link` fails (GetComics)
+    pack: tuple | None = None  # (first, last): the hit is one download holding a range of issues (GetComics)
 
     @property
     def rid(self) -> str:

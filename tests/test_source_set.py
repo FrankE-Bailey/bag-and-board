@@ -4,7 +4,7 @@ import unittest
 
 import catalogue
 import scoring
-from source_set import DEFAULTS, SourceSet
+from source_set import DEFAULTS, SourceSet, public
 from sources import SourceError
 
 
@@ -47,9 +47,17 @@ class TestSourceSet(unittest.TestCase):
     def test_defaults(self):
         ss = self.make()
         self.assertEqual([s.name for s in ss.enabled()], ["dc"])
-        self.assertEqual(ss.statuses(), {"dc": "ok", "easynews": "off", "usenet": "off"})
+        self.assertEqual(ss.statuses(), {"dc": "ok", "easynews": "off", "usenet": "off", "getcomics": "off"})
         self.assertEqual(ss.rules(), scoring.DEFAULT_RULES)
         self.assertFalse(DEFAULTS["easynews"]["enabled"])
+        self.assertEqual(DEFAULTS["getcomics"], {"enabled": False})
+
+    def test_getcomics_turned_on_builds_the_real_source(self):
+        self.cat.settings_set("sources", {"getcomics": {"enabled": True}})
+        ss = self.make(fake=False)
+        self.assertEqual([type(s).__name__ for s in ss.enabled()], ["DCSource", "GetComicsSource"])
+        self.assertEqual(ss.statuses()["getcomics"], "ok")
+        self.assertEqual(public(ss.settings())["getcomics"], {"enabled": True})
 
     def test_source_set_rebuilds_on_change(self):
         ss = self.make()

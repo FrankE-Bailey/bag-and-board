@@ -1,4 +1,4 @@
-// Settings: card and list fields, the sources searched (DC, Easynews, usenet) and the point rules that pick the best
+// Settings: card and list fields, the sources searched (DC, Easynews, usenet, GetComics) and the point rules that pick the best
 // result, and the ComicVine key. Logins and keys are typed here and kept by the server: it only ever says whether
 // one is set.
 import {el, api} from "../core.js";
@@ -118,7 +118,8 @@ export function render(root) {
           el("div", {class: "small", text: "SABnzbd"}),
           textInput("Address", d.usenet.sab.url, v => { d.usenet.sab.url = v; }, "url"),
           field("API key", secret("SABnzbd API key", d.usenet.sab.keyState, v => { d.usenet.sab.keyState.typed = v; })),
-          textInput("Category", d.usenet.sab.category, v => { d.usenet.sab.category = v; }))),
+          textInput("Category", d.usenet.sab.category, v => { d.usenet.sab.category = v; })),
+        sourceBox("getcomics", "GetComics", "Searches getcomics.org and downloads directly from its servers (Pixeldrain as the last mirror). A pack fills every wanted issue of the search it covers. No login.")),
       el("div", {class: "acts"}, el("button", {type: "button", class: "primary", text: "Save sources", onclick: saveSources})));
   }
   function sourcesBody() {
@@ -129,6 +130,7 @@ export function render(root) {
       usenet: {enabled: d.usenet.enabled,
         indexers: d.usenet.indexers.map(i => ({name: i.name, was: i.was, url: i.url, enabled: i.enabled, key: secretOut(i.keyState)})),
         sab: {url: d.usenet.sab.url, category: d.usenet.sab.category, key: secretOut(d.usenet.sab.keyState)}},
+      getcomics: {enabled: d.getcomics.enabled},
     };
   }
   function takeSources(r) {

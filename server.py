@@ -466,7 +466,7 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                     indexers=sources.indexer_statuses())
 
     def route_sources(method, path, body):
-        """Settings for DC, Easynews and usenet: logins and keys go in, and only {set: true/false} comes out."""
+        """Settings for DC, Easynews, usenet and GetComics: logins and keys go in, and only {set: true/false} comes out."""
         if not (path == "/api/settings/sources" or path.startswith("/api/sources/")):
             return None
         if sources is None:
