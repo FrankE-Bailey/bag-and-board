@@ -190,7 +190,7 @@ export function render(root, params) {
             done.batch ? el("a", {href: href("history"), text: "Undo in Filing history"}) : "");
         } catch (e) { said.textContent = e.message; go.disabled = false; }
       }});
-      out.replaceChildren(el("div", {class: "small", text: collectSummary(r)}),
+      out.replaceChildren(...[el("div", {class: "small", text: collectSummary(r)}),
         r.matched.length ? el("table", {}, el("thead", {}, el("tr", {}, el("th", {}, all), el("th", {text: "File"}), el("th", {text: "Issue"}), el("th", {text: "Moves to"}))),
           el("tbody", {}, ...r.matched.map((m, n) => el("tr", {},
             el("td", {}, ticks[n]), el("td", {class: "small path", text: baseName(m.path)}),
@@ -199,7 +199,7 @@ export function render(root, params) {
         r.matched.length ? el("div", {class: "acts"}, go) : null, said,
         r.unmatched.length ? el("details", {}, el("summary", {class: "small", text: r.unmatched.length + " left where they are"}),
           el("table", {}, el("tbody", {}, ...r.unmatched.map(u => el("tr", {},
-            el("td", {class: "small path", text: u.path}), el("td", {class: "muted small", text: u.reason})))))) : null);
+            el("td", {class: "small path", text: u.path}), el("td", {class: "muted small", text: u.reason})))))) : null].filter(Boolean));
     }
     return el("div", {class: "group"}, el("div", {class: "group-head"}, el("strong", {text: "Collect variants"}),
       el("span", {class: "muted small", text: " · variant covers outside their series, moved into its Variants folder (undoable)"}), " ", preview), out);

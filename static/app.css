@@ -194,3 +194,4 @@ dialog.popover .field input{width:100%;box-sizing:border-box}
 .vnocover{aspect-ratio:2/3;display:grid;place-items:center;background:var(--panel-2,#eee);border-radius:4px}
 .vtitle{font-weight:600}
 .vsrc{display:flex;gap:6px;margin:4px 0}
+.panel a:not([class]){color:var(--accent)}
