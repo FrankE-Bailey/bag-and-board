@@ -400,3 +400,235 @@ class TestBuckets(unittest.TestCase):
         self.assertNotIn("KEY123", str(e.exception))
         self.assertIn("***", str(e.exception))
         self.assertFalse(any("KEY123" in r.getMessage() for r in records))
+
+
+class TestEntities(unittest.TestCase):
+    """Explore: people, characters, teams and arcs from ComicVine, and the issues they appear in."""
+    def make(self, replies):
+        self.urls, self.kws = [], []
+        it = iter(replies)
+
+        def fetch(url, **k):
+            self.urls.append(url)
+            self.kws.append(k)
+            return next(it)
+        return comicvine.ComicVine("KEY123", fetch=fetch, sleep=lambda s: None)
+
+    def query(self, i=0):
+        from urllib.parse import urlparse, parse_qs
+        return urlparse(self.urls[i]).path, parse_qs(urlparse(self.urls[i]).query)
+
+    def test_search_entities_request_and_shape(self):
+        cv = self.make([page([
+            {"resource_type": "person", "id": 40439, "name": "Robert Kirkman", "count_of_issue_appearances": 900,
+             "image": {"small_url": "https://cv/rk.jpg"}, "deck": "Writer"},
+            {"resource_type": "story_arc", "id": 55, "name": "Invincible War", "count_of_issue_appearances": None,
+             "image": None, "deck": None},
+            {"resource_type": "volume", "id": 17993, "name": "Invincible"}], 3)])
+        got = cv.search_entities("kirkman")
+        path, q = self.query()
+        self.assertEqual(path, "/api/search/")
+        self.assertEqual(q["resources"], ["person,character,team,story_arc"])
+        self.assertEqual(q["field_list"], ["id,name,count_of_issue_appearances,image,deck"])
+        self.assertEqual(q["limit"], ["20"])
+        self.assertEqual(q["query"], ["kirkman"])
+        self.assertEqual(got, [
+            {"kind": "person", "entity_id": "40439", "name": "Robert Kirkman", "issue_count": 900,
+             "image_url": "https://cv/rk.jpg", "deck": "Writer"},
+            {"kind": "arc", "entity_id": "55", "name": "Invincible War", "issue_count": 0, "image_url": None,
+             "deck": None}])
+
+    def test_search_entities_malformed(self):
+        cv = self.make([page([{"resource_type": "person", "name": "no id"}], 1)])
+        with self.assertRaises(comicvine.ComicVineError) as e:
+            cv.search_entities("x")
+        self.assertEqual(str(e.exception), "ComicVine sent an unexpected reply (KeyError)")
+
+    def test_entity_paths(self):
+        self.assertEqual(comicvine.ComicVine.ENTITY_PATHS,
+                         {"person": "person/4040-", "character": "character/4005-", "team": "team/4060-"})
+
+    def test_entity_person(self):
+        cv = self.make([{"status_code": 1, "error": "OK", "results": {
+            "id": 40439, "name": "Robert Kirkman", "site_detail_url": "https://cv/person/40439",
+            "image": {"small_url": "https://cv/rk.jpg"}, "count_of_issue_appearances": 2,
+            "issue_credits": [{"id": 1, "name": "a"}, {"id": 2}],
+            "volume_credits": [{"id": 17993, "name": "Invincible"}],
+            "story_arc_credits": [{"id": 55, "name": "Invincible War"}],
+            "first_appeared_in_issue": {"id": 9}, "date_last_updated": "2024-01-02 03:04:05"}}])
+        got = cv.entity("person", "40439")
+        path, q = self.query()
+        self.assertEqual(path, "/api/person/4040-40439/")
+        self.assertEqual(q["field_list"], ["id,name,site_detail_url,image,count_of_issue_appearances,issue_credits,"
+                                           "volume_credits,story_arc_credits,first_appeared_in_issue,date_last_updated"])
+        self.assertEqual(self.kws, [{"timeout": 120}])
+        self.assertEqual(got, {"kind": "person", "entity_id": "40439", "name": "Robert Kirkman",
+                               "site_url": "https://cv/person/40439", "image_url": "https://cv/rk.jpg",
+                               "issue_count": 2, "issue_ids": ["1", "2"],
+                               "arcs": [{"entity_id": "55", "name": "Invincible War"}],
+                               "first_issue_id": "9", "date_last_updated": "2024-01-02 03:04:05"})
+        self.assertNotIn("volume_credits", got)
+
+    def test_entity_character_long_timeout(self):
+        cv = self.make([{"status_code": 1, "results": {"id": 1699, "name": "Batman"}}])
+        got = cv.entity("character", "1699")
+        self.assertEqual(self.query()[0], "/api/character/4005-1699/")
+        self.assertEqual(self.kws, [{"timeout": 120}])
+        self.assertEqual((got["issue_ids"], got["arcs"], got["first_issue_id"], got["image_url"],
+                          got["issue_count"]), ([], [], None, None, 0))
+
+    def test_entity_team_default_timeout(self):
+        cv = self.make([{"status_code": 1, "results": {"id": 21, "name": "Avengers"}}])
+        got = cv.entity("team", "21")
+        self.assertEqual(self.query()[0], "/api/team/4060-21/")
+        self.assertEqual(self.kws, [{}])
+        self.assertEqual((got["kind"], got["entity_id"], got["name"]), ("team", "21", "Avengers"))
+
+    def test_entity_kind_checked(self):
+        cv = self.make([])
+        for kind in ("volume", "arc", "story_arc", ""):
+            with self.assertRaises(ValueError):
+                cv.entity(kind, "1")
+        self.assertEqual(self.urls, [])
+
+    def test_entity_malformed(self):
+        cv = self.make([{"status_code": 1, "error": "OK", "results": []}])
+        with self.assertRaises(comicvine.ComicVineError) as e:
+            cv.entity("person", "1")
+        self.assertRegex(str(e.exception), r"^ComicVine sent an unexpected reply \(\w+\)$")
+        self.assertNotIn("KEY123", str(e.exception))
+
+    def test_issues_by_ids_batches(self):
+        stub = {"id": 5, "volume": {"id": 796, "name": "Batman"}, "issue_number": "12.5",
+                "cover_date": "1940-04-01", "name": "The Joker"}
+        cv = self.make([page([stub], 1), page([], 0), page([{"id": 6, "volume": None, "issue_number": None}], 1)])
+        got = cv.issues_by_ids([str(i) for i in range(250)])
+        self.assertEqual(len(self.urls), 3)
+        for i, ids in enumerate((range(100), range(100, 200), range(200, 250))):
+            path, q = self.query(i)
+            self.assertEqual(path, "/api/issues/")
+            self.assertEqual(q["filter"], ["id:" + "|".join(map(str, ids))])
+            self.assertEqual(q["field_list"], ["id,volume,issue_number,cover_date,name"])
+            self.assertEqual(q["limit"], ["100"])
+        self.assertEqual(got, [
+            {"issue_id": "5", "volume_id": "796", "volume_name": "Batman", "number": "12.5",
+             "int_number": comicvine.int_number("12.5"), "cover_date": "1940-04-01", "name": "The Joker"},
+            {"issue_id": "6", "volume_id": None, "volume_name": None, "number": None,
+             "int_number": comicvine.int_number(None), "cover_date": None, "name": None}])
+        self.assertEqual(got[0]["int_number"], 12500)
+
+    def test_issues_by_ids_empty(self):
+        cv = self.make([])
+        self.assertEqual((cv.issues_by_ids([]), self.urls), ([], []))
+
+    def test_issues_by_ids_malformed(self):
+        cv = self.make([page([{"volume": {"id": 1}}], 1)])
+        with self.assertRaises(comicvine.ComicVineError) as e:
+            cv.issues_by_ids(["1"])
+        self.assertEqual(str(e.exception), "ComicVine sent an unexpected reply (KeyError)")
+
+
+class TestFetchOutsideLock(unittest.TestCase):
+    """A slow fetch (LONG_TIMEOUT person details) must not hold the client's lock: budgets() and other requests
+    go on, still 1.1 s apart."""
+    def setUp(self):
+        import threading
+        self.threading = threading
+        self.now, self.clock_lock = 0.0, threading.Lock()
+
+    def clock(self):
+        with self.clock_lock:
+            return self.now
+
+    def sleep(self, s):
+        with self.clock_lock:
+            self.now += s
+
+    def test_slow_fetch_does_not_block_others(self):
+        threading = self.threading
+        release, first_in = threading.Event(), threading.Event()
+        sent = []
+
+        def fetch(url, **k):
+            sent.append((url, self.clock()))
+            if "person" in url:
+                first_in.set()
+                release.wait(10)
+            return OK
+        cv = comicvine.ComicVine("KEY123", fetch=fetch, clock=self.clock, sleep=self.sleep)
+        slow = threading.Thread(target=cv._get, args=("person/4040-1", {}),
+                                kwargs={"timeout": comicvine.LONG_TIMEOUT}, daemon=True)
+        slow.start()
+        try:
+            self.assertTrue(first_in.wait(5))
+            done = []
+            t = threading.Thread(target=lambda: done.append(cv.budgets()), daemon=True)
+            t.start()
+            t.join(2)
+            self.assertEqual(len(done), 1, "budgets() waited for the slow fetch")
+            self.assertEqual(done[0]["buckets"]["person"]["used"], 1)
+            got = []
+            t = threading.Thread(target=lambda: got.append(cv._get("issue/4000-1", {})), daemon=True)
+            t.start()
+            t.join(2)
+            self.assertEqual(got, [OK], "a second request waited for the slow fetch")
+            self.assertTrue(slow.is_alive())  # the first is still in flight
+            self.assertEqual(len(sent), 2)
+            self.assertGreaterEqual(sent[1][1] - sent[0][1], 1.1 - 1e-9)
+        finally:
+            release.set()
+            slow.join(5)
+
+    def test_spacing_holds_across_threads(self):
+        import time as real_time
+        threading = self.threading
+
+        def fetch(url, **k):
+            real_time.sleep(0.005)  # let the other thread in while this one is fetching
+            return OK
+        cv = comicvine.ComicVine("KEY123", fetch=fetch, clock=self.clock, sleep=self.sleep)
+
+        def work(path):
+            for _ in range(10):
+                cv._get(path, {})
+        threads = [threading.Thread(target=work, args=(p,)) for p in ("issue/4000-1", "volume/4050-1")]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(30)
+        stamps = sorted(cv._sent["issue"] + cv._sent["volume"])
+        self.assertEqual(len(stamps), 20)
+        gaps = [b - a for a, b in zip(stamps, stamps[1:])]
+        self.assertGreaterEqual(min(gaps), 1.1 - 1e-9)
+
+    def test_rate_limit_from_two_in_flight_steps_once(self):
+        threading = self.threading
+        go = threading.Event()
+        WALL = 1_700_000_000.0
+
+        def fetch(url, **k):
+            go.wait(5)
+            raise urllib.error.HTTPError(url, 420, "Enhance Your Calm", {}, io.BytesIO(b""))
+        cv = comicvine.ComicVine("KEY123", fetch=fetch, clock=self.clock, sleep=self.sleep,
+                                 wall=lambda: WALL + self.clock())
+        errors = []
+
+        def work(path):
+            try:
+                cv._get(path, {})
+            except comicvine.ComicVineBusy as e:
+                errors.append(e)
+        threads = [threading.Thread(target=work, args=(p,)) for p in ("issue/4000-1", "volume/4050-1")]
+        for t in threads:
+            t.start()
+        import time as real_time
+        deadline = real_time.monotonic() + 3
+        while len(cv._sent["issue"]) + len(cv._sent["volume"]) < 2 and real_time.monotonic() < deadline:
+            real_time.sleep(0.001)
+        both_in_flight = len(cv._sent["issue"]) + len(cv._sent["volume"]) == 2
+        go.set()
+        for t in threads:
+            t.join(5)
+        self.assertTrue(both_in_flight, "the second request waited for the first fetch")
+        self.assertEqual(len(errors), 2)
+        self.assertEqual(cv.budgets()["backoff_step"], 1)  # one pause, not 10 then 30 minutes

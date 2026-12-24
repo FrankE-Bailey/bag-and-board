@@ -150,19 +150,25 @@ class ComicVine:
         return ComicVineBusy("ComicVine asked us to slow down; resuming at %s" % _hhmm(at), resume_at=at)
 
     def _back_off(self) -> ComicVineBusy:
-        """ComicVine sent a rate-limit reply: pause every bucket, 10, then 30, then 60 minutes."""
-        t = self.clock()
-        if self._step and t >= self._until + BACKOFF_RESET:
-            self._step = 0
-        self._step = min(self._step + 1, len(BACKOFF))
-        self._until = t + BACKOFF[self._step - 1]
-        return self._paused()
+        """ComicVine sent a rate-limit reply: pause every bucket, 10, then 30, then 60 minutes. Takes the lock.
+        A reply that lands while a pause is already running (another request was in flight) adds no step."""
+        with self._lock:
+            t = self.clock()
+            if self._until is not None and t < self._until:
+                return self._paused()
+            if self._step and t >= self._until + BACKOFF_RESET:
+                self._step = 0
+            self._step = min(self._step + 1, len(BACKOFF))
+            self._until = t + BACKOFF[self._step - 1]
+            return self._paused()
 
     def _get(self, path: str, params: dict, priority: str = "user", timeout: "float | None" = None) -> dict:
         if priority not in FLOORS:
             raise ValueError("unknown ComicVine priority %r" % priority)
         b = bucket(path)
-        with self._lock:  # one request at a time, so the gap, the budgets and the backoff hold across threads
+        # The checks, the gap and the stamps happen under the lock, so sends stay `gap` apart and the budgets hold
+        # across threads; the fetch itself happens outside it, so one slow reply never holds up other callers.
+        with self._lock:
             now = self.clock()
             if self._until is not None and now < self._until:
                 raise self._paused()
@@ -179,7 +185,7 @@ class ComicVine:
                 self.sleep(self.gap - (now - self._last))
             self._last = self.clock()
             sent.append(self._last)
-            return self._send(path, params, timeout)
+        return self._send(path, params, timeout)
 
     def _send(self, path: str, params: dict, timeout) -> dict:
         q = dict(params, api_key=self.api_key, format="json")
@@ -256,6 +262,73 @@ class ComicVine:
                            for x in r.get(key) or []] for kind, key in self.CREDIT_KEYS.items()}
         except (KeyError, TypeError, AttributeError, ValueError) as e:
             raise ComicVineError("ComicVine sent an unexpected reply (%s)" % type(e).__name__) from None
+
+    ENTITY_RESOURCES = {"person": "person", "character": "character", "team": "team", "story_arc": "arc"}
+
+    def search_entities(self, query: str, priority: str = "user") -> list:
+        """People, characters, teams and story arcs whose name matches, as ComicVine ranks them."""
+        data = self._get("search", {"resources": "person,character,team,story_arc", "query": query, "limit": 20,
+                                    "field_list": "id,name,count_of_issue_appearances,image,deck"}, priority)
+        try:
+            out = []
+            for r in data.get("results") or []:
+                kind = self.ENTITY_RESOURCES.get(r.get("resource_type"))
+                if kind is None:
+                    continue
+                img = r.get("image") or {}
+                out.append({"kind": kind, "entity_id": str(r["id"]), "name": r.get("name"),
+                            "issue_count": int(r.get("count_of_issue_appearances") or 0),
+                            "image_url": img.get("small_url"), "deck": r.get("deck")})
+            return out
+        except (KeyError, TypeError, AttributeError, ValueError) as e:
+            raise ComicVineError("ComicVine sent an unexpected reply (%s)" % type(e).__name__) from None
+
+    ENTITY_PATHS = {"person": "person/4040-", "character": "character/4005-", "team": "team/4060-"}
+    ENTITY_FIELDS = ("id,name,site_detail_url,image,count_of_issue_appearances,issue_credits,volume_credits,"
+                     "story_arc_credits,first_appeared_in_issue,date_last_updated")
+
+    def entity(self, kind: str, entity_id: str, priority: str = "user") -> dict:
+        """One person, character or team: who they are and the ids of every issue they appear in. volume_credits is
+        asked for but not kept: the volume pass is the source for series."""
+        if kind not in self.ENTITY_PATHS:
+            raise ValueError("unknown ComicVine entity kind %r" % kind)
+        timeout = LONG_TIMEOUT if kind in ("person", "character") else None  # long credit lists are slow
+        data = self._get(self.ENTITY_PATHS[kind] + str(entity_id), {"field_list": self.ENTITY_FIELDS}, priority,
+                         timeout=timeout)
+        try:
+            r = data["results"]
+            if not isinstance(r, dict):
+                raise TypeError("results")
+            img, first = r.get("image") or {}, r.get("first_appeared_in_issue") or {}
+            return {"kind": kind, "entity_id": str(entity_id), "name": r.get("name"),
+                    "site_url": r.get("site_detail_url"), "image_url": img.get("small_url"),
+                    "issue_count": int(r.get("count_of_issue_appearances") or 0),
+                    "issue_ids": [str(x["id"]) for x in r.get("issue_credits") or []],
+                    "arcs": [{"entity_id": str(x["id"]), "name": x.get("name")}
+                             for x in r.get("story_arc_credits") or []],
+                    "first_issue_id": str(first["id"]) if first.get("id") is not None else None,
+                    "date_last_updated": r.get("date_last_updated")}
+        except (KeyError, TypeError, AttributeError, ValueError) as e:
+            raise ComicVineError("ComicVine sent an unexpected reply (%s)" % type(e).__name__) from None
+
+    def issues_by_ids(self, ids: list, priority: str = "user") -> list:
+        """Short records (series, number, date) for the given issue ids, fetched 100 at a time."""
+        out = []
+        for i in range(0, len(ids), PAGE):
+            data = self._get("issues", {"filter": "id:" + "|".join(str(x) for x in ids[i:i + PAGE]),
+                                        "field_list": "id,volume,issue_number,cover_date,name", "limit": PAGE},
+                             priority)
+            try:
+                for r in data.get("results") or []:
+                    vol = r.get("volume") or {}
+                    out.append({"issue_id": str(r["id"]),
+                                "volume_id": str(vol["id"]) if vol.get("id") is not None else None,
+                                "volume_name": vol.get("name"), "number": r.get("issue_number"),
+                                "int_number": int_number(r.get("issue_number")), "cover_date": r.get("cover_date"),
+                                "name": r.get("name")})
+            except (KeyError, TypeError, AttributeError, ValueError) as e:
+                raise ComicVineError("ComicVine sent an unexpected reply (%s)" % type(e).__name__) from None
+        return out
 
     def volume_issues(self, volume_id: str, priority: str = "user") -> list:
         """Every issue ComicVine lists for a volume (a series), oldest id first."""
