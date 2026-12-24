@@ -124,6 +124,16 @@ class ComicVine:
         return data
 
     VOLUME_FIELDS = "id,name,start_year,publisher,count_of_issues,image,deck"
+    ISSUE_FIELDS = ("id,name,issue_number,description,cover_date,store_date,person_credits,character_credits,"
+                    "team_credits,location_credits,story_arc_credits,site_detail_url,volume")
+
+    def issue(self, issue_id: str, priority: str = "filing") -> dict:
+        """One issue's full details (credits, characters, arcs…) as ComicVine sends them."""
+        data = self._get("issue/4000-%s" % issue_id, {"field_list": self.ISSUE_FIELDS}, priority)
+        r = data.get("results") if isinstance(data, dict) else None
+        if not isinstance(r, dict):
+            raise ComicVineError("ComicVine sent an unexpected reply for issue %s" % issue_id)
+        return r
 
     @staticmethod
     def _volume(r) -> dict:
