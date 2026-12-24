@@ -12,9 +12,12 @@ import threading
 import time
 
 import comicvine
+import credits
+import cvdb
 import store
 
 log = logging.getLogger(__name__)
+CREDIT_BATCH = 200
 ONGOING_WINDOW = 365  # days: a series with an issue dated this close to today is ongoing
 ONGOING_EVERY = 7 * 86400.0  # how often ongoing series are checked on ComicVine
 ENDED_EVERY = 90 * 86400.0
@@ -24,9 +27,11 @@ FAIL_STREAK = 3  # this many failed lookups in a row means ComicVine itself (or 
 EXCLUDED = ("Archived", "Ignored")
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}$")
 _CANDIDATE = "(location is null or location = '' or status = 'Wanted') and status not in (?, ?)"
-# once the library index has run, "have" means a matched file that isn't a variant is on disk
-_CANDIDATE_DISK = ("status not in (?, ?) and not exists (select 1 from files f where f.comic_id = issues.comic_id "
-                   "and f.issue_id = issues.issue_id and f.annual = issues.annual and f.variant is null)")
+# once the library index has run, "have" means a matched file that isn't a variant is on disk (the issues table
+# is named, not aliased, wherever this is used)
+_ON_DISK = ("exists (select 1 from files f where f.comic_id = issues.comic_id "
+            "and f.issue_id = issues.issue_id and f.annual = issues.annual and f.variant is null)")
+_CANDIDATE_DISK = "status not in (?, ?) and not " + _ON_DISK
 MISSING_FILE = "Missing file"  # recorded as Downloaded, but no file for it is on disk
 WANTED = ("Wanted", "Snatched", MISSING_FILE)  # Snatched with no file: the grab never arrived, so still wanted
 COLLECTED = ("trade", "gn", "hc")  # collected editions: matched and named as trades
@@ -215,9 +220,8 @@ class Catalogue:
                       (now, message, comic_id))
         self._read(q)
 
-    def due_for_refresh(self, now: float, today: str, limit: int) -> list:
-        """Series due a ComicVine check: never checked first, then the longest ago. Ongoing series are due
-        weekly, the rest every 90 days. Paused series are left alone."""
+    def ongoing_series(self, today: str) -> set:
+        """comic_ids of series with an issue dated within ONGOING_WINDOW days of today."""
         def q(c):
             t = datetime.date.fromisoformat(today)
             lo = (t - datetime.timedelta(days=ONGOING_WINDOW)).isoformat()
@@ -227,6 +231,15 @@ class Catalogue:
                 d = _effective_date(rdate, idate)
                 if d is not None and lo <= d <= hi:
                     ongoing.add(cid)
+            return ongoing
+        return self._read(q)
+
+    def due_for_refresh(self, now: float, today: str, limit: int) -> list:
+        """Series due a ComicVine check: never checked first, then the longest ago. Ongoing series are due
+        weekly, the rest every 90 days. Paused series are left alone."""
+        ongoing = self.ongoing_series(today)
+
+        def q(c):
             due = []
             for cid, at, err in c.execute("select comic_id, cv_refreshed_at, cv_error from series "
                                           "where status is null or status != 'Paused' "
@@ -727,10 +740,49 @@ class Catalogue:
                                            (str(issue_id),)).fetchone())
         return json.loads(r[0]) if r else None
 
-    def cache_cv_issue(self, issue_id: str, details: dict, now: float):
-        self._read(lambda c: c.execute(
-            "insert into cv_issue_details (issue_id, json, fetched_at) values (?, ?, ?) on conflict(issue_id) do "
-            "update set json = excluded.json, fetched_at = excluded.fetched_at", (str(issue_id), json.dumps(details), now)))
+    def cache_cv_issue(self, issue_id: str, details: dict, now: float, version: int = comicvine.FIELDS_VERSION):
+        """Keep an issue's details (one transaction, so later credit rows can join it)."""
+        def w(c):
+            c.execute(
+                "insert into cv_issue_details (issue_id, json, fetched_at, fields_version) values (?, ?, ?, ?) "
+                "on conflict(issue_id) do update set json = excluded.json, fetched_at = excluded.fetched_at, "
+                "fields_version = excluded.fields_version", (str(issue_id), json.dumps(details), now, version))
+            _write_credits(c, str(issue_id), details)
+        self._write(w)
+
+    def rebuild_cv_credits(self) -> int:
+        """Re-derive every issue's credit rows from its stored details, CREDIT_BATCH issues per write so the write
+        lock is never held for the whole cache; returns how many issues were done."""
+        ids = self._read(lambda c: [r[0] for r in c.execute("select issue_id from cv_issue_details order by 1")])
+        done = 0
+        for i in range(0, len(ids), CREDIT_BATCH):
+            chunk = ids[i:i + CREDIT_BATCH]
+            raws = self._read(lambda c: c.execute(
+                "select issue_id, json from cv_issue_details where issue_id in (%s)" % ",".join("?" * len(chunk)),
+                chunk).fetchall())
+            parsed = []
+            for issue_id, raw in raws:
+                try:
+                    parsed.append((issue_id, json.loads(raw)))
+                except ValueError:
+                    log.warning("ComicVine details for issue %s are not valid JSON; its credits are left as they were",
+                                issue_id)
+
+            def w(c, parsed=parsed):
+                for issue_id, d in parsed:
+                    _write_credits(c, issue_id, d)
+            self._write(w)
+            done += len(parsed)
+        return done
+
+    def cv_issue_versions(self) -> dict:
+        """issue id -> fields_version of every stored details row."""
+        return self._read(lambda c: {r[0]: r[1] for r in c.execute("select issue_id, fields_version from cv_issue_details")})
+
+    def cv_issue_version(self, issue_id: str):
+        r = self._read(lambda c: c.execute("select fields_version from cv_issue_details where issue_id = ?",
+                                           (str(issue_id),)).fetchone())
+        return r[0] if r else None
 
     def cv_issue_cached_ids(self) -> set:
         return self._read(lambda c: {r[0] for r in c.execute("select issue_id from cv_issue_details")})
@@ -746,6 +798,20 @@ SERIES_FIELDS = ("name", "year", "publisher", "location", "status", "skip_annual
 FIELD_NAMES = dict(name="name", year="start year", publisher="publisher", location="folder", status="pause",
                    skip_annuals="skip annuals setting", format="format", format_source="format source",
                    trades="trades setting")
+
+
+def _write_credits(c, issue_id, details):
+    """Replace one issue's credit rows with those its details give, and note the credited names."""
+    c.execute("delete from cv_issue_credit where issue_id = ?", (issue_id,))
+    c.executemany("insert or ignore into cv_issue_credit (issue_id, kind, entity_id, role) values (?, ?, ?, ?)",
+                  [(issue_id, k, i, r) for k, i, r in credits.credit_rows(details)])
+    cvdb.CvStore.touch_entities(c, credits.names(details) + credits.first_names(details))
+    # the issue-sourced firsts of this issue are re-derived; an entity-sourced row is never replaced by one
+    c.execute("delete from cv_first_appearance where issue_id = ? and source = 'issue'", (issue_id,))
+    c.executemany("insert into cv_first_appearance (kind, entity_id, issue_id, source) values (?, ?, ?, 'issue') "
+                  "on conflict (kind, entity_id) do update set issue_id = excluded.issue_id, source = 'issue' "
+                  "where cv_first_appearance.source <> 'entity'",
+                  [(k, i, issue_id) for k, i in credits.first_rows(details)])
 
 
 def _meaning(status) -> str:

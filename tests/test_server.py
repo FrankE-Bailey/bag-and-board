@@ -10,10 +10,14 @@ import urllib.parse
 import urllib.request
 
 import catalogue
+import comicvine
 import config
+import cvdb
+import explore as explore_mod
 import scoring
 from activity import Activity
 import server
+import volume_pass
 from source_set import SourceSet
 from sources import Batch, SourceError
 from tests.fakes import make_fixture_db
@@ -237,7 +241,7 @@ SOURCES = {"easynews": {"enabled": True, "user": "frank", "password": "PW-easy-1
 
 class TestServer(unittest.TestCase):
     def start(self, airdc_status="ok", library=None, refresh=None, cv=None, covers=False, sources=False, filer=None,
-              journal=None, editing=False, backup=None, details=None):
+              journal=None, editing=False, backup=None, details=None, explore=None, vpass=None):
         self.tmp = tempfile.TemporaryDirectory()
         db = os.path.join(self.tmp.name, "fixture.db")
         make_fixture_db(db)
@@ -261,7 +265,9 @@ class TestServer(unittest.TestCase):
                                       feed=self.feed, library=library, catalogue=self.cat, refresh=refresh,
                                       covers=self.covers, cv=cv, open_file=self.opened.append, sources=self.sources,
                                       filer=filer, journal=journal, editor=editor,
-                                      backup=backup(self) if backup else None, details=details)
+                                      backup=backup(self) if backup else None, details=details,
+                                      explore=explore(self) if explore else None,
+                                      vpass=vpass(self) if vpass else None)
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
         self.base = "http://127.0.0.1:%d" % self.srv.server_address[1]
         self.bodies = []
@@ -1021,6 +1027,270 @@ class TestMetadataRoutes(TestServer):
         for k in ("convert_cbr", "write_comicinfo", "min_free_gb", "originals_keep_days"):
             self.assertNotIn(k, b)
         self.assertEqual(self.call("/api/tools")[0], 404)
+
+
+XKEY = "0123456789abcdef0123456789abcdef01234567"
+
+
+class FakeExploreCV:
+    """ComicVine as Explore sees it: a key, canned answers, and error text that would carry the key if unredacted."""
+    api_key = XKEY
+    per_hour = 200
+
+    def __init__(self):
+        self.fail, self.results = None, []
+        self.detail = {"name": "Alan Moore", "site_url": None, "image_url": None, "issue_count": 4,
+                       "issue_ids": ["a1", "a2", "a3", "9001"], "arcs": [], "first_issue_id": None,
+                       "date_last_updated": "2026-01-01 00:00:00"}
+
+    def _redact(self, text):
+        return text.replace(XKEY, "***")
+
+    def budgets(self):
+        return {"buckets": {}, "paused_until": None, "resume": None, "backoff_step": 0}
+
+    def entity(self, kind, entity_id, priority="user"):
+        if self.fail is not None:
+            raise self.fail
+        return dict(self.detail, kind=kind, entity_id=str(entity_id))
+
+    def issues_by_ids(self, ids, priority="user"):
+        return [{"issue_id": i, "volume_id": "9", "volume_name": "Vol " + i, "number": "1", "int_number": 1000,
+                 "cover_date": "1990-01-01", "name": None} for i in ids]
+
+    def search_entities(self, query, priority="user"):
+        if self.fail is not None:
+            raise self.fail
+        return list(self.results)
+
+    def search_arcs(self, query, priority="user"):
+        if self.fail is not None:
+            raise self.fail
+        return [{"kind": "arc", "entity_id": "40761", "name": '"Batman" Knightfall', "issue_count": None,
+                 "image_url": None, "deck": None}]
+
+    def story_arc(self, arc_id, priority="user"):
+        return {"arc_id": str(arc_id), "name": "Big Arc", "deck": None, "publisher": None, "issue_count": 2,
+                "issue_ids": ["a2", "9002"]}
+
+
+class FakeFetcher:
+    def queue(self, issue_ids, priority="explore"):
+        return len(issue_ids)
+
+
+class TestExploreRoutes(unittest.TestCase):
+    """Its own case on TestServer's start and call (not a subclass: that would run every TestServer test again)."""
+    start_server, call, tearDown = TestServer.start, TestServer.call, TestServer.tearDown
+
+    def start(self, key=True, details=None):
+        self.cv = FakeExploreCV() if key else None
+
+        def build(t):
+            self.db = cvdb.CvStore(t.cat.path)
+            jobs = explore_mod.Jobs(inline=True, sleep=lambda s: None)
+            return explore_mod.Explore(t.cat, self.cv, self.db, FakeFetcher(), jobs)
+        self.start_server(cv=self.cv, details=details, explore=build,
+                          vpass=lambda t: volume_pass.VolumePass(t.cat, self.cv or FakeExploreCV(), self.db))
+
+    def test_local_search(self):
+        self.start()
+        self.db.save_names([{"kind": "person", "entity_id": "40439", "name": "Alan Moore", "issue_count": 3},
+                            {"kind": "team", "entity_id": "7", "name": "Moorish Guard", "issue_count": 1}], 1.0)
+        st, b = self.call("/api/explore/search?q=moor&kind=person")
+        self.assertEqual((st, [r["entity_id"] for r in b["results"]]), (200, ["40439"]))
+        self.assertEqual(self.call("/api/explore/search?q=a&kind=person")[0], 400)
+        self.assertEqual(self.call("/api/explore/search?q=moor&kind=volume")[0], 400)
+        self.assertEqual(self.call("/api/explore/search?q=moor")[0], 400)
+
+    def test_search_cv_needs_key_and_saves(self):
+        self.start(key=False)
+        self.assertEqual(self.call("/api/explore/search-cv", {"q": "moore"})[0], 503)
+        self.tearDown()
+        self.start()
+        self.cv.results = [{"kind": "person", "entity_id": "40439", "name": "Alan Moore", "issue_count": 3,
+                            "image_url": None}]
+        st, b = self.call("/api/explore/search-cv", {"q": "moore"})
+        self.assertEqual((st, [r["entity_id"] for r in b["results"]]), (200, ["40439"]))
+        self.assertEqual(self.call("/api/explore/search?q=moore&kind=person")[1]["results"][0]["name"], "Alan Moore")
+        self.assertEqual(self.call("/api/explore/search-cv", {"q": "m"})[0], 400)
+        self.assertEqual(self.call("/api/explore/search-cv", ["moore"])[0], 400)
+
+    def test_search_cv_by_kind(self):
+        self.start()
+        self.cv.results = [{"kind": "person", "entity_id": "40439", "name": "Alan Moore", "issue_count": None,
+                            "image_url": None}]
+        st, b = self.call("/api/explore/search-cv", {"q": "knightfall", "kind": "arc"})
+        self.assertEqual((st, [(r["kind"], r["entity_id"], r["issue_count"]) for r in b["results"]]),
+                         (200, [("arc", "40761", None)]))
+        self.assertEqual(self.call("/api/explore/search?q=knight&kind=arc")[1]["results"][0]["entity_id"], "40761")
+        st, b = self.call("/api/explore/search-cv", {"q": "moore", "kind": "person"})
+        self.assertEqual((st, [r["entity_id"] for r in b["results"]]), (200, ["40439"]))
+        self.assertEqual(self.call("/api/explore/search-cv", {"q": "moore", "kind": "volume"})[0], 400)
+        self.assertEqual(self.call("/api/explore/search-cv", {"q": "moore", "kind": ["arc"]})[0], 400)
+
+    def test_search_cv_errors(self):
+        self.start()
+        self.cv.fail = comicvine.ComicVineBusy("ComicVine is busy", resume_at=None)
+        self.assertEqual(self.call("/api/explore/search-cv", {"q": "moore"})[0], 503)
+        self.cv.fail = comicvine.ComicVineError("ComicVine said no")
+        self.assertEqual(self.call("/api/explore/search-cv", {"q": "moore"})[0], 502)
+
+    def test_entity_fetch_job_and_view(self):
+        self.start()
+        jid = self.call("/api/explore/entity/person/40439/fetch", {})[1]["job"]
+        self.assertTrue(jid.startswith("x"))
+        self.assertEqual(self.call("/api/jobs/" + jid)[1]["state"], "done")
+        v = self.call("/api/explore/entity/person/40439")[1]
+        self.assertEqual(set(v["groups"]), {"have", "wanted", "skipped", "missing"})
+        self.assertEqual([len(v["groups"][k]) for k in ("have", "wanted", "skipped", "missing")], [1, 1, 1, 1])
+        jid = self.call("/api/explore/entity/person/40439/stubs", {})[1]["job"]
+        self.assertEqual(self.call("/api/jobs/" + jid)[1]["result"], {"fetched": 1})
+        self.assertEqual(self.call("/api/explore/entity/person/40439")[1]["groups"]["missing"][0]["stub"]
+                         ["volume_name"], "Vol 9001")
+
+    def test_fetch_needs_key(self):
+        self.start(key=False)
+        self.assertEqual(self.call("/api/explore/entity/person/40439/fetch", {})[0], 503)
+        self.assertEqual(self.call("/api/explore/entity/person/40439/stubs", {})[0], 503)
+        self.assertEqual(self.call("/api/explore/arc/55/fetch", {})[0], 503)
+
+    def test_entity_unknown_and_bad_kind(self):
+        self.start()
+        self.assertEqual(self.call("/api/explore/entity/person/999")[0], 404)
+        self.assertEqual(self.call("/api/explore/entity/volume/1")[0], 400)
+        self.assertEqual(self.call("/api/explore/entity/person/abc")[0], 400)
+        self.assertEqual(self.call("/api/explore/entity/person/1234567890123")[0], 400)
+        self.assertEqual(self.call("/api/explore/entity/person/abc/fetch", {})[0], 400)
+        self.assertEqual(self.call("/api/explore/entity/volume/1/stubs", {})[0], 400)
+        self.assertEqual(self.call("/api/explore/arc/abc")[0], 400)
+        self.assertEqual(self.call("/api/explore/arc/999")[0], 404)
+
+    def test_arc_and_firsts(self):
+        self.start()
+        jid = self.call("/api/explore/arc/55/fetch", {})[1]["job"]
+        self.assertEqual(self.call("/api/jobs/" + jid)[1]["result"], {"members": 2})
+        v = self.call("/api/explore/arc/55")[1]
+        self.assertEqual([(m["issue_id"], m["group"]) for m in v["members"]], [("a2", "wanted"), ("9002", "missing")])
+        self.assertEqual(self.call("/api/explore/entity/arc/55")[0], 400)  # arcs have their own view and fetch routes
+        self.assertEqual(self.call("/api/explore/entity/arc/55/fetch", {})[0], 400)
+        self.assertEqual(self.call("/api/explore/entity/arc/abc/stubs", {})[0], 400)
+        self.assertEqual(self.call("/api/explore/entity/volume/55/stubs", {})[0], 400)
+        jid = self.call("/api/explore/entity/arc/55/stubs", {})[1]["job"]
+        self.assertEqual(self.call("/api/jobs/" + jid)[1]["result"], {"fetched": 1})
+        self.assertEqual(self.call("/api/explore/arc/55")[1]["members"][1]["series"], "Vol 9002")
+        self.assertEqual(self.call("/api/explore/firsts")[1], {"firsts": []})
+        self.assertEqual(self.call("/api/explore/firsts?kind=person")[1], {"firsts": []})
+
+    def test_series_strip_route(self):
+        self.start()
+        out = self.call("/api/explore/series/A")[1]
+        self.assertEqual(set(out), {"people", "characters"})
+
+    def test_status_and_volume_pass_switch(self):
+        self.start(details=FakeDetails())
+        self.assertEqual(self.call("/api/explore/volume-pass", {"run": True})[1]["running"], True)
+        self.assertEqual(self.call("/api/explore/volume-pass", {"run": False})[1]["running"], False)
+        self.assertEqual(self.call("/api/explore/volume-pass", {"run": "yes"})[0], 400)
+        self.assertEqual(self.call("/api/explore/volume-pass", [True])[0], 400)
+        st = self.call("/api/explore/status")[1]
+        self.assertEqual(set(st), {"budgets", "volume_pass", "details"})
+        self.assertEqual(st["details"]["fetched"], 10)
+        self.assertIsNotNone(st["budgets"])
+
+    def test_status_without_key_or_pass(self):
+        self.start(key=False)
+        st = self.call("/api/explore/status")[1]
+        self.assertIsNone(st["budgets"])
+        self.assertIsNone(st["details"])
+
+    def test_not_set_up(self):
+        TestServer.start(self)
+        for path in ("/api/explore/status", "/api/explore/firsts", "/api/explore/search?q=ab&kind=person"):
+            self.assertEqual(self.call(path)[0], 503)
+        self.assertEqual(self.call("/api/explore/volume-pass", {"run": True})[0], 503)
+
+    def test_key_never_in_answers(self):
+        self.start()
+        self.cv.fail = comicvine.ComicVineError("rejected key=%s" % XKEY)
+        self.call("/api/explore/search-cv", {"q": "moore"})
+        jid = self.call("/api/explore/entity/person/40439/fetch", {})[1]["job"]
+        job = self.call("/api/jobs/" + jid)[1]
+        self.assertEqual(job["state"], "failed")
+        self.assertIn("***", job["message"])
+        self.call("/api/explore/entity/person/40439")
+        self.call("/api/explore/status")
+        self.assertTrue(self.bodies)
+        for raw in self.bodies:
+            self.assertNotIn(XKEY, raw)
+
+    def test_search_jobs_unaffected(self):
+        self.start()
+        self.assertEqual(self.call("/api/jobs/j1")[1]["state"], "done")
+        self.assertEqual(self.call("/api/jobs/j999")[0], 404)
+        self.assertEqual(self.call("/api/jobs/x999-zzz")[0], 404)
+        st, b = self.call("/api/jobs/x999-zzz")
+        self.assertEqual(b["error"], "No such job")
+
+    def test_jobs_without_explore_still_go_to_search(self):
+        TestServer.start(self)
+        self.assertEqual(self.call("/api/jobs/j1")[1]["state"], "done")
+        self.assertEqual(self.call("/api/jobs/x1-abc")[0], 404)
+
+
+class TestExploreRoutesNoKey(unittest.TestCase):
+    """Explore with no ComicVine client at all (the dev server without a key): fetches say so plainly, stored data reads."""
+    start_server, call, tearDown = TestServer.start, TestServer.call, TestServer.tearDown
+
+    def start(self):
+        def build(t):
+            self.db = cvdb.CvStore(t.cat.path)
+            return explore_mod.Explore(t.cat, None, self.db, FakeFetcher(), explore_mod.Jobs(inline=True, sleep=lambda s: None))
+        self.start_server(cv=None, explore=build, vpass=lambda t: volume_pass.VolumePass(t.cat, None, self.db))
+
+    def test_build_explore_wires_routes(self):
+        built = []
+
+        def build(t):
+            exp, vp = server.build_explore(t.cat, None, None, t.cat.path)
+            built.append(vp)
+            self.db = exp.cvdb
+            return exp
+        self.start_server(cv=None, explore=build, vpass=lambda t: built[0])
+        self.assertFalse(built[0].running())
+        st, b = self.call("/api/explore/status")
+        self.assertEqual((st, b["volume_pass"]["running"]), (200, False))
+        self.assertEqual(self.call("/api/explore/arc/55/fetch", {})[0], 503)
+        self.assertEqual(self.call("/api/explore/search?q=ab&kind=person")[1], {"results": []})
+
+    def test_fetch_answers_the_plain_no_key_error(self):
+        self.start()
+        for path, body in (("/api/explore/entity/person/40439/fetch", {}), ("/api/explore/arc/55/fetch", {}),
+                           ("/api/explore/search-cv", {"q": "moore"})):
+            st, b = self.call(path, body)
+            self.assertEqual(st, 503, path)
+            self.assertIn("needs a ComicVine key", b["error"])
+
+    def test_stored_entity_still_reads(self):
+        self.start()
+        self.db.save_entity({"kind": "person", "entity_id": "40439", "name": "Alan Moore", "site_url": None,
+                             "image_url": None, "issue_count": 1, "issue_ids": ["a1"], "arcs": [],
+                             "first_issue_id": None, "date_last_updated": None}, 1.0)
+        st, b = self.call("/api/explore/entity/person/40439")
+        self.assertEqual((st, b["entity"]["name"]), (200, "Alan Moore"))
+        self.assertEqual(self.call("/api/explore/entity/person/999")[0], 404)
+
+    def test_status_and_volume_pass_without_a_key(self):
+        self.start()
+        st, b = self.call("/api/explore/status")
+        self.assertEqual(st, 200)
+        self.assertIsNone(b["budgets"])
+        self.assertFalse(b["volume_pass"]["running"])
+        st, b = self.call("/api/explore/volume-pass", {"run": True})  # can't be switched on with nothing to ask
+        self.assertEqual(st, 503)
+        self.assertIn("needs a ComicVine key", b["error"])
+        self.assertFalse(self.call("/api/explore/status")[1]["volume_pass"]["running"])
+        self.assertEqual(self.call("/api/explore/volume-pass", {"run": False})[0], 200)
 
 
 class TestVariantCollectRoutes(unittest.TestCase):

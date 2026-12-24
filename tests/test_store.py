@@ -53,6 +53,25 @@ class TestStore(unittest.TestCase):
         finally:
             c.close()
 
+    def test_migration_11(self):
+        import sqlite3
+        p = os.path.join(self.tmp.name, "v10.db")
+        c = sqlite3.connect(p)
+        for i, m in enumerate(store.MIGRATIONS[:10]):
+            c.executescript("begin;" + m + "pragma user_version = %d; commit;" % (i + 1))
+        c.execute("insert into cv_issue_details (issue_id, json, fetched_at) values ('1', '{}', 5.0)")
+        c.commit()
+        c.close()
+        c = store.open_db(p)
+        try:
+            self.assertEqual(c.execute("pragma user_version").fetchone()[0], 11)
+            self.assertEqual(c.execute("select fields_version from cv_issue_details").fetchone()[0], 1)
+            names = {r[0] for r in c.execute("select name from sqlite_master where type='table'")}
+            self.assertTrue({"cv_entity", "cv_entity_issue", "cv_issue_credit", "cv_volume_credit", "cv_volume_fetch",
+                             "cv_issue_stub", "cv_arc_issue", "cv_first_appearance"} <= names)
+        finally:
+            c.close()
+
     def test_reopen_is_idempotent(self):
         p = os.path.join(self.tmp.name, "app.db")
         store.open_db(p).close()

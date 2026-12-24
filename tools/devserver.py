@@ -246,9 +246,11 @@ def main():
         dl = DownloadManager(Air(), runner, staging, poll=3, store=cat, sources=srcs, filer=filer)
         dl.recycle = to_bin  # a split pack's leftovers go to the scratch Recycle Bin
         dl.start()
+    exp, vpass = server.build_explore(cat, cv, details, copy)  # over the scratch copy; the pass is off until Start
     srv = server.make_server(cfg, Air(), runner, dl, port=port, library=lib, catalogue=cat, covers=cov,
                              cv=cv, open_file=lambda p: activity.FEED.add("library", "dev server: would open %s" % p),
-                             sources=srcs, filer=filer, journal=journal, editor=editor, backup=backup, details=details)
+                             sources=srcs, filer=filer, journal=journal, editor=editor, backup=backup, details=details,
+                             explore=exp, vpass=vpass)
     print("dev server on http://127.0.0.1:%d (catalogue copy %s)" % (port, copy), flush=True)
     srv.serve_forever()
 

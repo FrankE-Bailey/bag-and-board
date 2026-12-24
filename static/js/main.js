@@ -12,8 +12,9 @@ const VIEWS = {
   wanted: finder, all: finder, upgrade: finder,
   "dead-ends": work, unmatched: work, duplicates: work, variants: work, rename: work, history: work,
   settings: () => import("./views/settings.js"),
+  explore: () => import("./views/explore.js"),
 };
-const NAV = [["home", "Library"], ["wanted", "Wanted"], ["upgrade", "Upgrade"], ["dead-ends", "Dead ends"],
+const NAV = [["home", "Library"], ["explore", "Explore"], ["wanted", "Wanted"], ["upgrade", "Upgrade"], ["dead-ends", "Dead ends"],
              ["unmatched", "Unmatched"], ["duplicates", "Duplicates"], ["variants", "Variants"],
              ["rename", "Rename files"], ["history", "Filing history"], ["settings", "Settings"]];
 

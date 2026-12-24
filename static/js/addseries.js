@@ -2,7 +2,8 @@
 import {FORMATS} from "./trades.js";
 import {el, api} from "./core.js";
 
-export function openAddSeries(prefill = "") {
+// volume: {volume_id, name} opens on that one series (Format + Add) without asking ComicVine; the box keeps prefill for a manual search
+export function openAddSeries(prefill = "", volume = null) {
   const box = el("input", {type: "search", placeholder: "Series name", "aria-label": "Series name", value: prefill});
   const list = el("div", {class: "cv-results"});
   const status = el("div", {class: "muted small"});
@@ -15,24 +16,25 @@ export function openAddSeries(prefill = "") {
     try { r = await api("/api/cv/search?q=" + encodeURIComponent(q)); }
     catch (e) { status.textContent = e.message; return; }
     status.textContent = r.results.length ? r.results.length + " volumes" : "ComicVine found nothing by that name.";
-    list.replaceChildren(...r.results.map(v => {
-      const act = v.in_catalogue ? el("span", {class: "badge", text: "In library"})
-        : el("button", {type: "button", class: "primary", text: "Add", onclick: async (e) => {
-            const b = e.target; b.disabled = true; b.textContent = "Adding…";
-            try {
-              const done = await api("/api/series/add", {volume_id: v.volume_id, format: fmt.value});
-              b.replaceWith(el("span", {class: "st-finished small", text: (done && done.message) || "Added"}));
-            } catch (err) { b.disabled = false; b.textContent = "Add"; status.textContent = err.message; }
-          }});
-      const fmt = el("select", {"aria-label": "Format of " + (v.name || "this series"), class: "small"},
-        ...Object.entries(FORMATS).map(([k, t]) => el("option", {value: k, text: t})));
-      fmt.value = v.format || "issues";
-      const img = v.cover_url && /^https:\/\//.test(v.cover_url) ? el("img", {src: v.cover_url, alt: "", loading: "lazy"}) : el("div", {class: "noimg"});
-      return el("div", {class: "cv-row"}, img,
-        el("div", {}, el("div", {}, el("strong", {text: v.name || "?"}), " ", el("span", {class: "muted", text: v.start_year ? "(" + v.start_year + ")" : ""})),
-          el("div", {class: "muted small", text: [v.publisher, v.issues + " issue" + (v.issues === 1 ? "" : "s"), "CV " + v.volume_id].filter(Boolean).join(" · ")})),
-        v.in_catalogue ? act : el("div", {class: "acts-inline"}, fmt, act));
-    }));
+    list.replaceChildren(...r.results.map(volumeRow));
+  }
+  function volumeRow(v) {
+    const act = v.in_catalogue ? el("span", {class: "badge", text: "In library"})
+      : el("button", {type: "button", class: "primary", text: "Add", onclick: async (e) => {
+          const b = e.target; b.disabled = true; b.textContent = "Adding…";
+          try {
+            const done = await api("/api/series/add", {volume_id: v.volume_id, format: fmt.value});
+            b.replaceWith(el("span", {class: "st-finished small", text: (done && done.message) || "Added"}));
+          } catch (err) { b.disabled = false; b.textContent = "Add"; status.textContent = err.message; }
+        }});
+    const fmt = el("select", {"aria-label": "Format of " + (v.name || "this series"), class: "small"},
+      ...Object.entries(FORMATS).map(([k, t]) => el("option", {value: k, text: t})));
+    fmt.value = v.format || "issues";
+    const img = v.cover_url && /^https:\/\//.test(v.cover_url) ? el("img", {src: v.cover_url, alt: "", loading: "lazy"}) : el("div", {class: "noimg"});
+    return el("div", {class: "cv-row"}, img,
+      el("div", {}, el("div", {}, el("strong", {text: v.name || "?"}), " ", el("span", {class: "muted", text: v.start_year ? "(" + v.start_year + ")" : ""})),
+        el("div", {class: "muted small", text: [v.publisher, v.issues != null ? v.issues + " issue" + (v.issues === 1 ? "" : "s") : "", "CV " + v.volume_id].filter(Boolean).join(" · ")})),
+      v.in_catalogue ? act : el("div", {class: "acts-inline"}, fmt, act));
   }
   box.addEventListener("keydown", (e) => { if (e.key === "Enter") search(); });
   dlg.append(
@@ -44,5 +46,6 @@ export function openAddSeries(prefill = "") {
   document.body.append(dlg);
   dlg.showModal();
   box.focus();
-  if (prefill) search();
+  if (volume) { status.textContent = "Add this series, or search ComicVine for another."; list.replaceChildren(volumeRow(volume)); }
+  else if (prefill) search();
 }

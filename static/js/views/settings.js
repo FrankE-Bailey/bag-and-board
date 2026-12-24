@@ -5,11 +5,12 @@ import {el, api} from "../core.js";
 import {FIELD_NAMES} from "../fields.js";
 import {TYPE_NAMES, SOURCE_NAMES, describe, checkRule} from "../rules.js";
 import {estimateText} from "../filing.js";
+import {statusLines} from "../explore.js";
 
 const clone = (x) => JSON.parse(JSON.stringify(x));
 
 export function render(root) {
-  let S = null, SRC = null, gone = false;
+  let S = null, SRC = null, gone = false, statusTimer = null, statusGen = 0;
   const CV = {set: false, clear: false, typed: ""};  // the ComicVine key box: blank keeps the key in use
   const msg = el("span", {class: "muted small"});
   const body = el("div", {class: "pad settings"}, el("div", {class: "muted", text: "Loading…"}));
@@ -239,10 +240,31 @@ export function render(root) {
       try { S.fetch_details = (await api("/api/settings", {fetch_details: c.checked})).fetch_details; say("ComicVine details: " + (c.checked ? "on" : "off")); }
       catch (e) { c.checked = !c.checked; say(e.message); }
     };
+    const budget = el("div", {});
+    const passBtn = el("button", {type: "button", text: "Start series credits", hidden: true});
+    let running = false;
+    const show = (s) => {
+      budget.replaceChildren(...statusLines(s).map((t) => el("div", {class: "small", text: t})));
+      if (s && s.volume_pass) { running = !!s.volume_pass.running; passBtn.textContent = running ? "Pause series credits" : "Start series credits"; passBtn.disabled = false; passBtn.hidden = false; }
+      else { passBtn.hidden = true; budget.append(el("div", {class: "small muted", text: "Series credits aren't available in this setup."})); }
+    };
+    const refreshStatus = () => {  // a newer call (or a redraw) retires this one: only the latest chain updates and re-arms
+      clearTimeout(statusTimer);
+      const mine = ++statusGen, live = () => !gone && mine === statusGen;
+      api("/api/explore/status").then((s) => { if (live()) show(s); }).catch((e) => { if (live()) budget.replaceChildren(el("div", {class: "small muted", text: e.message})); })
+        .finally(() => { if (live()) statusTimer = setTimeout(refreshStatus, 30000); });
+    };
+    passBtn.onclick = async () => {
+      passBtn.disabled = true;
+      try { await api("/api/explore/volume-pass", {run: !running}); say("series credits: " + (running ? "paused" : "started")); }
+      catch (e) { say(e.message); }
+      refreshStatus();
+    };
+    refreshStatus();
     return el("div", {class: "setting"}, el("h3", {text: "ComicVine details"}),
       el("div", {class: "muted small", text: "Writers, artists, characters, teams, story arcs and summaries for every issue, kept in the app's own database. Comic files are never changed: on the DC++ hubs an altered file is a repack."}),
       el("label", {class: "small"}, c, el("span", {text: " Fetch them for queued downloads and, in the background, for the library"})),
-      state);
+      state, budget, el("div", {class: "acts-inline"}, passBtn));
   }
 
   /* ---------- where Collect variants looks ---------- */
@@ -314,5 +336,5 @@ export function render(root) {
   Promise.all([api("/api/settings"), api("/api/settings/sources").catch(() => null)])
     .then(([s, src]) => { if (gone) return; S = s; if (src) takeSources(src); draw(); })
     .catch(e => body.replaceChildren(el("div", {class: "empty", text: e.message})));
-  return () => { gone = true; };
+  return () => { gone = true; clearTimeout(statusTimer); };
 }
