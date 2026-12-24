@@ -244,7 +244,7 @@ def main():
             raise RuntimeError("the dev server never recycles real files")
         # folder links over the copy's catalogue only: Undo reverts this session's edits, no file is ever moved
         journal = Journal(copy, recycle=no_recycle, revert=lambda changes: editor.revert(changes))
-        editor = Editor(cat, journal, lambda: tuple(cfg.library_roots), lambda: None)
+        editor = Editor(cat, journal, lib.roots_now, lambda: None)  # roots as the live app has them
     cov = Covers(cat, os.path.join(scratch, "covers"))
     cv = ComicVine(cfg.comicvine_key) if cfg.comicvine_key else None
     srcs = SourceSet(cat, Air(), cfg, build=DevSource)

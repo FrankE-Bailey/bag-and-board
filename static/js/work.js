@@ -85,3 +85,9 @@ export function numberRange(pairs) {
   const lo = ns[0], hi = ns[ns.length - 1];
   return parseFloat(lo) === parseFloat(hi) ? "#" + lo : "#" + lo + "–#" + hi;
 }
+
+// the folder's year and its suggested series' start year, when both are known and differ; else null
+export function yearClash(plan) {
+  const s = plan.suggestion, a = parseInt(plan.year, 10), b = s ? parseInt(s.year, 10) : NaN;
+  return Number.isNaN(a) || Number.isNaN(b) || a === b ? null : {folder: a, series: b};
+}

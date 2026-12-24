@@ -5,7 +5,7 @@ import {describeEdit} from "../editing.js";
 import {href} from "../route.js";
 import {size, day} from "../format.js";
 import {groupBySeries, baseName, folderOf, isVariantFolder, collectSummary,
-        actionLabel, progressText, skipToEnd, previewRows, keyAction, filesMatched, numberRange} from "../work.js";
+        actionLabel, progressText, skipToEnd, previewRows, keyAction, filesMatched, numberRange, yearClash} from "../work.js";
 import {FORMATS} from "../trades.js";
 
 let forms = 0;
@@ -142,6 +142,9 @@ export function render(root, params) {
       if (gone || c.done) return;
       const best = !r.error && r.results.find(v => v.volume_id === r.best);
       if (c.plan.action === "add" && best && best.in_catalogue) return replan(c, best.volume_id);
+      // a catalogue series of another year: ComicVine's volume of the folder's year is the likelier match
+      const clash = ["link", "files"].includes(c.plan.action) && yearClash(c.plan);
+      if (clash && best && !best.in_catalogue && parseInt(best.start_year, 10) === clash.folder) return pickVolume(c, best);
       if (c.plan.action === "add" && best) choose(c, best);
       else if (c.plan.action === "add" && !r.error && r.results.length) c.open = true;
       draw(c);
@@ -291,7 +294,7 @@ export function render(root, params) {
         n.className = "fcard done" + (c === cur ? " current" : "");
         const line = el("div", {class: "st-finished small", text: c.line + " "},
           c.batch ? el("a", {href: href("history"), text: "Undo in Filing history"}) : null);
-        n.replaceChildren(line, ...c.left.map(f => {
+        n.replaceChildren(line, ...(c.left || []).map(f => {
           const row = el("div", {class: "frow"});
           const btn = el("button", {type: "button", text: "Match to…", onclick: () => btn.replaceWith(matchForm(f, row, () => {
             handMatched(c);
@@ -318,14 +321,18 @@ export function render(root, params) {
           disabled: c.busy || (p.action === "add" ? !c.chosen : (p.action === "files" && !p.pairs.some(x => x.issue_id)))});
         go.addEventListener("click", () => apply(c));
         c.primary = go;
-        acts.append(go, c.busy ? el("span", {class: "muted small", text: "Working…"}) : null);
+        acts.append(go);
+        if (c.busy) acts.append(el("span", {class: "muted small", text: "Working…"}));
       }
       acts.append(el("button", {type: "button", text: "Different series…", "aria-expanded": c.open ? "true" : "false",
                                 onclick: () => { c.open = !c.open; setCurrent(c); draw(c); if (c.open && c.box) c.box.focus(); }}),
                   el("button", {type: "button", text: "Skip", onclick: () => skip(c)}));
       n.className = "fcard" + (c === cur ? " current" : "");
-      n.replaceChildren(head, suggestion(c), pinned, cvErr, previewTable(c), acts, c.open ? seriesPanel(c) : null,
-                        c.msg ? el("div", {class: "small", text: c.msg}) : null);
+      const clash = p.action !== "add" && yearClash(p);
+      const warn = clash ? el("div", {class: "small st-failed", text: "This folder says " + clash.folder + "; " + label(p.suggestion) +
+        " started in " + clash.series + "."}) : null;
+      n.replaceChildren(...[head, suggestion(c), warn, pinned, cvErr, previewTable(c), acts, c.open ? seriesPanel(c) : null,
+                            c.msg ? el("div", {class: "small", text: c.msg}) : null].filter(Boolean));
       if (focused != null && c.box) { c.box.value = focused; c.box.focus(); }
     }
 

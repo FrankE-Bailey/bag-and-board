@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {groupByFolder, groupBySeries, folderOf, baseName, isVariantFolder, collectSummary,
-  actionLabel, progressText, skipToEnd, previewRows, keyAction, filesMatched, numberRange} from "../../static/js/work.js";
+  actionLabel, progressText, skipToEnd, previewRows, keyAction, filesMatched, numberRange, yearClash} from "../../static/js/work.js";
 
 test("folders and names from Windows and / paths", () => {
   assert.equal(folderOf("q:\\Comics\\Other\\x 001.cbz"), "q:\\Comics\\Other");
@@ -105,4 +105,13 @@ test("numberRange runs lowest to highest", () => {
   assert.equal(numberRange([{number: "5"}, {number: null}]), "#5");
   assert.equal(numberRange([{number: null}, {}, {number: "x"}]), "");
   assert.equal(numberRange([{number: "0.5"}, {number: "3"}]), "#0.5–#3");
+});
+
+test("yearClash only when both years are known and differ", () => {
+  assert.deepEqual(yearClash({year: 1990, suggestion: {year: 1992}}), {folder: 1990, series: 1992});
+  assert.deepEqual(yearClash({year: "1990", suggestion: {year: "1992"}}), {folder: 1990, series: 1992});
+  assert.equal(yearClash({year: 2015, suggestion: {year: "2015"}}), null);
+  assert.equal(yearClash({year: null, suggestion: {year: 1992}}), null);
+  assert.equal(yearClash({year: 1990, suggestion: {year: null}}), null);
+  assert.equal(yearClash({year: 1990, suggestion: null}), null);
 });
