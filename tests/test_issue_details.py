@@ -44,6 +44,14 @@ class TestIssueFields(unittest.TestCase):
         self.assertIn("field_list=" + comicvine.ComicVine.ISSUE_FIELDS + "&", urls[0])
 
 
+class TestIssueFieldsComplete(unittest.TestCase):
+    def test_issue_fields_complete(self):
+        for f in ("concept_credits", "object_credits", "characters_died_in", "first_appearance_characters",
+                  "first_appearance_teams", "first_appearance_locations", "first_appearance_objects",
+                  "first_appearance_concepts", "first_appearance_storyarcs", "teams_disbanded_in"):
+            self.assertIn(f, comicvine.ComicVine.ISSUE_FIELDS.split(","))
+
+
 class TestFetcher(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -60,6 +68,24 @@ class TestFetcher(unittest.TestCase):
         self.cat.cache_cv_issue("i9", CV, 1.0)
         self.assertEqual(self.cat.cv_issue_cached("i9")["name"], "Part One")
         self.assertEqual(self.cat.cv_issue_cached_ids(), {"i9"})
+
+    def test_new_fetch_writes_version_2(self):
+        self.f.prefetch("i1")
+        self.assertEqual(self.cat.cv_issue_versions(), {"i1": 2})
+        self.assertEqual(self.cat.cv_issue_version("i1"), 2)
+        self.assertIsNone(self.cat.cv_issue_version("nope"))
+
+    def test_old_version_refetched_last(self):
+        self.cat.cache_cv_issue("i1", CV, 1.0, version=1)  # library has i1, i2, i3
+        self.assertEqual(self.f._todo(), (["i2", "i3", "i1"], 3))
+        self.assertEqual(self.f.fill_pass(), 3)
+        self.assertEqual([c[0] for c in self.cv.calls], ["i2", "i3", "i1"])
+        self.assertEqual(self.f.fill_pass(), 0)
+
+    def test_status_counts_old_fields(self):
+        self.cat.cache_cv_issue("i1", CV, 1.0, version=1)
+        st = self.f.status()
+        self.assertEqual((st["fetched"], st["old_fields"]), (1, 1))
 
     def test_prefetch_caches_once(self):
         self.f.prefetch("i1")

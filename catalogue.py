@@ -727,10 +727,21 @@ class Catalogue:
                                            (str(issue_id),)).fetchone())
         return json.loads(r[0]) if r else None
 
-    def cache_cv_issue(self, issue_id: str, details: dict, now: float):
-        self._read(lambda c: c.execute(
-            "insert into cv_issue_details (issue_id, json, fetched_at) values (?, ?, ?) on conflict(issue_id) do "
-            "update set json = excluded.json, fetched_at = excluded.fetched_at", (str(issue_id), json.dumps(details), now)))
+    def cache_cv_issue(self, issue_id: str, details: dict, now: float, version: int = comicvine.FIELDS_VERSION):
+        """Keep an issue's details (one transaction, so later credit rows can join it)."""
+        self._write(lambda c: c.execute(
+            "insert into cv_issue_details (issue_id, json, fetched_at, fields_version) values (?, ?, ?, ?) "
+            "on conflict(issue_id) do update set json = excluded.json, fetched_at = excluded.fetched_at, "
+            "fields_version = excluded.fields_version", (str(issue_id), json.dumps(details), now, version)))
+
+    def cv_issue_versions(self) -> dict:
+        """issue id -> fields_version of every stored details row."""
+        return self._read(lambda c: {r[0]: r[1] for r in c.execute("select issue_id, fields_version from cv_issue_details")})
+
+    def cv_issue_version(self, issue_id: str):
+        r = self._read(lambda c: c.execute("select fields_version from cv_issue_details where issue_id = ?",
+                                           (str(issue_id),)).fetchone())
+        return r[0] if r else None
 
     def cv_issue_cached_ids(self) -> set:
         return self._read(lambda c: {r[0] for r in c.execute("select issue_id from cv_issue_details")})

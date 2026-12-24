@@ -86,6 +86,30 @@ MIGRATIONS = [
     drop table journal_blobs;
     drop table tag_later;
     """,
+    # 11: ComicVine mining (Explore): who, what and which arc, kept in the app DB only; never written into files
+    """
+    alter table cv_issue_details add column fields_version integer not null default 1;
+    create table cv_entity (kind text not null, entity_id text not null, name text, site_url text, image_url text,
+      issue_count integer, date_last_updated text, fetched_at real, cv_error text, primary key (kind, entity_id));
+    create index cv_entity_by_name on cv_entity(name collate nocase);
+    create table cv_entity_issue (kind text not null, entity_id text not null, issue_id text not null,
+      primary key (kind, entity_id, issue_id));
+    create index cv_entity_issue_by_issue on cv_entity_issue(issue_id);
+    create table cv_issue_credit (issue_id text not null, kind text not null, entity_id text not null,
+      role text not null default '', primary key (issue_id, kind, entity_id, role));
+    create index cv_issue_credit_by_entity on cv_issue_credit(kind, entity_id, role);
+    create table cv_volume_credit (volume_id text not null, kind text not null, entity_id text not null, count integer,
+      primary key (volume_id, kind, entity_id));
+    create index cv_volume_credit_by_entity on cv_volume_credit(kind, entity_id);
+    create table cv_volume_fetch (volume_id text primary key, fetched_at real, cv_error text);
+    create table cv_issue_stub (issue_id text primary key, volume_id text, volume_name text, number text,
+      int_number integer, cover_date text, name text, fetched_at real not null);
+    create table cv_arc_issue (arc_id text not null, issue_id text not null, position integer,
+      primary key (arc_id, issue_id));
+    create table cv_first_appearance (kind text not null, entity_id text not null, issue_id text not null,
+      source text not null, primary key (kind, entity_id));
+    create index cv_first_appearance_by_issue on cv_first_appearance(issue_id);
+    """,
 ]
 
 

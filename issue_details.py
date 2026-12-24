@@ -21,7 +21,7 @@ class Fetcher:
 
     def _fetch(self, issue_id, priority):
         """Fetch and cache one issue unless it's cached. Raises ComicVineError (incl. ComicVineBusy)."""
-        if self.cat.cv_issue_cached(issue_id) is not None:
+        if (self.cat.cv_issue_version(issue_id) or 0) >= comicvine.FIELDS_VERSION:
             return False
         self.cat.cache_cv_issue(issue_id, self.cv.issue(issue_id, priority=priority), self.clock())
         return True
@@ -48,10 +48,13 @@ class Fetcher:
         while True:
             self._quiet(self._q.get())
 
-    def _missing(self):
-        have = self.cat.cv_issue_cached_ids()
+    def _todo(self):
+        """(ids still to fetch, library total): ids with no details first, then those with older fields."""
+        have = self.cat.cv_issue_versions()
         ids = sorted({r["issue_id"] for r in (self.lib.rows_for(None) if self.lib else []) if r.get("issue_id")})
-        return [i for i in ids if i not in have], len(ids)
+        new = [i for i in ids if i not in have]
+        old = [i for i in ids if i in have and have[i] < comicvine.FIELDS_VERSION]
+        return new + old, len(ids)
 
     def fill_pass(self, limit: int = 40) -> int:
         """Fetch details for up to limit issues in the library that have none; stops when ComicVine's budget for
@@ -59,7 +62,7 @@ class Fetcher:
         if not self.enabled() or not comicvine.ready(self.cv):
             return 0
         n = 0
-        for issue_id in self._missing()[0][:limit]:
+        for issue_id in self._todo()[0][:limit]:
             try:
                 n += self._fetch(issue_id, "bulk")
             except comicvine.ComicVineError as e:  # busy or down: the next pass carries on
@@ -68,10 +71,13 @@ class Fetcher:
         return n
 
     def status(self) -> dict:
-        missing, total = self._missing()
+        todo, total = self._todo()
+        have = self.cat.cv_issue_versions()
+        ids = {r["issue_id"] for r in (self.lib.rows_for(None) if self.lib else []) if r.get("issue_id")}
         per_hour = max(1, getattr(self.cv, "per_hour", 180) - comicvine.FLOORS["bulk"])
-        return {"fetched": total - len(missing), "total": total, "enabled": bool(self.enabled()),
-                "comicvine": comicvine.ready(self.cv), "estimate_hours": len(missing) / per_hour}
+        return {"fetched": len(ids & set(have)), "total": total, "enabled": bool(self.enabled()),
+                "comicvine": comicvine.ready(self.cv), "estimate_hours": len(todo) / per_hour,
+                "old_fields": sum(1 for i in ids if have.get(i, comicvine.FIELDS_VERSION) < comicvine.FIELDS_VERSION)}
 
     def start_background(self, sleep=time.sleep):
         def loop():

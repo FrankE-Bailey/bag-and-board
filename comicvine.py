@@ -60,6 +60,7 @@ def _fetch(url: str) -> dict:
 
 # Calls left this hour below which each kind of work stops, so background passes always leave room for what a
 # person is doing (spec 0a). "user" stops only when the budget is spent.
+FIELDS_VERSION = 2  # version of the issue fields fetched; a stored row with a lower one is fetched again, last
 FLOORS = {"user": 0, "filing": 10, "releases": 30, "refresh": 40, "import": 60, "bulk": 80}
 
 
@@ -125,7 +126,10 @@ class ComicVine:
 
     VOLUME_FIELDS = "id,name,start_year,publisher,count_of_issues,image,deck"
     ISSUE_FIELDS = ("id,name,issue_number,description,cover_date,store_date,person_credits,character_credits,"
-                    "team_credits,location_credits,story_arc_credits,site_detail_url,volume")
+                    "team_credits,location_credits,story_arc_credits,site_detail_url,volume,"
+                    "concept_credits,object_credits,characters_died_in,first_appearance_characters,"
+                    "first_appearance_teams,first_appearance_locations,first_appearance_objects,"
+                    "first_appearance_concepts,first_appearance_storyarcs,teams_disbanded_in")
 
     def issue(self, issue_id: str, priority: str = "filing") -> dict:
         """One issue's full details (credits, characters, arcs…) as ComicVine sends them."""
