@@ -474,6 +474,44 @@ class Filer:
                 self.lib.note(row["issue_id"], target, row.get("height"), row["comic_id"], row["annual"])
             return dict(path=target, batch=batch)
 
+    def collect_variants(self, items: list) -> dict:
+        """Move found variant covers (variant_collect.find's matched rows) into their series' Variants folders, as
+        one undoable batch. A file already there byte for byte: this copy goes to the Recycle Bin. A different
+        file of that name, or a file gone since the preview: skipped and said why."""
+        with self.lock:
+            plan, skipped = [], []
+            for it in items:
+                src, dst = it["path"], it["target"]
+                if not os.path.isfile(src):
+                    skipped.append(dict(path=src, reason="no longer there"))
+                elif os.path.exists(dst):
+                    if os.path.isfile(dst) and filecmp.cmp(src, dst, shallow=False):
+                        plan.append(("recycle", it))
+                    else:
+                        skipped.append(dict(path=src, reason="a different file is already there"))
+                else:
+                    plan.append(("move", it))
+            moved = recycled = 0
+            batch = None
+            if plan:
+                batch = self.journal.batch("variant", "Collected %d variant cover%s"
+                                           % (len(plan), "" if len(plan) == 1 else "s"))
+            for op, it in plan:
+                try:
+                    if op == "recycle":
+                        self.journal.recycle(batch, it["path"])
+                        recycled += 1
+                        continue
+                    self.journal.move(batch, it["path"], it["target"])
+                except OSError as e:
+                    skipped.append(dict(path=it["path"], reason=str(e.strerror or e)))
+                    continue
+                moved += 1
+                self.lib.note(it["issue_id"], it["target"], None, it["comic_id"], it["annual"])
+            if batch:
+                self._say("Variants", "collected %d, %d already there, %d skipped" % (moved, recycled, len(skipped)))
+            return dict(moved=moved, recycled=recycled, skipped=skipped, batch=batch)
+
     def undo(self, batch_id: str) -> list:
         """Undo a journal batch. A filing undone puts the download back in staging, held, so it isn't filed again
         by itself."""
