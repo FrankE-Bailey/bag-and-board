@@ -134,3 +134,52 @@ def restore(zip_path: str, xml) -> None:
 
 def write(zip_path: str, xml: bytes) -> None:
     restore(zip_path, xml)
+
+
+class Tagger:
+    """ComicVine's issue details fetched when a download is queued (spec 2c), so filing never waits on ComicVine,
+    and the ComicInfo.xml built from them at filing time."""
+
+    def __init__(self, cat, cv, clock=None, today=None, inline=False):
+        import datetime
+        import queue
+        import threading
+        import time
+        self.cat, self.cv = cat, cv
+        self.clock, self.today = clock or time.time, today or datetime.date.today
+        self.inline = inline
+        self._q, self._started, self._lock = queue.Queue(), False, threading.Lock()
+        self._threading = threading
+
+    def _fetch(self, issue_id):
+        import comicvine
+        if not comicvine.ready(self.cv):
+            return
+        try:
+            if self.cat.cv_issue_cached(issue_id) is not None:
+                return
+            self.cat.cache_cv_issue(issue_id, self.cv.issue(issue_id, priority="filing"), self.clock())
+        except Exception as e:  # noqa: BLE001 - a missing detail only means basic tags now and full ones later
+            import logging
+            logging.getLogger("mylar-airdcpp").info("ComicVine details for issue %s not fetched: %s", issue_id, e)
+
+    def prefetch(self, issue_id: str) -> None:
+        if self.inline:
+            return self._fetch(str(issue_id))
+        with self._lock:
+            if not self._started:
+                self._started = True
+                self._threading.Thread(target=self._worker, name="tagger", daemon=True).start()
+        self._q.put(str(issue_id))
+
+    def _worker(self):
+        while True:
+            self._fetch(self._q.get())
+
+    def xml(self, info, comic_id, issue_id, annual, page_count, fmt):
+        """(ComicInfo.xml bytes, full): full is False when ComicVine's details aren't cached yet."""
+        try:
+            cv = self.cat.cv_issue_cached(issue_id)
+        except Exception:  # noqa: BLE001 - the catalogue being busy only means basic tags
+            cv = None
+        return build(info, cv, info.get("count"), page_count, fmt, self.today(), str(issue_id)), cv is not None

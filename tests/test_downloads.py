@@ -810,3 +810,21 @@ class TestRestoredRowsKeepTheirTitles(TestFilingPositions):
         self.dm.tick()
         [item] = self.dm.items()
         self.assertEqual((item["series"], item["number"]), ("Series A", "3"))
+
+
+class TestOnQueued(TestDownloads):
+    """Spec 2c: ComicVine's details are fetched when a download is queued, not when it is filed."""
+    def test_called_once_per_queued_issue(self):
+        got = []
+        self.dm = DownloadManager(self.air, self.mylar, self.runner, self.staging, self.db, poll=0.01,
+                                  clock=lambda: self.now, on_queued=got.append)
+        self.dm.queue("j1", ["1:R1"])
+        self.dm.queue("j1", ["1:R1"])  # already queued: refused, not fetched again
+        self.assertEqual(got, ["a2"])
+
+    def test_a_failing_hook_never_stops_the_queue(self):
+        def boom(iid):
+            raise RuntimeError("no")
+        self.dm = DownloadManager(self.air, self.mylar, self.runner, self.staging, self.db, poll=0.01,
+                                  clock=lambda: self.now, on_queued=boom)
+        self.assertTrue(self.dm.queue("j1", ["1:R1"])[0]["ok"])

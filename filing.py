@@ -9,11 +9,14 @@ import os
 import re
 import subprocess
 import threading
+import time
 import xml.etree.ElementTree as ET
 import zipfile
 from dataclasses import dataclass, field
 
 import activity
+import comicinfo
+import convert
 import journal as journal_mod
 import library
 import library_index
@@ -214,13 +217,33 @@ class _Held(Exception):
     pass
 
 
+def _pages(path):
+    """A CBZ's entries other than its ComicInfo.xml, as (name, crc, size); None for anything else."""
+    try:
+        with zipfile.ZipFile(path) as z:
+            return sorted((i.filename, i.CRC, i.file_size) for i in z.infolist()
+                          if i.filename.lower() != comicinfo.NAME.lower())
+    except (zipfile.BadZipFile, OSError):
+        return None
+
+
+def _same(a, b) -> bool:
+    """The same comic: byte for byte, or two CBZs with the same pages (a ComicInfo.xml of ours differs)."""
+    pa = _pages(a)
+    if pa is not None and pa == _pages(b):
+        return True
+    return filecmp.cmp(a, b, shallow=False)
+
+
 class Filer:
     """Files finished downloads into the library (switchover positions 2 and 3), and does the other things that
     move library files: the rename tool, keeping one duplicate and moving a variant. One lock serialises them all."""
 
     def __init__(self, cat, lib, journal, staging: str, template, position, mylar=None, feed=None, recycle=None,
-                 measure=library.page_height):
+                 measure=library.page_height, convert=lambda: True, tag=lambda: True, tagger=None):
         self.cat, self.lib, self.journal, self.staging = cat, lib, journal, staging
+        # at position 3 a CBR is filed as a CBZ and gets a ComicInfo.xml (spec 2a), each switchable in Settings
+        self.converting, self.tagging, self.tagger = convert, tag, tagger
         self.template, self.position, self.mylar = template, position, mylar
         self.feed = feed or activity.FEED
         self._recycle, self.measure = recycle, measure
@@ -277,7 +300,7 @@ class Filer:
             try:
                 if info is None:
                     raise FilingError("the issue isn't in the catalogue")
-                comics = unpack(sub, recycle=self.recycle)
+                comics = [convert.fix_extension(p) for p in unpack(sub, recycle=self.recycle)]
                 if not comics:
                     raise FilingError("there's no comic file in the staging folder")
             except Exception as e:  # noqa: BLE001 - unrar and the Recycle Bin are subprocesses: hold, never stall
@@ -336,11 +359,14 @@ class Filer:
         if action == "not better":
             self._bin(batch, path, name)
             return "binned", "not better than what you have (%s); the download is in the Recycle Bin" % reason, None
-        tvol = matcher.judge(name, info, 0, 0)[1] if not annual else None
+        tvol = matcher.judge(name, info, 0, 0)[1] if not annual else None  # read from the name as downloaded
+        path, notes, untagged = self._convert_and_tag(path, info, comic_id, issue_id, annual)
+        size = os.path.getsize(path)  # the name, size and tags below follow the file as it is now (a CBZ, tagged)
+        d = library_index.describe(path, size, chk.height)
         series, number = trades.file_series(info, tvol or info.get("trade_volume"))
         values = dict(series=series, number=number, year=info["year"], cover_date=info["cover_date"],
                       tags=d["tags"], group=d["grp"], height=chk.height, source=source, size=size)
-        new_name = naming.render(self.template(), values, os.path.splitext(name)[1])
+        new_name = naming.render(self.template(), values, os.path.splitext(path)[1])
         folder = self._series_folder(info)
         if action == "variant":
             folder = os.path.join(folder, VARIANTS)
@@ -348,7 +374,7 @@ class Filer:
         if len(target) >= MAX_PATH:
             raise FilingError("%s: path too long (%d characters): %s" % (name, len(target), target))
         if os.path.exists(target):
-            if os.path.isfile(target) and filecmp.cmp(path, target, shallow=False):
+            if os.path.isfile(target) and _same(path, target):
                 self._bin(batch, path, name)
                 return "binned", "already filed as %s; the download is in the Recycle Bin" % new_name, None
             raise FilingError("%s: %s is already in %s" % (name, new_name, self._where(folder)))
@@ -362,6 +388,12 @@ class Filer:
         except OSError as e:
             raise FilingError("%s: couldn't move it into %s: %s" % (name, self._where(folder), e)) from None
         self.lib.note(issue_id, target, chk.height, comic_id, annual)
+        if untagged:
+            try:
+                self.cat.tag_later_add(comic_id, issue_id, annual, target, time.time())
+            except Exception as e:  # noqa: BLE001 - a missing tag never undoes a filing
+                log.warning("couldn't note %s for tagging later: %s", target, e)
+        extra = "".join("; " + n for n in notes) + extra
         if tvol:
             self.cat.set_trade_volume(comic_id, issue_id, tvol)
         if action == "upgrade" and old and os.path.exists(old):
@@ -374,6 +406,36 @@ class Filer:
                     "Duplicates%s" % (new_name, old_desc, e, extra), target
             return "filed", "upgraded: replaced %s with %s%s" % (old_desc, new_name, extra), target
         return "filed", "filed as %s in %s%s" % (new_name, self._where(folder), extra), target
+
+    def _convert_and_tag(self, path, info, comic_id, issue_id, annual):
+        """(path now, notes for the message, whether its tags still wait for ComicVine). Position 3 only; a failure
+        here never holds a file: it is filed as it came."""
+        notes, untagged = [], False
+        if self.position() < 3:
+            return path, notes, untagged
+        if path.lower().endswith(".cbr") and self.converting():
+            try:
+                cbz = convert.to_cbz(path, os.path.dirname(path))
+            except convert.ConvertError as e:
+                notes.append("kept as CBR: %s" % e)
+            else:
+                try:
+                    self.recycle(path)  # the CBR never reached the library; only the CBZ goes on
+                    path = cbz
+                except Exception as e:  # noqa: BLE001 - the Recycle Bin call is a subprocess
+                    os.remove(cbz)
+                    notes.append("kept as CBR: the CBR couldn't be cleared from staging (%s)" % e)
+        if path.lower().endswith(".cbz") and self.tagging() and self.tagger is not None:
+            try:
+                with zipfile.ZipFile(path) as z:
+                    pages = sum(1 for n in z.namelist() if library.IMAGE.search(n))
+                xml, full = self.tagger.xml(info, comic_id, issue_id, annual, pages, info.get("format") or "issues")
+                comicinfo.write(path, xml)
+                untagged = not full
+            except Exception as e:  # noqa: BLE001 - tagging never stops a filing
+                log.info("ComicInfo.xml not written to %s yet: %s", os.path.basename(path), e)
+                untagged = True
+        return path, notes, untagged
 
     def _bin(self, batch, path, name):
         try:

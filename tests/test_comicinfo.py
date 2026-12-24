@@ -138,3 +138,55 @@ class TestIssueDetails(unittest.TestCase):
             self.assertEqual([r["path"] for r in cat.tag_later_take(10)], [r"Q:\X\X 001 (2).cbz", r"Q:\X\X 002.cbz"])
             cat.tag_later_done("1", "702390", 0)
             self.assertEqual([r["issue_id"] for r in cat.tag_later_take(10)], ["702391"])
+
+
+class FakeCV:
+    def __init__(self, fail=None):
+        self.calls, self.fail = [], fail
+        self.api_key = "K"
+
+    def issue(self, issue_id, priority="filing"):
+        self.calls.append((issue_id, priority))
+        if self.fail:
+            raise self.fail
+        return dict(CV, id=int(issue_id))
+
+
+class TestTagger(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.cat = Catalogue(os.path.join(self.tmp.name, "app.db"))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def make(self, cv):
+        return comicinfo.Tagger(self.cat, cv, clock=lambda: 50.0, today=lambda: TODAY, inline=True)
+
+    def test_prefetch_caches_once(self):
+        cv = FakeCV()
+        t = self.make(cv)
+        t.prefetch("702390")
+        t.prefetch("702390")
+        self.assertEqual(cv.calls, [("702390", "filing")])
+        self.assertEqual(self.cat.cv_issue_cached("702390")["name"], "Part One")
+
+    def test_prefetch_failure_is_quiet(self):
+        t = self.make(FakeCV(fail=comicvine.ComicVineBusy("budget")))
+        t.prefetch("702390")
+        self.assertIsNone(self.cat.cv_issue_cached("702390"))
+
+    def test_xml_full_from_cache_basics_without(self):
+        t = self.make(FakeCV())
+        xml, full = t.xml(INFO, "1", "702390", 0, 24, "issues")
+        self.assertFalse(full)
+        self.assertNotIn("Writer", texts(xml))
+        t.prefetch("702390")
+        xml, full = t.xml(INFO, "1", "702390", 0, 24, "issues")
+        self.assertTrue(full)
+        self.assertEqual(texts(xml)["Writer"], "Jai Nitz")
+
+    def test_no_comicvine(self):
+        t = self.make(None)
+        t.prefetch("702390")
+        self.assertFalse(t.xml(INFO, "1", "702390", 0, 24, "issues")[1])

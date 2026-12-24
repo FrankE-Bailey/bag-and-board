@@ -70,10 +70,11 @@ class DownloadManager:
                  clock=time.monotonic, keep_done: float = KEEP_DONE, rescan_after: float = RESCAN_AFTER,
                  verify_after: float = VERIFY_AFTER, stall_after: float = STALL_AFTER, wall=time.time,
                  measure=library.page_height, recycle=recycle, on_upgrade=None, store=None, sources=None,
-                 filer=None, position=lambda: 1):
+                 filer=None, position=lambda: 1, on_queued=None):
         # filer: files finished downloads at switchover positions 2 and 3; position() is read when a download
         # finishes, so a switch applies to what's already downloading
         self.filer, self.position = filer, position
+        self.on_queued = on_queued  # on_queued(issue_id): fetch what filing will need (ComicVine's details) now
         # Upgrade mode: measure(path) -> page height; recycle(path) bins the replaced scan;
         # on_upgrade(issue_id, new_path, height, comic_id, annual) tells the library index about the new file
         self.measure, self.recycle, self.on_upgrade = measure, recycle, on_upgrade
@@ -156,6 +157,11 @@ class DownloadManager:
             out.append(dict(rid=rid, issue_id=iid, ok=True, error=None))
             self.feed.add("download", "Queued %s #%s: %s → %s" % (iss["series"], iss["number"],
                                                                  iss.get("result_name", ""), self._sub(iid)))
+            if self.on_queued is not None:
+                try:
+                    self.on_queued(iid)
+                except Exception as e:  # noqa: BLE001 - a missing detail never stops a download
+                    log.info("after queueing %s: %s", iid, e)
         return out
 
     def items(self) -> list:

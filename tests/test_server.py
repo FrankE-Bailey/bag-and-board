@@ -1061,3 +1061,15 @@ class TestBackupRoutes(TestServer):
         self.assertEqual(self.call("/api/backups")[1]["folder"], other)
         self.assertEqual(self.call("/api/settings")[1]["backup_dir"], other)
         self.assertEqual(self.call("/api/settings", {"backup_dir": "relative"})[0], 400)
+
+
+class TestFilingSwitches(TestServer):
+    def test_convert_and_tag_switches(self):
+        self.start()
+        b = self.call("/api/settings")[1]
+        self.assertEqual((b["convert_cbr"], b["write_comicinfo"]), (True, True))
+        self.assertEqual(self.call("/api/settings", {"convert_cbr": False}), (200, {"convert_cbr": False}))
+        self.assertEqual(self.call("/api/settings", {"write_comicinfo": False}), (200, {"write_comicinfo": False}))
+        b = self.call("/api/settings")[1]
+        self.assertEqual((b["convert_cbr"], b["write_comicinfo"]), (False, False))
+        self.assertEqual(self.call("/api/settings", {"convert_cbr": "yes"})[0], 400)

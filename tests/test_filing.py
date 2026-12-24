@@ -612,3 +612,146 @@ class TestConfirmOfCount(unittest.TestCase):
         for n in ("01 (of 04)", "1 of 4", "#1 (of 4)"):
             self.assertIsNone(filing.confirm(name, {"Number": n, "Series": "Astro Hustle"}, astro), n)
         self.assertEqual(filing.confirm(name, {"Number": "02 (of 04)"}, astro), "ComicInfo.xml says #02 (of 04)")
+
+
+RAR = b"Rar!\x1a\x07\x00"
+
+
+class FakeTagger:
+    def __init__(self, full=True, fail=False):
+        self.full, self.fail, self.calls = full, fail, []
+
+    def xml(self, info, comic_id, issue_id, annual, page_count, fmt):
+        self.calls.append((issue_id, page_count, fmt))
+        if self.fail:
+            raise RuntimeError("no details")
+        return b"<ComicInfo><Series>%s</Series><Notes>[CVDB%s]</Notes></ComicInfo>" % (
+            info["series"].encode(), issue_id.encode()), self.full
+
+
+class TestConvertAndTag(FilerCase):
+    """Spec 2a: sniff -> check -> confirm -> decide -> convert -> tag -> place, at position 3 only."""
+    def setUp(self):
+        super().setUp()
+        self.position, self.converting, self.tagging = 3, True, True
+        self.tagger = FakeTagger()
+        self.make()
+        real_check = filing.check
+
+        def check(path, **kw):  # a CBR can't be read without unrar: say what unrar would
+            if path.lower().endswith(".cbr"):
+                return Checked(3056, "digital", None)
+            return real_check(path, **kw)
+        self.converted = []
+
+        def to_cbz(path, workdir, **kw):
+            self.converted.append(os.path.basename(path))
+            if getattr(self, "convert_fails", False):
+                raise filing.convert.ConvertError("unrar couldn't unpack it (it said 3)")
+            return cbz(os.path.splitext(path)[0] + ".cbz", pages=4)
+        for p in (mock.patch.object(filing, "check", check), mock.patch.object(filing.convert, "to_cbz", to_cbz)):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def make(self, template=None):
+        self.filer = filing.Filer(self.cat, self.lib, self.journal, self.staging,
+                                  lambda: template or filing.naming.DEFAULT_TEMPLATE, lambda: self.position,
+                                  mylar=self.mylar, feed=self.feed, recycle=self.recycle,
+                                  convert=lambda: self.converting, tag=lambda: self.tagging, tagger=self.tagger)
+
+    def stage_cbr(self, name="X 001 (2011) (digital).cbr"):
+        p = os.path.join(self.staging, "i1", name)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "wb") as f:
+            f.write(RAR + b"pages")
+        return p
+
+    def test_cbr_is_filed_as_cbz_and_tagged(self):
+        self.stage_cbr()
+        out = self.file()
+        target = os.path.join(self.folder, "X 001 (2011) (digital).cbz")
+        self.assertEqual((out.state, out.paths), ("filed", [target]))
+        with zipfile.ZipFile(target) as z:
+            self.assertIn(b"[CVDBi1]", z.read("ComicInfo.xml"))
+        self.assertEqual(self.tagger.calls, [("i1", 4, "issues")])
+        self.assertFalse(os.path.exists(os.path.join(self.staging, "i1")))
+        self.assertIn("X 001 (2011) (digital).cbr", self.binned)  # the CBR went to the Recycle Bin
+        self.assertEqual(self.cat.tag_later_take(5), [])
+
+    def test_filed_name_and_size_are_the_cbz(self):
+        self.make("{series} {number} [{size}]")
+        self.stage_cbr()
+        out = self.file()
+        name = os.path.basename(out.paths[0])
+        self.assertTrue(name.endswith(".cbz"), name)
+        self.assertIn("[%.1f MB]" % (os.path.getsize(out.paths[0]) / 1048576), name)
+        self.assertEqual(self.lib.noted[-1][1], out.paths[0])
+
+    def test_conversion_failure_files_cbr(self):
+        self.convert_fails = True
+        self.stage_cbr()
+        out = self.file()
+        self.assertEqual(out.state, "filed")
+        self.assertTrue(out.paths[0].endswith(".cbr"))
+        self.assertIn("kept as CBR: unrar couldn't unpack it (it said 3)", out.message)
+        self.assertEqual(self.tagger.calls, [])
+
+    def test_misnamed_rar_is_converted(self):
+        self.stage_cbr("X 001 (2011) (digital).cbz")  # a RAR with a .cbz name, as Usenet often sends
+        out = self.file()
+        self.assertEqual(out.state, "filed")
+        self.assertEqual(self.converted, ["X 001 (2011) (digital).cbr"])
+        self.assertTrue(zipfile.is_zipfile(out.paths[0]))
+
+    def test_basics_tag_goes_to_tag_later(self):
+        self.tagger.full = False
+        self.stage("X 001 (2011) (digital).cbz")
+        out = self.file()
+        self.assertEqual(out.state, "filed")
+        self.assertEqual(self.cat.tag_later_take(5), [dict(comic_id="X", issue_id="i1", annual=0, path=out.paths[0])])
+
+    def test_tag_failure_still_files_and_waits(self):
+        self.tagger.fail = True
+        self.stage("X 001 (2011) (digital).cbz")
+        out = self.file()
+        self.assertEqual(out.state, "filed")
+        self.assertEqual(len(self.cat.tag_later_take(5)), 1)
+
+    def test_redownload_of_filed_issue_is_binned(self):
+        self.stage_cbr()
+        self.assertEqual(self.file().state, "filed")
+        self.stage_cbr()
+        out = self.file()
+        self.assertEqual(out.state, "binned")
+        self.assertEqual(self.converted, ["X 001 (2011) (digital).cbr"])  # not better: never converted
+
+    def test_identical_pages_binned_even_when_index_lags(self):
+        self.stage("X 001 (2011) (digital).cbz")
+        first = self.file()
+        self.lib.have.clear()  # the index hasn't seen the filed copy yet
+        self.stage("X 001 (2011) (digital).cbz")
+        out = self.file()
+        self.assertEqual(out.state, "binned", out.message)
+        self.assertIn("already filed", out.message)
+        self.assertEqual(os.listdir(self.folder), [os.path.basename(first.paths[0])])
+
+    def test_position_2_files_untouched(self):
+        self.position = 2
+        self.stage_cbr()
+        out = self.file()
+        self.assertTrue(out.paths[0].endswith(".cbr"))
+        self.assertEqual((self.converted, self.tagger.calls), ([], []))
+
+    def test_switches_off(self):
+        self.converting = self.tagging = False
+        self.stage_cbr()
+        out = self.file()
+        self.assertTrue(out.paths[0].endswith(".cbr"))
+        self.assertEqual((self.converted, self.tagger.calls), ([], []))
+
+    def test_orphan_gets_basics_and_tag_later(self):
+        # a file found in staging after a restart was never prefetched: the tagger has only basics for it
+        self.tagger.full = False
+        self.stage("X 001 (2011) (digital).cbz")
+        self.assertEqual(self.file().state, "filed")
+        self.assertEqual([r["issue_id"] for r in self.cat.tag_later_take(5)], ["i1"])

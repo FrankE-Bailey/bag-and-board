@@ -14,6 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import activity
 import backups
+import comicinfo
 import config
 import naming
 import scoring
@@ -270,7 +271,9 @@ def make_server(cfg, airdc, mylar_api, runner, downloads, host="127.0.0.1", port
                     "switchover": position(), "naming": cat_call("settings_get", "naming", naming.DEFAULT_TEMPLATE),
                     "naming_default": naming.DEFAULT_TEMPLATE,
                     "catalogue_edited": bool(cat_call("settings_get", "catalogue_edited", False)),
-                    "backup_dir": backup.folder_fn() if backup else None}
+                    "backup_dir": backup.folder_fn() if backup else None,
+                    "convert_cbr": bool(cat_call("settings_get", "convert_cbr", True)),
+                    "write_comicinfo": bool(cat_call("settings_get", "write_comicinfo", True))}
         if method == "POST" and path == "/api/naming/preview":
             return naming_preview(body.get("template") if isinstance(body, dict) else None)
         if method == "POST" and path == "/api/settings/comicvine":
@@ -295,6 +298,12 @@ def make_server(cfg, airdc, mylar_api, runner, downloads, host="127.0.0.1", port
                     raise ApiError(400, str(e))
                 cat_call("settings_set", "naming", body["naming"])
                 out["naming"] = body["naming"]
+            for key in ("convert_cbr", "write_comicinfo"):
+                if isinstance(body, dict) and key in body:
+                    if not isinstance(body[key], bool):
+                        raise ApiError(400, "%s must be true or false" % key)
+                    cat_call("settings_set", key, body[key])
+                    out[key] = body[key]
             if isinstance(body, dict) and "backup_dir" in body:
                 d = body["backup_dir"]
                 if not isinstance(d, str) or not d.strip() or not os.path.isabs(d.strip()) or len(d) > 240:
@@ -752,12 +761,21 @@ def main():
     os.makedirs(os.path.join(HERE, "data"), exist_ok=True)
     # filing (positions 2 and 3): every folder made, file moved and file binned is journalled, so it can be undone
     # editing (position 3): an edit batch is undone through the editor, which re-matches the library after a folder
-    journal = Journal(cfg.app_db, revert=lambda changes: editor.revert(changes))
+    journal = Journal(cfg.app_db, revert=lambda changes: editor.revert(changes), write_info=comicinfo.restore)
     editor = Editor(cat, journal, position, lib.roots_now, lib.wake)
+    def switch(key):
+        def on():
+            try:
+                return bool(cat.settings_get(key, True))
+            except CatalogueError:
+                return True
+        return on
+    tagger = comicinfo.Tagger(cat, cv)
     filer = Filer(cat, lib, journal, cfg.staging_dir, lambda: cat.settings_get("naming", naming.DEFAULT_TEMPLATE),
-                  position, mylar=mylar)
+                  position, mylar=mylar, convert=switch("convert_cbr"), tag=switch("write_comicinfo"), tagger=tagger)
     dl = DownloadManager(airdc, mylar, runner, cfg.staging_dir, cfg.mylar_db, on_upgrade=lib.note, store=cat,
-                         sources=srcs, filer=filer, position=position)
+                         sources=srcs, filer=filer, position=position,
+                         on_queued=lambda iid: tagger.prefetch(iid) if position() >= 3 else None)
     runner.autopick = dl.queue
     runner.start()
     dl.start()
