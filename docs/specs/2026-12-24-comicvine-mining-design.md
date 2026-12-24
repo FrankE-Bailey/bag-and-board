@@ -220,10 +220,10 @@ Answers are plain SQL joins against `issues` and `series`. Nothing about the com
 - Auto-adding or auto-wanting missing issues. Explore links to Add series instead.
 - Other data sources (Metron, GCD), recommendations, and character relationships (friends, enemies).
 
-## Open questions for Frank
+## Decisions (Frank, 2026-12-24)
 
-1. Run the volume pass at "bulk" (~13 h, one night) or "refresh" (~9.5 h, less room for other background work)?
-2. Should **Artist** combine artist, penciler and inker, with Cover kept separate?
-3. Should Explore be a top-level nav item, and should series pages also get a small "Creators / Characters"
-   strip from the volume pass?
-4. Should skipped issues appear as their own collapsed group (as proposed), or be folded into Not in catalogue?
+1. The volume pass runs at **bulk** priority (~13 h, overnight); searches and filing always come first.
+2. **Artist** combines artist, penciler and inker; Penciler and Inker also stay as their own chips; Cover is separate.
+3. **Explore** is a top-level nav item, and each **series page gets a small Creators / Characters strip** from the
+   volume pass (top few of each by issue count, linking into Explore).
+4. **Skipped** issues are their own collapsed group: Have / Wanted / Skipped / Not in catalogue.
