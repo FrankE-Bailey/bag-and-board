@@ -14,12 +14,15 @@ class FakeCV:
     api_key, per_hour = "K", 180
 
     def __init__(self):
-        self.calls, self.fail = [], None
+        self.calls, self.fail, self.once = [], None, False
 
     def issue(self, issue_id, priority="filing"):
         self.calls.append((issue_id, priority))
         if self.fail:
-            raise self.fail
+            e = self.fail
+            if self.once:
+                self.fail = None
+            raise e
         return dict(CV, id=issue_id)
 
 
@@ -122,3 +125,68 @@ class TestFetcher(unittest.TestCase):
         f = issue_details.Fetcher(self.cat, None, Lib(["i1"]), inline=True)
         f.prefetch("i1")
         self.assertEqual(f.fill_pass(), 0)
+
+
+class TestQueue(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.cat = Catalogue(os.path.join(self.tmp.name, "app.db"))
+        self.cv, self.slept = FakeCV(), []
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def fetcher(self, **kw):
+        return issue_details.Fetcher(self.cat, self.cv, Lib([]), clock=lambda: 50.0, sleep=self.slept.append, **kw)
+
+    def test_queue_explore(self):
+        f = self.fetcher(inline=True)
+        self.cat.cache_cv_issue("i1", CV, 1.0)  # already at FIELDS_VERSION
+        self.assertEqual(f.queue(["i1", "i2"]), 1)
+        self.assertEqual(self.cv.calls, [("i2", "explore")])
+        self.assertEqual(self.cat.cv_issue_version("i2"), comicvine.FIELDS_VERSION)
+        self.cat.cache_cv_issue("i3", CV, 1.0, version=1)  # older fields are queued again
+        self.assertEqual(f.queue(["i3"], "explore"), 1)
+        self.assertEqual(self.cv.calls[-1], ("i3", "explore"))
+
+    def test_filing_before_explore(self):
+        f = self.fetcher(start=False)
+        self.assertEqual(f.queue(["i1"]), 1)
+        f.prefetch("i2")
+        self.assertEqual(self.cv.calls, [])  # nothing runs until the queue is drained
+        self.assertTrue(f._worker_once())
+        self.assertEqual(self.cv.calls, [("i2", "filing")])
+        self.assertTrue(f._worker_once())
+        self.assertEqual(self.cv.calls, [("i2", "filing"), ("i1", "explore")])
+        self.assertFalse(f._worker_once())
+        self.assertFalse(f._started)
+
+    def test_explore_in_queue_order(self):
+        f = self.fetcher(start=False)
+        f.queue(["i3", "i1"])
+        f.queue(["i2"])
+        while f._worker_once():
+            pass
+        self.assertEqual([c[0] for c in self.cv.calls], ["i3", "i1", "i2"])
+
+    def test_explore_busy_waits_and_retries(self):
+        f = self.fetcher(inline=True)
+        self.cv.fail, self.cv.once = comicvine.ComicVineBusy("budget", resume_at=50.0 + 90), True
+        self.assertEqual(f.queue(["i1"]), 1)
+        self.assertEqual(self.slept, [90])
+        self.assertEqual(self.cv.calls, [("i1", "explore"), ("i1", "explore")])
+        self.assertEqual(self.cat.cv_issue_version("i1"), comicvine.FIELDS_VERSION)
+
+    def test_explore_busy_without_resume_waits_a_minute(self):
+        f = self.fetcher(inline=True)
+        self.cv.fail, self.cv.once = comicvine.ComicVineBusy("budget"), True
+        f.queue(["i1"])
+        self.assertEqual(self.slept, [60])
+        self.assertEqual(self.cat.cv_issue_version("i1"), comicvine.FIELDS_VERSION)
+
+    def test_explore_error_drops_the_item(self):
+        f = self.fetcher(inline=True)
+        self.cv.fail = comicvine.ComicVineError("timed out")
+        self.assertEqual(f.queue(["i1", "i2"]), 2)
+        self.assertEqual([c[0] for c in self.cv.calls], ["i1", "i2"])
+        self.assertEqual(self.slept, [])

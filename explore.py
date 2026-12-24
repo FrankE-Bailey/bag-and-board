@@ -1,0 +1,172 @@
+"""Explore: look up a creator, character or team on ComicVine and sort their issues against the catalogue (Have,
+Wanted, Skipped, Not in catalogue). Everything fetched is kept in the app database only, never in the comic files.
+
+Fetches run as jobs that the page polls; a job that finds ComicVine busy waits and carries on by itself."""
+import itertools
+import logging
+import re
+import secrets
+import threading
+import time
+
+import comicvine
+
+log = logging.getLogger("mylar-airdcpp")
+MAX_WAITS = 6  # a job waits for a busy ComicVine at most this many times, then fails
+MIN_WAIT = 60  # seconds: the shortest wait, and the wait when ComicVine doesn't say until when
+KEEP_JOBS = 200  # finished jobs remembered for polling
+WAITING = "waiting for ComicVine — resuming ~%s"
+STILL_BUSY = "ComicVine is still busy — try again later"
+KINDS = ("person", "character", "team")  # what ComicVine.entity fetches
+STUB_BATCH = 100  # ids per stub request, as ComicVine's filter takes them
+_ID = re.compile(r"[0-9]{1,12}")
+
+
+class Jobs:
+    """Background work the page polls by id ("x<n>-<run>"; run is new each start, so an old page's id isn't
+    mistaken for a new job)."""
+
+    def __init__(self, clock=time.time, sleep=time.sleep, inline=False):
+        self.clock, self.sleep, self.inline = clock, sleep, inline
+        self.run = secrets.token_hex(3)
+        self._n = itertools.count(1)
+        self._jobs, self._lock = {}, threading.Lock()
+
+    def submit(self, label: str, work) -> str:
+        """Run work() (which returns a dict) as a job; returns its id at once (inline: after it has finished)."""
+        with self._lock:
+            job_id = "x%d-%s" % (next(self._n), self.run)
+            self._jobs[job_id] = {"id": job_id, "label": label, "state": "running", "message": None, "result": None}
+            self._prune()
+        if self.inline:
+            self._run(job_id, work)
+        else:
+            threading.Thread(target=self._run, args=(job_id, work), name="explore-" + job_id, daemon=True).start()
+        return job_id
+
+    def get(self, job_id: str):
+        with self._lock:
+            j = self._jobs.get(job_id)
+            return dict(j) if j else None
+
+    def _set(self, job_id, **kw):
+        with self._lock:
+            self._jobs[job_id].update(kw)
+
+    def _prune(self):
+        done = [k for k, j in self._jobs.items() if j["state"] in ("done", "failed")]
+        for k in done[:max(0, len(self._jobs) - KEEP_JOBS)]:
+            del self._jobs[k]
+
+    def _run(self, job_id, work):
+        waits = 0
+        while True:
+            try:
+                result = work()
+            except comicvine.ComicVineBusy as e:
+                if waits >= MAX_WAITS:
+                    return self._set(job_id, state="failed", message=STILL_BUSY)
+                waits += 1
+                now = self.clock()
+                at = e.resume_at if e.resume_at is not None else now + MIN_WAIT
+                wait = max(MIN_WAIT, at - now)
+                self._set(job_id, state="waiting", message=WAITING % comicvine._hhmm(now + wait))
+                self.sleep(wait)
+                self._set(job_id, state="running", message=None)
+                continue
+            except Exception as e:  # noqa: BLE001 - a job's failure is its answer
+                msg = str(e) if isinstance(e, comicvine.ComicVineError) else "%s: %s" % (type(e).__name__, e)
+                log.warning("Explore job %s failed: %s", job_id, msg)
+                return self._set(job_id, state="failed", message=msg)
+            return self._set(job_id, state="done", message=None, result=result)
+
+
+class Explore:
+    ENTITY_STALE = 90 * 86400
+
+    def __init__(self, cat, cv, cvdb, fetcher, jobs, clock=time.time):
+        self.cat, self.cv, self.cvdb, self.fetcher, self.clock = cat, cv, cvdb, fetcher, clock
+        self.jobs = jobs
+
+    def _redacted(self, e) -> str:
+        """A failure's text with the ComicVine key taken out (ComicVine's own errors already are)."""
+        if isinstance(e, comicvine.ComicVineError):
+            return str(e)
+        return self.cv._redact("%s: %s" % (type(e).__name__, e))
+
+    def _guard(self, work):
+        """work, with any failure that isn't ComicVine's own turned into a redacted ComicVineError."""
+        def run():
+            try:
+                return work()
+            except comicvine.ComicVineError:
+                raise
+            except Exception as e:  # noqa: BLE001 - reported through the job, redacted
+                raise comicvine.ComicVineError(self._redacted(e)) from None
+        return run
+
+    @staticmethod
+    def _check(kind, entity_id):
+        if kind not in KINDS:
+            raise ValueError("unknown entity kind %r" % (kind,))
+        if not _ID.fullmatch(str(entity_id)):
+            raise ValueError("not a ComicVine id: %r" % (entity_id,))
+
+    def fetch_entity(self, kind: str, entity_id: str) -> str:
+        """Fetch the entity's details and issue list (1 request), then queue roles for the catalogue issues that
+        have no details yet. A job; its result is {"queued": n}."""
+        self._check(kind, entity_id)
+        entity_id = str(entity_id)
+
+        def work():
+            try:
+                detail = self.cv.entity(kind, entity_id, priority="user")
+                self.cvdb.save_entity(detail, self.clock())
+            except comicvine.ComicVineBusy:
+                raise  # not the entity's fault: the job waits and asks again
+            except Exception as e:
+                self.cvdb.entity_failed(kind, entity_id, self.clock(), self._redacted(e))
+                raise
+            g = self.cvdb.entity_groups(kind, entity_id)
+            ids = sorted(r["issue_id"] for k in ("have", "wanted", "skipped") for r in g[k] if r["roles"] is None)
+            return {"queued": self.fetcher.queue(ids, "explore") if ids and self.fetcher is not None else 0}
+        return self.jobs.submit("%s %s" % (kind, entity_id), self._guard(work))
+
+    def entity_view(self, kind: str, entity_id: str):
+        """What the entity page shows, or None when the entity isn't known here at all."""
+        e = self.cvdb.entity(kind, entity_id)
+        if e is None:
+            return None
+        groups = self.cvdb.entity_groups(kind, entity_id)
+        fetched = e["fetched_at"]
+        return {"entity": e, "series": self.cvdb.entity_series(kind, entity_id), "groups": groups,
+                "stale": fetched is None or self.clock() - fetched > self.ENTITY_STALE,
+                "truncated": fetched is not None and e["listed"] < (e["issue_count"] or 0),
+                "roles_pending": sum(1 for k in ("have", "wanted", "skipped") for r in groups[k]
+                                     if r["roles"] is None)}
+
+    def fetch_stubs(self, kind: str, entity_id: str) -> str:
+        """Fetch short records (series, number, date) for the entity's issues outside the catalogue that have
+        none, STUB_BATCH per request. Each batch is saved as it arrives, so a busy wait never asks twice. An id
+        ComicVine doesn't answer for gets an empty record, so it isn't asked for again. A job; its result is
+        {"fetched": n}."""
+        self._check(kind, entity_id)
+        entity_id = str(entity_id)
+        fetched = [0]
+
+        def work():
+            todo = self.cvdb.missing_without_stub(kind, entity_id)
+            for i in range(0, len(todo), STUB_BATCH):
+                batch = todo[i:i + STUB_BATCH]
+                stubs = self.cv.issues_by_ids(batch, priority="user")
+                got = {s["issue_id"] for s in stubs}
+                self.cvdb.save_stubs(stubs + [{"issue_id": x} for x in batch if x not in got], self.clock())
+                fetched[0] += len(stubs)
+            return {"fetched": fetched[0]}
+        return self.jobs.submit("stubs %s %s" % (kind, entity_id), self._guard(work))
+
+    def search_cv(self, q: str) -> list:
+        """Search ComicVine for people, characters, teams and arcs (1 request), keeping the names found."""
+        results = self.cv.search_entities(q, priority="user")
+        self.cvdb.save_names(results, self.clock())
+        return results

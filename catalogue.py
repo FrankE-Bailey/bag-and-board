@@ -27,9 +27,11 @@ FAIL_STREAK = 3  # this many failed lookups in a row means ComicVine itself (or 
 EXCLUDED = ("Archived", "Ignored")
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}$")
 _CANDIDATE = "(location is null or location = '' or status = 'Wanted') and status not in (?, ?)"
-# once the library index has run, "have" means a matched file that isn't a variant is on disk
-_CANDIDATE_DISK = ("status not in (?, ?) and not exists (select 1 from files f where f.comic_id = issues.comic_id "
-                   "and f.issue_id = issues.issue_id and f.annual = issues.annual and f.variant is null)")
+# once the library index has run, "have" means a matched file that isn't a variant is on disk (the issues table
+# is named, not aliased, wherever this is used)
+_ON_DISK = ("exists (select 1 from files f where f.comic_id = issues.comic_id "
+            "and f.issue_id = issues.issue_id and f.annual = issues.annual and f.variant is null)")
+_CANDIDATE_DISK = "status not in (?, ?) and not " + _ON_DISK
 MISSING_FILE = "Missing file"  # recorded as Downloaded, but no file for it is on disk
 WANTED = ("Wanted", "Snatched", MISSING_FILE)  # Snatched with no file: the grab never arrived, so still wanted
 COLLECTED = ("trade", "gn", "hc")  # collected editions: matched and named as trades
