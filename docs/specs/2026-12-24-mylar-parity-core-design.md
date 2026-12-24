@@ -8,8 +8,8 @@ ComicInfo.xml is written in full from ComicVine. CBR→CBZ happens at filing and
 files. The releases view shows Frank's series plus everything new on ComicVine, with Add series. An Opus
 adjudicator stands in for Frank at the spec, plan and final-review gates.
 
-**Revision 2** takes in the adjudicator's required changes R1–R15 and suggestions S1–S7 (S8 went to the extras
-spec). Section references to them are in brackets.
+**Revision 3** takes in the adjudicator's required changes R1–R15 and N1–N3 and suggestions S1–S7 and S-a–S-d
+(S8 went to the extras spec). Approved by the adjudicator on that basis. Section references to them are in brackets.
 
 **Ground rules carried from earlier phases.** Standard library only. Pages build DOM with `el()`; `innerHTML`
 stays at 0. Everything that changes the library goes through the journal (Filing history) and can be undone.
@@ -81,6 +81,9 @@ Convert & tag; filing is not held. If tagging fails, the file is placed untagged
     `min_free_gb` (default 20) [R4][S3].
   - A file is skipped when a `.cbz` of the same name already exists beside it [R10].
   - The library index is told about each replacement.
+  - The library index, Import's folder scan and the Convert & tag lists all skip `.bagboard-originals` folders
+    [N1].
+  - Undo of a convert batch older than `originals_keep_days` says its originals have gone to the Recycle Bin [S-c].
 
 ### 2c. ComicInfo.xml
 - `comicinfo.py`: `build(info, cv_issue, volume) -> bytes` for the ComicInfo 2.0 schema: Series, Number, Count
@@ -102,7 +105,8 @@ Convert & tag; filing is not held. If tagging fails, the file is placed untagged
 - **Library tagging** (Convert & tag page, "Tag" for CBZs without our `[CVDB…]` note), by series or next 50, at
   priority `bulk`; the page shows an estimate ("about 6 h at the current ComicVine budget") [R11].
 - A `tag` journal entry stores the file's previous ComicInfo.xml bytes (or "none"); undo writes them back. No
-  copy of the whole file is kept [R4].
+  copy of the whole file is kept [R4]. If the file has since been renamed, converted or removed, undo says so for
+  that file instead of failing silently [S-c].
 - `filing.confirm` still reads an existing ComicInfo.xml before we overwrite it.
 
 ## 3. Automatic search and failed downloads (sub-project C)
@@ -129,9 +133,9 @@ Convert & tag; filing is not held. If tagging fails, the file is placed untagged
   2. never searched;
   3. searched before, oldest last search first.
   Issues of one series go in one scheduled job (Smart Search on, auto-download on), at most 8 series per run.
-- **Dead ends — one rule for the page and auto search [R6]:** the catalogue's dead-end schedule becomes
-  1 fruitless search → wait 1 day, 2 → 7 days, 3 or more → 30 days (replacing "two, then 14 days"). The Wanted
-  page and Dead ends page show the same dates auto search uses.
+- **Dead ends — one rule for the page and auto search [R6][S-a]:** after 1 fruitless search auto search waits
+  1 day; after 2 an issue is a **Dead end** (on the pages too) for 7 days; after 3 or more, 30 days (replacing
+  "two, then 14 days"). The Wanted and Dead ends pages show the same dates auto search uses.
 - **Daily cap [R5]:** a table `auto_downloads(at, issue_id, source, how)` records each auto/RSS queue. The cap is
   checked **before every queue**; "a day" is local midnight to midnight. At the cap, auto search and RSS stop
   queueing (searches may still run and show results) and say so once.
@@ -170,9 +174,11 @@ Convert & tag; filing is not held. If tagging fails, the file is placed untagged
   2. asks the runner for the job's next-best non-bad result for that issue; if the job is still held, queues it
      ("trying the next result"); if the job is gone or its DC search expired, submits a one-issue scheduled job
      for that issue at once.
+  Clearing the slot also **drops the issue's download row**, so the retry passes the pipeline check [N2].
+  "Still held" means the job is still in `runner.jobs` [S-d].
   At most 3 automatic retries per issue per local day; then the issue waits for its normal turn.
 - **Stalled downloads [S2]:** a download with no progress for `stall_hours` (12) is abandoned the same way
-  (slot cleared, next result tried), without marking the release bad.
+  (slot cleared and row dropped, next result tried), without marking the release bad.
 
 ## 4. Releases (sub-project D)
 
@@ -185,8 +191,9 @@ Convert & tag; filing is not held. If tagging fails, the file is placed untagged
   Publishers come from a batched `volumes` lookup (`filter=id:a|b|…`, up to 100 ids a call), cached in
   `cv_volume_publisher` [R13]. Frank can hide publishers (setting `releases_hidden_publishers`).
 - **Pull-list behaviour [S1]:** issues in this week's and next week's ComicVine list whose volume **is** in the
-  catalogue are added with `add_cv_issues` (Wanted, or Skipped if the series is paused), so new issues appear
-  without waiting for the weekly series refresh.
+  catalogue are added with `add_cv_issues(..., mark_refreshed=False)` (Wanted, or Skipped if the series is
+  paused), so new issues appear without waiting for the weekly series refresh, and the series' own next full
+  refresh is not pushed back [N3].
 - The ComicVine week list (`cv_week`: week, json, fetched_at) is fetched on a schedule — this week and next, once a
   day at priority `releases` — and on page open if older than 24 h. Past weeks are kept. The page shows the cache
   straight away.
@@ -217,8 +224,9 @@ Convert & tag; filing is not held. If tagging fails, the file is placed untagged
   don't match go to the existing Unmatched page for manual assignment.
 - **Import all sure** imports every sure row.
 - **Undo [R14]:** each import is an `import` journal entry; undo removes the series and its issues through
-  `Catalogue.remove_series(comic_id)` and leaves files untouched. Undo is refused, with the reason, if anything
-  has been filed into the series since.
+  `Catalogue.remove_series(comic_id)` and leaves files untouched. `remove_series` also clears the series' rows in
+  `files` and assignments, its search history and bad releases. Undo is refused, with the reason, if anything has
+  been filed into the series since, or if any of its issues is in the pipeline [S-b].
 - Guesses and lookups are cached per folder (`import_guesses`) and run 10 at a time in the background; the page
   fills in as they arrive.
 
