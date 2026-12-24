@@ -43,3 +43,20 @@ test("filing history names convert, tag and import batches by their title", asyn
   assert.match(describeBatch({kind: "convert", title: "Converted 2 files in X", entries: [{}, {}]}), /^Converted 2 files in X · 2 changes/);
   assert.match(describeBatch({kind: "import", title: "Imported Concrete (1987)", entries: [{}]}), /^Imported Concrete/);
 });
+
+test("how long tagging the library will take, in words", async () => {
+  const {estimateText} = await import("../../static/js/filing.js");
+  assert.equal(estimateText(0), "nothing to do");
+  assert.equal(estimateText(0.6), "about 40 min");
+  assert.equal(estimateText(0.01), "about 1 min");
+  assert.equal(estimateText(6.2), "about 6 h");
+  assert.equal(estimateText(70), "about 3 days");
+});
+
+test("filing history says what convert and tag entries did", async () => {
+  const {opLabel} = await import("../../static/js/filing.js");
+  assert.equal(opLabel("created"), "made");
+  assert.equal(opLabel("retag"), "wrote ComicInfo.xml into");
+  assert.equal(opLabel("move"), "moved");
+  assert.equal(opLabel("odd"), "odd");
+});

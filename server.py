@@ -273,7 +273,9 @@ def make_server(cfg, airdc, mylar_api, runner, downloads, host="127.0.0.1", port
                     "catalogue_edited": bool(cat_call("settings_get", "catalogue_edited", False)),
                     "backup_dir": backup.folder_fn() if backup else None,
                     "convert_cbr": bool(cat_call("settings_get", "convert_cbr", True)),
-                    "write_comicinfo": bool(cat_call("settings_get", "write_comicinfo", True))}
+                    "write_comicinfo": bool(cat_call("settings_get", "write_comicinfo", True)),
+                    "min_free_gb": cat_call("settings_get", "min_free_gb", 20),
+                    "originals_keep_days": cat_call("settings_get", "originals_keep_days", 30)}
         if method == "POST" and path == "/api/naming/preview":
             return naming_preview(body.get("template") if isinstance(body, dict) else None)
         if method == "POST" and path == "/api/settings/comicvine":
@@ -298,6 +300,13 @@ def make_server(cfg, airdc, mylar_api, runner, downloads, host="127.0.0.1", port
                     raise ApiError(400, str(e))
                 cat_call("settings_set", "naming", body["naming"])
                 out["naming"] = body["naming"]
+            for key, low, high in (("min_free_gb", 0, 10000), ("originals_keep_days", 1, 3650)):
+                if isinstance(body, dict) and key in body:
+                    v = body[key]
+                    if type(v) is not int or not low <= v <= high:
+                        raise ApiError(400, "%s must be a whole number from %d to %d" % (key, low, high))
+                    cat_call("settings_set", key, v)
+                    out[key] = v
             for key in ("convert_cbr", "write_comicinfo"):
                 if isinstance(body, dict) and key in body:
                     if not isinstance(body[key], bool):

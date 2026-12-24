@@ -257,9 +257,69 @@ export function render(root) {
       el("div", {class: "acts"}, el("button", {type: "button", class: "primary", text: "Save fields", onclick: saveDisplay})),
       SRC ? sourcesSection() : el("div", {class: "muted small", text: "Sources aren't available."}),
       rulesSection(),
+      filingSection(),
       el("div", {class: "setting"}, el("h3", {text: "Library"}),
         el("div", {class: "small", text: "Library folders indexed: " + (S.library_roots.length ? S.library_roots.join(" ; ") : "none yet")}),
-        comicvineKey()));
+        comicvineKey(), backupsBlock()));
+  }
+
+  /* ---------- filing: CBZ, ComicInfo.xml and the Convert & tag tool ---------- */
+  function filingSection() {
+    const box = (key, label) => {
+      const c = el("input", {type: "checkbox"});
+      c.checked = !!S[key];
+      c.onchange = async () => {
+        try { S[key] = (await api("/api/settings", {[key]: c.checked}))[key]; say(label.toLowerCase() + (c.checked ? ": on" : ": off")); }
+        catch (e) { c.checked = !c.checked; say(e.message); }
+      };
+      return el("label", {class: "small"}, c, el("span", {text: " " + label}));
+    };
+    const num = (key, label, unit) => {
+      const i = el("input", {type: "number", min: "0", step: "1", value: String(S[key]), "aria-label": label, class: "short"});
+      return el("label", {class: "field"}, el("span", {class: "small", text: label}), el("span", {}, i, el("span", {class: "muted small", text: " " + unit})));
+    };
+    const free = num("min_free_gb", "Stop converting when a drive has less free than", "GB");
+    const keep = num("originals_keep_days", "Keep converted originals for", "days");
+    async function save() {
+      const v = (f) => Number(f.querySelector("input").value);
+      try {
+        Object.assign(S, await api("/api/settings", {min_free_gb: v(free), originals_keep_days: v(keep)}));
+        say("convert & tag settings saved");
+      } catch (e) { say(e.message); }
+    }
+    return el("div", {class: "setting"}, el("h3", {text: "Filing"}),
+      el("div", {class: "muted small", text: "At position 3, when a download is filed. Convert & tag (in the menu) does the same for the library you already have."}),
+      el("div", {}, box("convert_cbr", "Convert CBR to CBZ when filing")),
+      el("div", {}, box("write_comicinfo", "Write ComicInfo.xml when filing")),
+      free, keep,
+      el("div", {class: "acts"}, el("button", {type: "button", class: "primary", text: "Save", onclick: save})));
+  }
+
+  /* ---------- backups of the app database ---------- */
+  function backupsBlock() {
+    const state = el("div", {class: "small muted", text: "…"});
+    const folder = el("input", {type: "text", value: S.backup_dir || "", "aria-label": "Backup folder", class: "wide", spellcheck: "false"});
+    const shown = (b) => {
+      state.textContent = b.newest
+        ? `Newest backup: ${new Date(b.newest.at).toLocaleString()} (${(b.newest.size / 1048576).toFixed(1)} MB) · ${b.kept} kept`
+        : "No backup yet.";
+    };
+    api("/api/backups").then(shown).catch(e => { state.textContent = e.message; });
+    const now = el("button", {type: "button", text: "Back up now"});
+    now.onclick = async () => {
+      now.disabled = true;
+      try { shown(await api("/api/backups", {})); say("backed up"); } catch (e) { say(e.message); }
+      now.disabled = false;
+    };
+    async function saveFolder() {
+      try { S.backup_dir = (await api("/api/settings", {backup_dir: folder.value})).backup_dir; shown(await api("/api/backups")); say("backup folder saved"); }
+      catch (e) { say(e.message); }
+    }
+    return el("div", {},
+      el("h3", {text: "Backups"}),
+      el("div", {class: "muted small", text: "The app database (catalogue, filing history, settings) is copied every day after 03:00; 7 days and 4 weeks are kept. Backups hold your saved keys and logins: keep the folder private."}),
+      field("Backup folder", folder), state,
+      el("div", {class: "acts"}, now, el("button", {type: "button", class: "primary", text: "Save folder", onclick: saveFolder})));
   }
 
   /* ---------- ComicVine key ---------- */

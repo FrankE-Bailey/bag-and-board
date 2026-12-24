@@ -1106,3 +1106,17 @@ class TestToolRoutes(TestServer):
         self.start(tools=FakeTools(at3=False))
         st, b = self.call("/api/tools/convert", {})
         self.assertEqual((st, b["error"]), (409, "Needs switchover position 3"))
+
+
+class TestToolNumbers(TestServer):
+    def test_free_space_and_keep_days(self):
+        self.start()
+        b = self.call("/api/settings")[1]
+        self.assertEqual((b["min_free_gb"], b["originals_keep_days"]), (20, 30))
+        self.assertEqual(self.call("/api/settings", {"min_free_gb": 50, "originals_keep_days": 7}),
+                         (200, {"min_free_gb": 50, "originals_keep_days": 7}))
+        b = self.call("/api/settings")[1]
+        self.assertEqual((b["min_free_gb"], b["originals_keep_days"]), (50, 7))
+        for bad in ({"min_free_gb": -1}, {"originals_keep_days": 0}, {"originals_keep_days": "7"},
+                    {"min_free_gb": True}):
+            self.assertEqual(self.call("/api/settings", bad)[0], 400, bad)

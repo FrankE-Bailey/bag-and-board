@@ -10,12 +10,12 @@ const VIEWS = {
   home: () => import("./views/home.js"),
   series: () => import("./views/series.js"),
   wanted: finder, all: finder, upgrade: finder,
-  "dead-ends": work, unmatched: work, duplicates: work, variants: work, rename: work, history: work,
+  "dead-ends": work, unmatched: work, duplicates: work, variants: work, rename: work, convert: work, history: work,
   settings: () => import("./views/settings.js"),
 };
 const NAV = [["home", "Library"], ["wanted", "Wanted"], ["upgrade", "Upgrade"], ["dead-ends", "Dead ends"],
              ["unmatched", "Unmatched"], ["duplicates", "Duplicates"], ["variants", "Variants"],
-             ["rename", "Rename files"], ["history", "Filing history"], ["settings", "Settings"]];
+             ["rename", "Rename files"], ["convert", "Convert & tag"], ["history", "Filing history"], ["settings", "Settings"]];
 
 /* ---------- router ---------- */
 let cleanup = null, seq = 0, mylarOff = false;
