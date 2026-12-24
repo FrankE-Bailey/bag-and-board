@@ -40,6 +40,18 @@ To start it with Windows:
 
 If the tool is closed while downloads finish, it hands those files to Mylar the next time it starts.
 
+## Backups
+
+The app database (`data/app.db`: the catalogue, filing history, settings) is copied every day after 03:00 into
+`data/backups` (Settings → Library → Backups to change the folder or back up now). The newest 7 days and one copy
+for each of the 4 weeks before this one are kept.
+
+To restore one: stop the app, copy the backup you want over `data/app.db` (keep the old one aside first), and
+start the app again.
+
+Backups hold everything in `app.db`, including the ComicVine key and the source logins saved in Settings: keep the
+backup folder private.
+
 ## Tests
 
 ```

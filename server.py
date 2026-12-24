@@ -13,6 +13,7 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import activity
+import backups
 import config
 import naming
 import scoring
@@ -69,7 +70,7 @@ class ApiError(Exception):
 
 def make_server(cfg, airdc, mylar_api, runner, downloads, host="127.0.0.1", port=None, feed=None, library=None,
                 catalogue=None, refresh=None, covers=None, cv=None, open_file=None, sources=None, position=None,
-                filer=None, journal=None, editor=None):
+                filer=None, journal=None, editor=None, backup=None):
     feed = feed or activity.FEED
     if position is None:
         def position():
@@ -252,13 +253,24 @@ def make_server(cfg, airdc, mylar_api, runner, downloads, host="127.0.0.1", port
             except MylarApiError as e:
                 raise ApiError(502, str(e))
             return {"ok": True, "message": msg}
+        if path == "/api/backups" and method in ("GET", "POST"):
+            if backup is None:
+                raise ApiError(503, "Backups aren't set up")
+            if method == "POST":
+                if backup.run_once(force=True) is None:
+                    raise ApiError(500, backup.last_error or "The backup didn't run")
+            folder = backup.folder_fn()
+            n = backups.newest(folder)
+            return {"folder": folder, "kept": len(backups._backups(folder)),
+                    "newest": {"at": n["at"].isoformat(), "size": n["size"]} if n else None}
         if method == "GET" and path == "/api/settings":
             return {"display": cat_call("settings_get", "display", DISPLAY_DEFAULT), "fields": FIELDS,
                     "library_roots": roots(), "comicvine": comicvine.ready(cv), "comicvine_from": cv_from(),
                     "rules": cat_call("settings_get", "rules", scoring.DEFAULT_RULES), "rule_types": list(scoring.TYPES),
                     "switchover": position(), "naming": cat_call("settings_get", "naming", naming.DEFAULT_TEMPLATE),
                     "naming_default": naming.DEFAULT_TEMPLATE,
-                    "catalogue_edited": bool(cat_call("settings_get", "catalogue_edited", False))}
+                    "catalogue_edited": bool(cat_call("settings_get", "catalogue_edited", False)),
+                    "backup_dir": backup.folder_fn() if backup else None}
         if method == "POST" and path == "/api/naming/preview":
             return naming_preview(body.get("template") if isinstance(body, dict) else None)
         if method == "POST" and path == "/api/settings/comicvine":
@@ -283,6 +295,12 @@ def make_server(cfg, airdc, mylar_api, runner, downloads, host="127.0.0.1", port
                     raise ApiError(400, str(e))
                 cat_call("settings_set", "naming", body["naming"])
                 out["naming"] = body["naming"]
+            if isinstance(body, dict) and "backup_dir" in body:
+                d = body["backup_dir"]
+                if not isinstance(d, str) or not d.strip() or not os.path.isabs(d.strip()) or len(d) > 240:
+                    raise ApiError(400, "The backup folder must be a full path, like D:\\Backups\\Bag & Board")
+                cat_call("settings_set", "backup_dir", d.strip())
+                out["backup_dir"] = d.strip()
             if isinstance(body, dict) and "rules" in body:
                 try:
                     rules = scoring.validate(body["rules"])
@@ -748,8 +766,17 @@ def main():
     from covers import Covers
     cov = Covers(cat, os.path.join(HERE, "data", "covers"),
                  mylar_cache_dir=os.path.join(os.path.dirname(os.path.abspath(cfg.mylar_db)), "cache"))
+    default_backups = os.path.join(os.path.dirname(os.path.abspath(cfg.app_db)), "backups")
+
+    def backup_dir():
+        try:
+            return cat.settings_get("backup_dir", default_backups) or default_backups
+        except CatalogueError:
+            return default_backups
+    backup = backups.Scheduler(cfg.app_db, backup_dir, activity.FEED)
+    backup.start()
     srv = make_server(cfg, airdc, mylar, runner, dl, library=lib, catalogue=cat, refresh=refresh, covers=cov, cv=cv,
-                      sources=srcs, position=position, filer=filer, journal=journal, editor=editor)
+                      sources=srcs, position=position, filer=filer, journal=journal, editor=editor, backup=backup)
     log.info("Serving on http://localhost:%d", cfg.port)
     try:
         srv.serve_forever()

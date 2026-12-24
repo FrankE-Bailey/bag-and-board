@@ -235,7 +235,7 @@ SOURCES = {"easynews": {"enabled": True, "user": "frank", "password": "PW-easy-1
 
 class TestServer(unittest.TestCase):
     def start(self, airdc_status="ok", library=None, refresh=None, cv=None, covers=False, sources=False, filer=None,
-              journal=None, editing=False):
+              journal=None, editing=False, backup=None):
         self.tmp = tempfile.TemporaryDirectory()
         db = os.path.join(self.tmp.name, "mylar.db")
         make_fixture_db(db)
@@ -259,7 +259,8 @@ class TestServer(unittest.TestCase):
         self.srv = server.make_server(self.cfg, FakeAir(airdc_status), self.mylar_fake, self.runner, self.dl, port=0,
                                       feed=self.feed, library=library, catalogue=self.cat, refresh=refresh,
                                       covers=self.covers, cv=cv, open_file=self.opened.append, sources=self.sources,
-                                      filer=filer, journal=journal, editor=editor)
+                                      filer=filer, journal=journal, editor=editor,
+                                      backup=backup(self) if backup else None)
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
         self.base = "http://127.0.0.1:%d" % self.srv.server_address[1]
         self.bodies = []
@@ -1039,3 +1040,24 @@ class TestSourceSettings(unittest.TestCase):
         self.assertEqual(self.stored(), {})
         self.assertEqual(post({"Content-Type": "application/json", "Origin": "http://127.0.0.1:%d" % port}), 200)
         self.assertEqual(post({"Content-Type": "application/json; charset=utf-8", "Host": "localhost:%d" % port}), 200)
+
+
+class TestBackupRoutes(TestServer):
+    def test_back_up_now_and_folder_setting(self):
+        import datetime as dt
+        import backups
+
+        def make(t):
+            return backups.Scheduler(t.cat.path, lambda: t.cat.settings_get("backup_dir", os.path.join(t.tmp.name, "bk")),
+                                     t.feed, clock=lambda: dt.datetime(2026, 12, 24, 9, 5))
+        self.start(backup=make)
+        st, b = self.call("/api/backups")
+        self.assertEqual((st, b["newest"], b["kept"]), (200, None, 0))
+        self.assertEqual(b["folder"], os.path.join(self.tmp.name, "bk"))
+        st, b = self.call("/api/backups", {})
+        self.assertEqual((st, b["kept"], b["newest"]["at"]), (200, 1, "2026-12-24T09:05:00"))
+        other = os.path.join(self.tmp.name, "elsewhere")
+        self.assertEqual(self.call("/api/settings", {"backup_dir": other}), (200, {"backup_dir": other}))
+        self.assertEqual(self.call("/api/backups")[1]["folder"], other)
+        self.assertEqual(self.call("/api/settings")[1]["backup_dir"], other)
+        self.assertEqual(self.call("/api/settings", {"backup_dir": "relative"})[0], 400)
