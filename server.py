@@ -21,6 +21,7 @@ import scoring
 import source_set
 import catalogue as catalogue_mod
 import trades
+import variant_collect
 from catalogue import DEAD_END, CatalogueError
 from editing import EditError, Editor
 import comicvine
@@ -38,6 +39,8 @@ AIRDC_MESSAGES = {
 
 
 FIELDS = ["number", "year", "cover_date", "tags", "group", "height", "source", "size"]
+# where Collect variants looks, besides the library: Mylar's old completed downloads and the whole comics drive
+VARIANT_SOURCES_DEFAULT = (r"Q:\Media\mylar_complete", r"Q:\Comics")
 DISPLAY_DEFAULT = {"cards": ["number", "year", "group", "height"],
                    "list": ["number", "year", "cover_date", "group", "height", "size", "tags"]}
 # set here rather than from mimetypes, which on Windows reads the registry and can call .js text/plain
@@ -193,6 +196,14 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
             if not p:
                 raise ApiError(404, "No cover")
             return FileOut(p, cache="max-age=604800")
+        if method == "GET" and path == "/api/cover/file":
+            if q.get("size", "small") not in ("small", "large"):
+                raise ApiError(400, "size must be 'small' or 'large'")
+            row = library.row(q.get("key") or "") if library is not None and q.get("key") else None
+            p = covers.file(row["key"], row["path"], q.get("size", "small")) if row and covers is not None else None
+            if not p:
+                raise ApiError(404, "No cover")
+            return FileOut(p, cache="max-age=604800")
         m = re.fullmatch(r"/api/cover/series/([^/]+)", path)
         if method == "GET" and m:
             p = covers.series(m.group(1)) if covers is not None else None
@@ -249,7 +260,8 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                     "naming": cat_call("settings_get", "naming", naming.DEFAULT_TEMPLATE),
                     "naming_default": naming.DEFAULT_TEMPLATE,
                     "backup_dir": backup.folder_fn() if backup else None,
-                    "fetch_details": bool(cat_call("settings_get", "fetch_details", True))}
+                    "fetch_details": bool(cat_call("settings_get", "fetch_details", True)),
+                    "variant_sources": variant_sources()}
         if method == "POST" and path == "/api/naming/preview":
             return naming_preview(body.get("template") if isinstance(body, dict) else None)
         if method == "POST" and path == "/api/settings/comicvine":
@@ -275,6 +287,14 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                     raise ApiError(400, "The backup folder must be a full path, like D:\\Backups\\Bag & Board")
                 cat_call("settings_set", "backup_dir", d.strip())
                 out["backup_dir"] = d.strip()
+            if isinstance(body, dict) and "variant_sources" in body:
+                v = body["variant_sources"]
+                if not (isinstance(v, list) and 0 < len(v) <= 20 and all(
+                        isinstance(d, str) and d.strip() and os.path.isabs(d.strip()) and len(d) <= 240 for d in v)):
+                    raise ApiError(400, "Collect variants from: up to 20 full folder paths, like Q:\\Comics")
+                v = [d.strip() for d in v]
+                cat_call("settings_set", "variant_sources", v)
+                out["variant_sources"] = v
             if isinstance(body, dict) and "rules" in body:
                 try:
                     rules = scoring.validate(body["rules"])
@@ -288,6 +308,16 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                 out["display"] = d
             return out
         return route_sources(method, path, body)
+
+    def variant_sources():
+        saved = cat_call("settings_get", "variant_sources", None)
+        if saved:
+            return list(saved)
+        out = []
+        for d in roots() + list(VARIANT_SOURCES_DEFAULT):
+            if all(os.path.normcase(d) != os.path.normcase(x) for x in out):
+                out.append(d)
+        return out
 
     def roots():
         return list(library.roots_now()) if library is not None else list(getattr(cfg, "library_roots", ()))
@@ -358,6 +388,21 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
             if not isinstance(keys, list) or not all(isinstance(k, str) for k in keys):
                 raise ApiError(400, "Expected {keys: [\"<library file key>\", ...]}")
             return filer.rename_apply(keys)
+        if path == "/api/variants/collect" and method in ("GET", "POST"):
+            needs_filer()
+            if library is None or catalogue is None:
+                raise ApiError(503, "The library isn't set up")
+            if method == "POST":
+                keys = body.get("keys") if isinstance(body, dict) else None
+                if not isinstance(keys, list) or not keys or not all(isinstance(k, str) for k in keys):
+                    raise ApiError(400, "Expected {keys: [\"<file key>\", ...]}")
+            found = variant_collect.find(variant_sources(), catalogue, library)
+            if method == "GET":
+                return found
+            want = set(keys)
+            out = filer.collect_variants([m for m in found["matched"] if m["key"] in want])
+            library.wake()
+            return out
         if method == "POST" and path in ("/api/duplicates/keep", "/api/variants/move"):
             needs_filer()
             k = key_of(body)

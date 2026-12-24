@@ -228,3 +228,21 @@ class TestReadAll(unittest.TestCase):
             def read(self, size=-1):
                 return self.parts.pop(0)
         self.assertEqual(covers._read_all(Two(), 10.0, lambda: 0.0), b"abcd")
+
+
+class TestFileCovers(CoversCase):
+    def test_file_cover_cached(self):
+        read = []
+        c = self.make(FakeCat(), read_file=lambda p: read.append(p) or PNG)
+        got = c.file(r"q:\lib\a\variants\x.cbz", r"Q:\Lib\A\Variants\x.cbz", "small")
+        self.assertTrue(got.startswith(os.path.join(self.dir, "file-key")))
+        self.assertEqual(c.file(r"q:\lib\a\variants\x.cbz", r"Q:\Lib\A\Variants\x.cbz", "large"), got)
+        self.assertEqual(read, [r"Q:\Lib\A\Variants\x.cbz"])  # read once, both sizes served from the cache
+        with open(got, "rb") as f:
+            self.assertEqual(f.read(), PNG)
+
+    def test_unreadable_file_cover(self):
+        c = self.make(FakeCat())
+        self.assertIsNone(c.file("k", r"Q:\x.cbz", "small"))
+        self.assertIsNone(c.file("k", r"Q:\x.cbz", "huge"))
+        self.assertEqual(self.fetched, [])

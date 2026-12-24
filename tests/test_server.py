@@ -46,6 +46,10 @@ class FakeCovers:
     def series(self, comic_id):
         return self.path if comic_id == "A" else None
 
+    def file(self, key, path, size):
+        self.asked.append(("file", key, path, size))
+        return self.path if key == "k1" else None
+
 
 class FakeCV:
     def volume(self, vid, priority="user"):
@@ -114,6 +118,10 @@ class FakeFiler:
         self.calls.append(("variant", key))
         return dict(path="q:\\B\\Variants\\x.cbz", batch="b3")
 
+    def collect_variants(self, items):
+        self.calls.append(("collect", items))
+        return dict(moved=len(items), recycled=0, skipped=[], batch="b4")
+
     def undo(self, batch_id):
         self.calls.append(("undo", batch_id))
         if batch_id == "ffff":
@@ -169,6 +177,14 @@ class FakeLibrary:
 
     def roots_now(self):
         return ("q:\\Comics",)
+
+    woken = 0
+
+    def wake(self):
+        self.woken += 1
+
+    def row(self, key):
+        return dict(key=key, path="q:\\Comics\\B\\Variants\\b1 (X Variant).cbz") if key in ("k1", "k2") else None
 
     def sample_file(self):
         return dict(path="q:\\Comics\\Pub B\\Series B\\b1 (digital) (Zone-Empire).cbz", comic_id="B", issue_id="b1",
@@ -532,6 +548,16 @@ class TestServer(unittest.TestCase):
         self.assertEqual(self.covers.asked[-1], ("A", "aa1", 1, "small"))
         st, data, h = self.raw("/api/cover/series/A")
         self.assertEqual((st, h["Content-Type"]), (200, "image/jpeg"))
+
+    def test_file_cover_route(self):
+        self.start(covers=True, library=FakeLibrary())
+        st, data, h = self.raw("/api/cover/file?key=k1&size=large")
+        self.assertEqual((st, data, h["Content-Type"]), (200, JPEG, "image/jpeg"))
+        self.assertEqual(self.covers.asked[-1], ("file", "k1", "q:\\Comics\\B\\Variants\\b1 (X Variant).cbz", "large"))
+        self.assertEqual(self.raw("/api/cover/file?key=nope")[0], 404)  # not in the library index
+        self.assertEqual(self.raw("/api/cover/file?key=k2")[0], 404)  # indexed, but no readable cover
+        self.assertEqual(self.raw("/api/cover/file?key=k1&size=huge")[0], 400)
+        self.assertEqual(self.raw("/api/cover/file")[0], 404)
 
     def test_cover_404(self):
         self.start(covers=True)
@@ -993,3 +1019,42 @@ class TestMetadataRoutes(TestServer):
         for k in ("convert_cbr", "write_comicinfo", "min_free_gb", "originals_keep_days"):
             self.assertNotIn(k, b)
         self.assertEqual(self.call("/api/tools")[0], 404)
+
+
+class TestVariantCollectRoutes(unittest.TestCase):
+    start, call, tearDown = TestServer.start, TestServer.call, TestServer.tearDown
+
+    def test_preview_and_apply(self):
+        from unittest import mock
+        lib, f = FakeLibrary(), FakeFiler()
+        self.start(library=lib, filer=f, journal=FakeJournal())
+        found = dict(matched=[dict(key="k1", path="q:\\x\\a.cbz"), dict(key="k2", path="q:\\x\\b.cbz")],
+                     unmatched=[dict(path="q:\\x\\c.cbz", reason="no series called C")])
+        with mock.patch("variant_collect.find", return_value=found) as find:
+            st, b = self.call("/api/variants/collect")
+            self.assertEqual((st, b), (200, found))
+            folders, cat, l = find.call_args[0]
+            self.assertIn("q:\\Comics", folders)
+            self.assertIn(r"Q:\Media\mylar_complete", folders)
+            self.assertIs(l, lib)
+            st, b = self.call("/api/variants/collect", {"keys": ["k2"]})
+        self.assertEqual((st, b["moved"], b["batch"]), (200, 1, "b4"))
+        self.assertEqual(f.calls[-1], ("collect", [found["matched"][1]]))
+        self.assertEqual(lib.woken, 1)
+        for bad in ({"keys": "k1"}, {"keys": [1]}, {}):
+            self.assertEqual(self.call("/api/variants/collect", bad)[0], 400, bad)
+
+    def test_needs_filer(self):
+        self.start(library=FakeLibrary())
+        self.assertEqual(self.call("/api/variants/collect")[0], 503)
+
+    def test_variant_sources_setting(self):
+        self.start(library=FakeLibrary())
+        got = self.call("/api/settings")[1]["variant_sources"]
+        self.assertEqual(got, ["q:\\Comics", r"Q:\Media\mylar_complete"])  # Q:\Comics is the library root, once
+        new = [r"D:\Comics\Loose", r"Q:\Media\mylar_complete"]
+        self.assertEqual(self.call("/api/settings", {"variant_sources": new}), (200, {"variant_sources": new}))
+        self.assertEqual(self.call("/api/settings")[1]["variant_sources"], new)
+        for bad in ([""], ["relative\\x"], "Q:\\x", [r"Q:\x"] * 21, [5]):
+            self.assertEqual(self.call("/api/settings", {"variant_sources": bad})[0], 400, bad)
+        self.assertEqual(self.call("/api/settings")[1]["variant_sources"], new)

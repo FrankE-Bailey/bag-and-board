@@ -112,6 +112,15 @@ class Covers:
             return None
         return self._once(("series", comic_id), lambda: self._series(comic_id))
 
+    def file(self, key, path, size):
+        """The cover of one library file (a variant's own cover), read from the file once and cached, or None."""
+        if size not in SIZES or not key or not path:
+            return None
+        name = hashlib.sha1(str(key).encode("utf-8")).hexdigest()[:20]
+        folder = os.path.join(self.dir, "file-key")
+        return self._once(("file-key", name), lambda: self._cached(folder, name) or
+                          self._store(folder, name, self.read_file(path)))
+
     # ---------- the work ----------
 
     def _issue(self, cid, iid, a, size, name):
