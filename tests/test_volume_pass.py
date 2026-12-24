@@ -248,3 +248,32 @@ class TestPass(PassCase):
         self.assertEqual(s["estimate_hours"], 0.0)
         self.series("4", "5")
         self.assertEqual(vp.status()["estimate_hours"], 2 / (180 - comicvine.FLOORS["bulk"]))
+
+    def test_stop_mid_batch(self):
+        self.series("1", "2", "3")
+        vp = self.vp()
+        real = self.fetch
+
+        def fetch_then_stop(url):
+            out = real(url)
+            vp.set_running(False)
+            return out
+        vp.cv.fetch = fetch_then_stop
+        self.assertEqual(vp.run_pass(), 1)
+        self.assertEqual(self.fetched_ids(), ["1"])
+
+    def test_outage_marks_nothing_failed(self):
+        self.series("1", "2", "3")
+        self.errors["1"] = urllib.error.URLError("connection refused " + KEY)
+        vp = self.vp()
+        self.assertEqual(vp.run_pass(), 0)
+        self.assertEqual(self.fetched_ids(), ["1"])  # the batch stopped at the first
+        self.assertEqual(self.db.volume_fetches(), {})
+        self.assertEqual(vp.status()["failed"], 0)
+        self.assertEqual(vp.due(self.now), ["1", "2", "3"])
+
+    def test_http_error_still_marks_that_volume(self):
+        self.series("1", "2")
+        self.errors["1"] = urllib.error.HTTPError("u", 404, "not found", {}, None)
+        self.assertEqual(self.vp().run_pass(), 1)
+        self.assertIsNotNone(self.db.volume_fetches()["1"][1])

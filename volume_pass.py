@@ -62,11 +62,16 @@ class VolumePass:
             return 0
         done = 0
         for vid in self.due(self.clock())[:limit]:
+            if not self.running():  # Stop was pressed mid-batch
+                break
             try:
                 credits = self.cv.volume_credits(vid, priority="bulk")
                 self.cvdb.save_volume_credits(vid, credits, self.clock())
             except comicvine.ComicVineBusy as e:
                 self._wait_until = e.resume_at or 0.0
+                break
+            except comicvine.ComicVineUnreachable as e:
+                log.warning("Volume pass stopped, ComicVine unreachable: %s", e)  # not this volume's fault
                 break
             except Exception as e:
                 msg = str(e) if isinstance(e, comicvine.ComicVineError) else \

@@ -34,6 +34,11 @@ class ComicVineBusy(ComicVineError):
         self.resume_at = resume_at
 
 
+class ComicVineUnreachable(ComicVineError):
+    """The request never got a usable answer (network down, timeout, a reply that isn't JSON): nothing about the
+    item asked for, so callers should stop and try again later rather than mark the item failed."""
+
+
 KEY = re.compile(r"[0-9A-Fa-f]{40}")  # a ComicVine API key: 40 hexadecimal characters
 
 
@@ -188,7 +193,7 @@ class ComicVine:
                 raise self._back_off() from None
             raise ComicVineError(self._redact("ComicVine request failed: %s" % e)) from None
         except Exception as e:  # network or JSON trouble
-            raise ComicVineError(self._redact("ComicVine request failed: %s" % e)) from None
+            raise ComicVineUnreachable(self._redact("ComicVine request failed: %s" % e)) from None
         if isinstance(data, dict) and data.get("status_code") == RATE_LIMIT_STATUS:
             raise self._back_off()
         if not isinstance(data, dict) or data.get("status_code") != 1:
