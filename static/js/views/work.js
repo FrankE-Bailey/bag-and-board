@@ -4,7 +4,7 @@ import {describeBatch, undoLines, opLabel} from "../filing.js";
 import {describeEdit} from "../editing.js";
 import {href} from "../route.js";
 import {size, day} from "../format.js";
-import {groupByFolder, groupBySeries, baseName, folderOf} from "../work.js";
+import {groupByFolder, groupBySeries, baseName, folderOf, isVariantFolder} from "../work.js";
 import {openAddSeries} from "../addseries.js";
 
 let forms = 0;
@@ -146,7 +146,7 @@ export function render(root, params) {
   async function variants() {
     const [files, shelf] = await Promise.all([api("/api/library/variants").then(r => r.files),
                                               api("/api/shelf").then(r => r.series)]);
-    const inVariants = (p) => baseName(folderOf(p)).toLowerCase() === "variants";
+    const inVariants = (p) => isVariantFolder(baseName(folderOf(p)));
     const moveBtn = (v) => inVariants(v.path) ? null : el("button", {type: "button", text: "Move to Variants", onclick: async (ev) => {
       ev.target.disabled = true;
       try { const r = await api("/api/variants/move", {key: v.key}); ev.target.replaceWith(el("span", {class: "small st-finished", text: "moved to " + folderOf(r.path)})); }

@@ -4,6 +4,8 @@ import {fold} from "./shelf.js";
 const cut = (p) => Math.max(p.lastIndexOf("\\"), p.lastIndexOf("/"));
 export const folderOf = (p) => (cut(p) < 0 ? "" : p.slice(0, cut(p)));
 export const baseName = (p) => p.slice(cut(p) + 1);
+// a series folder's subfolder of variant covers, by any of these names (variants.VARIANT_FOLDERS)
+export const isVariantFolder = (name) => ["variants", "variant covers", "variant"].includes(String(name || "").trim().toLowerCase());
 
 const byText = (a, b) => fold(a).localeCompare(fold(b));
 const num = (n) => { const x = parseFloat(n); return Number.isNaN(x) ? Infinity : x; };

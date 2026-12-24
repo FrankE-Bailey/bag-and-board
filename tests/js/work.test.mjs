@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {groupByFolder, groupBySeries, folderOf, baseName} from "../../static/js/work.js";
+import {groupByFolder, groupBySeries, folderOf, baseName, isVariantFolder} from "../../static/js/work.js";
 
 test("folders and names from Windows and / paths", () => {
   assert.equal(folderOf("q:\\Comics\\Other\\x 001.cbz"), "q:\\Comics\\Other");
@@ -35,4 +35,9 @@ test("groupBySeries", () => {
   assert.deepEqual(g.map((x) => x.comic_id), ["1", "2", "3"]);  // no name sorts last
   assert.deepEqual(g[1].items.map((r) => (r.annual ? "A" : "") + r.number), ["2", "10", "A1"]);  // issues by number, then annuals
   assert.equal(g[0].series, "Ábaco");
+});
+
+test("variant folders", () => {
+  for (const n of ["Variants", "Variant Covers", "variant"]) assert.equal(isVariantFolder(n), true);
+  for (const n of ["V2024", "Covers", ""]) assert.equal(isVariantFolder(n), false);
 });

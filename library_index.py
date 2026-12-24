@@ -62,7 +62,7 @@ def _year(*dates):
 
 
 def _in_variants_folder(path: str) -> bool:
-    return os.path.basename(os.path.dirname(path)).lower() == variants.VARIANT_FOLDER
+    return variants.is_variant_folder(os.path.basename(os.path.dirname(path)))
 
 
 def _as_comic(name: str) -> str:
@@ -127,7 +127,12 @@ def match_file(path: str, idx: SeriesIndex):
     cid = idx.by_folder.get(_key(folder))
     if cid is None:
         return None, None, None, None, "folder isn't a series"
-    name = os.path.basename(path)
+    return match_in_series(os.path.basename(path), cid, idx)
+
+
+def match_in_series(name: str, cid: str, idx: SeriesIndex):
+    """(comic_id, issue_id, annual, how, reason) for a file of this name in series cid: its recorded name, a
+    one-book trade, then its issue number (and year, between issues sharing a number)."""
     hit = idx.by_recorded_name.get((cid, name.lower()))
     if hit:
         return cid, hit[0], hit[1], "recorded", None

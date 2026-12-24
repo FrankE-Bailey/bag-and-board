@@ -46,6 +46,12 @@ def _lines():
 
 
 class TestVariants(unittest.TestCase):
+    def test_variant_folder_names(self):
+        for n in ("Variants", "variant covers", "VARIANT", "Variant Covers"):
+            self.assertTrue(variants.is_variant_folder(n), n)
+        for n in ("V2024", "Covers", "variantsx", ""):
+            self.assertFalse(variants.is_variant_folder(n), n)
+
     def test_samples_match_and_label(self):
         for name, label in VARIANT_SAMPLES:
             with self.subTest(name=name):

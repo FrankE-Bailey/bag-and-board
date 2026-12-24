@@ -21,6 +21,7 @@ import library_index
 import matcher
 import naming
 import trades
+import variants
 
 log = logging.getLogger(__name__)
 HOLD_MARK = ".held"
@@ -462,7 +463,7 @@ class Filer:
             if row is None or not row.get("variant"):
                 raise ValueError("%s isn't a variant in the library index" % key)
             folder = os.path.dirname(row["path"])
-            if os.path.basename(folder).lower() == VARIANTS.lower():
+            if variants.is_variant_folder(os.path.basename(folder)):
                 raise ValueError("%s is already in a Variants folder" % os.path.basename(row["path"]))
             target = os.path.join(folder, VARIANTS, os.path.basename(row["path"]))
             if os.path.exists(target):

@@ -8,7 +8,14 @@ import re
 
 # Cover-only variant scans are small; full issues are rarely under this size.
 MAX_VARIANT_BYTES = 13 * 1024 * 1024
-VARIANT_FOLDER = "variants"  # a series folder's subfolder of variants, compared case-insensitively
+# a series folder's subfolder of variants, by any of these names, compared case-insensitively
+VARIANT_FOLDERS = ("variants", "variant covers", "variant")
+
+
+def is_variant_folder(name: str) -> bool:
+    """Whether a folder's own name marks it as a series folder's subfolder of variant covers."""
+    return (name or "").strip().lower() in VARIANT_FOLDERS
+
 
 VARIANT_EXCLUDE_RE = re.compile(
     r'''(?ix)

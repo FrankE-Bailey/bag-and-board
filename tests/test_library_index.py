@@ -31,6 +31,16 @@ class TestMatchFile(unittest.TestCase):
         self.assertEqual(li.match_file(r"q:\L\B\Batman 616A (2003).cbr", index()), ("B", "b616", 0, "recorded", None))
         self.assertEqual(li.match_file(r"q:\L\A\series a 001 (2020).CBZ", index()), ("A", "a1", 0, "recorded", None))
 
+    def test_variant_covers_folder_matches_its_series(self):
+        self.assertEqual(li.match_file(r"q:\L\A\Variant Covers\Series A 002 (2020) (Rod Reis Variant).cbz", index()),
+                         ("A", "a2", 0, "number", None))
+        self.assertEqual(li.match_file(r"q:\L\A\variant\Series A 002 (2020) (X Variant).cbz", index()),
+                         ("A", "a2", 0, "number", None))
+
+    def test_match_in_series(self):
+        self.assertEqual(li.match_in_series("Series A 002 (2020).cbz", "A", index()), ("A", "a2", 0, "number", None))
+        self.assertEqual(li.match_in_series("Series A 009 (2020).cbz", "A", index())[4], "no #9 in this series")
+
     def test_number_match(self):
         self.assertEqual(li.match_file(r"q:\L\A\Series A 002 (2020).cbz", index()), ("A", "a2", 0, "number", None))
         self.assertEqual(li.match_file(r"q:\L\A\Series A 000.5 (2019).cbr", index()), ("A", "a05", 0, "number", None))
@@ -98,6 +108,10 @@ class TestDescribe(unittest.TestCase):
         self.assertEqual((d["kind"], d["grp"]), ("scan", None))
         self.assertEqual(li.describe(r"q:\L\A\x 002.cbr", 30 * 2**20, None)["kind"], "unknown")
         self.assertEqual(li.describe(r"q:\L\A\x 002.cbr", 30 * 2**20, 3000)["kind"], "digital")
+
+    def test_anything_in_a_variant_covers_folder_is_a_variant(self):
+        d = li.describe(r"q:\L\A\Variant Covers\Series A 002 (2020) (digital).cbz", 30 * 2**20, None)
+        self.assertEqual(d["variant"], "variant")
 
     def test_digital_zip(self):
         self.assertEqual(li.describe(r"q:\L\A\Series A 002 (2020) (digital) (Zone-Empire).zip", 30 * 2**20, None)["kind"],
