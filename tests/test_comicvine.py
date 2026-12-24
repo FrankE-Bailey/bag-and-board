@@ -503,6 +503,36 @@ class TestEntities(unittest.TestCase):
         self.assertRegex(str(e.exception), r"^ComicVine sent an unexpected reply \(\w+\)$")
         self.assertNotIn("KEY123", str(e.exception))
 
+    def test_story_arc_request_keeps_api_order(self):
+        cv = self.make([{"status_code": 1, "error": "OK", "results": {
+            "id": 55, "name": "Invincible War", "deck": "A war.", "publisher": {"id": 31, "name": "Image"},
+            "count_of_issue_appearances": 3, "issues": [{"id": 30}, {"id": 10}, {"id": 20}]}}])
+        got = cv.story_arc("55")
+        path, q = self.query()
+        self.assertEqual(path, "/api/story_arc/4045-55/")
+        self.assertEqual(q["field_list"], ["id,name,deck,publisher,count_of_issue_appearances,issues"])
+        self.assertEqual(got, {"arc_id": "55", "name": "Invincible War", "deck": "A war.", "publisher": "Image",
+                               "issue_count": 3, "issue_ids": ["30", "10", "20"]})
+
+    def test_story_arc_sparse_reply(self):
+        cv = self.make([{"status_code": 1, "error": "OK", "results": {"id": 55, "name": "X", "publisher": None,
+                                                                       "issues": None}}])
+        self.assertEqual(cv.story_arc("55"), {"arc_id": "55", "name": "X", "deck": None, "publisher": None,
+                                              "issue_count": 0, "issue_ids": []})
+
+    def test_story_arc_id_checked(self):
+        cv = self.make([])
+        for bad in ("5/../x", "", "5a", "5?api_key=1"):
+            with self.assertRaises(ValueError):
+                cv.story_arc(bad)
+        self.assertEqual(self.urls, [])
+
+    def test_story_arc_malformed(self):
+        cv = self.make([{"status_code": 1, "error": "OK", "results": []}])
+        with self.assertRaises(comicvine.ComicVineError) as e:
+            cv.story_arc("1")
+        self.assertRegex(str(e.exception), r"^ComicVine sent an unexpected reply \(\w+\)$")
+
     def test_issues_by_ids_batches(self):
         stub = {"id": 5, "volume": {"id": 796, "name": "Batman"}, "issue_number": "12.5",
                 "cover_date": "1940-04-01", "name": "The Joker"}

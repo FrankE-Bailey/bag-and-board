@@ -105,6 +105,10 @@ class CvStore:
             c.executemany("insert or ignore into cv_entity_issue (kind, entity_id, issue_id) values (?, ?, ?)",
                           [(kind, eid, str(i)) for i in detail.get("issue_ids") or []])
             self.touch_entities(c, [("arc", a["entity_id"], a.get("name")) for a in detail.get("arcs") or []])
+            if detail.get("first_issue_id"):  # the entity's own word beats what an issue's details say
+                c.execute("insert into cv_first_appearance (kind, entity_id, issue_id, source) values (?, ?, ?, 'entity') "
+                          "on conflict (kind, entity_id) do update set issue_id = excluded.issue_id, source = 'entity'",
+                          (kind, eid, str(detail["first_issue_id"])))
         self._write(w)
 
     def entity_failed(self, kind: str, entity_id: str, now: float, message: str) -> None:
@@ -133,25 +137,52 @@ class CvStore:
             return None if r is None else dict(zip(ENTITY_COLS + ("listed",), r))
         return self._read(q)
 
+    def _member_rows(self, c, source: str, params: tuple):
+        """One row per issue id that source (a select giving issue_id and position) lists, joined to the
+        catalogue's issues (with their series and whether they are held), the stored details and the stubs. All
+        joins, so a list of thousands of issues never becomes an IN (...) list. Shared by entity groups, arcs
+        and firsts, so they all sort an issue the same way."""
+        have = catalogue._ON_DISK if catalogue._indexed(c) else _HAVE_RECORDED
+        return c.execute(
+            "select ei.issue_id, issues.comic_id, issues.series_name, s.year, issues.number, issues.int_number, "
+            "issues.annual, issues.issue_date, issues.status, %s, "
+            "exists (select 1 from cv_issue_details d where d.issue_id = ei.issue_id), ei.position, %s "
+            "from (%s) ei "
+            "left join issues on issues.issue_id = ei.issue_id and %s "
+            "left join series s on s.comic_id = issues.comic_id "
+            "left join cv_issue_stub st on st.issue_id = ei.issue_id"
+            % ("issues.comic_id is not null and " + have, ", ".join("st." + k for k in STUB_COLS) +
+               ", st.issue_id is not null", source, _COUNTS), params).fetchall()
+
+    @staticmethod
+    def _sort_rows(rows, roles=None):
+        """(best, missing) from _member_rows: best maps an issue id to (rank, group, row) for the catalogue row that
+        counts most (an issue the catalogue holds twice takes its better one), missing maps the ids it doesn't hold
+        to their stub (or None)."""
+        best, missing = {}, {}
+        for r in rows:
+            iid, cid, series, year, number, int_number, annual, idate, status, have, detailed, position = r[:12]
+            if cid is None:
+                missing[iid] = (dict(zip(STUB_COLS, r[12:18])) if r[18] else None, position)
+                continue
+            group = "have" if have else "wanted" if catalogue._meaning(status) == "Wanted" else "skipped"
+            row = {"issue_id": iid, "comic_id": cid, "series": series, "year": year, "number": number,
+                   "int_number": int_number, "annual": bool(annual), "issue_date": idate,
+                   "roles": None if roles is None or not detailed else sorted(roles.get(iid, ())),
+                   "position": position}
+            rank = (GROUPS.index(group), bool(annual), cid)
+            if iid not in best or rank < best[iid][0]:
+                best[iid] = (rank, group, row)
+        return best, missing
+
     def entity_groups(self, kind: str, entity_id: str) -> dict:
         """The entity's ComicVine issues sorted against the catalogue: have, wanted and skipped rows (each by series
-        name, then number) and the ids it doesn't hold ("missing", with a stub once fetched). All joins on
-        cv_entity_issue, so a list of thousands of issues never becomes an IN (...) list."""
+        name, then number) and the ids it doesn't hold ("missing", with a stub once fetched)."""
         eid = str(entity_id)
 
         def q(c):
-            have = catalogue._ON_DISK if catalogue._indexed(c) else _HAVE_RECORDED
-            rows = c.execute(
-                "select ei.issue_id, issues.comic_id, issues.series_name, s.year, issues.number, issues.int_number, "
-                "issues.annual, issues.issue_date, issues.status, %s, "
-                "exists (select 1 from cv_issue_details d where d.issue_id = ei.issue_id), %s "
-                "from cv_entity_issue ei "
-                "left join issues on issues.issue_id = ei.issue_id and %s "
-                "left join series s on s.comic_id = issues.comic_id "
-                "left join cv_issue_stub st on st.issue_id = ei.issue_id "
-                "where ei.kind = ? and ei.entity_id = ?"
-                % ("issues.comic_id is not null and " + have, ", ".join("st." + k for k in STUB_COLS) +
-                   ", st.issue_id is not null", _COUNTS), (kind, eid)).fetchall()
+            rows = self._member_rows(c, "select issue_id, null as position from cv_entity_issue "
+                                        "where kind = ? and entity_id = ?", (kind, eid))
             roles = {}
             if kind == "person":
                 for iid, role in c.execute(
@@ -161,28 +192,98 @@ class CvStore:
                     roles.setdefault(iid, set()).add(role)
             return rows, roles
         rows, roles = self._read(q)
-        best, missing = {}, {}
-        for r in rows:
-            iid, cid, series, year, number, int_number, annual, idate, status, have, detailed = r[:11]
-            if cid is None:
-                missing[iid] = dict(zip(STUB_COLS, r[11:17])) if r[17] else None
-                continue
-            group = "have" if have else "wanted" if catalogue._meaning(status) == "Wanted" else "skipped"
-            row = {"issue_id": iid, "comic_id": cid, "series": series, "year": year, "number": number,
-                   "int_number": int_number, "annual": bool(annual), "issue_date": idate,
-                   "roles": sorted(roles.get(iid, ())) if detailed else None}
-            rank = (GROUPS.index(group), bool(annual), cid)
-            if iid not in best or rank < best[iid][0]:
-                best[iid] = (rank, group, row)
+        best, missing = self._sort_rows(rows, roles)
         out = {g: [] for g in GROUPS}
         for _, group, row in best.values():
+            row.pop("position")
             out[group].append(row)
         for g in GROUPS:
             out[g].sort(key=lambda x: ((x["series"] or "").casefold(), x["int_number"] or 0, x["annual"],
                                        x["comic_id"], x["issue_id"]))
-        out["missing"] = [{"issue_id": i, "stub": st} for i, st in sorted(
-            missing.items(), key=lambda kv: (kv[1] is None, ((kv[1] or {}).get("volume_name") or "").casefold(),
-                                             (kv[1] or {}).get("int_number") or 0, kv[0]))]
+        out["missing"] = [{"issue_id": i, "stub": st} for i, (st, _) in sorted(
+            missing.items(), key=lambda kv: (kv[1][0] is None, ((kv[1][0] or {}).get("volume_name") or "").casefold(),
+                                             (kv[1][0] or {}).get("int_number") or 0, kv[0]))]
+        return out
+
+    # ---------- story arcs and first appearances (Explore) ----------
+
+    def save_arc(self, arc: dict, now: float) -> None:
+        """Store a fetched story arc (ComicVine.story_arc's dict): its row and its issues at positions 0..n-1 in
+        ComicVine's order (an id listed twice keeps its first position). Its image and link, if known, stay."""
+        aid = str(arc["arc_id"])
+
+        def w(c):
+            c.execute(
+                "insert into cv_entity (kind, entity_id, name, issue_count, fetched_at, cv_error) "
+                "values ('arc', ?, ?, ?, ?, null) on conflict (kind, entity_id) do update set "
+                "name = coalesce(excluded.name, cv_entity.name), issue_count = excluded.issue_count, "
+                "fetched_at = excluded.fetched_at, cv_error = null",
+                (aid, arc.get("name"), int(arc.get("issue_count") or 0), now))
+            c.execute("delete from cv_arc_issue where arc_id = ?", (aid,))
+            c.executemany("insert or ignore into cv_arc_issue (arc_id, issue_id, position) values (?, ?, ?)",
+                          [(aid, str(i), n) for n, i in enumerate(arc.get("issue_ids") or [])])
+        self._write(w)
+
+    def arc_failed(self, arc_id: str, now: float, message: str) -> None:
+        """Note a failed arc fetch's (redacted) message; what was fetched before stays."""
+        self.entity_failed("arc", arc_id, now, message)
+
+    def arc_view(self, arc_id: str):
+        """The arc and its issues sorted against the catalogue, or None when the arc is in neither cv_entity nor
+        cv_arc_issue. A fetched arc lists ComicVine's issues in ComicVine's order ("comicvine"); one not yet
+        fetched lists the issues whose cached details credit it, by cover date then number ("cover date"), a
+        missing cover date last."""
+        aid = str(arc_id)
+        arc = self.entity("arc", aid)
+        fetched = arc is None or arc["fetched_at"] is not None  # no row at all: only cv_arc_issue knows it
+
+        def q(c):
+            source = ("select issue_id, position from cv_arc_issue where arc_id = ?" if fetched else
+                      "select distinct issue_id, null as position from cv_issue_credit "
+                      "where kind = 'arc' and entity_id = ?")
+            known = arc is not None or c.execute("select 1 from cv_arc_issue where arc_id = ? limit 1",
+                                                 (aid,)).fetchone()
+            return known, self._member_rows(c, source, (aid,)) if known else []
+        known, rows = self._read(q)
+        if not known:
+            return None
+        best, missing = self._sort_rows(rows)
+        members = []
+        for _, group, r in best.values():
+            members.append({"issue_id": r["issue_id"], "position": r["position"], "group": group,
+                            "comic_id": r["comic_id"], "series": r["series"], "number": r["number"],
+                            "cover_date": r["issue_date"], "_n": r["int_number"]})
+        for iid, (st, position) in missing.items():
+            st = st or {}
+            members.append({"issue_id": iid, "position": position, "group": "missing", "comic_id": None,
+                            "series": st.get("volume_name"), "number": st.get("number"),
+                            "cover_date": st.get("cover_date"), "_n": st.get("int_number")})
+        members.sort(key=lambda m: ((m["position"] if fetched else 0) or 0, m["cover_date"] is None,
+                                    m["cover_date"] or "", m["_n"] or 0, len(m["issue_id"]), m["issue_id"]))
+        for m in members:
+            del m["_n"]
+        return {"arc": arc, "members": members, "order": "comicvine" if fetched else "cover date"}
+
+    def firsts(self, kind: str = None) -> list:
+        """The entities whose first appearance is an issue the catalogue holds (one an arc or entity names but the
+        catalogue lacks isn't listed): kind, entity id, name, the issue and where it stands, and whether the issue's
+        own details or the entity said so. By kind, then name."""
+        def q(c):
+            where, params = ("where fa.kind = ?", (kind,)) if kind else ("", ())
+            fa = c.execute("select fa.kind, fa.entity_id, e.name, fa.issue_id, fa.source from cv_first_appearance fa "
+                           "left join cv_entity e on e.kind = fa.kind and e.entity_id = fa.entity_id " + where,
+                           params).fetchall()
+            return fa, self._member_rows(c, "select distinct fa.issue_id as issue_id, null as position "
+                                            "from cv_first_appearance fa " + where, params)
+        fa, rows = self._read(q)
+        best, _ = self._sort_rows(rows)
+        out = []
+        for k, eid, name, iid, source in fa:
+            if iid in best:
+                _, group, r = best[iid]
+                out.append({"kind": k, "entity_id": eid, "name": name, "issue_id": iid, "comic_id": r["comic_id"],
+                            "series": r["series"], "number": r["number"], "group": group, "source": source})
+        out.sort(key=lambda f: (f["kind"], (f["name"] or "").casefold(), f["entity_id"]))
         return out
 
     def save_stubs(self, stubs: list, now: float) -> None:

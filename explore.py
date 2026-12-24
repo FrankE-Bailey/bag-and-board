@@ -86,6 +86,7 @@ class Jobs:
 
 class Explore:
     ENTITY_STALE = 90 * 86400
+    ARC_STALE = 180 * 86400
 
     def __init__(self, cat, cv, cvdb, fetcher, jobs, clock=time.time):
         self.cat, self.cv, self.cvdb, self.fetcher, self.clock = cat, cv, cvdb, fetcher, clock
@@ -173,6 +174,34 @@ class Explore:
                 fetched[0] += len(stubs)
             return {"fetched": fetched[0]}
         return self.jobs.submit("stubs %s %s" % (kind, entity_id), self._guard(work))
+
+    def fetch_arc(self, arc_id: str) -> str:
+        """Fetch a story arc's name and its issues in ComicVine's order (1 request). A job; its result is
+        {"members": n}."""
+        if not _ID.fullmatch(str(arc_id)):
+            raise ValueError("not a ComicVine id: %r" % (arc_id,))
+        arc_id = str(arc_id)
+
+        def work():
+            try:
+                arc = self.cv.story_arc(arc_id, priority="user")
+                self.cvdb.save_arc(arc, self.clock())
+            except comicvine.ComicVineBusy:
+                raise
+            except Exception as e:
+                self.cvdb.arc_failed(arc_id, self.clock(), self._redacted(e))
+                raise
+            return {"members": len(arc.get("issue_ids") or [])}
+        return self.jobs.submit("arc %s" % arc_id, self._guard(work))
+
+    def arc_view(self, arc_id: str):
+        """What the arc page shows (cvdb's arc_view and whether it is stale), or None when the arc isn't known."""
+        v = self.cvdb.arc_view(arc_id)
+        if v is None:
+            return None
+        fetched = (v["arc"] or {}).get("fetched_at")
+        v["stale"] = fetched is None or self.clock() - fetched > self.ARC_STALE
+        return v
 
     def search_cv(self, q: str) -> list:
         """Search ComicVine for people, characters, teams and arcs (1 request), keeping the names found."""

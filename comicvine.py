@@ -317,6 +317,23 @@ class ComicVine:
         except (KeyError, TypeError, AttributeError, ValueError) as e:
             raise ComicVineError("ComicVine sent an unexpected reply (%s)" % type(e).__name__) from None
 
+    def story_arc(self, arc_id: str, priority: str = "user") -> dict:
+        """One story arc: its name and the ids of its issues, in ComicVine's order."""
+        if not _ID.fullmatch(str(arc_id)):
+            raise ValueError("not a ComicVine id: %r" % (arc_id,))
+        data = self._get("story_arc/4045-" + str(arc_id),
+                         {"field_list": "id,name,deck,publisher,count_of_issue_appearances,issues"}, priority)
+        try:
+            r = data["results"]
+            if not isinstance(r, dict):
+                raise TypeError("results")
+            return {"arc_id": str(arc_id), "name": r.get("name"), "deck": r.get("deck"),
+                    "publisher": (r.get("publisher") or {}).get("name"),
+                    "issue_count": int(r.get("count_of_issue_appearances") or 0),
+                    "issue_ids": [str(x["id"]) for x in r.get("issues") or []]}
+        except (KeyError, TypeError, AttributeError, ValueError) as e:
+            raise ComicVineError("ComicVine sent an unexpected reply (%s)" % type(e).__name__) from None
+
     def issues_by_ids(self, ids: list, priority: str = "user") -> list:
         """Short records (series, number, date) for the given issue ids, fetched 100 at a time. Repeated ids are
         asked for once; ids that aren't all digits are skipped, so they can't change the filter."""

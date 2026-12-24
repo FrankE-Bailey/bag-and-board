@@ -805,7 +805,13 @@ def _write_credits(c, issue_id, details):
     c.execute("delete from cv_issue_credit where issue_id = ?", (issue_id,))
     c.executemany("insert or ignore into cv_issue_credit (issue_id, kind, entity_id, role) values (?, ?, ?, ?)",
                   [(issue_id, k, i, r) for k, i, r in credits.credit_rows(details)])
-    cvdb.CvStore.touch_entities(c, credits.names(details))
+    cvdb.CvStore.touch_entities(c, credits.names(details) + credits.first_names(details))
+    # the issue-sourced firsts of this issue are re-derived; an entity-sourced row is never replaced by one
+    c.execute("delete from cv_first_appearance where issue_id = ? and source = 'issue'", (issue_id,))
+    c.executemany("insert into cv_first_appearance (kind, entity_id, issue_id, source) values (?, ?, ?, 'issue') "
+                  "on conflict (kind, entity_id) do update set issue_id = excluded.issue_id, source = 'issue' "
+                  "where cv_first_appearance.source <> 'entity'",
+                  [(k, i, issue_id) for k, i in credits.first_rows(details)])
 
 
 def _meaning(status) -> str:

@@ -20,6 +20,13 @@ class FakeCV:
         self.detail, self.entity_calls, self.stub_calls, self.search_calls = None, [], [], []
         self.fail, self.fail_times = None, 0  # raise fail on the next fail_times entity() calls (-1: always)
         self.results = []
+        self.arc, self.arc_calls, self.arc_fail = None, [], None
+
+    def story_arc(self, arc_id, priority="user"):
+        self.arc_calls.append((arc_id, priority))
+        if self.arc_fail is not None:
+            raise self.arc_fail
+        return dict(self.arc, arc_id=str(arc_id))
 
     def _redact(self, text):
         return text.replace(KEY, "***")
@@ -432,6 +439,207 @@ class TestExplore(ExploreCase):
         self.ex.search_cv("watchmen")
         self.assertEqual((self.db.entity("team", "2")["name"], self.db.entity("team", "2")["issue_count"]),
                          ("Watchmen II", 41))
+
+
+def arc_detail(ids, name="Invincible War", count=None):
+    return {"name": name, "deck": "A war.", "publisher": "Image", "issue_count": len(ids) if count is None else count,
+            "issue_ids": list(ids)}
+
+
+class TestArcs(ExploreCase):
+    def dated(self, issue_id, date):
+        self.exec("update issues set issue_date = ? where issue_id = ?", date, issue_id)
+
+    def credit_arc(self, issue_id, arc="55", name="Invincible War"):
+        self.cat.cache_cv_issue(issue_id, {"story_arc_credits": [{"id": int(arc), "name": name}]}, 1.0)
+
+    def save(self, ids, arc="55"):
+        self.db.save_arc(dict(arc_detail(ids), arc_id=arc), self.now)
+
+    def view(self, arc="55"):
+        return self.db.arc_view(arc)
+
+    def test_arc_api_order_first(self):
+        for n, (iid, date) in enumerate((("a", "2000-03-01"), ("b", "2000-02-01"), ("c", "2000-01-01"))):
+            self.issue(iid, "A", "Wanted", number=str(n + 1))
+            self.dated(iid, date)
+        self.save(["a", "b", "c", "m1"])  # the reverse of the cover dates
+        v = self.view()
+        self.assertEqual(v["order"], "comicvine")
+        self.assertEqual([(m["issue_id"], m["position"]) for m in v["members"]],
+                         [("a", 0), ("b", 1), ("c", 2), ("m1", 3)])
+        self.assertEqual(v["arc"]["name"], "Invincible War")
+        self.assertEqual(v["arc"]["issue_count"], 4)
+        self.assertIsNotNone(v["arc"]["fetched_at"])
+
+    def test_save_arc_first_position_wins_and_replaces(self):
+        self.save(["x", "y", "x", "z"])
+        self.assertEqual(self.sql("select issue_id, position from cv_arc_issue order by position"),
+                         [("x", 0), ("y", 1), ("z", 3)])
+        self.save(["z", "x"])
+        self.assertEqual(self.sql("select issue_id, position from cv_arc_issue order by position"),
+                         [("z", 0), ("x", 1)])
+
+    def test_save_arc_keeps_image_and_url(self):
+        self.exec("insert into cv_entity (kind, entity_id, name, site_url, image_url) "
+                  "values ('arc', '55', 'old', 'https://cv/arc', 'img.jpg')")
+        self.save(["1"])
+        e = self.db.entity("arc", "55")
+        self.assertEqual((e["name"], e["site_url"], e["image_url"]), ("Invincible War", "https://cv/arc", "img.jpg"))
+
+    def test_arc_fallback_cover_date_then_number(self):
+        for iid, num, date in (("i10", "10", "2000-05-01"), ("i2", "2", "2000-05-01"), ("old", "9", "1999-01-01"),
+                               ("nodate", "1", None)):
+            self.issue(iid, "A", "Wanted", number=num)
+            self.exec("update issues set issue_date = ? where issue_id = ?", date, iid)
+            self.credit_arc(iid)
+        v = self.view()
+        self.assertEqual(v["order"], "cover date")
+        self.assertEqual([m["issue_id"] for m in v["members"]], ["old", "i2", "i10", "nodate"])
+        self.assertTrue(all(m["position"] is None for m in v["members"]))
+        self.assertIsNone(v["arc"]["fetched_at"])  # known by name from the credits, never fetched
+
+    def test_arc_failed_fetch_keeps_fallback_order(self):
+        self.issue("a", "A", "Wanted")
+        self.credit_arc("a")
+        self.db.arc_failed("55", self.now, "boom")
+        v = self.view()
+        self.assertEqual((v["order"], v["arc"]["cv_error"], v["arc"]["fetched_at"]), ("cover date", "boom", None))
+
+    def test_arc_members_groups(self):
+        self.indexed()
+        self.issue("h", "A", "Wanted", number="1")
+        self.file("A", "h")
+        self.issue("w", "A", "Wanted", number="2")
+        self.issue("k", "A", "Skipped", number="3")
+        self.issue("d", "A", "Downloaded", None, number="4")  # a missing file counts as wanted
+        self.issue("x", "A", "Downloaded", "A Annual.cbz", annual=1, deleted=1)  # a removed annual isn't held
+        self.save(["h", "w", "k", "d", "x", "m1", "m2"])
+        self.db.save_stubs([{"issue_id": "m1", "volume_id": "9", "volume_name": "Other", "number": "7",
+                             "int_number": 7000, "cover_date": "1999-09-09"}], self.now)
+        v = self.view()
+        self.assertEqual([(m["issue_id"], m["group"]) for m in v["members"]],
+                         [("h", "have"), ("w", "wanted"), ("k", "skipped"), ("d", "wanted"), ("x", "missing"),
+                          ("m1", "missing"), ("m2", "missing")])
+        h = v["members"][0]
+        self.assertEqual((h["comic_id"], h["series"], h["number"], h["cover_date"]), ("A", "Series A", "1", "2000-01-01"))
+        m1, m2 = v["members"][5], v["members"][6]
+        self.assertEqual((m1["comic_id"], m1["series"], m1["number"], m1["cover_date"]),
+                         (None, "Other", "7", "1999-09-09"))
+        self.assertEqual((m2["comic_id"], m2["series"], m2["number"], m2["cover_date"]), (None, None, None, None))
+
+    def test_arc_member_held_twice_takes_the_better_row(self):
+        self.issue("h1", "A", "Skipped", annual=1)
+        self.issue("h1", "B", "Downloaded", "B 1.cbz")
+        self.save(["h1"])
+        m = self.view()["members"]
+        self.assertEqual([(x["issue_id"], x["comic_id"], x["group"]) for x in m], [("h1", "B", "have")])
+
+    def test_arc_unknown_is_none(self):
+        self.assertIsNone(self.view("999"))
+        self.assertIsNone(self.ex.arc_view("999"))
+
+    def test_arc_members_without_an_entity_row(self):
+        self.exec("insert into cv_arc_issue (arc_id, issue_id, position) values ('77', 'q', 0)")
+        v = self.view("77")
+        self.assertIsNone(v["arc"])
+        self.assertEqual([m["issue_id"] for m in v["members"]], ["q"])
+
+    def test_firsts_only_catalogue(self):
+        self.issue("c1", "A", "Wanted", number="1")
+        self.issue("c2", "A", "Skipped", number="2")
+        self.issue("c3", "A", "Downloaded", "A 3.cbz", number="3")
+        self.cat.cache_cv_issue("c1", {"first_appearance_characters": [{"id": 1699, "name": "Rorschach"}]}, 1.0)
+        self.cat.cache_cv_issue("c2", {"first_appearance_teams": [{"id": 5, "name": "Watchmen"}]}, 1.0)
+        self.cat.cache_cv_issue("c3", {"first_appearance_characters": [{"id": 8, "name": "Ozymandias"}]}, 1.0)
+        self.cat.cache_cv_issue("outside", {"first_appearance_characters": [{"id": 9, "name": "Elsewhere"}]}, 1.0)
+        got = self.db.firsts()
+        self.assertEqual([(f["kind"], f["entity_id"], f["name"], f["issue_id"], f["group"], f["source"])
+                          for f in got],
+                         [("character", "8", "Ozymandias", "c3", "have", "issue"),
+                          ("character", "1699", "Rorschach", "c1", "wanted", "issue"),
+                          ("team", "5", "Watchmen", "c2", "skipped", "issue")])
+        self.assertEqual((got[0]["comic_id"], got[0]["series"], got[0]["number"]), ("A", "Series A", "3"))
+        self.assertEqual([f["entity_id"] for f in self.db.firsts("team")], ["5"])
+        self.assertEqual(self.db.firsts("object"), [])
+
+    def test_entity_source_wins(self):
+        self.issue("i1", "A", "Wanted")
+        self.issue("e1", "A", "Wanted", number="2")
+        self.cat.cache_cv_issue("i1", {"first_appearance_characters": [{"id": 1699, "name": "Rorschach"}]}, 1.0)
+        self.assertEqual(self.db.firsts()[0]["source"], "issue")
+        self.db.save_entity(dict(detail(["i1", "e1"], name="Rorschach"), kind="character", entity_id="1699",
+                                 first_issue_id="e1"), self.now)
+        f = self.db.firsts()
+        self.assertEqual([(x["entity_id"], x["issue_id"], x["source"]) for x in f], [("1699", "e1", "entity")])
+        self.cat.cache_cv_issue("i1", {"first_appearance_characters": [{"id": 1699, "name": "Rorschach"}]}, 2.0)
+        f = self.db.firsts()
+        self.assertEqual([(x["issue_id"], x["source"]) for x in f], [("e1", "entity")])  # re-caching doesn't undo it
+        self.db.save_entity(dict(detail(["i1"], name="Rorschach"), kind="character", entity_id="1699",
+                                 first_issue_id="i1"), self.now)
+        self.assertEqual([(x["issue_id"], x["source"]) for x in self.db.firsts()], [("i1", "entity")])
+
+    def test_save_entity_without_first_issue_leaves_firsts(self):
+        self.issue("i1", "A", "Wanted")
+        self.cat.cache_cv_issue("i1", {"first_appearance_characters": [{"id": 1699, "name": "R"}]}, 1.0)
+        self.link(["i1"], kind="character", eid="1699")  # detail() has first_issue_id None
+        self.assertEqual([(x["issue_id"], x["source"]) for x in self.db.firsts()], [("i1", "issue")])
+
+    # ---- the service
+
+    def test_fetch_arc_saves_and_reports(self):
+        self.cv.arc = arc_detail(["3", "1", "2"])
+        jid = self.ex.fetch_arc("55")
+        job = self.jobs.get(jid)
+        self.assertEqual((job["state"], job["result"]), ("done", {"members": 3}))
+        self.assertEqual(self.cv.arc_calls, [("55", "user")])
+        v = self.ex.arc_view("55")
+        self.assertEqual([m["issue_id"] for m in v["members"]], ["3", "1", "2"])
+        self.assertEqual((v["order"], v["stale"]), ("comicvine", False))
+
+    def test_fetch_arc_bad_id(self):
+        for bad in ("x", "", "5/6", "5 "):
+            with self.assertRaises(ValueError):
+                self.ex.fetch_arc(bad)
+        self.assertEqual(self.cv.arc_calls, [])
+
+    def test_fetch_arc_failure_redacted(self):
+        self.cv.arc_fail = OSError("died at https://x/?api_key=" + KEY)
+        jid = self.ex.fetch_arc("55")
+        job = self.jobs.get(jid)
+        self.assertEqual(job["state"], "failed")
+        self.assertNotIn(KEY, job["message"])
+        err = self.db.entity("arc", "55")["cv_error"]
+        self.assertIn("***", err)
+        self.assertNotIn(KEY, err)
+
+    def test_fetch_arc_busy_waits_then_finishes(self):
+        calls = []
+
+        def story_arc(arc_id, priority="user"):
+            calls.append(arc_id)
+            if len(calls) == 1:
+                raise comicvine.ComicVineBusy("busy", self.now + 120)
+            return dict(arc_detail(["1"]), arc_id=arc_id)
+        self.cv.story_arc = story_arc
+        jid = self.ex.fetch_arc("55")
+        self.assertEqual(self.jobs.get(jid)["state"], "done")
+        self.assertEqual((len(calls), self.slept), (2, [120]))
+        self.assertIsNone(self.db.entity("arc", "55")["cv_error"])
+
+    def test_arc_stale_after_180_days(self):
+        self.cv.arc = arc_detail(["1"])
+        self.ex.fetch_arc("55")
+        self.assertEqual(explore.Explore.ARC_STALE, 180 * DAY)
+        self.now += 180 * DAY - 1
+        self.assertFalse(self.ex.arc_view("55")["stale"])
+        self.now += 2
+        self.assertTrue(self.ex.arc_view("55")["stale"])
+
+    def test_unfetched_arc_is_stale(self):
+        self.issue("a", "A", "Wanted")
+        self.credit_arc("a")
+        self.assertTrue(self.ex.arc_view("55")["stale"])
 
 
 class TestJobs(unittest.TestCase):

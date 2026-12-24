@@ -44,6 +44,22 @@ class CreditRowsTest(unittest.TestCase):
         self.assertEqual(credits.as_list({"a": 1}), [{"a": 1}])
         self.assertEqual(credits.as_list("x"), [])
 
+    def test_first_rows(self):
+        self.assertEqual(credits.first_rows({"first_appearance_characters": [{"id": 1699}],
+                                             "first_appearance_storyarcs": [{"id": 55}]}),
+                         [("arc", "55"), ("character", "1699")])
+        self.assertEqual(credits.FIRSTS["first_appearance_storyarcs"], "arc")
+        self.assertEqual(len(credits.FIRSTS), 6)
+
+    def test_first_rows_odd_shapes(self):
+        self.assertEqual(credits.first_rows({"first_appearance_teams": None, "first_appearance_objects": [],
+                                             "first_appearance_concepts": {"id": 7}}), [("concept", "7")])
+        self.assertEqual(credits.first_rows({"first_appearance_teams": "x", "first_appearance_objects": [None, 3],
+                                             "first_appearance_locations": [{"id": None}, {"name": "no id"}]}), [])
+        self.assertEqual(credits.first_rows(None), [])
+        self.assertEqual(credits.first_rows({"first_appearance_characters": [{"id": 1}, {"id": 1}]}),
+                         [("character", "1")])
+
 
 class CatalogueCreditsTest(unittest.TestCase):
     def setUp(self):
@@ -131,6 +147,39 @@ class CatalogueCreditsTest(unittest.TestCase):
         with self.assertLogs("catalogue", "WARNING"):
             self.assertEqual(self.cat.rebuild_cv_credits(), 0)
         self.assertEqual(self.credit_rows(), [("team", "5", "")])
+
+
+    def firsts(self):
+        return self.sql("select kind, entity_id, issue_id, source from cv_first_appearance order by 1,2")
+
+    def test_cache_writes_first_appearances(self):
+        self.cat.cache_cv_issue("10", {"first_appearance_characters": [{"id": 1699, "name": "Rorschach"}],
+                                       "first_appearance_storyarcs": {"id": 55, "name": "An Arc"}}, 1.0)
+        self.assertEqual(self.firsts(), [("arc", "55", "10", "issue"), ("character", "1699", "10", "issue")])
+        self.assertEqual(self.sql("select kind, entity_id, name, fetched_at from cv_entity order by 1,2"),
+                         [("arc", "55", "An Arc", None), ("character", "1699", "Rorschach", None)])
+        self.cat.cache_cv_issue("10", {"first_appearance_characters": [{"id": 1699}]}, 2.0)  # arc no longer listed
+        self.assertEqual(self.firsts(), [("character", "1699", "10", "issue")])
+        self.assertEqual(self.sql("select name from cv_entity where entity_id = '1699'"), [("Rorschach",)])
+
+    def test_first_rows_odd_shapes_still_saves(self):
+        self.cat.cache_cv_issue("10", {"person_credits": [MOORE], "first_appearance_teams": None,
+                                       "first_appearance_objects": [], "first_appearance_concepts": {"id": 7}}, 1.0)
+        self.assertEqual(len(self.sql("select 1 from cv_issue_details where issue_id = '10'")), 1)
+        self.assertEqual(self.firsts(), [("concept", "7", "10", "issue")])
+        self.assertEqual(len(self.credit_rows()), 2)
+        self.cat.cache_cv_issue("11", {"first_appearance_teams": None, "first_appearance_objects": "junk"}, 1.0)
+        self.assertEqual(len(self.sql("select 1 from cv_issue_details where issue_id = '11'")), 1)
+        self.assertEqual(self.firsts(), [("concept", "7", "10", "issue")])
+
+    def test_rebuild_rewrites_first_appearances(self):
+        self.cat.cache_cv_issue("10", {"first_appearance_characters": [{"id": 1}]}, 1.0)
+        c = store.open_db(self.path)
+        with c:
+            c.execute("delete from cv_first_appearance")
+        c.close()
+        self.cat.rebuild_cv_credits()
+        self.assertEqual(self.firsts(), [("character", "1", "10", "issue")])
 
 
 if __name__ == "__main__":
