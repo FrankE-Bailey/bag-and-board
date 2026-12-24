@@ -144,6 +144,13 @@ details.group>summary .group-head{display:inline-flex;width:calc(100% - 20px)}
 .frow{display:flex;gap:10px;align-items:center;padding:4px 0 4px 18px;flex-wrap:wrap}
 .match{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
 .match input{min-width:260px}
+.fcards{display:flex;flex-direction:column;gap:8px;padding:10px 12px}
+.fcard{border:1px solid var(--line);border-radius:8px;padding:8px 10px;display:flex;flex-direction:column;gap:6px}
+.fcard.current{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.fcard.done{padding:6px 10px}
+.fcard .acts{align-items:center;margin-top:0} .fcard .acts button{padding:5px 10px;font-size:inherit}
+.pairs td{padding:2px 8px}
+.pairs tr.conflict td{color:var(--bad);background:var(--bad-bg)}
 .dup{display:grid;grid-template-columns:90px 1fr;gap:8px;padding:6px 0}
 .dup-files{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:8px}
 .dup-file{border:1px solid var(--line);border-radius:8px;padding:8px;display:flex;flex-direction:column;gap:2px}

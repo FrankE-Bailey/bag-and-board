@@ -4,15 +4,11 @@ import {describeBatch, undoLines, opLabel} from "../filing.js";
 import {describeEdit} from "../editing.js";
 import {href} from "../route.js";
 import {size, day} from "../format.js";
-import {groupByFolder, groupBySeries, baseName, folderOf, isVariantFolder, collectSummary} from "../work.js";
-import {openAddSeries} from "../addseries.js";
+import {groupBySeries, baseName, folderOf, isVariantFolder, collectSummary,
+        actionLabel, progressText, skipToEnd, previewRows, keyAction} from "../work.js";
+import {FORMATS} from "../trades.js";
 
 let forms = 0;
-// the series a folder is for: "Doom Patrol" for ...\Doom Patrol\V1964, with a trailing "(1964)" dropped
-const seriesName = (folder) => {
-  const name = /^v\d{4}$/i.test(baseName(folder)) ? baseName(folderOf(folder)) : baseName(folder);
-  return name.replace(/\s*\(\d{4}\)\s*$/, "");
-};
 const TITLES = {"dead-ends": "Dead ends", unmatched: "Unmatched files", duplicates: "Duplicates", variants: "Variants",
                 rename: "Rename files", history: "Filing history"};
 const num = (i) => (i.annual ? "Annual #" : "#") + i.number;
@@ -25,11 +21,11 @@ export function render(root, params) {
   const note = el("span", {class: "muted small"});
   const body = el("div", {class: "work"}, el("div", {class: "empty", text: "Loading…"}));
   root.append(el("section", {class: "panel"}, el("div", {class: "bar"}, el("strong", {text: TITLES[view]}), note), body));
-  let gone = false;
+  let gone = false, off = null;
   const show = (...kids) => { if (!gone) body.replaceChildren(...kids.filter(Boolean)); };
   const fail = (e) => show(el("div", {class: "empty", text: e.message}));
   ({"dead-ends": deadEnds, unmatched, duplicates, variants, rename, history})[view]().catch(fail);
-  return () => { gone = true; };
+  return () => { gone = true; if (off) off(); };
 
   /* ---------- dead ends ---------- */
   async function deadEnds() {
@@ -50,16 +46,19 @@ export function render(root, params) {
 
   /* ---------- unmatched ---------- */
   async function unmatched() {
-    const files = (await api("/api/library/unmatched")).files;
+    const plans = (await api("/api/library/folders")).folders;
+    if (gone) return;
     let shelf = null;
-    const groups = groupByFolder(files);
-    note.textContent = "· " + files.length + " files in " + groups.length + " folders the index couldn't match to an issue";
-    if (!files.length) return show(el("div", {class: "empty", text: "Every file is matched."}));
+    const total = plans.length;
+    let resolved = 0, filesLeft = plans.reduce((n, p) => n + p.count, 0);
+    const tally = () => { note.textContent = "· " + progressText(total, resolved, filesLeft); };
+    tally();
+    if (!plans.length) return show(el("div", {class: "empty", text: "Every file is matched."}));
     async function seriesList() {
       if (!shelf) shelf = (await api("/api/shelf")).series;
       return shelf;
     }
-    function matchForm(f, row) {
+    function matchForm(f, row, onDone) {
       const lid = "mad-series-" + (++forms);
       const pick = el("input", {type: "search", placeholder: "Series", "aria-label": "Series", list: lid});
       const list = el("datalist", {id: lid});
@@ -85,31 +84,251 @@ export function render(root, params) {
         try {
           await api("/api/library/assign", {path: f.path, comic_id: chosen.comic_id, issue_id: iid, annual: a === "1"});
           row.replaceWith(el("div", {class: "frow st-finished small", text: baseName(f.path) + " → " + chosen.name + " " + issue.selectedOptions[0].text.split(" · ")[0]}));
+          if (onDone) onDone();
         } catch (e) { msg.textContent = e.message; go.disabled = false; }
       });
       return el("div", {class: "match"}, pick, list, issue, go, msg);
     }
-    show(...groups.map(g => {
-      const head = el("div", {class: "group-head"}, el("strong", {text: g.name || g.folder}),
-        el("span", {class: "muted small path", text: g.folder}),
-        el("span", {class: "muted small", text: g.files.length + " file" + (g.files.length === 1 ? "" : "s") + " · " + g.reasons.join("; ")}));
-      if (g.reasons.includes("folder isn't a series")) {
-        head.append(el("button", {type: "button", class: "right", text: "Add series", title: "Search ComicVine for this folder's series",
-                                  onclick: () => openAddSeries(seriesName(g.folder))}));
+
+    // a card per folder, in the server's order; `cur` is the one the keys act on
+    const list = el("div", {class: "fcards"});
+    let cards = plans.map(plan => ({folder: plan.folder, plan, node: el("div", {class: "fcard"}), done: false}));
+    let cur = null;
+    const cvSeen = new Set();
+    const needsCv = (p) => p.action === "add" || p.confidence !== "high";
+    const label = (s) => s.name + (s.year ? " (" + s.year + ")" : "");
+    const volLabel = (v) => v.name + (v.start_year ? " (" + v.start_year + ")" : "");
+    const plural = (n, w) => n + " " + w + (n === 1 ? "" : "s");
+    // "Providence V2015" for ...\Providence\V2015; the last 3 folders for "stay matched"
+    const folderLabel = (f) => /^v\d{4}$/i.test(baseName(f)) ? baseName(folderOf(f)) + " " + baseName(f) : baseName(f);
+    const tail = (f) => f.split(/[\\/]/).filter(Boolean).slice(-3).join("\\");
+    const target = (c) => c.plan.action === "add" ? volLabel(c.chosen) : label(c.plan.suggestion);
+
+    function setCurrent(c, scroll) {
+      if (cur && cur !== c) { cur.node.classList.remove("current"); cur.node.removeAttribute("aria-current"); }
+      cur = c;
+      if (!c) return;
+      c.node.classList.add("current");
+      c.node.setAttribute("aria-current", "true");
+      if (scroll) c.node.scrollIntoView({block: "nearest"});
+      lookup(c);
+    }
+    // the next card not done, `step` cards along (falling back the other way); none leaves no card current
+    function move(step, fallback) {
+      const i = cards.indexOf(cur);
+      for (let j = i + step; j >= 0 && j < cards.length; j += step) if (!cards[j].done) return setCurrent(cards[j], true);
+      if (fallback) for (let j = i - step; j >= 0 && j < cards.length; j -= step) if (!cards[j].done) return setCurrent(cards[j], true);
+      if (cur && cur.done) setCurrent(null);
+    }
+    function skip(c) {
+      const i = cards.indexOf(c);
+      cards = skipToEnd(cards, c.folder);
+      list.replaceChildren(...cards.map(x => x.node));
+      if (c !== cur) return;
+      const next = cards.slice(i).find(x => !x.done && x !== c) || cards.find(x => !x.done);
+      setCurrent(next || c, true);
+    }
+
+    // ComicVine for this folder, once per visit (a failure is remembered too)
+    async function lookup(c) {
+      if (c.done || cvSeen.has(c.folder) || !needsCv(c.plan)) return;
+      cvSeen.add(c.folder);
+      c.cvBusy = true;
+      draw(c);
+      let r;
+      try { r = await api("/api/library/folders/cv?path=" + encodeURIComponent(c.folder)); }
+      catch (e) { r = {error: e.message}; }
+      c.cv = r; c.cvBusy = false;
+      if (gone || c.done) return;
+      const best = !r.error && r.results.find(v => v.volume_id === r.best);
+      if (c.plan.action === "add" && best && best.in_catalogue) return replan(c, best.volume_id);
+      if (c.plan.action === "add" && best) choose(c, best);
+      else if (c.plan.action === "add" && !r.error && r.results.length) c.open = true;
+      draw(c);
+    }
+    function choose(c, v) { c.chosen = v; c.fmt = v.format || "issues"; }
+    async function replan(c, cid) {
+      c.msg = "Loading…"; draw(c);
+      try {
+        c.plan = await api("/api/library/folders/plan?path=" + encodeURIComponent(c.folder) + "&comic_id=" + encodeURIComponent(cid));
+        c.msg = ""; c.open = false; c.all = false; c.chosen = null;
+      } catch (e) { c.msg = e.message; }
+      if (!gone) draw(c);
+    }
+    // a ComicVine volume picked from the list: a catalogue series re-plans, any other is added
+    function pickVolume(c, v) {
+      if (v.in_catalogue) return replan(c, v.volume_id);
+      if (c.plan.action !== "add") {
+        c.plan = {...c.plan, action: "add", suggestion: null, pinned_from: null, paired: 0,
+                  pairs: c.plan.pairs.map(p => ({path: p.path, size: p.size, number: p.number == null ? null : p.number}))};
       }
-      const box = el("details", {class: "group"}, el("summary", {}, head));
-      box.addEventListener("toggle", () => {
-        if (!box.open || box.dataset.drawn) return;
-        box.dataset.drawn = "1";
-        for (const f of g.files) {
-          const row = el("div", {class: "frow"});
-          const btn = el("button", {type: "button", text: "Match to…", onclick: () => { btn.replaceWith(matchForm(f, row)); }});
-          row.append(el("span", {text: baseName(f.path)}), el("span", {class: "muted small", text: size(f.size) + (g.reasons.length > 1 ? " · " + f.reason : "")}), openBtn(f.path), btn);
-          box.append(row);
+      choose(c, v); c.open = false; c.all = false;
+      draw(c);
+    }
+
+    async function apply(c, btn) {
+      const p = c.plan, body = {path: p.folder, action: p.action};
+      if (p.action === "link") body.comic_id = p.suggestion.comic_id;
+      if (p.action === "add") { body.volume_id = c.chosen.volume_id; body.format = c.fmt; }
+      if (p.action === "files") {
+        body.issues = p.pairs.filter(x => x.issue_id).map(x => ({path: x.path, comic_id: p.suggestion.comic_id, issue_id: x.issue_id, annual: !!x.annual}));
+      }
+      btn.disabled = true;
+      btn.after(el("span", {class: "muted small", text: "Working…"}));
+      let r;
+      try { r = await api("/api/library/folders/apply", body); }
+      catch (e) { c.msg = e.message; if (!gone) draw(c); return; }
+      if (gone) return;
+      c.done = true; c.msg = "";
+      c.line = folderLabel(p.folder) + " → " + target(c) + ": " + r.matched + " matched" + (r.left.length ? ", " + r.left.length + " left" : "");
+      c.batch = r.batch; c.left = r.left; c.leftN = r.left.length;
+      filesLeft -= r.matched;
+      if (!r.left.length) resolved += 1;
+      tally();
+      draw(c);
+      if (c === cur) move(1, true);
+    }
+
+    function previewTable(c) {
+      const p = c.plan, {rows, more} = previewRows(p.pairs, c.all ? Infinity : 8);
+      const lines = rows.map(x => {
+        const tr = el("tr", {class: x.conflict ? "conflict" : ""});
+        let what;
+        if (x.handled) what = el("td", {class: "st-finished small", text: "matched by hand"});
+        else if (x.issue_id) what = el("td", {text: (x.annual ? "Annual #" : "#") + (x.number == null ? "?" : x.number) + (x.conflict ? " · two files for one issue" : "")});
+        else if (x.reason) what = el("td", {class: "st-failed", text: x.reason});
+        else what = el("td", {class: x.number == null ? "muted" : "", text: x.number == null ? "no issue number" : "#" + x.number});
+        const acts = el("td", {class: "n"});
+        if (x.reason || x.conflict) acts.append(openBtn(x.path));
+        if (x.reason && !x.handled && p.action !== "add") {
+          // the form's "done" line takes the whole row
+          const slot = {replaceWith: (d) => tr.replaceChildren(el("td", {colspan: "3"}, d))};
+          const btn = el("button", {type: "button", text: "Match to…", onclick: () => btn.replaceWith(matchForm(x, slot, () => {
+            x.handled = true; filesLeft -= 1; tally();
+          }))});
+          acts.append(btn);
         }
+        tr.append(el("td", {class: "small path", text: baseName(x.path)}), what, acts);
+        return tr;
       });
-      return box;
-    }));
+      const table = el("table", {class: "pairs"}, el("tbody", {}, ...lines));
+      if (!more && !c.all) return table;
+      const toggle = el("button", {type: "button", class: "linkish small", text: c.all ? "first 8" : "all " + p.count,
+                                   onclick: () => { c.all = !c.all; draw(c); }});
+      return el("div", {}, table, toggle);
+    }
+
+    function suggestion(c) {
+      const p = c.plan;
+      if (p.action !== "add") {
+        const s = p.suggestion;
+        return el("div", {class: "small"}, seriesLink(s.comic_id, label(s)),
+          (s.publisher ? " · " + s.publisher : "") + " · " + p.paired + " of " + plural(p.count, "file") + " pair");
+      }
+      if (c.chosen) {
+        const v = c.chosen;
+        return el("div", {class: "small", text: volLabel(v) + (v.publisher ? " · " + v.publisher : "") + " · " +
+          plural(v.issues || 0, "issue") + " on ComicVine"});
+      }
+      if (c.cvBusy) return el("div", {class: "muted small", text: "Looking up ComicVine…"});
+      if (c.cv && !c.cv.error) return el("div", {class: "muted small", text: c.cv.results.length ? "Pick a ComicVine volume under Different series…" : "ComicVine found nothing by this name"});
+      return c.cv ? null : el("div", {class: "muted small", text: "Not in your catalogue"});
+    }
+
+    // "Different series…": a catalogue series (re-plans), or one of ComicVine's volumes when looked up
+    function seriesPanel(c) {
+      const lid = "mad-series-" + (++forms), said = el("span", {class: "muted small"});
+      const box = el("input", {type: "search", placeholder: "Series in your catalogue", "aria-label": "Series", list: lid});
+      const dl = el("datalist", {id: lid});
+      seriesList().then(rows => dl.replaceChildren(...rows.map(s => el("option", {value: s.name + " (" + (s.year || "?") + ") · " + s.comic_id}))))
+        .catch(e => { said.textContent = e.message; });
+      box.addEventListener("change", () => {
+        const m = /· (\S+)$/.exec(box.value);
+        if (m && shelf && shelf.some(s => s.comic_id === m[1])) replan(c, m[1]);
+      });
+      c.box = box;
+      const kids = [box, dl];
+      const res = c.cv && !c.cv.error ? c.cv.results : [];
+      if (res.length) {
+        const ordered = [...res].sort((a, b) => (b.volume_id === c.cv.best) - (a.volume_id === c.cv.best));
+        const sel = el("select", {"aria-label": "ComicVine volume"}, el("option", {value: "", text: "ComicVine: pick a volume…"}),
+          ...ordered.map(v => el("option", {value: v.volume_id, text: volLabel(v) + (v.publisher ? " · " + v.publisher : "") + " · " +
+            plural(v.issues || 0, "issue") + (v.in_catalogue ? " · in your catalogue" : "") + (v.volume_id === c.cv.best ? " · likeliest" : "")})));
+        sel.value = c.chosen ? c.chosen.volume_id : "";
+        sel.addEventListener("change", () => { const v = res.find(x => x.volume_id === sel.value); if (v) pickVolume(c, v); });
+        kids.push(sel);
+      }
+      return el("div", {class: "match"}, ...kids, said);
+    }
+
+    function draw(c) {
+      const p = c.plan, n = c.node;
+      const focused = c.box && document.activeElement === c.box ? c.box.value : null;
+      c.box = null; c.primary = null;
+      if (c.done) {
+        n.className = "fcard done" + (c === cur ? " current" : "");
+        const line = el("div", {class: "st-finished small", text: c.line + " "},
+          c.batch ? el("a", {href: href("history"), text: "Undo in Filing history"}) : null);
+        n.replaceChildren(line, ...c.left.map(f => {
+          const row = el("div", {class: "frow"});
+          const btn = el("button", {type: "button", text: "Match to…", onclick: () => btn.replaceWith(matchForm(f, row, () => {
+            filesLeft -= 1;
+            if (--c.leftN === 0) resolved += 1;
+            tally();
+          }))});
+          row.append(el("span", {class: "small path", text: baseName(f.path)}), el("span", {class: "muted small", text: f.reason || ""}), openBtn(f.path), btn);
+          return row;
+        }));
+        return;
+      }
+      const head = el("div", {class: "group-head"}, el("strong", {text: folderLabel(p.folder)}),
+        el("span", {class: "muted small path", text: p.folder}), el("span", {class: "muted small", text: plural(p.count, "file")}));
+      const pinned = p.action === "link" && p.pinned_from
+        ? el("div", {class: "muted small", text: "Its files in " + tail(p.pinned_from) + " stay matched"}) : null;
+      const cvErr = c.cv && c.cv.error ? el("div", {class: "small st-failed", text: c.cv.error}) : null;
+      const acts = el("div", {class: "acts"});
+      if (p.action !== "add" || !(c.cv && c.cv.error)) {
+        if (p.action === "add" && c.chosen) {
+          const fmt = el("select", {"aria-label": "Format"}, ...Object.entries(FORMATS).map(([k, t]) => el("option", {value: k, text: t})));
+          fmt.value = c.fmt;
+          fmt.addEventListener("change", () => { c.fmt = fmt.value; });
+          acts.append(fmt);
+        }
+        const go = el("button", {type: "button", class: "primary", text: actionLabel(p),
+          disabled: p.action === "add" ? !c.chosen : (p.action === "files" && !p.pairs.some(x => x.issue_id))});
+        go.addEventListener("click", () => apply(c, go));
+        c.primary = go;
+        acts.append(go);
+      }
+      acts.append(el("button", {type: "button", text: "Different series…", "aria-expanded": c.open ? "true" : "false",
+                                onclick: () => { c.open = !c.open; setCurrent(c); draw(c); if (c.open && c.box) c.box.focus(); }}),
+                  el("button", {type: "button", text: "Skip", onclick: () => skip(c)}));
+      n.className = "fcard" + (c === cur ? " current" : "");
+      n.replaceChildren(head, suggestion(c), pinned, cvErr, previewTable(c), acts, c.open ? seriesPanel(c) : null,
+                        c.msg ? el("div", {class: "small", text: c.msg}) : null);
+      if (focused != null && c.box) { c.box.value = focused; c.box.focus(); }
+    }
+
+    for (const c of cards) {
+      c.node.addEventListener("click", (e) => { if (!c.done && cur !== c && !e.target.closest("a, button, input, select")) setCurrent(c); });
+      draw(c);
+    }
+    list.append(...cards.map(c => c.node));
+    show(list);
+    setCurrent(cards[0]);
+    const onKey = (e) => {
+      const a = keyAction(e);
+      if (gone || !a || !cur) return;
+      if (a === "apply" && e.target && e.target.closest && e.target.closest("button, a, summary")) return;  // Enter on a button clicks it
+      e.preventDefault();
+      if (a === "next") move(1);
+      else if (a === "prev") move(-1);
+      else if (a === "skip") skip(cur);
+      else if (a === "apply") { if (cur.primary && !cur.primary.disabled) cur.primary.click(); }
+      else if (a === "search" && !cur.done) { cur.open = true; draw(cur); if (cur.box) cur.box.focus(); }
+    };
+    document.addEventListener("keydown", onKey);
+    off = () => document.removeEventListener("keydown", onKey);
   }
 
   /* ---------- duplicates ---------- */
