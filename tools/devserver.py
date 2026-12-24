@@ -8,6 +8,8 @@ ComicVine) but cached in the scratch folder given.
 
     python tools/devserver.py <scratch folder> [port] [--filing]
 
+Folder links on the Unmatched files page are applied over the copy's catalogue in either mode (undo only reverts this session's edits).
+
 --filing: over a made-up library in the scratch folder. Backups go to <scratch>\backups. Two series of the copy are pointed at
 scratch folders holding fake comics (one to rename, one duplicate, one variant), one fake download waits in scratch
 staging to be filed, and the Recycle Bin is a scratch folder. Downloads are made up on the spot in scratch staging
@@ -235,6 +237,14 @@ def main():
                                    activity.FEED)
     else:
         lib = LibraryIndex(cat, cfg.library_roots, annuals_on=cfg.annuals_on)  # last pass's rows; never walks
+        from editing import Editor
+        from journal import Journal
+
+        def no_recycle(path):
+            raise RuntimeError("the dev server never recycles real files")
+        # folder links over the copy's catalogue only: Undo reverts this session's edits, no file is ever moved
+        journal = Journal(copy, recycle=no_recycle, revert=lambda changes: editor.revert(changes))
+        editor = Editor(cat, journal, lambda: tuple(cfg.library_roots), lambda: None)
     cov = Covers(cat, os.path.join(scratch, "covers"))
     cv = ComicVine(cfg.comicvine_key) if cfg.comicvine_key else None
     srcs = SourceSet(cat, Air(), cfg, build=DevSource)
