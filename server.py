@@ -560,6 +560,8 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                 raise ApiError(503, "The volume pass isn't set up")
             if not isinstance(run, bool):
                 raise ApiError(400, "Expected {run: true|false}")
+            if run:
+                need_key()
             vpass.set_running(run)
             return vpass.status()
         return None
@@ -840,11 +842,20 @@ def setup_logging(folder=os.path.join(HERE, "logs")):
     logging.getLogger("mylar-airdcpp").info("Bag & Board starting (log folder %s)", folder)
 
 
+def build_explore(cat, cv, details, db_path):
+    """Explore and the volume pass over one database: (explore, vpass). The pass's loop runs but stays off until Start
+    is pressed on the Explore page. Used by main() and the dev server."""
+    from cvdb import CvStore
+    cvstore = CvStore(db_path)
+    vpass = volume_pass.VolumePass(cat, cv, cvstore)
+    vpass.start_background()
+    return explore_mod.Explore(cat, cv, cvstore, details, explore_mod.Jobs()), vpass
+
+
 def main():
     from airdcpp import AirDC
     from catalogue import Catalogue, CatalogueRefresh
     from comicvine import ComicVine
-    from cvdb import CvStore
     from downloads import DownloadManager
     from filing import Filer
     from journal import Journal
@@ -859,10 +870,6 @@ def main():
     cat = Catalogue(cfg.app_db)
     # one client, always: a key typed in Settings later is set on it, and comicvine.ready() says whether there is one
     cv = ComicVine(cat.settings_get("comicvine_key", "") or cfg.comicvine_key)
-    cvdb = CvStore(cfg.app_db)
-    vpass = volume_pass.VolumePass(cat, cv, cvdb)  # off until Start is pressed on the Explore page
-    vpass.start_background()
-    explore_jobs = explore_mod.Jobs()
     refresh = CatalogueRefresh(cat, cv, activity.FEED, roots=lambda: lib.roots_now())
     # every comic file under the library folders, matched to its issue: "have" comes from these from the first pass
     lib = LibraryIndex(cat, cfg.library_roots, json_cache=os.path.join(HERE, "data", "library-cache.json"),
@@ -905,7 +912,7 @@ def main():
     backup = backups.Scheduler(cfg.app_db, backup_dir, activity.FEED)
     backup.start()
     details.start_background()
-    exp = explore_mod.Explore(cat, cv, cvdb, details, explore_jobs)
+    exp, vpass = build_explore(cat, cv, details, cfg.app_db)
     srv = make_server(cfg, airdc, runner, dl, library=lib, catalogue=cat, refresh=refresh, covers=cov, cv=cv,
                       sources=srcs, filer=filer, journal=journal, editor=editor, backup=backup,
                       details=details, explore=exp, vpass=vpass)

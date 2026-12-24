@@ -87,7 +87,7 @@ class VolumePass:
         fetched = self.cvdb.volume_fetches()
         mine = [i for i, _ in self._split()]
         due = len(self.due(now))
-        spare = max(1, self.cv.per_hour - comicvine.FLOORS["bulk"])
+        spare = max(1, getattr(self.cv, "per_hour", 0) - comicvine.FLOORS["bulk"])  # no client: no key yet
         return {"running": self.running(),
                 "done": sum(1 for i in mine if fetched.get(i, (None, None))[0] is not None
                             and not fetched[i][1]),

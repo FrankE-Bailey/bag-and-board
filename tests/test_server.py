@@ -1219,6 +1219,61 @@ class TestExploreRoutes(unittest.TestCase):
         self.assertEqual(self.call("/api/jobs/x1-abc")[0], 404)
 
 
+class TestExploreRoutesNoKey(unittest.TestCase):
+    """Explore with no ComicVine client at all (the dev server without a key): fetches say so plainly, stored data reads."""
+    start_server, call, tearDown = TestServer.start, TestServer.call, TestServer.tearDown
+
+    def start(self):
+        def build(t):
+            self.db = cvdb.CvStore(t.cat.path)
+            return explore_mod.Explore(t.cat, None, self.db, FakeFetcher(), explore_mod.Jobs(inline=True, sleep=lambda s: None))
+        self.start_server(cv=None, explore=build, vpass=lambda t: volume_pass.VolumePass(t.cat, None, self.db))
+
+    def test_build_explore_wires_routes(self):
+        built = []
+
+        def build(t):
+            exp, vp = server.build_explore(t.cat, None, None, t.cat.path)
+            built.append(vp)
+            self.db = exp.cvdb
+            return exp
+        self.start_server(cv=None, explore=build, vpass=lambda t: built[0])
+        self.assertFalse(built[0].running())
+        st, b = self.call("/api/explore/status")
+        self.assertEqual((st, b["volume_pass"]["running"]), (200, False))
+        self.assertEqual(self.call("/api/explore/arc/55/fetch", {})[0], 503)
+        self.assertEqual(self.call("/api/explore/search?q=ab&kind=person")[1], {"results": []})
+
+    def test_fetch_answers_the_plain_no_key_error(self):
+        self.start()
+        for path, body in (("/api/explore/entity/person/40439/fetch", {}), ("/api/explore/arc/55/fetch", {}),
+                           ("/api/explore/search-cv", {"q": "moore"})):
+            st, b = self.call(path, body)
+            self.assertEqual(st, 503, path)
+            self.assertIn("needs a ComicVine key", b["error"])
+
+    def test_stored_entity_still_reads(self):
+        self.start()
+        self.db.save_entity({"kind": "person", "entity_id": "40439", "name": "Alan Moore", "site_url": None,
+                             "image_url": None, "issue_count": 1, "issue_ids": ["a1"], "arcs": [],
+                             "first_issue_id": None, "date_last_updated": None}, 1.0)
+        st, b = self.call("/api/explore/entity/person/40439")
+        self.assertEqual((st, b["entity"]["name"]), (200, "Alan Moore"))
+        self.assertEqual(self.call("/api/explore/entity/person/999")[0], 404)
+
+    def test_status_and_volume_pass_without_a_key(self):
+        self.start()
+        st, b = self.call("/api/explore/status")
+        self.assertEqual(st, 200)
+        self.assertIsNone(b["budgets"])
+        self.assertFalse(b["volume_pass"]["running"])
+        st, b = self.call("/api/explore/volume-pass", {"run": True})  # can't be switched on with nothing to ask
+        self.assertEqual(st, 503)
+        self.assertIn("needs a ComicVine key", b["error"])
+        self.assertFalse(self.call("/api/explore/status")[1]["volume_pass"]["running"])
+        self.assertEqual(self.call("/api/explore/volume-pass", {"run": False})[0], 200)
+
+
 class TestVariantCollectRoutes(unittest.TestCase):
     start, call, tearDown = TestServer.start, TestServer.call, TestServer.tearDown
 
