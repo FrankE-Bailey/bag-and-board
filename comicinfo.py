@@ -12,6 +12,8 @@ ROLES = (("writer", "Writer"), ("penciler", "Penciller"), ("penciller", "Pencill
 CREDIT_ORDER = ("Writer", "Penciller", "Inker", "Colorist", "Letterer", "CoverArtist", "Editor")
 FORMATS = {"trade": "TPB", "hc": "Hardcover", "gn": "Graphic Novel", "oneshot": "One-Shot"}
 MARK = "[CVDB"
+BASIC = "[basic]"  # Notes of tags written before ComicVine's details came: still to be filled in
+_BAD = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")  # not allowed in XML 1.0
 
 
 class TagError(Exception):
@@ -71,25 +73,28 @@ def build(info: dict, cv, count, page_count: int, fmt: str, today, issue_id: str
                    ("StoryArc", _names(cv.get("story_arc_credits"))), ("Web", cv.get("site_detail_url"))]
     fields += [("PageCount", str(page_count) if page_count else None), ("LanguageISO", "en"),
                ("Format", FORMATS.get(fmt)),
-               ("Notes", "Tagged by Bag & Board on %s %s%s]" % (today.isoformat(), MARK, issue_id))]
+               ("Notes", "Tagged by Bag & Board on %s %s%s]%s" % (today.isoformat(), MARK, issue_id,
+                                                                  "" if cv else " " + BASIC))]
     root = ET.Element("ComicInfo", {"xmlns:xsi": "http://www.w3.org/2001/XMLSchema-instance",
                                     "xmlns:xsd": "http://www.w3.org/2001/XMLSchema"})
     for k, v in fields:
+        v = _BAD.sub("", str(v)).strip() if v else ""
         if v:
-            ET.SubElement(root, k).text = str(v)
+            ET.SubElement(root, k).text = v
     ET.indent(root)
     return ET.tostring(root, encoding="utf-8", xml_declaration=True)
 
 
 def ours(xml) -> bool:
-    """Whether a ComicInfo.xml was written by this app (its Notes carry the ComicVine id mark)."""
+    """Whether a ComicInfo.xml is this app's full tagging (its Notes carry the ComicVine id mark, and it isn't the
+    basic one written before ComicVine's details came)."""
     if not xml:
         return False
     try:
         notes = ET.fromstring(xml).findtext("Notes") or ""
     except ET.ParseError:
         return False
-    return MARK in notes
+    return MARK in notes and BASIC not in notes
 
 
 def _entry(z):
@@ -102,7 +107,7 @@ def read(zip_path: str):
         with zipfile.ZipFile(zip_path) as z:
             n = _entry(z)
             return z.read(n) if n else None
-    except (zipfile.BadZipFile, OSError, KeyError) as e:
+    except Exception as e:  # noqa: BLE001 - any odd archive (encrypted, Deflate64, corrupt) is one file's problem
         raise TagError("%s can't be read: %s" % (os.path.basename(zip_path), e)) from None
 
 
@@ -122,7 +127,9 @@ def restore(zip_path: str, xml) -> None:
             if z.testzip() is not None or len(z.namelist()) != want:
                 raise TagError("the rewritten %s didn't check out" % os.path.basename(zip_path))
         os.replace(partial, zip_path)
-    except (zipfile.BadZipFile, OSError) as e:
+    except TagError:
+        raise
+    except Exception as e:  # noqa: BLE001 - any odd archive (encrypted, Deflate64, corrupt) is one file's problem
         raise TagError("couldn't write ComicInfo.xml into %s: %s" % (os.path.basename(zip_path), e)) from None
     finally:
         if os.path.exists(partial):

@@ -36,6 +36,13 @@ class _Stop(Exception):
     pass
 
 
+class _CVDown(Exception):
+    """ComicVine didn't answer: try again later, keeping what waits for it."""
+
+
+UNDONE = "the batch was undone in Filing history"
+
+
 class LibraryTools:
     def __init__(self, cat, lib, journal, cv, lock, position, feed=None, recycle=None,
                  free_bytes=lambda p: shutil.disk_usage(p).free, clock=time.time, inline=False):
@@ -44,7 +51,8 @@ class LibraryTools:
         self._recycle, self.free_bytes, self.clock, self.inline = recycle, free_bytes, clock, inline
         self.running, self.last = None, None
         self._state = threading.Lock()
-        self._ours = {}  # file key -> (mtime, whether its ComicInfo.xml is ours)
+        self._ours = {}  # file key -> ((size, mtime) when read, whether its ComicInfo.xml is our full tagging)
+        self.surveying = False
 
     # ---------- helpers ----------
     def recycle(self, path):
@@ -76,25 +84,39 @@ class LibraryTools:
         except Exception:  # noqa: BLE001
             return {}
 
-    def _rows(self, comic_id, ext):
+    def _rows(self, comic_id, ext, on_disk=True):
         return sorted((r for r in self.lib.rows_for(comic_id) if r.get("issue_id") and
-                       r["path"].lower().endswith(ext) and os.path.isfile(r["path"])),
+                       r["path"].lower().endswith(ext) and (not on_disk or os.path.isfile(r["path"]))),
                       key=lambda r: r["path"].lower())
 
-    def _is_ours(self, row):
-        try:
-            mtime = os.path.getmtime(row["path"])
-        except OSError:
-            return True
+    @staticmethod
+    def _stamp(row):
+        return row.get("size"), row.get("mtime")
+
+    def _known(self, row):
+        """True/False from the cache, None when the file hasn't been looked at since it last changed."""
         hit = self._ours.get(row["key"])
-        if hit and hit[0] == mtime:
-            return hit[1]
+        return hit[1] if hit and hit[0] == self._stamp(row) else None
+
+    def _is_ours(self, row):
+        v = self._known(row)
+        if v is not None:
+            return v
         try:
             v = comicinfo.ours(comicinfo.read(row["path"]))
-        except comicinfo.TagError:
-            v = True  # can't be read: not offered for tagging
-        self._ours[row["key"]] = (mtime, v)
+        except Exception:  # noqa: BLE001 - can't be read: not offered for tagging
+            v = True
+        self._ours[row["key"]] = (self._stamp(row), v)
         return v
+
+    def _survey(self):
+        """Read the ComicInfo.xml of every indexed CBZ not looked at yet (off the page's thread)."""
+        try:
+            for r in self._rows(None, ".cbz", on_disk=False):
+                if self._known(r) is None:
+                    self._is_ours(r)
+        finally:
+            self.surveying = False
 
     def _title(self, verb, n, series):
         where = series[0] if len(series) == 1 else "%d series" % len(series)
@@ -110,12 +132,21 @@ class LibraryTools:
                 counts[r["comic_id"]] = counts.get(r["comic_id"], 0) + 1
             return sorted((dict(comic_id=c, series=names.get(c, c), count=n) for c, n in counts.items()),
                           key=lambda d: (-d["count"], d["series"].lower()))
-        to_tag = [r for r in self._rows(None, ".cbz") if not self._is_ours(r)]
+        cbz = self._rows(None, ".cbz", on_disk=False)
+        if self.inline:
+            to_tag = [r for r in cbz if not self._is_ours(r)]
+        else:  # only what's been looked at: a survey thread reads the rest, so the page never waits on 30k zips
+            known = [(r, self._known(r)) for r in cbz]
+            if any(v is None for _, v in known) and not self.surveying:
+                self.surveying = True
+                threading.Thread(target=self._survey, name="tag-survey", daemon=True).start()
+            to_tag = [r for r, v in known if v is False]
         per_hour = getattr(self.cv, "per_hour", 180)
         with self._state:
             running = dict(self.running) if self.running else None
             last = dict(self.last) if self.last else None
-        return {"convert": grouped(self._rows(None, ".cbr")), "tag": grouped(to_tag),
+        return {"convert": grouped(self._rows(None, ".cbr", on_disk=False)), "tag": grouped(to_tag),
+                "surveying": self.surveying,
                 "estimate_hours": len(to_tag) / max(1, per_hour - comicvine.FLOORS["bulk"]),
                 "running": running, "last": last, "keep_days": self._setting("originals_keep_days", 30)}
 
@@ -176,6 +207,9 @@ class LibraryTools:
         self._progress(total=len(rows))
         batch, done, series, problems, stopped = None, 0, [], [], None
         for i, r in enumerate(rows):
+            if batch is not None and self.journal.is_undone(batch):
+                stopped = UNDONE
+                break
             src, name = r["path"], os.path.basename(r["path"])
             root, rel = self._root(src)
             drive = os.path.splitdrive(src)[0] or root
@@ -194,7 +228,7 @@ class LibraryTools:
                 try:
                     os.makedirs(work, exist_ok=True)
                     cbz = convert.to_cbz(src, work)
-                except (convert.ConvertError, OSError) as e:
+                except Exception as e:  # noqa: BLE001 - one file's problem never stops the batch
                     problems.append("%s: %s" % (name, e))
                     continue
                 if batch is None:
@@ -237,12 +271,20 @@ class LibraryTools:
         self.cat.cache_cv_issue(issue_id, d, self.clock())
         return d
 
-    def _tag_one(self, path, comic_id, issue_id, annual, batch_fn):
-        """Write our ComicInfo.xml into one CBZ. True when written; raises _Stop, or ValueError to skip it."""
+    def _tag_one(self, path, comic_id, issue_id, annual, batch_fn, height=None):
+        """Write our ComicInfo.xml into one CBZ. True when written; raises _Stop or _CVDown to stop, ValueError to
+        skip this file."""
         try:
-            details = self._details(issue_id)
+            return self._tag_one_(path, comic_id, issue_id, annual, batch_fn, height)
+        except (_Stop, _CVDown, ValueError):
+            raise
         except comicvine.ComicVineError as e:
-            raise ValueError(str(e)) from None
+            raise _CVDown("ComicVine didn't answer: %s" % e) from None
+        except Exception as e:  # noqa: BLE001 - an odd archive or a busy catalogue is this file's problem
+            raise ValueError(str(e) or type(e).__name__) from None
+
+    def _tag_one_(self, path, comic_id, issue_id, annual, batch_fn, height):
+        details = self._details(issue_id)
         info = self.cat.filing_info(comic_id, issue_id, annual)
         if info is None:
             raise ValueError("its issue isn't in the catalogue")
@@ -259,7 +301,7 @@ class LibraryTools:
             except (comicinfo.TagError, zipfile.BadZipFile, OSError) as e:
                 raise ValueError(str(e)) from None
             self.journal.retag(batch_fn(), path, previous)
-            self.lib.note(issue_id, path, None, comic_id, annual)
+            self.lib.note(issue_id, path, height, comic_id, annual)  # the page height is unchanged
         try:
             self.cat.tag_later_done(comic_id, issue_id, annual)
         except Exception:  # noqa: BLE001
@@ -277,9 +319,12 @@ class LibraryTools:
                 batch.append(self.journal.batch("tag", "Tagging files"))
             return batch[0]
         for r in rows:
+            if batch and self.journal.is_undone(batch[0]):
+                stopped = UNDONE
+                break
             try:
-                self._tag_one(r["path"], r["comic_id"], r["issue_id"], r["annual"], batch_fn)
-            except _Stop as e:
+                self._tag_one(r["path"], r["comic_id"], r["issue_id"], r["annual"], batch_fn, r.get("height"))
+            except (_Stop, _CVDown) as e:
                 stopped = str(e)
                 break
             except ValueError as e:
@@ -306,14 +351,25 @@ class LibraryTools:
             if not batch:
                 batch.append(self.journal.batch("tag", "Tagging files"))
             return batch[0]
+        heights = {}
         for row in self.cat.tag_later_take(limit):
+            if batch and self.journal.is_undone(batch[0]):
+                break
             if not os.path.isfile(row["path"]) or not row["path"].lower().endswith(".cbz"):
                 self.cat.tag_later_done(row["comic_id"], row["issue_id"], row["annual"])
                 continue
+            if row["comic_id"] not in heights:
+                heights[row["comic_id"]] = {os.path.normcase(r["path"]): r.get("height")
+                                            for r in self.lib.rows_for(row["comic_id"])}
             try:
-                self._tag_one(row["path"], row["comic_id"], row["issue_id"], row["annual"], batch_fn)
+                self._tag_one(row["path"], row["comic_id"], row["issue_id"], row["annual"], batch_fn,
+                              heights[row["comic_id"]].get(os.path.normcase(row["path"])))
                 n += 1
             except _Stop:
+                break
+            except _CVDown as e:  # kept for later, moved to the back so one issue never blocks the rest
+                log.info("tag later: %s", e)
+                self.cat.tag_later_add(row["comic_id"], row["issue_id"], row["annual"], row["path"], self.clock())
                 break
             except ValueError as e:
                 log.info("tag later: %s: %s", row["path"], e)

@@ -238,9 +238,10 @@ export function render(root, params) {
       el("h3", {text: "CBR files to convert"}),
       table("convert", s.convert, "Convert", "No CBR files in the library."),
       el("h3", {text: "CBZ files without a full ComicInfo.xml"}),
+      s.surveying ? el("div", {class: "st-downloading small", text: "Checking which CBZ files already have a full ComicInfo.xml… (the list grows as it goes)"}) : null,
       el("div", {class: "muted small", text: `Tagging them all takes ${estimateText(s.estimate_hours)} at the ComicVine allowance it can use.`}),
       table("tag", s.tag, "Tag", "Every CBZ has a ComicInfo.xml from Bag & Board."));
-    if (run) setTimeout(() => { if (!gone) convert().catch(fail); }, 3000);
+    if (run || s.surveying) setTimeout(() => { if (!gone) convert().catch(fail); }, 3000);
   }
 
   async function history() {

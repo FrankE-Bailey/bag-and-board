@@ -41,13 +41,13 @@ def fix_extension(path: str) -> str:
     return target
 
 
-def _run(run, args):
-    return run(args, capture_output=True, timeout=TIMEOUT, stdin=subprocess.DEVNULL,
+def _run(run, args, timeout=TIMEOUT):
+    return run(args, capture_output=True, timeout=timeout, stdin=subprocess.DEVNULL,
                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
 
 def _listing(run, unrar, path) -> list:
-    r = _run(run, [unrar, "lb", path])
+    r = _run(run, [unrar, "lb", "-p-", path], timeout=60)  # never waits for a password
     if r.returncode != 0:
         raise ConvertError("unrar couldn't list it (it said %d)" % r.returncode)
     out = r.stdout.decode("utf-8", "replace") if isinstance(r.stdout, bytes) else (r.stdout or "")

@@ -13,6 +13,7 @@ import comicvine
 import library_index
 import store
 import libtools as tools
+import libtools
 from activity import Activity
 from journal import Journal
 from tests.test_comicinfo import CV
@@ -279,3 +280,90 @@ class TestIndexSkipsOriginals(unittest.TestCase):
         self.assertTrue(library_index.skip_dir(tools.ORIGINALS))
         self.assertTrue(library_index.skip_dir("$RECYCLE.BIN"))
         self.assertFalse(library_index.skip_dir("V2011"))
+
+
+class TestReviewFixes(ToolsCase):
+    def test_undo_mid_run_stops_the_run(self):  # I1
+        self.cbr(1), self.cbr(2)
+        real = self.lib.note
+
+        def note(*a, **k):
+            real(*a, **k)
+            if len(self.lib.noted) == 1:
+                self.journal.undo(self.journal.batches()[0]["id"])
+        self.lib.note = note
+        self.tools.start("convert", "X")
+        self.assertEqual(sorted(os.listdir(self.folder)), ["X 001 (2011).cbr", "X 002 (2011).cbr"])
+        self.assertIn("undone", self.tools.last["stopped"])
+
+    def test_tagging_keeps_the_page_height(self):  # I2
+        self.tagged_cbz(1)
+        self.tools.start("tag", "X")
+        self.assertEqual(self.lib.noted[-1][2], 3056)
+        p = self.tagged_cbz(2, previous=None)
+        self.cat.tag_later_add("X", "i2", 0, p, 1.0)
+        self.tools.tag_later_pass()
+        self.assertEqual(self.lib.noted[-1][2], 3056)
+
+    def test_odd_archive_errors_skip_one_file(self):  # I3
+        a, b = self.tagged_cbz(1), self.tagged_cbz(2)
+        real = comicinfo.read
+
+        def read(p):
+            if p == a:
+                raise NotImplementedError("compression type 9 (deflate64)")
+            return real(p)
+        with mock.patch.object(libtools.comicinfo, "read", read):
+            s = self.tools.summary()
+            self.assertEqual(s["tag"], [dict(comic_id="X", series="X", count=1)])
+            self.tools._ours.clear()
+            self.tools.start("tag", "X")
+        self.assertTrue(comicinfo.ours(comicinfo.read(b)))
+
+    def test_odd_error_in_tag_later_drops_only_that_row(self):  # I3
+        a, b = self.tagged_cbz(1, previous=None), self.tagged_cbz(2, previous=None)
+        self.cat.tag_later_add("X", "i1", 0, a, 1.0)
+        self.cat.tag_later_add("X", "i2", 0, b, 2.0)
+        real = comicinfo.write
+
+        def write(p, x):
+            if p == a:
+                raise RuntimeError("File is encrypted")
+            return real(p, x)
+        with mock.patch.object(libtools.comicinfo, "write", write):
+            self.assertEqual(self.tools.tag_later_pass(), 1)
+
+    def test_comicvine_failure_keeps_the_row(self):  # I4
+        a = self.tagged_cbz(1, previous=None)
+        self.cat.tag_later_add("X", "i1", 0, a, 1.0)
+        self.cv.fail = comicvine.ComicVineError("ComicVine timed out")
+        self.assertEqual(self.tools.tag_later_pass(), 0)
+        self.assertEqual([r["issue_id"] for r in self.cat.tag_later_take(5)], ["i1"])
+
+    def test_basic_tags_are_offered_for_full_tagging(self):  # I4
+        import datetime
+        info = self.cat.filing_info("X", "i1", 0)
+        basic = comicinfo.build(info, None, None, 3, "issues", datetime.date(2026, 12, 24), "i1")
+        self.assertFalse(comicinfo.ours(basic))
+        self.tagged_cbz(1, previous=basic)
+        self.assertEqual(self.tools.summary()["tag"], [dict(comic_id="X", series="X", count=1)])
+
+    def test_summary_never_opens_zips_on_the_caller(self):  # I6
+        self.tagged_cbz(1)
+        self.tools.inline = False
+        caller, seen = threading.current_thread(), []
+        real = comicinfo.read
+
+        def read(p):
+            seen.append(threading.current_thread() is caller)
+            return real(p)
+        with mock.patch.object(libtools.comicinfo, "read", read):
+            first = self.tools.summary()
+            for _ in range(50):
+                s = self.tools.summary()
+                if not s["surveying"]:
+                    break
+                time.sleep(0.05)
+        self.assertTrue(first["surveying"])
+        self.assertNotIn(True, seen)
+        self.assertEqual(s["tag"], [dict(comic_id="X", series="X", count=1)])

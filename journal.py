@@ -88,6 +88,14 @@ class Journal:
         finally:
             c.close()
 
+    def is_undone(self, batch: str) -> bool:
+        c = self._conn()
+        try:
+            r = c.execute("select undone_at from journal_batches where id = ?", (batch,)).fetchone()
+            return bool(r and r[0])
+        finally:
+            c.close()
+
     def created(self, batch: str, path: str, park_dir: str) -> None:
         """A file the app made (a converted CBZ): undo moves it into park_dir."""
         self._add(batch, "created", path, park_dir)

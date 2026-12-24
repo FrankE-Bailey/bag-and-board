@@ -119,3 +119,10 @@ class TestConvert(unittest.TestCase):
     def test_no_unrar(self):
         with self.assertRaises(convert.ConvertError):
             convert.to_cbz(self.cbr, self.work, unrar=None, run=FakeUnrar())
+
+
+class TestListingNeverAsksForAPassword(TestConvert):  # review M2
+    def test_lb_has_no_password_prompt(self):
+        run = FakeUnrar()
+        convert.to_cbz(self.cbr, self.work, unrar="unrar", run=run)
+        self.assertIn("-p-", [c for c in run.calls if c[1] == "lb"][0])

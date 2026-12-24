@@ -190,3 +190,11 @@ class TestTagger(unittest.TestCase):
         t = self.make(None)
         t.prefetch("702390")
         self.assertFalse(t.xml(INFO, "1", "702390", 0, 24, "issues")[1])
+
+
+class TestControlCharacters(unittest.TestCase):  # review I5
+    def test_control_characters_dropped(self):
+        cv = dict(CV, person_credits=[{"name": "Bad\x1fName", "role": "writer"}], description="a\x00b\x01c")
+        xml = comicinfo.build(dict(INFO, series="X\x08Y"), cv, 4, 24, "issues", TODAY, "1")
+        t = texts(xml)
+        self.assertEqual((t["Writer"], t["Series"], t["Summary"]), ("BadName", "XY", "abc"))
