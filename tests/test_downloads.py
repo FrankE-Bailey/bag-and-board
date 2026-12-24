@@ -32,13 +32,16 @@ class FakeRunner:
     def __init__(self):
         self.issue = dict(issue_id="a2", comic_id="A", series="Series A", number="2", year=2020,
                           status="Wanted", annual=False)
-        self.names = {"1:R1": "Series A 002 (2020).cbz", "1:R2": "Series A 002 (2020) (alt).cbz"}
+        self.names = {"1:R1": "Series A 002 (2020).cbz", "1:R2": "Series A 002 (2020) (alt).cbz",
+                      "1:V1": "Series A 002 (2020) (Cover Only).cbz"}
+        self.variant = {"1:V1": "Cover Only"}
 
     def lookup(self, job, rid):
         if rid not in self.names:
             raise KeyError(rid)
         src, _, hid = rid.partition(":") if rid.startswith(("easynews:", "usenet:")) else ("dc", "", rid)
-        return src, Hit(src, hid, self.names[rid], 1), dict(self.issue, result_name=self.names[rid])
+        return src, Hit(src, hid, self.names[rid], 1), dict(self.issue, result_name=self.names[rid],
+                                                            variant=self.variant.get(rid))
 
 
 class FakeSource:
@@ -73,10 +76,10 @@ class FakeFiler:
     def __init__(self, staging):
         self.staging, self.calls, self.hold = staging, [], None
 
-    def file(self, issue_id, comic_id, annual, upgrade_from=None, source=""):
+    def file(self, issue_id, comic_id, annual, upgrade_from=None, source="", sub=None):
         import filing
-        self.calls.append((issue_id, comic_id, annual, upgrade_from, source))
-        sub = os.path.join(self.staging, issue_id)
+        self.calls.append((issue_id, comic_id, annual, upgrade_from, source) + ((sub,) if sub else ()))
+        sub = os.path.join(self.staging, sub or issue_id)
         if self.hold:
             with open(os.path.join(sub, filing.HOLD_MARK), "w", encoding="utf-8") as f:
                 f.write(self.hold)
@@ -464,6 +467,41 @@ class TestFiling(unittest.TestCase):
         self.dm.tick()
         self.assertEqual(self.dm.items(), [])
         self.filer.file = leave
+
+    def test_variant_queued_beside_the_issue(self):
+        import filing
+        res = self.dm.queue("j1", ["1:R1", "1:V1"])
+        self.assertEqual([(r["issue_id"], r["ok"]) for r in res], [("a2", True), ("a2", True)])
+        rows = {i["name"]: i for i in self.dm.items()}
+        v = rows["Series A 002 (2020) (Cover Only).cbz"]
+        self.assertRegex(v["issue_id"], r"^a2\.v[0-9a-f]{8}$")
+        self.assertEqual((v["of_issue"], v["variant"]), ("a2", "Cover Only"))
+        self.assertEqual(self.air.downloads[1], (1, "V1", self.sub(v["issue_id"]) + os.sep))
+        with open(os.path.join(self.sub(v["issue_id"]), filing.VARIANT_MARK), encoding="utf-8") as f:
+            self.assertEqual(f.read(), "Cover Only")
+
+    def test_same_variant_twice_is_refused(self):
+        self.dm.queue("j1", ["1:V1"])
+        [r] = self.dm.queue("j1", ["1:V1"])
+        self.assertFalse(r["ok"])
+        self.assertIn("already queued", r["error"])
+
+    def test_variant_filed_from_its_own_folder(self):
+        self.dm.queue("j1", ["1:V1"])
+        vsub = self.dm.items()[0]["issue_id"]
+        self.finish(vsub, "Series A 002 (2020) (Cover Only).cbz")
+        self.dm.tick()
+        self.assertEqual(self.filer.calls, [("a2", "A", False, None, "dc", vsub)])
+
+    def test_variant_left_in_staging_is_filed_after_a_restart(self):
+        import filing
+        os.makedirs(self.sub("a2.v0badc0de"))
+        open(os.path.join(self.sub("a2.v0badc0de"), "Series A 002 (2020) (Cover Only).cbz"), "wb").close()
+        with open(os.path.join(self.sub("a2.v0badc0de"), filing.VARIANT_MARK), "w", encoding="utf-8") as f:
+            f.write("Cover Only")
+        self.dm.tick()
+        self.assertEqual(self.filer.calls, [("a2", "A", False, None, "", "a2.v0badc0de")])
+        self.assertEqual(self.dm.items()[0]["series"], "Series A")
 
     def test_orphan_goes_through_filer(self):
         os.makedirs(self.sub("a3"))

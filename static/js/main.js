@@ -89,7 +89,7 @@ async function loadQueue() {
     else st = el("span", {class: "muted", text: it.state});
     const pct = Math.round((it.progress || 0) * 100);
     return el("div", {class: "row"},
-      el("div", {}, el("div", {text: it.series ? it.series + " #" + it.number : "Issue " + it.issue_id}),
+      el("div", {}, el("div", {text: (it.series ? it.series + " #" + it.number : "Issue " + it.issue_id) + (it.variant ? " · variant cover" : "")}),
         el("div", {class: "muted small", text: it.name || ""})),
       it.filed || it.state === "failed" ? null : el("span", {class: "prog", title: pct + "%"}, el("i", {style: "width:" + pct + "%"})),
       el("div", {class: "qst"}, st, it.since ? agoEl(it.since, "muted small") : null));

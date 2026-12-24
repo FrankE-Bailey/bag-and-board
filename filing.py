@@ -25,6 +25,7 @@ import variants
 
 log = logging.getLogger(__name__)
 HOLD_MARK = ".held"
+VARIANT_MARK = ".variant"  # in a staging folder: a variant cover from a search, filed into Variants (holds its label)
 COMIC_EXT = tuple("." + e for e in matcher.EXTENSIONS)  # .cbr .cbz .cb7 .pdf
 VARIANTS = "Variants"  # a series folder's subfolder for variant covers
 MAX_PATH = 240  # a target path this long or longer is held: Windows tools choke near 260
@@ -256,10 +257,13 @@ class Filer:
         return naming.series_folder(roots[0], info.get("publisher"), info.get("series_name") or info["series"],
                                     info.get("start_year"))
 
-    def file(self, issue_id: str, comic_id: str, annual: bool, upgrade_from=None, source: str = "") -> Outcome:
-        """File everything in staging\\<issue_id>. A file that can't be filed is held there with the reason."""
+    def file(self, issue_id: str, comic_id: str, annual: bool, upgrade_from=None, source: str = "",
+             sub: str = None) -> Outcome:
+        """File everything in staging\\<issue_id> (or staging\\<sub>, a variant's own folder). A file that can't be
+        filed is held there with the reason. A folder holding the variant mark is filed into Variants."""
         with self.lock:
-            sub = os.path.join(self.staging, issue_id)
+            sub = os.path.join(self.staging, sub or issue_id)
+            forced = os.path.exists(os.path.join(sub, VARIANT_MARK))
             info = self.cat.filing_info(comic_id, issue_id, 1 if annual else 0)
             what = ("%s #%s" % (info["series"], info["number"])) if info else "issue %s" % issue_id
             held, filed, binned, batch = [], [], [], []
@@ -279,7 +283,7 @@ class Filer:
             for path in comics:
                 try:
                     state, msg, target = self._one(path, info, comic_id, issue_id, annual, upgrade_from, source,
-                                                   new_batch)
+                                                   new_batch, forced)
                 except FilingError as e:
                     held.append(str(e))
                     continue
@@ -314,7 +318,7 @@ class Filer:
         except Exception as e:  # noqa: BLE001 - leftovers in staging never undo a filing
             log.info("staging folder %s left: %s", sub, e)
 
-    def _one(self, path, info, comic_id, issue_id, annual, upgrade_from, source, batch):
+    def _one(self, path, info, comic_id, issue_id, annual, upgrade_from, source, batch, forced=False):
         name = os.path.basename(path)
         chk = check(path, measure=self.measure)
         why = confirm(name, chk.info, info)
@@ -324,7 +328,7 @@ class Filer:
         d = library_index.describe(path, size, chk.height)
         # only copies still on disk: the index can lag behind an undo or a file moved by hand
         have = [h for h in self.lib.files_for(comic_id, issue_id, 1 if annual else 0) if os.path.exists(h["path"])]
-        action, old, reason = decide(chk, d["variant"] is not None, have, upgrade_from)
+        action, old, reason = decide(chk, forced or d["variant"] is not None, have, upgrade_from)
         if action == "not better":
             self._bin(batch, path, name)
             return "binned", "not better than what you have (%s); the download is in the Recycle Bin" % reason, None

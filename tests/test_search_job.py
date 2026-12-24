@@ -300,6 +300,29 @@ class TestSearchJob(unittest.TestCase):
         r.run_pending()
         self.assertEqual(calls, [(jid, ["dc:1:emp"])])
 
+    def variant_answers(self):
+        a = self.pick_answers()
+        a["Terra Obscura 003"].append(R("vc", "Terra Obscura 003 (2003) (Cover Only) (ScanDog).cbr", sources=50, size=900_000))
+        a["Terra Obscura 003"].append(R("vc2", "Terra Obscura 003 (2003) (Alex Ross Variant Cover).cbz", size=2_000_000))
+        return a
+
+    def test_variant_results_marked_never_best(self):
+        r = self.make(answers=self.variant_answers())
+        jid = r.submit("C1", "Terra Obscura", [issue(3)])
+        r.run_pending()
+        rows = {x["rid"]: x for x in r.get(jid)["issues"][0]["results"]}
+        self.assertEqual((rows["dc:1:vc"]["variant"], rows["dc:1:vc2"]["variant"]), ("Cover Only", "Alex Ross Variant Cover"))
+        self.assertFalse(rows["dc:1:vc"]["best"] or rows["dc:1:vc2"]["best"])
+        self.assertEqual((rows["dc:1:emp"]["variant"], rows["dc:1:emp"]["best"]), (None, True))
+
+    def test_auto_download_takes_variants_too(self):
+        r = self.make(answers=self.variant_answers())
+        calls = []
+        r.autopick = lambda job, rids: calls.append((job, rids)) or [dict(rid=x, ok=True, error=None) for x in rids]
+        jid = r.submit("C1", "Terra Obscura", [issue(3)], auto=True)
+        r.run_pending()
+        self.assertEqual(calls, [(jid, ["dc:1:emp", "dc:1:vc", "dc:1:vc2"])])
+
     def test_no_auto_download_unless_asked(self):
         r = self.make(answers=self.pick_answers())
         calls = []

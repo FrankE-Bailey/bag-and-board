@@ -638,3 +638,35 @@ class TestFilingNeverAltersArchives(FilerCase):
         out = self.file()
         self.assertTrue(out.paths[0].endswith(".cbr"))
         self.assertEqual(self.digest(out.paths[0]), before)
+
+
+class TestVariantDownloads(FilerCase):
+    """A variant from a search downloads into its own staging folder, marked, and is filed into Variants."""
+    SUB = "i1.v0badc0de"
+
+    def stage_variant(self, name, label="Cover Only"):
+        cbz(os.path.join(self.staging, self.SUB, name), 1450)
+        with open(os.path.join(self.staging, self.SUB, filing.VARIANT_MARK), "w", encoding="utf-8") as f:
+            f.write(label)
+
+    def test_variant_folder_files_into_variants(self):
+        self.stage_variant("X 001 (2011) (Cover Only) (ScanDog).cbz")
+        out = self.filer.file("i1", "X", False, sub=self.SUB)
+        self.assertEqual(out.state, "filed")
+        self.assertTrue(os.path.isfile(os.path.join(self.folder, "Variants", "X 001 (2011) (Cover Only) (ScanDog).cbz")))
+        self.assertFalse(os.path.exists(os.path.join(self.staging, self.SUB)))
+        self.assertEqual(self.lib.noted[0][0], "i1")
+
+    def test_marked_folder_is_a_variant_whatever_the_name(self):
+        self.stage_variant("X 001 (2011) (Ross).cbz", "Alex Ross Variant Cover")
+        self.assertEqual(self.filer.file("i1", "X", False, sub=self.SUB).state, "filed")
+        self.assertEqual(os.listdir(os.path.join(self.folder, "Variants")), ["X 001 (2011) (Ross).cbz"])
+        self.assertFalse(os.path.exists(os.path.join(self.folder, "X 001 (2011) (Ross).cbz")))
+
+    def test_variant_never_replaces_the_issue(self):
+        cbz(os.path.join(self.folder, "X 001 (2011) (Zone).cbz"), 1450)
+        self.lib.have[("X", "i1", 0)] = [{"path": os.path.join(self.folder, "X 001 (2011) (Zone).cbz"), "kind": "scan", "height": 1450}]
+        self.stage_variant("X 001 (2011) (Cover Only) (digital).cbz")
+        self.assertEqual(self.filer.file("i1", "X", False, sub=self.SUB).state, "filed")
+        self.assertTrue(os.path.isfile(os.path.join(self.folder, "X 001 (2011) (Zone).cbz")))
+        self.assertEqual(self.binned, [filing.VARIANT_MARK])

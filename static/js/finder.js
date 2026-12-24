@@ -240,6 +240,7 @@ export function render(root, params) {
             el("span", {class: "num", title: "match score", text: r.score}));
           if (r.best) grid.append(el("span", {class: "why small muted", text: "↳ picked for " + formatWhy(r.why)}));
           if (r.how) grid.append(el("span", {class: "why small muted", text: "↳ " + r.how}));
+          if (r.variant) grid.append(el("span", {class: "why small muted", text: "↳ variant cover (" + r.variant + "): filed in the series' Variants folder" + (S.auto ? ", and auto-download takes it" : "")}));
         }
         box.append(grid);
         if (iss.results.length > 5 || iss.hidden) {

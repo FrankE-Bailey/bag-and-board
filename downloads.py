@@ -1,6 +1,8 @@
 """Queue picked results on their source, watch every source's downloads, and hand finished ones to the filer."""
+import hashlib
 import logging
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -18,6 +20,7 @@ ACTIVE = ("queued", "downloading")
 KEEP_DONE = 300  # seconds a filed download stays in the queue panel
 STALL_AFTER = 120  # no finished watcher pass for this long: log where the watcher thread is stuck
 WATCHDOG_EVERY = 30
+VARIANT_DIR = re.compile(r"^(.+)\.v[0-9a-f]{8}$")  # staging\<issue id>.v<hash>: one variant cover's own folder
 UPGRADE_MARK = ".upgrade"  # in a staging folder: the scan this download replaces (survives a restart)
 
 
@@ -67,6 +70,19 @@ class DownloadManager:
     def _sub(self, issue_id):
         return os.path.join(self.staging, issue_id)
 
+    @staticmethod
+    def _label(sub):
+        try:
+            with open(os.path.join(sub, filing.VARIANT_MARK), encoding="utf-8") as f:
+                return f.read().strip() or "variant"
+        except OSError:
+            return "variant"
+
+    def _of(self, folder):
+        """The issue a staging folder belongs to: its name, or for a variant's own folder the issue before .v<hash>."""
+        m = VARIANT_DIR.match(folder)
+        return m.group(1) if m and os.path.exists(os.path.join(self._sub(folder), filing.VARIANT_MARK)) else folder
+
     # --- public ----------------------------------------------------------
     def queue(self, job_id: str, rids: list) -> list:
         out = []
@@ -76,16 +92,23 @@ class DownloadManager:
             except KeyError:
                 out.append(dict(rid=rid, issue_id=None, ok=False, error="Result not found — search this series again."))
                 continue
-            iid = iss["issue_id"]
+            real = iss["issue_id"]
+            variant = iss.get("variant")
+            # a variant cover gets its own folder and row, so it never takes the issue's one download
+            iid = "%s.v%s" % (real, hashlib.sha1(iss.get("result_name", rid).encode("utf-8")).hexdigest()[:8]) \
+                if variant else real
             with self.lock:
                 cur = self.items_by_issue.get(iid)
                 busy = cur is not None and not cur["filed"] and cur["state"] != "failed"
             if busy:
-                out.append(dict(rid=rid, issue_id=iid, ok=False,
-                                error="#%s is already queued — one download per issue." % iss["number"]))
+                out.append(dict(rid=rid, issue_id=real, ok=False,
+                                error="#%s%s is already queued — one download per issue." % (iss["number"], " (" + variant + ")" if variant else "")))
                 continue
             try:
                 os.makedirs(self._sub(iid), exist_ok=True)
+                if variant:
+                    with open(os.path.join(self._sub(iid), filing.VARIANT_MARK), "w", encoding="utf-8") as f:
+                        f.write(variant)
                 if iss.get("upgrade_from"):
                     with open(os.path.join(self._sub(iid), UPGRADE_MARK), "w", encoding="utf-8") as f:
                         f.write(iss["upgrade_from"])
@@ -96,11 +119,11 @@ class DownloadManager:
                 src.download(hit, self._sub(iid) + os.sep)
             except SourceError as e:
                 msg = "Search expired — search this series again." if e.kind == "expired" else str(e)
-                out.append(dict(rid=rid, issue_id=iid, ok=False, error=msg))
+                out.append(dict(rid=rid, issue_id=real, ok=False, error=msg))
                 self.feed.add("download", "Couldn't queue %s: %s" % (iss.get("result_name", rid), msg), level="error")
                 continue
             except OSError as e:
-                out.append(dict(rid=rid, issue_id=iid, ok=False, error="Can't create staging folder: %s" % e))
+                out.append(dict(rid=rid, issue_id=real, ok=False, error="Can't create staging folder: %s" % e))
                 continue
             with self.lock:
                 self.items_by_issue[iid] = dict(issue_id=iid, comic_id=iss["comic_id"], series=iss["series"],
@@ -108,10 +131,12 @@ class DownloadManager:
                                                 state="queued", progress=0.0, error=None, filed=False, msg=None,
                                                 since=self.wall(), upgrade_from=iss.get("upgrade_from"),
                                                 annual=bool(iss.get("annual")), source=LABELS.get(name, name), src=name)
-            out.append(dict(rid=rid, issue_id=iid, ok=True, error=None))
+                if variant:
+                    self.items_by_issue[iid].update(of_issue=real, variant=variant)
+            out.append(dict(rid=rid, issue_id=real, ok=True, error=None))
             self.feed.add("download", "Queued %s #%s: %s → %s" % (iss["series"], iss["number"],
                                                                  iss.get("result_name", ""), self._sub(iid)))
-            if self.on_queued is not None:
+            if self.on_queued is not None and not variant:
                 try:
                     self.on_queued(iid)
                 except Exception as e:  # noqa: BLE001 - a missing detail never stops a download
@@ -158,16 +183,19 @@ class DownloadManager:
             with open(mark, encoding="utf-8") as f:
                 why = f.read().strip() or "held"
             files = filing.staged(sub)
-            key = self.store.issue_key(iid) if self.store is not None else None
+            key = self.store.issue_key(self._of(iid)) if self.store is not None else None
             cid, annual = (key[0], bool(key[1])) if key else (None, False)
         except (OSError, CatalogueError):
             return
         if cid is None:
             return
-        series, number = self._title(cid, iid, annual)
+        real = self._of(iid)
+        series, number = self._title(cid, real, annual)
         item = dict(issue_id=iid, comic_id=cid, series=series, number=number, name=files[0] if files else "", state="failed",
                     progress=1.0, error=why, filed=True, msg=None, since=self.wall(), upgrade_from=None,
                     annual=annual, held=True)
+        if real != iid:
+            item.update(of_issue=real, variant=self._label(sub))
         with self.lock:
             if iid in self.items_by_issue:
                 return
@@ -183,8 +211,12 @@ class DownloadManager:
         if self.filer is None or not self._staged(self._sub(item["issue_id"])):
             return
         try:
-            out = self.filer.file(item["issue_id"], item["comic_id"], item.get("annual", False),
-                                  item.get("upgrade_from"), item.get("src") or "")
+            if item.get("of_issue"):  # a variant cover: filed into Variants from its own folder
+                out = self.filer.file(item["of_issue"], item["comic_id"], item.get("annual", False), None,
+                                      item.get("src") or "", sub=item["issue_id"])
+            else:
+                out = self.filer.file(item["issue_id"], item["comic_id"], item.get("annual", False),
+                                      item.get("upgrade_from"), item.get("src") or "")
         except Exception as e:  # noqa: BLE001 - one download going wrong never stalls the watcher
             log.exception("filing %s failed", item["issue_id"])
             out = filing.Outcome("held", "filing failed: %s" % (str(e) or type(e).__name__))
@@ -357,17 +389,20 @@ class DownloadManager:
             if not files:
                 continue
             annual = False
+            real = self._of(iid)
             try:
-                key = self.store.issue_key(iid) if self.store is not None else None
+                key = self.store.issue_key(real) if self.store is not None else None
                 cid, annual = (key[0], bool(key[1])) if key else (None, False)
             except CatalogueError:
                 continue
             if cid is None:
                 continue
-            series, number = self._title(cid, iid, annual)
+            series, number = self._title(cid, real, annual)
             item = dict(issue_id=iid, comic_id=cid, series=series, number=number, name=files[0], state="finished",
                         progress=1.0, error=None, filed=False, msg=None, since=self.wall(), upgrade_from=None,
                         annual=annual)
+            if real != iid:
+                item.update(of_issue=real, variant=self._label(sub))
             try:
                 with open(os.path.join(sub, UPGRADE_MARK), encoding="utf-8") as f:
                     item["upgrade_from"] = f.read().strip() or None

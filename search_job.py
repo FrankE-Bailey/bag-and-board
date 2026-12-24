@@ -13,6 +13,7 @@ import time
 import activity
 import matcher
 import scoring
+import variants
 from sources import LABELS, DCSource, OneSource, SourceError
 
 log = logging.getLogger(__name__)
@@ -140,7 +141,8 @@ class JobRunner:
             for x in j["issues"]:
                 if rid in x["hits"]:
                     name, hit = x["hits"][rid]
-                    return name, hit, dict(x["issue"], result_name=hit.name)
+                    row = x["rows"].get(rid) or {}
+                    return name, hit, dict(x["issue"], result_name=hit.name, variant=row.get("variant"))
         raise KeyError(rid)
 
     def run_pending(self):
@@ -239,21 +241,23 @@ class JobRunner:
 
     def _auto_download(self, job):
         with self.lock:
-            rids = [r["rid"] for x in job["issues"] for r in x["results"] if r["best"]]
+            # each issue's best pick, then every variant cover found for it
+            rids = [r["rid"] for x in job["issues"] for r in sorted(x["results"], key=lambda r: not r["best"])
+                    if r["best"] or r.get("variant")]
         if not rids or self.autopick is None:
             return
         out = self.autopick(job["id"], rids)
         bad = [x for x in out if not x["ok"]]
-        names = {r["rid"]: r["name"] for x in job["issues"] for r in x["results"] if r["best"]}
+        names = {r["rid"]: r["name"] for x in job["issues"] for r in x["results"] if r["best"] or r.get("variant")}
         self.feed.add("download", "Auto-download %s: queued %d of %d best picks" % (job["series"], len(out) - len(bad), len(rids)),
                       ["%s %s%s" % ("✓" if x["ok"] else "✗", names.get(x["rid"], x["rid"]), "" if x["ok"] else " — " + x["error"])
                        for x in out], level="error" if bad else "info")
 
     @staticmethod
     def _mark_pick(rows):
-        """The best non-trade result by points, then size, then match score is the one auto-download takes.
+        """The best non-trade, non-variant result by points, then size, then match score is the one auto-download takes.
         Trades/TPBs are never the pick."""
-        singles = [x for x in rows if not x["trade"]]
+        singles = [x for x in rows if not x["trade"] and not x["variant"]]
         for x in rows:
             x["best"] = False
         if singles:
@@ -287,7 +291,9 @@ class JobRunner:
             rows[key] = dict(rid=h.rid, name=h.name, size=h.size, sources=h.sources, free_slots=h.free_slots,
                              score=s, source=src.name, label=label, pick=pick, why=why, trade_volume=tvol, how=how,
                              # a trade is never a single issue's pick; for a trade series it's what's wanted
-                             trade=matcher.is_trade(h.name) and (iss.get("format") or "issues") == "issues")
+                             trade=matcher.is_trade(h.name) and (iss.get("format") or "issues") == "issues",
+                             # a small "cover only" / "variant cover" file: fetched beside the issue, filed in Variants
+                             variant=variants.label(h.name) if variants.is_variant(h.name, h.size) else None)
             hits[h.rid] = (src.name, h)
         self._mark_pick(rows.values())
         ordered = sorted(rows.values(), key=lambda x: -x["score"])
