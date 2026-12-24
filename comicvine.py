@@ -39,7 +39,8 @@ class ComicVineUnreachable(ComicVineError):
     item asked for, so callers should stop and try again later rather than mark the item failed."""
 
 
-KEY = re.compile(r"[0-9A-Fa-f]{40}")  # a ComicVine API key: 40 hexadecimal characters
+KEY = re.compile(r"[0-9A-Fa-f]{40}")
+_ID = re.compile(r"[0-9]+")  # a ComicVine id; anything else could change a request's path or filter  # a ComicVine API key: 40 hexadecimal characters
 
 
 def ready(cv) -> bool:
@@ -185,6 +186,8 @@ class ComicVine:
                 self.sleep(self.gap - (now - self._last))
             self._last = self.clock()
             sent.append(self._last)
+        # The stamps above are serialized at least `gap` apart; the send itself happens after the lock is released,
+        # so two sends may overlap in flight (accepted: Task 2 ruling).
         return self._send(path, params, timeout)
 
     def _send(self, path: str, params: dict, timeout) -> dict:
@@ -268,7 +271,8 @@ class ComicVine:
     def search_entities(self, query: str, priority: str = "user") -> list:
         """People, characters, teams and story arcs whose name matches, as ComicVine ranks them."""
         data = self._get("search", {"resources": "person,character,team,story_arc", "query": query, "limit": 20,
-                                    "field_list": "id,name,count_of_issue_appearances,image,deck"}, priority)
+                                    "field_list": "id,name,count_of_issue_appearances,image,deck,resource_type"},
+                         priority)  # resource_type: without it ComicVine may leave out the field we sort on
         try:
             out = []
             for r in data.get("results") or []:
@@ -292,6 +296,8 @@ class ComicVine:
         asked for but not kept: the volume pass is the source for series."""
         if kind not in self.ENTITY_PATHS:
             raise ValueError("unknown ComicVine entity kind %r" % kind)
+        if not _ID.fullmatch(str(entity_id)):
+            raise ValueError("not a ComicVine id: %r" % (entity_id,))
         timeout = LONG_TIMEOUT if kind in ("person", "character") else None  # long credit lists are slow
         data = self._get(self.ENTITY_PATHS[kind] + str(entity_id), {"field_list": self.ENTITY_FIELDS}, priority,
                          timeout=timeout)
@@ -312,10 +318,12 @@ class ComicVine:
             raise ComicVineError("ComicVine sent an unexpected reply (%s)" % type(e).__name__) from None
 
     def issues_by_ids(self, ids: list, priority: str = "user") -> list:
-        """Short records (series, number, date) for the given issue ids, fetched 100 at a time."""
+        """Short records (series, number, date) for the given issue ids, fetched 100 at a time. Repeated ids are
+        asked for once; ids that aren't all digits are skipped, so they can't change the filter."""
+        ids = [x for x in dict.fromkeys(str(i) for i in ids) if _ID.fullmatch(x)]
         out = []
         for i in range(0, len(ids), PAGE):
-            data = self._get("issues", {"filter": "id:" + "|".join(str(x) for x in ids[i:i + PAGE]),
+            data = self._get("issues", {"filter": "id:" + "|".join(ids[i:i + PAGE]),
                                         "field_list": "id,volume,issue_number,cover_date,name", "limit": PAGE},
                              priority)
             try:

@@ -134,11 +134,8 @@ class TestSearchVolumes(unittest.TestCase):
     def test_get_is_thread_safe(self):
         import threading
         import time
-        sent, lock = [], threading.Lock()
 
         def fetch(url):
-            with lock:
-                sent.append(time.monotonic())
             return page([], 0)
         cv = comicvine.ComicVine("KEY123", fetch=fetch, gap=0.05)
 
@@ -150,11 +147,11 @@ class TestSearchVolumes(unittest.TestCase):
             t.start()
         for t in threads:
             t.join(30)
-        self.assertEqual(len(sent), 20)
-        sent.sort()
-        gaps = [b - a for a, b in zip(sent, sent[1:])]
-        self.assertGreaterEqual(min(gaps), 0.045)
-        self.assertEqual(len(cv._sent["search"]), 20)
+        stamps = sorted(cv._sent["search"])  # the send times the lock serializes; the fetch runs after release
+        self.assertEqual(len(stamps), 20)
+        gaps = [b - a for a, b in zip(stamps, stamps[1:])]
+        tick = time.get_clock_info("monotonic").resolution  # ~15.6 ms on Windows: stamps are read from this clock
+        self.assertGreaterEqual(min(gaps), 0.05 - tick - 1e-6)
 
 
 if __name__ == "__main__":
@@ -429,7 +426,8 @@ class TestEntities(unittest.TestCase):
         path, q = self.query()
         self.assertEqual(path, "/api/search/")
         self.assertEqual(q["resources"], ["person,character,team,story_arc"])
-        self.assertEqual(q["field_list"], ["id,name,count_of_issue_appearances,image,deck"])
+        self.assertEqual(q["field_list"], ["id,name,count_of_issue_appearances,image,deck,resource_type"])
+        self.assertIn("resource_type", q["field_list"][0].split(","))  # the field results are sorted by
         self.assertEqual(q["limit"], ["20"])
         self.assertEqual(q["query"], ["kirkman"])
         self.assertEqual(got, [
@@ -491,6 +489,13 @@ class TestEntities(unittest.TestCase):
                 cv.entity(kind, "1")
         self.assertEqual(self.urls, [])
 
+    def test_entity_id_checked(self):
+        cv = self.make([])
+        for bad in ("1/../volume/4050-2", "1?x=1", "", "12a", " 12", "\u00b2", None):
+            with self.assertRaises(ValueError):
+                cv.entity("person", bad)
+        self.assertEqual(self.urls, [])
+
     def test_entity_malformed(self):
         cv = self.make([{"status_code": 1, "error": "OK", "results": []}])
         with self.assertRaises(comicvine.ComicVineError) as e:
@@ -516,6 +521,20 @@ class TestEntities(unittest.TestCase):
             {"issue_id": "6", "volume_id": None, "volume_name": None, "number": None,
              "int_number": comicvine.int_number(None), "cover_date": None, "name": None}])
         self.assertEqual(got[0]["int_number"], 12500)
+
+    def test_issues_by_ids_dedupes_and_checks(self):
+        cv = self.make([page([], 0), page([], 0)])
+        ids = (str(i) for i in list(range(150)) + list(range(0, 150, 3)) + ["1|2", "7&x=1", "abc", ""])
+        cv.issues_by_ids(ids)  # any iterable
+        self.assertEqual(len(self.urls), 2)
+        sent = []
+        for i in range(2):
+            sent += self.query(i)[1]["filter"][0][len("id:"):].split("|")
+        self.assertEqual(sent, [str(i) for i in range(150)])  # each once, in order, nothing else
+        for u in self.urls:
+            self.assertNotIn("abc", u)
+            self.assertNotIn("x%3D1", u)
+            self.assertNotIn("7%26x", u)
 
     def test_issues_by_ids_empty(self):
         cv = self.make([])
