@@ -1153,8 +1153,13 @@ class TestExploreRoutes(unittest.TestCase):
         self.assertEqual(self.call("/api/jobs/" + jid)[1]["result"], {"members": 2})
         v = self.call("/api/explore/arc/55")[1]
         self.assertEqual([(m["issue_id"], m["group"]) for m in v["members"]], [("a2", "wanted"), ("9002", "missing")])
-        jid = self.call("/api/explore/entity/arc/55/stubs", {})
-        self.assertEqual(jid[0], 400)  # arcs have their own route family: only people, characters and teams here
+        self.assertEqual(self.call("/api/explore/entity/arc/55")[0], 400)  # arcs have their own view and fetch routes
+        self.assertEqual(self.call("/api/explore/entity/arc/55/fetch", {})[0], 400)
+        self.assertEqual(self.call("/api/explore/entity/arc/abc/stubs", {})[0], 400)
+        self.assertEqual(self.call("/api/explore/entity/volume/55/stubs", {})[0], 400)
+        jid = self.call("/api/explore/entity/arc/55/stubs", {})[1]["job"]
+        self.assertEqual(self.call("/api/jobs/" + jid)[1]["result"], {"fetched": 1})
+        self.assertEqual(self.call("/api/explore/arc/55")[1]["members"][1]["series"], "Vol 9002")
         self.assertEqual(self.call("/api/explore/firsts")[1], {"firsts": []})
         self.assertEqual(self.call("/api/explore/firsts?kind=person")[1], {"firsts": []})
 

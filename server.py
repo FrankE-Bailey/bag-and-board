@@ -515,7 +515,11 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
         m = re.fullmatch(r"/api/explore/entity/([^/]+)/([^/]+)(/fetch|/stubs)?", path)
         if m:
             kind, entity_id, action = m.groups()
-            entity_ref(kind, entity_id)
+            if kind == "arc" and action == "/stubs":  # an arc's missing members get details like an entity's
+                if not re.fullmatch(r"[0-9]{1,12}", entity_id):
+                    raise ApiError(400, "Not a ComicVine id")
+            else:
+                entity_ref(kind, entity_id)
             if method == "GET" and not action:
                 v = explore.entity_view(kind, entity_id)
                 if v is None:

@@ -243,10 +243,17 @@ export function render(root, params) {
     }});
     const counts = {};
     for (const m of v.members) counts[m.group] = (counts[m.group] || 0) + 1;
+    const missing = v.members.filter((m) => m.group === "missing" && m.series == null && m.number == null).length;
+    const stubsLine = el("div", {class: "muted small"});
+    const stubsBtn = missing ? el("button", {type: "button", class: "small", text: "Get details (about " + plural(stubRequests(missing), "request") + ")", onclick: () => {
+      stubsBtn.disabled = true;
+      startJob("/api/explore/entity/arc/" + encodeURIComponent(id) + "/stubs", stubsLine, () => arcPage(true));
+    }}) : null;
     put(header(a, "Story arc " + id),
       el("div", {class: "muted small"}, a.issue_count != null ? "ComicVine lists " + plural(a.issue_count, "issue") : "Not fetched from ComicVine yet",
         a.fetched_at ? " · fetched " : null, a.fetched_at ? agoEl(a.fetched_at) : null, " · ", refreshBtn),
       line,
+      stubsBtn ? el("div", {class: "acts-inline"}, stubsBtn, stubsLine) : null,
       el("div", {class: "muted small", text: v.order === "comicvine" ? "ComicVine order" : "Ordered by cover date (not fetched from ComicVine yet)"}),
       el("div", {class: "muted small", text: ["have", "wanted", "skipped", "missing"].filter((g) => counts[g]).map((g) => GROUP_NAMES[g] + " " + counts[g]).join(" · ")}),
       el("ol", {class: "ex-arc"}, ...v.members.map((m) => el("li", {class: "ex-member " + m.group},
