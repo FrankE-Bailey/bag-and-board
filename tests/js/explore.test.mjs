@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import {TABS, ROLE_CHIPS, roleMatches, rolesNote, truncatedNote, bySeries, missingBySeries, stubRequests, statusLines}
+import {creditLabel, TABS, ROLE_CHIPS, roleMatches, rolesNote, truncatedNote, bySeries, missingBySeries, stubRequests, statusLines}
   from "../../static/js/explore.js";
 
 test("tabs and chips", () => {
@@ -56,6 +56,10 @@ test("grouping", () => {
   assert.equal(m.series[0].volume_id, "5");
   assert.equal(m.unknown, 2);     // no stub, and a stub with nothing in it: both "no details"
   assert.equal(m.unfetched, 1);   // only the first needs a request
+});
+
+test("credit labels", () => {
+  assert.equal(creditLabel({name: "Alan Moore", count: 12}), "Alan Moore (12)");
 });
 
 test("stub requests", () => {

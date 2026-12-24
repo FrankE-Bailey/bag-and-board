@@ -6,6 +6,7 @@ import {FIELD_NAMES, fieldValue, rawValue, badges, visible, isHad, searchable} f
 import {placeholder, initials} from "./home.js";
 import {issueKey, pickRange} from "../editing.js";
 import {FORMATS, badge, tradesSummary} from "../trades.js";
+import {creditLabel} from "../explore.js";
 
 const DEFAULT_DISPLAY = {cards: ["number", "year", "group", "height"], list: ["number", "year", "cover_date", "group", "height", "size", "tags"]};
 
@@ -27,8 +28,9 @@ export function render(root, params) {
   const head = el("div", {class: "bar gallery-head"});
   const pickBar = el("div", {class: "bar pickbar", hidden: true});
   const strip = el("div", {class: "trades-strip", hidden: true});
+  const credits = el("div", {class: "trades-strip credits-strip", hidden: true});
   const body = el("div", {class: "gallery-body"});
-  root.append(el("section", {class: "panel"}, head, strip, pickBar, body));
+  root.append(el("section", {class: "panel"}, head, strip, credits, pickBar, body));
   body.append(el("div", {class: "empty", text: "Loading…"}));
 
   /* ---------- the header ---------- */
@@ -184,7 +186,23 @@ export function render(root, params) {
     V.series = g.series; V.issues = g.issues; V.library = g.library; V.detail = g.detail;
     V.picked.clear(); V.last = null;
     document.querySelectorAll("dialog.lightbox").forEach(d => d.close());
-    drawHead(); draw(); drawPicks(); loadTrades();
+    drawHead(); draw(); drawPicks(); loadTrades(); loadCredits();
+  }
+
+  /* ---------- the creators and characters strip (from ComicVine's data kept in the app) ---------- */
+  async function loadCredits() {
+    let c;
+    try { c = await api("/api/explore/series/" + encodeURIComponent(id)); }
+    catch (e) { credits.hidden = true; return; }
+    if (V.gone) return;
+    const people = (c && c.people) || [], chars = (c && c.characters) || [];
+    if (!people.length && !chars.length) { credits.hidden = true; return; }
+    const row = (title, list, kind) => list.length ? el("div", {class: "credit-row"},
+      el("span", {class: "muted small", text: title}),
+      ...list.map((x) => el("a", {class: "badge", href: href("explore", {kind, id: x.entity_id}),
+                                  text: creditLabel({name: x.name || "ComicVine " + x.entity_id, count: x.count})}))) : null;
+    credits.replaceChildren(...[row("Creators", people, "person"), row("Characters", chars, "character")].filter((r) => r != null));
+    credits.hidden = false;
   }
 
   /* ---------- the Trades strip ---------- */

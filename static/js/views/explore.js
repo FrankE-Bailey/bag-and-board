@@ -2,7 +2,7 @@
 // sorted into what the library has, wants, skips, and doesn't have in the catalogue.
 import {el, api, agoEl} from "../core.js";
 import {href} from "../route.js";
-import {TABS, ROLE_CHIPS, roleMatches, rolesNote, truncatedNote, bySeries, missingBySeries, stubRequests, stubLabel}
+import {TABS, ROLE_CHIPS, statusLines, roleMatches, rolesNote, truncatedNote, bySeries, missingBySeries, stubRequests, stubLabel}
   from "../explore.js";
 import {openAddSeries} from "../addseries.js";
 
@@ -258,6 +258,12 @@ export function render(root, params) {
   }
 
   const cleanups = [];
+  function loadStatus() {
+    api("/api/explore/status").then((s) => { if (!gone) foot.replaceChildren(...statusLines(s).map((t) => el("div", {text: t}))); })
+      .catch(() => { if (!gone) foot.replaceChildren(); })
+      .finally(() => { if (!gone) later(loadStatus, 30000); });
+  }
+  loadStatus();
   if (kind && id) (kind === "arc" ? arcPage : entityPage)(false);
   else if (tab === "firsts") firstsTab();
   else searchTab();
