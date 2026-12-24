@@ -12,7 +12,7 @@ import comicinfo
 import comicvine
 import library_index
 import store
-import tools
+import libtools as tools
 from activity import Activity
 from journal import Journal
 from tests.test_comicinfo import CV

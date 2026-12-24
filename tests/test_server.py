@@ -1084,7 +1084,7 @@ class FakeTools:
                 "running": None, "last": None, "keep_days": 30}
 
     def start(self, kind, comic_id=None, limit=50):
-        import tools
+        import libtools as tools
         if not self.at3:
             raise tools.NotAtPosition3("Needs switchover position 3")
         self.started.append((kind, comic_id, limit))

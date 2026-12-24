@@ -8,11 +8,14 @@ ComicVine) but cached in the scratch folder given.
 
     python tools/devserver.py <scratch folder> [port] [--filing]
 
---filing: switchover position 2 (set 3 in Settings to try editing) over a made-up library in the scratch folder. Two series of the copy are pointed at
+--filing: switchover position 2 (set 3 in Settings to try editing) over a made-up library in the scratch folder;
+--position3 starts it at position 3, where downloads are filed as CBZs with a ComicInfo.xml (basic fields: the dev
+server never asks ComicVine) and Convert & tag works on the scratch library. Backups go to <scratch>\backups. Two series of the copy are pointed at
 scratch folders holding fake comics (one to rename, one duplicate, one variant), one fake download waits in scratch
 staging to be filed, and the Recycle Bin is a scratch folder. The real library, staging and Recycle Bin are never used.
 """
 import os
+import shutil
 import sqlite3
 import sys
 
@@ -113,6 +116,30 @@ def _cbz(path, height):
             z.writestr("p%02d.png" % i, page)
 
 
+RAR_EXE = next((p for p in (shutil.which("rar"), r"D:\Programs\WinRAR\Rar.exe", r"C:\Program Files\WinRAR\Rar.exe")
+                if p and os.path.isfile(p)), None)
+
+
+def _cbr(path, height):
+    """A tiny but real RAR comic (needs WinRAR's Rar.exe); a CBZ when there's no Rar.exe."""
+    import subprocess
+    import tempfile
+    if RAR_EXE is None:
+        return _cbz(os.path.splitext(path)[0] + ".cbz", height)
+    with tempfile.TemporaryDirectory() as t:
+        pages = os.path.join(t, "pages.zip")
+        _cbz(pages, height)
+        import zipfile
+        with zipfile.ZipFile(pages) as z:
+            z.extractall(os.path.join(t, "p"))
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        rar = os.path.join(t, "out.rar")
+        subprocess.run([RAR_EXE, "a", "-ep1", "-inul", rar] + sorted(
+            os.path.join(t, "p", n) for n in os.listdir(os.path.join(t, "p"))), check=True,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        shutil.move(rar, path)
+
+
 def _fake_library(cat, scratch):
     """Point two series of the catalogue copy at scratch folders and fill them; returns (library root, staging)."""
     import naming
@@ -134,7 +161,10 @@ def _fake_library(cat, scratch):
         _cbz(os.path.join(folder, "%s 002 (%s).cbz" % (name, y)), 1450)                       # a duplicate pair
         _cbz(os.path.join(folder, "%s 002 (%s) (digital).cbz" % (name, y)), 3056)
         _cbz(os.path.join(folder, "%s 003 (%s) (VC - Somebody).cbz" % (name, y)), 3056)       # a loose variant
-        _cbz(os.path.join(staging, iid["4"], "%s 004 (%s) (digital) (Zone-Empire).cbz" % (name, y)), 3056)  # a download
+        _cbr(os.path.join(folder, "%s 003 (%s).cbr" % (name, y)), 1450)                       # to convert & tag
+        # a download: a CBR for the first series, a RAR misnamed .cbz for the second (as Usenet often sends)
+        dl_name = "%s 004 (%s) (digital) (Zone-Empire)" % (name, y)
+        _cbr(os.path.join(staging, iid["4"], dl_name + (".cbr" if not made else ".cbz")), 3056)
         made.append(name)
     c.commit()
     c.close()
@@ -143,7 +173,7 @@ def _fake_library(cat, scratch):
 
 
 def main():
-    args = [a for a in sys.argv[1:] if a != "--filing"]
+    args = [a for a in sys.argv[1:] if a not in ("--filing", "--position3")]
     filing_mode = "--filing" in sys.argv[1:]
     scratch = os.path.abspath(args[0])
     port = int(args[1]) if len(args) > 1 else 8096
@@ -165,7 +195,7 @@ def main():
     cat = Catalogue(copy)
     if not cat.settings_get("catalogue_edited", False):  # an edited catalogue is no longer Mylar's to overwrite
         cat.sync_from_mylar(cfg.mylar_db)  # reads mylar.db only; brings Mylar's cover URLs into the copy
-    filer = journal = editor = None
+    filer = journal = editor = backup = lib_tools = None
     if filing_mode:
         import shutil
         from downloads import DownloadManager
@@ -181,20 +211,29 @@ def main():
         def to_bin(path):  # the dev Recycle Bin: a scratch folder
             n[0] += 1
             shutil.move(path, os.path.join(scratch, "bin", "%d-%s" % (n[0], os.path.basename(path))))
-        cat.settings_set("switchover", 2)
+        cat.settings_set("switchover", 3 if "--position3" in sys.argv[1:] else 2)
         lib = LibraryIndex(cat, (lib_root,), annuals_on=cfg.annuals_on)
         lib.run_once()
 
         def position():
             return cat.settings_get("switchover", 1)
-        journal = Journal(copy, recycle=to_bin, revert=lambda changes: editor.revert(changes))
+        import comicinfo
+        journal = Journal(copy, recycle=to_bin, revert=lambda changes: editor.revert(changes),
+                          write_info=comicinfo.restore)
         import threading
         from editing import Editor
         # editing over the scratch library; a folder edit re-matches it with one pass on a thread
         editor = Editor(cat, journal, position, lambda: (lib_root,),
                         lambda: threading.Thread(target=lib.run_once, daemon=True).start())
+        tagger = comicinfo.Tagger(cat, None)  # no ComicVine in the dev server: basic tags, and a tag-later entry
         filer = Filer(cat, lib, journal, staging, lambda: cat.settings_get("naming", __import__("naming").DEFAULT_TEMPLATE),
-                      position, mylar=Mylar(), recycle=to_bin)
+                      position, mylar=Mylar(), recycle=to_bin, convert=lambda: cat.settings_get("convert_cbr", True),
+                      tag=lambda: cat.settings_get("write_comicinfo", True), tagger=tagger)
+        import backups
+        import libtools
+        backup = backups.Scheduler(copy, lambda: cat.settings_get("backup_dir", os.path.join(scratch, "backups")),
+                                   activity.FEED)
+        lib_tools = libtools.LibraryTools(cat, lib, journal, None, filer.lock, position, recycle=to_bin)
     else:
         lib = LibraryIndex(cat, cfg.library_roots, annuals_on=cfg.annuals_on)  # last pass's rows; never walks
     cov = Covers(cat, os.path.join(scratch, "covers"),
@@ -211,7 +250,7 @@ def main():
         dl.start()
     srv = server.make_server(cfg, Air(), Mylar(), runner, dl, port=port, library=lib, catalogue=cat, covers=cov,
                              cv=cv, open_file=lambda p: activity.FEED.add("mylar", "dev server: would open %s" % p),
-                             sources=srcs, filer=filer, journal=journal, editor=editor)
+                             sources=srcs, filer=filer, journal=journal, editor=editor, backup=backup, tools=lib_tools)
     print("dev server on http://127.0.0.1:%d (catalogue copy %s)" % (port, copy), flush=True)
     srv.serve_forever()
 

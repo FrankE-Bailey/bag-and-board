@@ -456,7 +456,7 @@ def make_server(cfg, airdc, mylar_api, runner, downloads, host="127.0.0.1", port
                 raise ApiError(400, "comic_id must be a series id or null")
             if type(limit) is not int or not 1 <= limit <= 500:
                 raise ApiError(400, "limit must be a whole number from 1 to 500")
-            import tools as tools_mod
+            import libtools as tools_mod
             try:
                 return {"started": tools.start(m.group(1), cid, limit)}
             except tools_mod.NotAtPosition3 as e:
@@ -821,7 +821,7 @@ def main():
             return default_backups
     backup = backups.Scheduler(cfg.app_db, backup_dir, activity.FEED)
     backup.start()
-    import tools as tools_mod
+    import libtools as tools_mod
     lib_tools = tools_mod.LibraryTools(cat, lib, journal, cv, filer.lock, position)
     lib_tools.start_background()
     srv = make_server(cfg, airdc, mylar, runner, dl, library=lib, catalogue=cat, refresh=refresh, covers=cov, cv=cv,
