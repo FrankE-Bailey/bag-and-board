@@ -71,7 +71,7 @@ class ApiError(Exception):
 
 def make_server(cfg, airdc, mylar_api, runner, downloads, host="127.0.0.1", port=None, feed=None, library=None,
                 catalogue=None, refresh=None, covers=None, cv=None, open_file=None, sources=None, position=None,
-                filer=None, journal=None, editor=None, backup=None):
+                filer=None, journal=None, editor=None, backup=None, tools=None):
     feed = feed or activity.FEED
     if position is None:
         def position():
@@ -433,6 +433,25 @@ def make_server(cfg, airdc, mylar_api, runner, downloads, host="127.0.0.1", port
                 raise ApiError(404, "No such entry in the history")
             except ValueError as e:
                 raise ApiError(409, "That was %s" % e)
+        if path == "/api/tools" and method == "GET":
+            if tools is None:
+                raise ApiError(503, "The library tools aren't set up")
+            return tools.summary()
+        m = re.fullmatch(r"/api/tools/(convert|tag)", path)
+        if method == "POST" and m:
+            if tools is None:
+                raise ApiError(503, "The library tools aren't set up")
+            b = body if isinstance(body, dict) else {}
+            cid, limit = b.get("comic_id"), b.get("limit", 50)
+            if cid is not None and not (isinstance(cid, str) and re.fullmatch(r"[\w-]{1,40}", cid)):
+                raise ApiError(400, "comic_id must be a series id or null")
+            if type(limit) is not int or not 1 <= limit <= 500:
+                raise ApiError(400, "limit must be a whole number from 1 to 500")
+            import tools as tools_mod
+            try:
+                return {"started": tools.start(m.group(1), cid, limit)}
+            except tools_mod.NotAtPosition3 as e:
+                raise ApiError(409, str(e))
         if method == "POST" and path == "/api/filing/retry":
             iid = body.get("issue_id") if isinstance(body, dict) else None
             if not isinstance(iid, str) or not re.fullmatch(r"[\w-]{1,40}", iid):
@@ -793,8 +812,12 @@ def main():
             return default_backups
     backup = backups.Scheduler(cfg.app_db, backup_dir, activity.FEED)
     backup.start()
+    import tools as tools_mod
+    lib_tools = tools_mod.LibraryTools(cat, lib, journal, cv, filer.lock, position)
+    lib_tools.start_background()
     srv = make_server(cfg, airdc, mylar, runner, dl, library=lib, catalogue=cat, refresh=refresh, covers=cov, cv=cv,
-                      sources=srcs, position=position, filer=filer, journal=journal, editor=editor, backup=backup)
+                      sources=srcs, position=position, filer=filer, journal=journal, editor=editor, backup=backup,
+                      tools=lib_tools)
     log.info("Serving on http://localhost:%d", cfg.port)
     try:
         srv.serve_forever()

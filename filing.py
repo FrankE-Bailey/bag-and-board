@@ -557,6 +557,8 @@ class Filer:
         with self.lock:
             kind = self.journal.kind_of(batch_id)
             problems = self.journal.undo(batch_id)
+            if kind in ("convert", "tag") and hasattr(self.lib, "wake"):
+                self.lib.wake()  # the Convert & tag counts follow the undo without waiting for the next index pass
             if kind == "file":
                 for e in self.journal.entries(batch_id):
                     sub = os.path.dirname(e["src"] or "")

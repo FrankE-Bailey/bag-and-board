@@ -31,6 +31,11 @@ _ANNUAL = re.compile(r"\bannual\b", re.I)
 _SUFFIXED = re.compile(r"(?:^|[\s#])(\d+)(?:\.([A-Za-z]+)|(?!st\b|nd\b|rd\b|th\b)([A-Za-z]{1,2}))(?=\s|$)")
 _BRACKETS = re.compile(r"[\(\[][^\)\]]*[\)\]]")
 SKIP_FOLDERS = {"$recycle.bin", "system volume information"}  # and any folder named ".x" or "$x"
+
+
+def skip_dir(name: str) -> bool:
+    """Folders the index never walks: system ones, and any named ".x" or "$x" (".bagboard-originals")."""
+    return name.lower() in SKIP_FOLDERS or name.startswith((".", "$"))
 _NOT_GROUP = {"digital", "c2c", "noads", "webrip", "hybrid", "hd", "f", "fixed", "cover only"}
 
 
@@ -271,7 +276,7 @@ class LibraryIndex:
             for folder, dirs, names in self.walk(root, onerror=onerror):
                 if errors:
                     break
-                dirs[:] = [d for d in dirs if d.lower() not in SKIP_FOLDERS and not d.startswith((".", "$"))]
+                dirs[:] = [d for d in dirs if not skip_dir(d)]
                 for n in names:
                     if is_comic(n):
                         p = os.path.join(folder, n)

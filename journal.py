@@ -79,6 +79,15 @@ class Journal:
         finally:
             c.close()
 
+    def retitle(self, batch: str, title: str) -> None:
+        """A batch's title once its work is done ("Converted 12 files in X")."""
+        c = self._conn()
+        try:
+            with c:
+                c.execute("update journal_batches set title = ? where id = ?", (title, batch))
+        finally:
+            c.close()
+
     def created(self, batch: str, path: str, park_dir: str) -> None:
         """A file the app made (a converted CBZ): undo moves it into park_dir."""
         self._add(batch, "created", path, park_dir)
