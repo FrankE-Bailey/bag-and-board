@@ -681,7 +681,7 @@ def setup_logging(folder=os.path.join(HERE, "logs")):
         root.addHandler(h)
     # a crash below Python (no traceback otherwise) writes every thread's stack here; the file must stay open
     faulthandler.enable(open(os.path.join(folder, "crash.log"), "a", encoding="utf-8"), all_threads=True)
-    logging.getLogger("mylar-airdcpp").info("Starting (log folder %s)", folder)
+    logging.getLogger("mylar-airdcpp").info("Bag & Board starting (log folder %s)", folder)
 
 
 def main():

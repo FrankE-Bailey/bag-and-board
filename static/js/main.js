@@ -93,7 +93,7 @@ async function loadQueue() {
     return el("div", {class: "row"},
       el("div", {}, el("div", {text: it.series ? it.series + " #" + it.number : "Issue " + it.issue_id}),
         el("div", {class: "muted small", text: it.name || ""})),
-      el("span", {class: "prog", title: pct + "%"}, el("i", {style: "width:" + pct + "%"})),
+      it.filed || it.state === "failed" ? null : el("span", {class: "prog", title: pct + "%"}, el("i", {style: "width:" + pct + "%"})),
       el("div", {class: "qst"}, st, it.since ? agoEl(it.since, "muted small") : null));
   }));
   const newly = items.filter(it => it.filed && !filed.has(it.issue_id));

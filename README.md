@@ -1,4 +1,8 @@
-# Mylar AirDC++ Finder
+# Bag & Board
+
+![Bag & Board](static/logo.png)
+
+Formerly the Mylar AirDC++ Finder.
 
 This is a small local web page that sits beside Mylar. It lists your Mylar series with missing issues and searches the DC++ hubs through AirDC++ for one series at a time. The results you tick are downloaded and handed to Mylar, which files them.
 
