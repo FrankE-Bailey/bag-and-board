@@ -2,7 +2,7 @@
 import unittest
 
 import library_index as li
-from unmatched import folder_identity, folder_plan, order_plans
+from unmatched import best_volume, folder_identity, folder_plan, order_plans
 
 PROV = r"q:\L\Avatar Press\Providence\V2015"
 IMAGE_INV = r"q:\L\Image\Invincible\V2003"
@@ -109,6 +109,30 @@ class TestPlan(unittest.TestCase):
         folder = r"q:\L\Misc\stuff"
         p = folder_plan(folder, files(folder, ["Invincible 001.cbz", "Invincible 002.cbz"]), IDX, SERIES)
         self.assertEqual((p["action"], p["suggestion"]["comic_id"], p["confidence"]), ("link", "INV", "medium"))
+
+
+def vol(vid, name, year, publisher, issues=1):
+    return {"volume_id": vid, "name": name, "start_year": year, "publisher": publisher, "issues": issues,
+            "cover_url": None, "deck": None}
+
+
+class TestBestVolume(unittest.TestCase):
+    RS = [vol("1", "Groo the Wanderer", 1982, "Pacific"), vol("2", "Sergio Aragones Groo the Wanderer", 1985, "Epic"),
+          vol("3", "Sergio Aragones Groo the Wanderer", 1985, "Marvel")]
+
+    def test_best_volume(self):
+        self.assertEqual(best_volume(self.RS, "Sergio Aragones Groo the Wanderer", "1985", "Epic"), "2")
+        self.assertIsNone(best_volume(self.RS, "Cheval Noir", "1989", "Dark Horse Comics"))
+        self.assertEqual(best_volume(self.RS[:1], "Groo the Wanderer", None, None), "1")
+
+    def test_year_beats_publisher_and_publisher_may_be_contained(self):
+        rs = [vol("a", "Zot", "1984", "Eclipse"), vol("b", "Zot", "1990", "Dark Horse Comics", 99)]
+        self.assertEqual(best_volume(rs, "Zot", "1990", "Dark Horse"), "b")
+        self.assertEqual(best_volume(rs, "Zot", "1984", "Dark Horse"), "a")
+
+    def test_more_issues_then_cv_order(self):
+        rs = [vol("a", "Zot", 1984, None, 5), vol("b", "Zot", 1984, None, 9), vol("c", "Zot", 1984, None, 9)]
+        self.assertEqual(best_volume(rs, "Zot", None, None), "b")
 
 
 class TestOrder(unittest.TestCase):

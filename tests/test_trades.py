@@ -1,5 +1,8 @@
+import os
+import tempfile
 import unittest
 
+import catalogue
 import trades
 
 
@@ -68,3 +71,34 @@ class TestColons(unittest.TestCase):
                          ("Batman - Detective Comics Vol. 05", ""))
         self.assertEqual(trades.file_series(dict(series="Star Wars: Doctor Aphra: Unspeakable", number="1", format="trade",
                                                  count=1), 2), ("Star Wars Vol. 02 - Doctor Aphra - Unspeakable", ""))
+
+
+class StubCV:
+    api_key = "k"
+
+    def volume(self, vid, priority="user"):
+        return dict(volume_id=vid, name="Providence", start_year="2015", publisher="Avatar Press", issues=1,
+                    cover_url=None, deck=None)
+
+    def volume_issues(self, vid, priority="user"):
+        return [{"issue_id": "i1", "number": "1", "cover_date": "2015-05-01", "store_date": None,
+                 "cover_url": None, "name": None}]
+
+
+class TestAddFromCv(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.cat = catalogue.Catalogue(os.path.join(self.tmp.name, "app.db"))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_add_into_the_naming_rule_folder(self):
+        trades.add_from_cv(StubCV(), self.cat, (r"q:\L",), "64988")
+        self.assertIn("Providence", self.cat.series_detail("64988")["location"])
+
+    def test_add_into_a_given_folder(self):
+        given = r"q:\L\Avatar Press\Providence\V2015"
+        msg = trades.add_from_cv(StubCV(), self.cat, (r"q:\L",), "64988", folder=given)
+        self.assertEqual(self.cat.series_detail("64988")["location"], given)
+        self.assertIn(r"Avatar Press\Providence\V2015", msg)

@@ -121,3 +121,22 @@ def folder_plan(folder: str, files: list, idx, series: dict, comic_id=None) -> d
 def order_plans(plans: list) -> list:
     """Surest first, then the biggest folders, then by path."""
     return sorted(plans, key=lambda p: (_RANK[p["confidence"]], -p["count"], p["folder"].lower()))
+
+
+def _publisher_match(a, b) -> bool:
+    a, b = (a or "").casefold().strip(), (b or "").casefold().strip()
+    return bool(a and b and (a in b or b in a))
+
+
+def best_volume(results: list, name: str, year, publisher):
+    """volume_id of the likeliest ComicVine result for a folder: same name (required), then same start year, same
+    publisher, more issues; ties keep ComicVine's order. None when no result is named like the folder."""
+    norm = matcher.normalise_series(name)
+    found = [r for r in results if norm and matcher.normalise_series(r.get("name") or "") == norm]
+    if not found:
+        return None
+
+    def rank(r):
+        return (year is not None and str(r.get("start_year")) == str(year),
+                _publisher_match(r.get("publisher"), publisher), r.get("issues") or 0)
+    return max(found, key=rank)["volume_id"]

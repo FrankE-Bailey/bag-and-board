@@ -110,9 +110,10 @@ class AddError(Exception):
         self.status = status
 
 
-def add_from_cv(cv, cat, roots, volume_id: str, fmt=None, feed=None, priority: str = "user") -> str:
+def add_from_cv(cv, cat, roots, volume_id: str, fmt=None, feed=None, priority: str = "user", folder=None) -> str:
     """Add a ComicVine volume as a series with its issues, its folder made from the naming rules under the first
-    library folder; its format is the guess (source cv) unless fmt says otherwise (source you). The message."""
+    library folder (or the given folder, unchanged); its format is the guess (source cv) unless fmt says otherwise
+    (source you). The message."""
     import comicvine
     import naming
     from catalogue import CatalogueError
@@ -131,7 +132,7 @@ def add_from_cv(cv, cat, roots, volume_id: str, fmt=None, feed=None, priority: s
     except comicvine.ComicVineError as e:
         raise AddError(502, str(e))
     name = vol.get("name") or volume_id
-    folder = naming.series_folder(rts[0], vol.get("publisher"), name, vol.get("start_year"))
+    folder = folder or naming.series_folder(rts[0], vol.get("publisher"), name, vol.get("start_year"))
     try:
         cat.add_series(volume_id, name, vol.get("start_year"), vol.get("publisher"), folder, vol.get("cover_url"))
     except CatalogueError as e:
