@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {groupByFolder, groupBySeries, folderOf, baseName, isVariantFolder, collectSummary,
-  actionLabel, progressText, skipToEnd, previewRows, keyAction} from "../../static/js/work.js";
+  actionLabel, progressText, skipToEnd, previewRows, keyAction, filesMatched, numberRange} from "../../static/js/work.js";
 
 test("folders and names from Windows and / paths", () => {
   assert.equal(folderOf("q:\\Comics\\Other\\x 001.cbz"), "q:\\Comics\\Other");
@@ -91,4 +91,18 @@ test("keyAction ignores typing and modifiers", () => {
   for (const tagName of ["INPUT", "SELECT", "TEXTAREA"]) assert.equal(keyAction({key: "j", target: {tagName}}), null);
   assert.equal(keyAction({key: "j", target: {tagName: "DIV", isContentEditable: true}}), null);
   for (const m of ["ctrlKey", "metaKey", "altKey"]) assert.equal(keyAction({key: "Enter", [m]: true, target: {tagName: "DIV"}}), null);
+});
+
+test("filesMatched counts only this card's change", () => {
+  assert.equal(filesMatched(12, 0, 0), 12);
+  assert.equal(filesMatched(12, 2, 1), 9);
+  assert.equal(filesMatched(3, 3, 0), 0);
+  assert.equal(filesMatched(2, 0, 5), 0);
+});
+
+test("numberRange runs lowest to highest", () => {
+  assert.equal(numberRange([{number: "10"}, {number: "1"}, {number: "157"}, {number: "2"}]), "#1–#157");
+  assert.equal(numberRange([{number: "5"}, {number: null}]), "#5");
+  assert.equal(numberRange([{number: null}, {}, {number: "x"}]), "");
+  assert.equal(numberRange([{number: "0.5"}, {number: "3"}]), "#0.5–#3");
 });

@@ -5,7 +5,7 @@ import {describeEdit} from "../editing.js";
 import {href} from "../route.js";
 import {size, day} from "../format.js";
 import {groupBySeries, baseName, folderOf, isVariantFolder, collectSummary,
-        actionLabel, progressText, skipToEnd, previewRows, keyAction} from "../work.js";
+        actionLabel, progressText, skipToEnd, previewRows, keyAction, filesMatched, numberRange} from "../work.js";
 import {FORMATS} from "../trades.js";
 
 let forms = 0;
@@ -148,6 +148,7 @@ export function render(root, params) {
     }
     function choose(c, v) { c.chosen = v; c.fmt = v.format || "issues"; }
     async function replan(c, cid) {
+      if (c.busy) return;
       c.msg = "Loading…"; draw(c);
       try {
         c.plan = await api("/api/library/folders/plan?path=" + encodeURIComponent(c.folder) + "&comic_id=" + encodeURIComponent(cid));
@@ -157,6 +158,7 @@ export function render(root, params) {
     }
     // a ComicVine volume picked from the list: a catalogue series re-plans, any other is added
     function pickVolume(c, v) {
+      if (c.busy) return;
       if (v.in_catalogue) return replan(c, v.volume_id);
       if (c.plan.action !== "add") {
         c.plan = {...c.plan, action: "add", suggestion: null, pinned_from: null, paired: 0,
@@ -166,27 +168,46 @@ export function render(root, params) {
       draw(c);
     }
 
-    async function apply(c, btn) {
+    async function apply(c) {
+      if (c.busy || c.done) return;
       const p = c.plan, body = {path: p.folder, action: p.action};
       if (p.action === "link") body.comic_id = p.suggestion.comic_id;
       if (p.action === "add") { body.volume_id = c.chosen.volume_id; body.format = c.fmt; }
       if (p.action === "files") {
         body.issues = p.pairs.filter(x => x.issue_id).map(x => ({path: x.path, comic_id: p.suggestion.comic_id, issue_id: x.issue_id, annual: !!x.annual}));
       }
-      btn.disabled = true;
-      btn.after(el("span", {class: "muted small", text: "Working…"}));
+      c.busy = true; c.msg = "";
+      draw(c);
       let r;
       try { r = await api("/api/library/folders/apply", body); }
-      catch (e) { c.msg = e.message; if (!gone) draw(c); return; }
+      catch (e) { c.busy = false; c.msg = e.message; if (!gone) draw(c); return; }
+      c.busy = false;
       if (gone) return;
+      filesLeft -= filesMatched(p.count, handled(p), r.left.length);
+      finish(c, folderLabel(p.folder) + " → " + target(c) + ": " + r.matched + " matched" + (r.left.length ? ", " + r.left.length + " left" : ""),
+             r.left, r.batch);
+    }
+    const handled = (p) => p.pairs.filter(x => x.handled).length;
+    // the card collapses to its done line (with any files still left); resolved once nothing is left
+    function finish(c, line, left, batch) {
       c.done = true; c.msg = "";
-      c.line = folderLabel(p.folder) + " → " + target(c) + ": " + r.matched + " matched" + (r.left.length ? ", " + r.left.length + " left" : "");
-      c.batch = r.batch; c.left = r.left; c.leftN = r.left.length;
-      filesLeft -= r.matched;
-      if (!r.left.length) resolved += 1;
+      c.line = line; c.batch = batch || null; c.left = left; c.leftN = left.length;
+      if (!left.length) resolved += 1;
       tally();
       draw(c);
       if (c === cur) move(1, true);
+    }
+    // a file of the card matched by hand; the last one resolves the card
+    function handMatched(c) {
+      filesLeft -= 1;
+      if (!c.done) {
+        const p = c.plan, n = handled(p);
+        if (n >= p.count) return finish(c, folderLabel(p.folder) + " → " + (p.suggestion ? label(p.suggestion) : "by hand") + ": " + n + " matched by hand", []);
+      } else if (--c.leftN === 0) {
+        resolved += 1;
+        if (c === cur) move(1, true);
+      }
+      tally();
     }
 
     function previewTable(c) {
@@ -204,7 +225,7 @@ export function render(root, params) {
           // the form's "done" line takes the whole row
           const slot = {replaceWith: (d) => tr.replaceChildren(el("td", {colspan: "3"}, d))};
           const btn = el("button", {type: "button", text: "Match to…", onclick: () => btn.replaceWith(matchForm(x, slot, () => {
-            x.handled = true; filesLeft -= 1; tally();
+            x.handled = true; handMatched(c);
           }))});
           acts.append(btn);
         }
@@ -228,7 +249,8 @@ export function render(root, params) {
       if (c.chosen) {
         const v = c.chosen;
         return el("div", {class: "small", text: volLabel(v) + (v.publisher ? " · " + v.publisher : "") + " · " +
-          plural(v.issues || 0, "issue") + " on ComicVine"});
+          plural(v.issues || 0, "issue") + " on ComicVine" +
+          (numberRange(c.plan.pairs) ? " · your " + plural(c.plan.count, "file") + (c.plan.count === 1 ? " runs " : " run ") + numberRange(c.plan.pairs) : "")});
       }
       if (c.cvBusy) return el("div", {class: "muted small", text: "Looking up ComicVine…"});
       if (c.cv && !c.cv.error) return el("div", {class: "muted small", text: c.cv.results.length ? "Pick a ComicVine volume under Different series…" : "ComicVine found nothing by this name"});
@@ -272,9 +294,7 @@ export function render(root, params) {
         n.replaceChildren(line, ...c.left.map(f => {
           const row = el("div", {class: "frow"});
           const btn = el("button", {type: "button", text: "Match to…", onclick: () => btn.replaceWith(matchForm(f, row, () => {
-            filesLeft -= 1;
-            if (--c.leftN === 0) resolved += 1;
-            tally();
+            handMatched(c);
           }))});
           row.append(el("span", {class: "small path", text: baseName(f.path)}), el("span", {class: "muted small", text: f.reason || ""}), openBtn(f.path), btn);
           return row;
@@ -295,10 +315,10 @@ export function render(root, params) {
           acts.append(fmt);
         }
         const go = el("button", {type: "button", class: "primary", text: actionLabel(p),
-          disabled: p.action === "add" ? !c.chosen : (p.action === "files" && !p.pairs.some(x => x.issue_id))});
-        go.addEventListener("click", () => apply(c, go));
+          disabled: c.busy || (p.action === "add" ? !c.chosen : (p.action === "files" && !p.pairs.some(x => x.issue_id)))});
+        go.addEventListener("click", () => apply(c));
         c.primary = go;
-        acts.append(go);
+        acts.append(go, c.busy ? el("span", {class: "muted small", text: "Working…"}) : null);
       }
       acts.append(el("button", {type: "button", text: "Different series…", "aria-expanded": c.open ? "true" : "false",
                                 onclick: () => { c.open = !c.open; setCurrent(c); draw(c); if (c.open && c.box) c.box.focus(); }}),

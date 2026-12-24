@@ -73,3 +73,15 @@ export function keyAction(e) {
   if (t && (["INPUT", "SELECT", "TEXTAREA"].includes(t.tagName) || t.isContentEditable)) return null;
   return {j: "next", k: "prev", Enter: "apply", s: "skip", "/": "search"}[e.key] || null;
 }
+
+// how many of a card's files an apply matched: its unmatched files (less those matched by hand) less those left
+export const filesMatched = (count, handled, left) => Math.max(0, count - handled - left);
+
+// "#1–#157" over the files' parsed numbers, lowest to highest; "#5" for one; "" when none has a number
+export function numberRange(pairs) {
+  const ns = pairs.map((p) => p.number).filter((n) => n != null && !Number.isNaN(parseFloat(n)))
+    .sort((a, b) => parseFloat(a) - parseFloat(b));
+  if (!ns.length) return "";
+  const lo = ns[0], hi = ns[ns.length - 1];
+  return parseFloat(lo) === parseFloat(hi) ? "#" + lo : "#" + lo + "–#" + hi;
+}
