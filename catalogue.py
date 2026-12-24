@@ -1,18 +1,17 @@
-"""The app's own catalogue of series and issues, kept in data/app.db.
+"""The app's own catalogue of series and issues, kept in data/app.db and topped up from ComicVine.
 
-While the app runs side by side with Mylar, the catalogue is copied from mylar.db (Mylar's rows win) and topped up
-from ComicVine with issues Mylar doesn't know yet. Its query methods answer exactly as the mylar_db functions of the
-same name do, so callers only change where they read from."""
+Issue statuses keep the values the catalogue started with (Wanted, Skipped, Downloaded, Archived, Snatched...), read
+as the app's two: Wanted or Skipped."""
 import datetime
 import json
 import logging
 import os
+import re
 import sqlite3
 import threading
 import time
 
 import comicvine
-import mylar_db
 import store
 
 log = logging.getLogger(__name__)
@@ -22,20 +21,20 @@ ENDED_EVERY = 90 * 86400.0
 RETRY_FAILED = 86400.0  # a series whose last ComicVine check failed is tried again a day later
 FAIL_STREAK = 3  # this many failed lookups in a row means ComicVine itself (or the key) is the problem
 
-EXCLUDED = mylar_db.EXCLUDED
+EXCLUDED = ("Archived", "Ignored")
+_DATE = re.compile(r"\d{4}-\d{2}-\d{2}$")
 _CANDIDATE = "(location is null or location = '' or status = 'Wanted') and status not in (?, ?)"
 # once the library index has run, "have" means a matched file that isn't a variant is on disk
 _CANDIDATE_DISK = ("status not in (?, ?) and not exists (select 1 from files f where f.comic_id = issues.comic_id "
                    "and f.issue_id = issues.issue_id and f.annual = issues.annual and f.variant is null)")
-MISSING_FILE = "Missing file"  # Mylar says Downloaded, but no file for it is on disk
+MISSING_FILE = "Missing file"  # recorded as Downloaded, but no file for it is on disk
 WANTED = ("Wanted", "Snatched", MISSING_FILE)  # Snatched with no file: the grab never arrived, so still wanted
 COLLECTED = ("trade", "gn", "hc")  # collected editions: matched and named as trades
 FORMATS = ("issues", "trade", "oneshot", "gn", "hc")
 TRADES_SETTINGS = ("off", "show", "collect")
 TRADES_PER_PASS = 5  # series whose trades one refresh pass looks up on ComicVine
 TRADES_EVERY = 30 * 86400  # how old a trades lookup gets before it is done again
-MYLAR_FORMATS = {"TPB": "trade", "GN": "gn", "HC": "hc", "One-Shot": "oneshot"}  # anything else is issues
-PAUSED = "Paused"  # a series status (Mylar's own value): out of Wanted and searches until resumed
+PAUSED = "Paused"  # a series status: out of Wanted and searches until resumed
 DEAD_END = "Dead end"  # the last two searches found nothing: skipped by series searches for a while
 DEAD_END_FOR = 14 * 86400.0
 FILE_COLS = ("key", "path", "size", "mtime", "height", "comic_id", "issue_id", "annual", "how", "reason", "tags",
@@ -68,84 +67,7 @@ class Catalogue:
         finally:
             c.close()
 
-    # ---------- sync from Mylar ----------
-
-    def sync_from_mylar(self, mylar_path: str) -> dict:
-        """Copy Mylar's comics, issues and annuals in, in one transaction. On any error nothing changes."""
-        try:
-            m = mylar_db._connect(mylar_path)
-        except mylar_db.MylarDbError as e:
-            raise CatalogueError("Mylar database unreadable: %s" % e) from e
-        try:
-            series, issues = _read_mylar(m)
-        except (sqlite3.Error, mylar_db.MylarDbError) as e:
-            raise CatalogueError("Mylar database unreadable: %s" % e) from e
-        finally:
-            m.close()
-        c = self._conn()
-        try:
-            c.execute("begin immediate")
-            if c.execute("select 1 from meta where key = ?", (EDITED,)).fetchone():
-                # checked inside the transaction, so a sync that started before the first edit can't land after it
-                c.execute("rollback")
-                raise CatalogueError("The catalogue has been edited here; Mylar's copy would overwrite the edits")
-            c.executemany("""
-                insert into series (comic_id, name, year, publisher, location, have, total, volume, status, cover_url)
-                values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                on conflict(comic_id) do update set name = excluded.name, year = excluded.year,
-                  publisher = excluded.publisher, location = excluded.location, have = excluded.have,
-                  total = excluded.total, volume = excluded.volume, status = excluded.status,
-                  cover_url = coalesce(nullif(series.cover_url, ''), excluded.cover_url),
-                  source = null""", series)  # a series the app added is Mylar's once Mylar has it
-            known = {s[0] for s in series}
-            issues = [i for i in issues if i[1] in known]  # rows left behind by a series Mylar deleted
-            c.executemany("""
-                insert into issues (issue_id, comic_id, series_name, number, int_number, status, location,
-                                    issue_date, release_date, annual, deleted, cover_url, source)
-                values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'mylar')
-                on conflict(issue_id, comic_id, annual) do update set series_name = excluded.series_name, number = excluded.number, int_number = excluded.int_number,
-                  status = excluded.status, location = excluded.location, issue_date = excluded.issue_date,
-                  release_date = excluded.release_date, deleted = excluded.deleted,
-                  cover_url = coalesce(nullif(issues.cover_url, ''), excluded.cover_url),
-                  source = 'mylar'""", issues)
-            c.execute("create temp table seen_series (id text primary key)")
-            c.executemany("insert or ignore into seen_series values (?)", [(s[0],) for s in series])
-            c.execute("delete from series where comic_id not in (select id from seen_series) "
-                      "and coalesce(source, '') != 'app'")  # the app's own series aren't Mylar's to delete
-            c.execute("create temp table seen_issues (id text, cid text, annual integer, primary key (id, cid, annual))")
-            c.executemany("insert or ignore into seen_issues values (?, ?, ?)", [(i[0], i[1], i[9]) for i in issues])
-            c.execute("delete from issues where source = 'mylar' and not exists (select 1 from seen_issues s "
-                      "where s.id = issues.issue_id and s.cid = issues.comic_id and s.annual = issues.annual)")
-            c.execute("insert into meta (key, value) values ('mylar_synced_at', ?) "
-                      "on conflict(key) do update set value = excluded.value", (repr(time.time()),))
-            c.execute("commit")
-            return {"series": len(series), "issues": len(issues)}
-        except sqlite3.Error as e:
-            if c.in_transaction:
-                c.execute("rollback")
-            raise CatalogueError(str(e)) from e
-        finally:
-            c.close()
-
-    def import_formats(self, mylar_path: str) -> int:
-        """Each series' format from Mylar's Type (read-only), for series whose format you haven't set. Writes only the
-        format columns, so it runs on an edited catalogue too. Returns how many series it set."""
-        try:
-            m = mylar_db._connect(mylar_path)
-            try:
-                types = m.execute("select ComicID, Type from comics").fetchall()
-            finally:
-                m.close()
-        except (sqlite3.Error, mylar_db.MylarDbError) as e:
-            raise CatalogueError("Mylar database unreadable: %s" % e) from e
-
-        def q(c):
-            rows = [(MYLAR_FORMATS.get((t or "").strip(), "issues"), str(cid)) for cid, t in types]
-            return sum(c.execute("update series set format = ?, format_source = 'mylar' where comic_id = ? "
-                                 "and coalesce(format_source, 'mylar') = 'mylar'", r).rowcount for r in rows)
-        return self._write(q)
-
-    # ---------- edits (switchover position 3; editing.Editor is the only caller) ----------
+    # ---------- edits (editing.Editor is the only caller) ----------
 
     def _write(self, fn):
         """fn(c) in one immediate transaction; CatalogueError on any database error, and nothing changes."""
@@ -184,7 +106,7 @@ class Catalogue:
                     has = c.execute("select 1 from files where comic_id = ? and issue_id = ? and annual = ? "
                                     "and variant is null", (comic_id, iid, a)).fetchone() is not None
                 else:
-                    has = _mylar_has(old, loc)
+                    has = _recorded_have(old, loc)
                 if has or _meaning(old) == status:
                     continue
                 c.execute("update issues set status = ? where comic_id = ? and issue_id = ? and annual = ?",
@@ -217,7 +139,7 @@ class Catalogue:
                     continue
                 _set_series_field(c, comic_id, f, cur[f], v)
                 changes.append(dict(kind="series", comic_id=comic_id, field=f, old=cur[f], new=v, label=label))
-                if f == "format" and cur["format_source"] != "you":  # set by hand: Mylar's import leaves it be
+                if f == "format" and cur["format_source"] != "you":  # set by hand: nothing else changes it
                     _set_series_field(c, comic_id, "format_source", cur["format_source"], "you")
                     changes.append(dict(kind="series", comic_id=comic_id, field="format_source",
                                         old=cur["format_source"], new="you", label=label))
@@ -238,7 +160,7 @@ class Catalogue:
         return self._write(lambda c: [_revert_one(c, ch) for ch in changes])
 
     def add_series(self, comic_id: str, name: str, year, publisher, location, cover_url) -> None:
-        """A series the app adds itself (switchover position 3), from ComicVine. Its issues come from
+        """A series the app adds itself, from ComicVine. Its issues come from
         add_cv_issues. Raises CatalogueError if the catalogue already has it."""
         def q(c):
             if c.execute("select 1 from series where comic_id = ?", (comic_id,)).fetchone():
@@ -295,14 +217,14 @@ class Catalogue:
 
     def due_for_refresh(self, now: float, today: str, limit: int) -> list:
         """Series due a ComicVine check: never checked first, then the longest ago. Ongoing series are due
-        weekly, the rest every 90 days. Series paused in Mylar are left alone, as Mylar leaves them."""
+        weekly, the rest every 90 days. Paused series are left alone."""
         def q(c):
             t = datetime.date.fromisoformat(today)
             lo = (t - datetime.timedelta(days=ONGOING_WINDOW)).isoformat()
             hi = (t + datetime.timedelta(days=ONGOING_WINDOW)).isoformat()
             ongoing = set()
             for cid, idate, rdate in c.execute("select comic_id, issue_date, release_date from issues"):
-                d = mylar_db._effective_date(rdate, idate)
+                d = _effective_date(rdate, idate)
                 if d is not None and lo <= d <= hi:
                     ongoing.add(cid)
             due = []
@@ -338,13 +260,7 @@ class Catalogue:
             return ("%s (%s)" % r) if r and r[1] else (r[0] if r else comic_id)
         return self._read(q)
 
-    def synced_at(self):
-        def q(c):
-            r = c.execute("select value from meta where key = 'mylar_synced_at'").fetchone()
-            return float(r[0]) if r else None
-        return self._read(q)
-
-    # ---------- queries (same answers as mylar_db) ----------
+    # ---------- queries ----------
 
     def list_series(self, mode: str, annuals_on: bool, today: str) -> list:
         def q(c):
@@ -364,7 +280,7 @@ class Catalogue:
         return self._read(q)
 
     def missing_issues(self, comic_id: str, mode: str, annuals_on: bool, today: str, now=None) -> list:
-        """As mylar_db's, plus: an issue searched twice in a row with nothing found shows "Dead end" with
+        """Not-have issues; an issue searched twice in a row with nothing found shows "Dead end" with
         retry_after (epoch seconds), until 14 days after the latest of those searches."""
         now = time.time() if now is None else now
 
@@ -397,7 +313,7 @@ class Catalogue:
             vol = _volume(c, comic_id) if comic_id is not None else None
             out = []
             for (iid, cid, name, num, idate, rdate, status, loc), annual in rows:
-                d = mylar_db._effective_date(rdate, idate)
+                d = _effective_date(rdate, idate)
                 folder = folders.get(cid)
                 i = dict(issue_id=iid, comic_id=cid, series=name, number=str(num),
                          year=int(d[:4]) if d else None, status=status, annual=annual,
@@ -522,7 +438,7 @@ class Catalogue:
                                                        "where comic_id = ? and annual = 0", (t["comic_id"],)).fetchall():
                     on_disk = c.execute("select 1 from files where comic_id = ? and issue_id = ? and annual = 0 "
                                         "and variant is null", (t["comic_id"], iid)).fetchone() is not None
-                    got = on_disk or (not from_disk and _mylar_has(status, loc))
+                    got = on_disk or (not from_disk and _recorded_have(status, loc))
                     have += got
                     wanted += (not got) and _meaning(status) == "Wanted"
                 vols = [r[0] for r in c.execute("select trade_volume from issues where comic_id = ? and annual = 0 "
@@ -564,7 +480,7 @@ class Catalogue:
 
     def comic_for_issue(self, issue_id: str):
         def q(c):
-            # as mylar_db: the issues table first, then annuals
+            # the issues first, then annuals
             r = c.execute("select comic_id from issues where issue_id = ? order by annual limit 1",
                           (issue_id,)).fetchone()
             return r[0] if r else None
@@ -591,7 +507,7 @@ class Catalogue:
             if r is None:
                 return None
             name, number, idate, rdate, volume, pub, sname, syear, loc, tvol = r
-            date = next((d for d in (idate, rdate) if mylar_db._valid(d)), None)
+            date = next((d for d in (idate, rdate) if _valid(d)), None)
             out = dict(series=name or sname, number=str(number), year=int(date[:4]) if date else None,
                        cover_date=date, volume=volume, publisher=pub, series_name=sname,
                        start_year=str(syear) if syear else None, location=str(loc) if loc else None, annual=annual,
@@ -656,7 +572,7 @@ class Catalogue:
         return self._read(q)
 
     def library_indexed(self) -> bool:
-        """Whether the library index has ever finished a pass: until then, counts come from Mylar's record."""
+        """Whether the library index has ever finished a pass: until then, counts come from the catalogue's record."""
         return self._read(_indexed)
 
     def indexed_at(self):
@@ -690,7 +606,7 @@ class Catalogue:
             for cid, iid, a, name, num, status, idate, rdate, deleted in c.execute(
                     "select comic_id, issue_id, annual, series_name, number, status, issue_date, release_date, deleted "
                     "from issues"):
-                d = mylar_db._effective_date(rdate, idate)
+                d = _effective_date(rdate, idate)
                 out[(cid, iid, a)] = dict(series=name, number=str(num), year=int(d[:4]) if d else None, status=status,
                                           deleted=bool(deleted))
             return out
@@ -710,7 +626,7 @@ class Catalogue:
             counts = {}
             for cid, iid, a, status, loc, idate, rdate in _issue_rows(c, None, annuals_on):
                 n = counts.setdefault(cid, dict(total=0, have=0, digital=0, scans=0, ongoing=False))
-                d = mylar_db._effective_date(rdate, idate)
+                d = _effective_date(rdate, idate)
                 if d is not None and lo <= d <= hi:
                     n["ongoing"] = True
                 if d is not None and d > today:
@@ -723,7 +639,7 @@ class Catalogue:
                         kinds = {f["kind"] for f in mine}
                         n["digital"] += "digital" in kinds
                         n["scans"] += kinds == {"scan"}
-                elif _mylar_has(status, loc):
+                elif _recorded_have(status, loc):
                     n["have"] += 1
             out = []
             for cid, name, year, pub, status, skip, fmt, trades in c.execute(
@@ -754,7 +670,7 @@ class Catalogue:
                 iid, cid, num, status, loc, idate, rdate, source = r
                 a = 1 if annual else 0
                 mine, variants = files.get((cid, iid, a), ([], 0))
-                d = mylar_db._effective_date(rdate, idate)
+                d = _effective_date(rdate, idate)
                 i = dict(issue_id=iid, comic_id=cid, annual=annual, number=str(num), year=int(d[:4]) if d else None,
                          cover_date=idate or None, release_date=rdate or None, source=source,
                          files=mine, best=_best(mine), variants=variants, retry_after=None,
@@ -825,7 +741,7 @@ class Catalogue:
             ("setting:" + key, json.dumps(value))))
 
 
-EDITED = "setting:catalogue_edited"  # set by the first edit; from then on the Mylar sync refuses to run
+EDITED = "setting:catalogue_edited"  # set by the first edit made here
 SERIES_FIELDS = ("name", "year", "publisher", "location", "status", "skip_annuals", "format", "format_source", "trades")
 FIELD_NAMES = dict(name="name", year="start year", publisher="publisher", location="folder", status="pause",
                    skip_annuals="skip annuals setting", format="format", format_source="format source",
@@ -878,8 +794,19 @@ def _window(today):
             (t + datetime.timedelta(days=ONGOING_WINDOW)).isoformat())
 
 
-def _mylar_has(status, location) -> bool:
-    """Mylar's own idea of have, used until the library index has run."""
+def _valid(d) -> bool:
+    return bool(d) and bool(_DATE.match(d)) and d != "0000-00-00"
+
+
+def _effective_date(release, issue):
+    """The release date when it's a real date, else the cover date, else None."""
+    if _valid(release):
+        return release
+    return issue if _valid(issue) else None
+
+
+def _recorded_have(status, location) -> bool:
+    """Have by the catalogue's own record (status and filename), used until the library index has run."""
     return status == "Archived" or (status == "Downloaded" and bool(location))
 
 
@@ -940,7 +867,7 @@ def _issue_status(status, loc, files, date, today, from_disk):
 
 
 def wanted_state(status) -> str:
-    """Mylar's issue statuses, read as the app's two: Wanted (Wanted, Snatched, Missing file) or Skipped."""
+    """The catalogue's issue statuses, read as the app's two: Wanted (Wanted, Snatched, Missing file) or Skipped."""
     return "Wanted" if status in WANTED else "Skipped"
 
 
@@ -965,33 +892,6 @@ def _dead_until(h, now):
 
 def _file_values(r):
     return tuple(json.dumps(r.get("tags") or []) if k == "tags" else r.get(k) for k in FILE_COLS)
-
-
-def _read_mylar(m):
-    """Mylar's series and issue rows, shaped for the catalogue's upserts."""
-    series = []
-    ccols = [x[1] for x in m.execute("pragma table_info(comics)")]
-    status = "Status" if "Status" in ccols else "null"
-    cover = "nullif(ComicImageURL, '')" if "ComicImageURL" in ccols else "null"
-    for cid, name, year, pub, loc, have, total, st, url in m.execute(
-            "select ComicID, ComicName, ComicYear, ComicPublisher, ComicLocation, Have, Total, %s, %s from comics"
-            % (status, cover)):
-        series.append((str(cid), name, year, pub, loc, have, total, mylar_db._volume(m, cid), st, url))
-    cols = "IssueID, ComicID, %s, Issue_Number, Int_IssueNumber, Status, Location, IssueDate, ReleaseDate"
-    icover = ("nullif(ImageURL, '')" if "ImageURL" in [x[1] for x in m.execute("pragma table_info(issues)")]
-              else "null")
-    issues = [(str(r[0]), str(r[1])) + tuple(r[2:-1]) + (0, 0, r[-1])
-              for r in m.execute("select %s, %s from issues" % (cols % "ComicName", icover))]
-    acols = [x[1] for x in m.execute("pragma table_info(annuals)")]
-    if acols:
-        # Mylar keeps the parent series in ComicName and the annual's own title ("JLA Annual") in ReleaseComicName
-        name = ("coalesce(nullif(ReleaseComicName, ''), ComicName || ' Annual')" if "ReleaseComicName" in acols
-                else "ComicName || ' Annual'")
-        deleted = ("case when Deleted is null or Deleted = 0 or Deleted = '' then 0 else 1 end"
-                   if "Deleted" in acols else "0")
-        issues += [(str(r[0]), str(r[1])) + tuple(r[2:-1]) + (1, r[-1], None)
-                   for r in m.execute("select %s, %s from annuals" % (cols % name, deleted))]
-    return series, issues
 
 
 def _indexed(c) -> bool:
@@ -1023,10 +923,10 @@ def _missing(c, comic_id, mode, annuals_on, today):
                 c.execute("select comic_id, status, skip_annuals from series")}
     for r, annual in _candidates(c, comic_id, annuals_on):
         iid, cid, name, num, _, status, idate, rdate = r
-        d = mylar_db._effective_date(rdate, idate)
+        d = _effective_date(rdate, idate)
         if d is not None and d > today:
             continue
-        if from_disk and status == "Downloaded":  # Mylar has it, the disk doesn't
+        if from_disk and status == "Downloaded":  # recorded as had, but not on disk
             status = MISSING_FILE
         if status == "Snatched":
             status = "Wanted"
@@ -1071,62 +971,27 @@ def _volume(c, comic_id):
     return r[0] if r else None
 
 
-def import_formats_once(cat: Catalogue, mylar_path: str, feed) -> None:
-    """At startup: each series' format from Mylar, once. A failure is said in the feed and tried at the next start."""
-    if cat.settings_get("formats_imported", False):
-        return
-    try:
-        n = cat.import_formats(mylar_path)
-    except CatalogueError as e:
-        feed.add("catalogue", "Couldn't read formats from Mylar: %s" % e, level="error")
-        return
-    cat.settings_set("formats_imported", True)
-    feed.add("catalogue", "Formats read from Mylar for %d series" % n)
-
-
 class CatalogueRefresh:
-    """Keeps the catalogue current: a sync from Mylar every `sync_every` seconds and, every `cv_every` seconds,
-    a ComicVine check of up to `batch` due series. tick() does one round; start() runs rounds on a thread."""
+    """Keeps the catalogue current: every `cv_every` seconds, a ComicVine check of up to `batch` due series.
+    tick() does one round; start() runs rounds on a thread."""
 
-    def __init__(self, cat: Catalogue, mylar_path: str, cv, feed, sync_every: float = 120, cv_every: float = 600,
-                 batch: int = 20, clock=time.time, today=lambda: datetime.date.today().isoformat(),
-                 position=lambda: 1, roots=lambda: ()):
-        self.cat, self.mylar_path, self.cv, self.feed = cat, mylar_path, cv, feed
+    def __init__(self, cat: Catalogue, cv, feed, cv_every: float = 600, batch: int = 20, clock=time.time,
+                 today=lambda: datetime.date.today().isoformat(), roots=lambda: ()):
+        self.cat, self.cv, self.feed = cat, cv, feed
         self.roots = roots  # library folders, for trades a Collect series adds
-        self.position = position  # switchover: at 3 Mylar is off, so there's nothing to sync from
-        self.sync_every, self.cv_every, self.batch = sync_every, cv_every, batch
+        self.cv_every, self.batch = cv_every, batch
         self.clock, self.today = clock, today
-        self._last_sync = self._last_cv = None
-        self._sync_error = None
+        self._last_cv = None
         self._cv = "ok"  # status() says "off" while there's no key
         self._cv_added = 0
         self._lock = threading.Lock()
 
     def tick(self):
         now = self.clock()
-        if self._last_sync is None or now - self._last_sync >= self.sync_every:
-            self._last_sync = now
-            self._sync()
         if comicvine.ready(self.cv) and (self._last_cv is None or now - self._last_cv >= self.cv_every):
             self._last_cv = now
             self._cv_pass(now)
             self._trades_pass(now)
-
-    def _sync(self):
-        if self.position() >= 3:
-            self._sync_error = "off (switchover position 3)"
-            return
-        try:
-            self.cat.sync_from_mylar(self.mylar_path)
-        except CatalogueError as e:
-            msg = str(e)
-            if msg != self._sync_error:
-                self.feed.add("catalogue", "Mylar sync failed: %s" % msg, level="error")
-            self._sync_error = msg
-            return
-        if self._sync_error is not None:
-            self.feed.add("catalogue", "Mylar sync working again")
-        self._sync_error = None
 
     def _cv_pass(self, now):
         try:
@@ -1221,11 +1086,10 @@ class CatalogueRefresh:
         try:
             counts = self.cat.counts()
             due = len(self.cat.due_for_refresh(self.clock(), self.today(), 10 ** 9)) if comicvine.ready(self.cv) else 0
-            synced = self.cat.synced_at()
         except CatalogueError as e:
-            counts, due, synced = {"series": None, "issues": None}, 0, None
+            counts, due = {"series": None, "issues": None}, 0
             log.warning("Catalogue status unreadable: %s", e)
-        return dict(synced_at=synced, sync_error=self._sync_error, series=counts["series"],
+        return dict(series=counts["series"],
                     issues=counts["issues"], cv=self._cv if comicvine.ready(self.cv) else "off", cv_due=due, cv_added=self._cv_added)
 
     def start(self):

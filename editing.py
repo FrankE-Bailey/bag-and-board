@@ -1,6 +1,6 @@
-"""Catalogue editing (switchover position 3): issue Wanted/Skipped, pause, skip annuals, and series details.
+"""Catalogue editing: issue Wanted/Skipped, pause, skip annuals, and series details.
 
-Every action is checked, written through the catalogue (which also locks out the Mylar sync), and journalled as
+Every action is checked, written through the catalogue, and journalled as
 one "edit" batch that Filing history can undo.
 """
 import os
@@ -10,7 +10,6 @@ import threading
 from catalogue import FORMATS, PAUSED, TRADES_SETTINGS, CatalogueError
 from library_index import _key
 
-CLOSED = "Editing opens at position 3"
 FLAGS = ("paused", "skip_annuals", "trades")
 DETAILS = ("name", "year", "publisher", "location", "format")
 LABELS = dict(name="name", year="start year", publisher="publisher", location="folder", format="format")
@@ -26,8 +25,8 @@ class EditError(Exception):
 
 
 class Editor:
-    def __init__(self, cat, journal, position, roots, wake=lambda: None):
-        self.cat, self.journal, self.position, self.roots, self.wake = cat, journal, position, roots, wake
+    def __init__(self, cat, journal, roots, wake=lambda: None):
+        self.cat, self.journal, self.roots, self.wake = cat, journal, roots, wake
         self.lock = threading.Lock()  # one edit at a time, so two folder edits can't both pass the shared check
 
     # --- issues ----------------------------------------------------------
@@ -79,8 +78,6 @@ class Editor:
 
     # --- helpers ---------------------------------------------------------
     def _open(self, comic_id):
-        if self.position() < 3:
-            raise EditError(409, CLOSED)
         if self.cat.series_detail(comic_id) is None:
             raise EditError(404, "No such series")
         return self.cat.series_label(comic_id)

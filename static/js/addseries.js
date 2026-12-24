@@ -1,4 +1,4 @@
-// Add series: search ComicVine by name and add the chosen volume, with its format (Mylar adds it below position 3).
+// Add series: search ComicVine by name and add the chosen volume, with its format (added from ComicVine).
 import {FORMATS} from "./trades.js";
 import {el, api} from "./core.js";
 

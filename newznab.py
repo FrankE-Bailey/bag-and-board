@@ -46,7 +46,7 @@ class Indexer:
     enabled: bool = True
 
 
-USER_AGENT = "mylar-airdcpp/1.0"  # Cloudflare, in front of most indexers, refuses Python's default with a 403
+USER_AGENT = "bag-and-board/1.0"  # Cloudflare, in front of most indexers, refuses Python's default with a 403
 
 
 def _urllib_http(url, headers):

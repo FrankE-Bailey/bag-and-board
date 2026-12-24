@@ -7,9 +7,9 @@ import unittest
 from activity import Activity
 from airdcpp import AirDCError, Bundle
 from downloads import DownloadManager
-from mylar_api import MylarApiError
 from sources import DCSource, Hit, Progress, SourceError, folder_key
 from tests.fakes import make_fixture_db
+from tests.fixture_catalogue import seed
 
 
 class FakeAir:
@@ -26,25 +26,6 @@ class FakeAir:
     def bundles(self):
         return list(self.bundle_list)
 
-
-class FakeMylar:
-    def __init__(self):
-        self.calls = []
-        self.fail_times = 0
-        self.rechecks = []
-
-    def recheck_files(self, comic_id):
-        self.rechecks.append(comic_id)
-        return "null"
-
-    def force_process(self, folder, filename, issue_id, comic_id):
-        if getattr(self, "reject", False):
-            raise MylarApiError("Issue not found", unreachable=False)
-        if self.fail_times:
-            self.fail_times -= 1
-            raise MylarApiError("Mylar not reachable", unreachable=True)
-        self.calls.append((folder, filename, issue_id, comic_id))
-        return "Successfully submitted request for post-processing for " + filename
 
 
 class FakeRunner:
@@ -87,17 +68,41 @@ class Set:
         return next((s for s in self.srcs if s.name == name), None)
 
 
+class FakeFiler:
+    """Files by emptying the staging folder (filed), or holds it the way the real one does."""
+    def __init__(self, staging):
+        self.staging, self.calls, self.hold = staging, [], None
+
+    def file(self, issue_id, comic_id, annual, upgrade_from=None, source=""):
+        import filing
+        self.calls.append((issue_id, comic_id, annual, upgrade_from, source))
+        sub = os.path.join(self.staging, issue_id)
+        if self.hold:
+            with open(os.path.join(sub, filing.HOLD_MARK), "w", encoding="utf-8") as f:
+                f.write(self.hold)
+            return filing.Outcome("held", self.hold, [])
+        for n in os.listdir(sub):
+            os.remove(os.path.join(sub, n))
+        os.rmdir(sub)
+        return filing.Outcome("filed", "filed as Series A 002 (2020).cbz in Pub A\\Series A", ["x"])
+
+
+
 class TestDownloads(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.staging = os.path.join(self.tmp.name, "staging")
         os.makedirs(self.staging)
-        self.db = os.path.join(self.tmp.name, "mylar.db")
+        self.db = os.path.join(self.tmp.name, "fixture.db")
         make_fixture_db(self.db)
-        self.air, self.mylar, self.runner = FakeAir(), FakeMylar(), FakeRunner()
+        self.air, self.runner = FakeAir(), FakeRunner()
+        import catalogue
+        self.cat = catalogue.Catalogue(os.path.join(self.tmp.name, "app.db"))
+        seed(self.cat, self.db)
+        self.filer = FakeFiler(self.staging)
         self.now = 1000.0
-        self.dm = DownloadManager(self.air, self.mylar, self.runner, self.staging, self.db, poll=0.01,
-                                  clock=lambda: self.now)
+        self.dm = DownloadManager(self.air, self.runner, self.staging, poll=0.01, clock=lambda: self.now,
+                                  filer=self.filer, store=self.cat)
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -120,16 +125,16 @@ class TestDownloads(unittest.TestCase):
         self.assertEqual((item["series"], item["number"], item["state"], item["filed"]),
                          ("Series A", "2", "queued", False))
 
-    def test_finished_bundle_triggers_force_process_once(self):
+    def test_finished_bundle_filed_once(self):
         self.dm.queue("j1", ["1:R1"])
         self.air.bundle_list = [Bundle(id=1, name="x", target=os.path.join(self.sub(), "Series A 002 (2020).cbz"),
                                        state="queued", progress=0.0, error=None)]
         self.dm.tick()
-        self.assertEqual(self.mylar.calls, [])
+        self.assertEqual(self.filer.calls, [])
         self.finish()
         self.dm.tick()
         self.dm.tick()
-        self.assertEqual(self.mylar.calls, [(self.sub(), "Series A 002 (2020).cbz", "a2", "A")])
+        self.assertEqual(self.filer.calls, [("a2", "A", False, None, "dc")])
         item = self.dm.items()[0]
         self.assertTrue(item["filed"])
         self.assertEqual(item["state"], "finished")
@@ -143,7 +148,7 @@ class TestDownloads(unittest.TestCase):
         self.dm.tick()  # nothing changed: the time stays
         self.assertEqual(self.dm.items()[0]["since"], 1_766_000_000.0)
         self.finish()
-        self.dm.tick()  # finished, then handed to Mylar
+        self.dm.tick()  # finished, then filed
         self.assertEqual(self.dm.items()[0]["since"], 1_766_000_090.0)
 
     def test_failed_bundle_reports_error(self):
@@ -152,19 +157,7 @@ class TestDownloads(unittest.TestCase):
         self.dm.tick()
         item = self.dm.items()[0]
         self.assertEqual((item["state"], item["error"]), ("failed", "Disk full"))
-        self.assertEqual(self.mylar.calls, [])
-
-    def test_mylar_down_retries(self):
-        self.dm.queue("j1", ["1:R1"])
-        self.finish()
-        self.mylar.fail_times = 1
-        self.dm.tick()
-        item = self.dm.items()[0]
-        self.assertFalse(item["filed"])
-        self.assertIn("will retry", item["mylar_msg"])
-        self.dm.tick()
-        self.assertTrue(self.dm.items()[0]["filed"])
-        self.assertEqual(len(self.mylar.calls), 1)
+        self.assertEqual(self.filer.calls, [])
 
     def test_orphan_staging_processed_on_start(self):
         os.makedirs(self.sub("aa1"))
@@ -172,9 +165,9 @@ class TestDownloads(unittest.TestCase):
         os.makedirs(self.sub("a3"))
         open(os.path.join(self.sub("a3"), "notes.txt"), "wb").close()
         self.dm.tick()
-        self.assertEqual(self.mylar.calls, [(self.sub("aa1"), "Series A Annual 001.cbz", "aa1", "A")])
+        self.assertEqual(self.filer.calls, [("aa1", "A", True, None, "")])
         self.dm.tick()
-        self.assertEqual(len(self.mylar.calls), 1)
+        self.assertEqual(len(self.filer.calls), 1)
 
     def test_orphan_with_active_bundle_waits(self):
         os.makedirs(self.sub("a3"))
@@ -182,7 +175,7 @@ class TestDownloads(unittest.TestCase):
         self.air.bundle_list = [Bundle(id=9, name="x", target=os.path.join(self.sub("a3"), "Series A 003.cbz"),
                                        state="downloading", progress=0.5, error=None)]
         self.dm.tick()
-        self.assertEqual(self.mylar.calls, [])
+        self.assertEqual(self.filer.calls, [])
 
     def test_download_expired_instance(self):
         self.air.fail = AirDCError("expired", "Search expired")
@@ -204,17 +197,6 @@ class TestDownloads(unittest.TestCase):
         self.dm.tick()
         self.assertTrue(self.dm.queue("j1", ["1:R2"])[0]["ok"])
 
-    def test_mylar_rejection_not_retried(self):
-        self.dm.queue("j1", ["1:R1"])
-        self.finish()
-        self.mylar.reject = True
-        self.dm.tick()
-        self.dm.tick()
-        item = self.dm.items()[0]
-        self.assertEqual(item["state"], "failed")
-        self.assertIn("Issue not found", item["error"])
-        self.assertFalse(item["filed"])
-
     def test_unknown_pick(self):
         res = self.dm.queue("j1", ["1:nope"])
         self.assertFalse(res[0]["ok"])
@@ -231,12 +213,11 @@ class TestDownloads(unittest.TestCase):
 
 
     def file_it(self):
-        """Queue #2, let it finish and be handed to Mylar, then Mylar moves the file out of staging."""
+        """Queue #2, let it finish and be filed (the filer empties the staging folder)."""
         self.dm.queue("j1", ["1:R1"])
         self.finish()
         self.dm.tick()
         self.assertTrue(self.dm.items()[0]["filed"])
-        os.remove(os.path.join(self.sub(), "Series A 002 (2020).cbz"))
         self.air.bundle_list = []  # AirDC++ drops a finished bundle from its queue
 
     def test_filed_item_cleared_after_five_minutes(self):
@@ -247,18 +228,8 @@ class TestDownloads(unittest.TestCase):
         self.now += 2
         self.dm.tick()
         self.assertEqual(self.dm.items(), [])
-        self.assertFalse(os.path.exists(self.sub()))  # the empty staging folder goes too
-        self.assertEqual(self.mylar.calls, [(self.sub(), "Series A 002 (2020).cbz", "a2", "A")])  # not re-filed
-
-    def test_filed_item_kept_while_file_still_in_staging(self):
-        # Mylar didn't move it: keep the row so the problem stays visible, and don't hand it over again
-        self.dm.queue("j1", ["1:R1"])
-        self.finish()
-        self.dm.tick()
-        self.now += 600
-        self.dm.tick()
-        self.assertEqual(len(self.dm.items()), 1)
-        self.assertEqual(len(self.mylar.calls), 1)
+        self.assertFalse(os.path.exists(self.sub()))
+        self.assertEqual(len(self.filer.calls), 1)  # not re-filed
 
     def test_failed_item_not_cleared(self):
         self.dm.queue("j1", ["1:R1"])
@@ -269,211 +240,11 @@ class TestDownloads(unittest.TestCase):
         self.assertEqual([i["state"] for i in self.dm.items()], ["failed"])
 
 
-    # --- workarounds for files Mylar won't take --------------------------
-    def set_db(self, sql, *args):
-        c = sqlite3.connect(self.db)
-        c.execute(sql, args)
-        c.commit()
-        c.close()
-
-    def test_dotted_date_tidied_before_handoff(self):
-        # Mylar reads "(1990.06)" as the issue number; hand it "(1990)" instead
-        self.dm.queue("j1", ["1:R1"])
-        self.finish(name="Series A 002 (2020.06) (c2c).cbr")
-        self.dm.tick()
-        self.assertEqual(self.mylar.calls, [(self.sub(), "Series A 002 (2020) (c2c).cbr", "a2", "A")])
-        self.assertEqual(os.listdir(self.sub()), ["Series A 002 (2020) (c2c).cbr"])
-
-    def test_bare_date_tidied_before_handoff(self):
-        # "Series A 002 - 202006" is read as series "Series A 002", issue #202006; hand it "(2020)" instead
-        self.dm.queue("j1", ["1:R1"])
-        self.finish(name="Series A 002 - 202006.cbz")
-        self.dm.tick()
-        self.assertEqual(self.mylar.calls, [(self.sub(), "Series A 002 (2020).cbz", "a2", "A")])
-        self.assertEqual(os.listdir(self.sub()), ["Series A 002 (2020).cbz"])
-
-    def test_bare_year_month_not_mistaken_inside_other_numbers(self):
-        from downloads import _tidy
-        for name in ("Series A 202006.cbz", "Series A 002 - 2020061.cbz", "2000 AD 002 - 198713.cbz"):
-            open(os.path.join(self.tmp.name, name), "w").close()
-            self.assertEqual(_tidy(self.tmp.name, name), name)
-
-    def handed_over_but_not_taken(self):
-        self.library = os.path.join(self.tmp.name, "library", "Series A")
-        self.set_db("update comics set ComicLocation=? where ComicID='A'", self.library)
-        self.dm.queue("j1", ["1:R1"])
-        self.finish()
-        self.dm.tick()
-        self.air.bundle_list = []
-
-    def test_rescan_fallback_when_mylar_leaves_the_file(self):
-        self.handed_over_but_not_taken()
-        self.now += 599
-        self.dm.tick()
-        self.assertEqual(self.mylar.rechecks, [])
-        self.now += 2
-        self.dm.tick()
-        self.assertEqual(os.listdir(self.library), ["Series A 002 (2020).cbz"])
-        self.assertEqual(self.mylar.rechecks, ["A"])
-        self.assertFalse(os.path.exists(self.sub()))
-        self.dm.tick()
-        self.assertEqual(self.mylar.rechecks, ["A"])  # only once
-        self.set_db("update issues set Status='Downloaded' where IssueID='a2'")
-        self.now += 61
-        self.dm.tick()
-        self.assertEqual(self.dm.items(), [])  # filed by the rescan, so it clears
-
-    def test_rescan_fallback_reads_folder_from_store(self):
-        # with the app's catalogue, the series folder comes from it, not from a fresh look at Mylar's DB
-        import catalogue
-        self.library = os.path.join(self.tmp.name, "library", "Series A")
-        self.set_db("update comics set ComicLocation=? where ComicID='A'", self.library)
-        cat = catalogue.Catalogue(os.path.join(self.tmp.name, "app.db"))
-        cat.sync_from_mylar(self.db)
-        self.set_db("update comics set ComicLocation=? where ComicID='A'", os.path.join(self.tmp.name, "elsewhere"))
-        self.dm = DownloadManager(self.air, self.mylar, self.runner, self.staging, self.db, poll=0.01,
-                                  clock=lambda: self.now, store=cat)
-        self.dm.queue("j1", ["1:R1"])
-        self.finish()
-        self.dm.tick()
-        self.air.bundle_list = []
-        self.now += 601
-        self.dm.tick()
-        self.assertEqual(os.listdir(self.library), ["Series A 002 (2020).cbz"])
-
-    def test_rescan_fallback_not_recognised_shows_failed(self):
-        self.handed_over_but_not_taken()
-        self.now += 601
-        self.dm.tick()
-        self.now += 61
-        self.dm.tick()
-        item = self.dm.items()[0]
-        self.assertEqual(item["state"], "failed")
-        self.assertIn("rescan", item["error"])
-
-    def test_rescan_fallback_never_overwrites(self):
-        self.handed_over_but_not_taken()
-        os.makedirs(self.library)
-        with open(os.path.join(self.library, "Series A 002 (2020).cbz"), "wb") as f:
-            f.write(b"a different scan")
-        self.now += 601
-        self.dm.tick()
-        self.assertEqual(self.mylar.rechecks, [])
-        self.assertEqual(os.listdir(self.sub()), ["Series A 002 (2020).cbz"])
-        item = self.dm.items()[0]
-        self.assertEqual(item["state"], "failed")
-        self.assertIn("already", item["error"])
-
-    def test_rescan_fallback_drops_an_identical_duplicate(self):
-        # the same file was downloaded again; the series folder already holds it byte for byte
-        self.handed_over_but_not_taken()
-        os.makedirs(self.library)
-        open(os.path.join(self.library, "Series A 002 (2020).cbz"), "wb").close()
-        self.now += 601
-        self.dm.tick()
-        self.assertFalse(os.path.exists(self.sub()))  # staged copy removed
-        self.assertEqual(os.listdir(self.library), ["Series A 002 (2020).cbz"])
-        self.assertEqual(self.mylar.rechecks, ["A"])
-        self.assertNotEqual(self.dm.items()[0]["state"], "failed")
-        self.set_db("update issues set Status='Downloaded' where IssueID='a2'")
-        self.now += 61
-        self.dm.tick()
-        self.assertEqual(self.dm.items(), [])
-
-
-class TestUpgrade(unittest.TestCase):
-    """Upgrade mode: a digital download replaces the scan in the series folder."""
-    NEW = "Series A 002 (2020) (digital) (Zone-Empire).cbz"
-
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.staging = os.path.join(self.tmp.name, "staging")
-        self.library = os.path.join(self.tmp.name, "lib")
-        os.makedirs(self.staging)
-        os.makedirs(self.library)
-        self.old = os.path.join(self.library, "Series A 002 (2020).cbz")
-        with open(self.old, "wb") as f:
-            f.write(b"the old scan")
-        self.db = os.path.join(self.tmp.name, "mylar.db")
-        make_fixture_db(self.db)
-        self.air, self.mylar, self.runner = FakeAir(), FakeMylar(), FakeRunner()
-        self.runner.issue = dict(self.runner.issue, status="Scan · 1400 px", upgrade_from=self.old)
-        self.now, self.height, self.recycled, self.noted = 1000.0, 3056, [], []
-        self.dm = self.manager()
-
-    def manager(self):
-        def recycle(path):
-            self.recycled.append(path)
-            os.remove(path)
-        return DownloadManager(self.air, self.mylar, self.runner, self.staging, self.db, clock=lambda: self.now,
-                               measure=lambda path: self.height, recycle=recycle,
-                               on_upgrade=lambda *a: self.noted.append(a))
-
-    def tearDown(self):
-        self.tmp.cleanup()
-
-    def sub(self):
-        return os.path.join(self.staging, "a2")
-
-    def finish(self):
-        with open(os.path.join(self.sub(), self.NEW), "wb") as f:
-            f.write(b"digital pages")
-        self.air.bundle_list = [Bundle(id=1, name=self.NEW, target=os.path.join(self.sub(), self.NEW),
-                                       state="finished", progress=1.0, error=None)]
-
-    def test_digital_download_replaces_the_scan(self):
-        self.dm.queue("j1", ["1:R1"])
-        self.finish()
-        self.dm.tick()
-        new = os.path.join(self.library, self.NEW)
-        self.assertEqual(self.recycled, [self.old])
-        self.assertEqual(sorted(os.listdir(self.library)), [self.NEW])
-        self.assertFalse(os.path.exists(self.sub()))
-        self.assertEqual(self.mylar.calls, [])  # not handed to Mylar: its duplicate check could keep the scan
-        self.assertEqual(self.mylar.rechecks, ["A"])
-        self.assertEqual(self.noted, [("a2", new, 3056, self.runner.issue["comic_id"], False)])
-        item = self.dm.items()[0]
-        self.assertTrue(item["filed"])
-        self.assertIn("replaced Series A 002 (2020).cbz", item["mylar_msg"])
-        self.dm._clear_done()
-        self.assertEqual(len(self.dm.items()), 1)  # waits for Mylar's rescan to be checked
-        c = sqlite3.connect(self.db)
-        c.execute("update issues set Status='Downloaded' where IssueID='a2'")
-        c.commit()
-        c.close()
-        self.now += 301
-        self.dm.tick()
-        self.assertEqual(self.dm.items(), [])
-
-    def test_a_download_that_is_not_digital_keeps_the_scan(self):
-        self.height = 1437
-        self.dm.queue("j1", ["1:R1"])
-        self.finish()
-        self.dm.tick()
-        self.dm.tick()
-        self.assertEqual(self.recycled, [])
-        self.assertTrue(os.path.exists(self.old))
-        self.assertTrue(os.path.exists(os.path.join(self.sub(), self.NEW)))  # kept to look at
-        item = self.dm.items()[0]
-        self.assertEqual(item["state"], "failed")
-        self.assertIn("1437 px", item["error"])
-        self.assertEqual((self.mylar.calls, self.mylar.rechecks), ([], []))
-
-    def test_an_upgrade_left_in_staging_is_still_an_upgrade_after_a_restart(self):
-        self.dm.queue("j1", ["1:R1"])
-        self.finish()
-        self.air.bundle_list = []
-        self.dm = self.manager()  # the finder restarted: the queue is gone, the staging folder isn't
-        self.dm.tick()
-        self.assertEqual(self.recycled, [self.old])
-        self.assertEqual(self.mylar.calls, [])
-        self.assertEqual(sorted(os.listdir(self.library)), [self.NEW])
-
 
 class TestWatchdog(unittest.TestCase):
     def setUp(self):
         self.now = 1000.0
-        self.dm = DownloadManager(FakeAir(), FakeMylar(), FakeRunner(), "unused", "unused", clock=lambda: self.now,
+        self.dm = DownloadManager(FakeAir(), FakeRunner(), "unused", clock=lambda: self.now,
                                   stall_after=120)
         self.release = threading.Event()
 
@@ -527,14 +298,13 @@ class TestDownloadsFromSources(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.staging = os.path.join(self.tmp.name, "staging")
         os.makedirs(self.staging)
-        self.db = os.path.join(self.tmp.name, "mylar.db")
+        self.db = os.path.join(self.tmp.name, "fixture.db")
         make_fixture_db(self.db)
-        self.air, self.mylar, self.runner = FakeAir(), FakeMylar(), FakeRunner()
+        self.air, self.runner = FakeAir(), FakeRunner()
         self.runner.names["easynews:h1"] = "Series A 002 (2020) (digital).cbz"
         self.runner.names["usenet:AltHub|g1"] = "Series A 002 (2020) (digital) (other).cbz"
         self.en, self.us, self.feed = FakeSource("easynews"), FakeSource("usenet"), Activity()
-        self.dm = DownloadManager(self.air, self.mylar, self.runner, self.staging, self.db, poll=0.01,
-                                  clock=lambda: 1000.0, feed=self.feed,
+        self.dm = DownloadManager(self.air, self.runner, self.staging, poll=0.01, clock=lambda: 1000.0, feed=self.feed,
                                   sources=Set(DCSource(self.air, 0, 0), self.en, self.us))
 
     def tearDown(self):
@@ -588,53 +358,22 @@ class TestDownloadsFromSources(unittest.TestCase):
         item = self.dm.items()[0]
         self.assertEqual((item["state"], item["progress"], item["source"]), ("downloading", 0.5, "Usenet"))
 
-class FakeFiler:
-    """Files by emptying the staging folder (filed), or holds it the way the real one does."""
-    def __init__(self, staging):
-        self.staging, self.calls, self.hold = staging, [], None
 
-    def file(self, issue_id, comic_id, annual, upgrade_from=None, source=""):
-        import filing
-        self.calls.append((issue_id, comic_id, annual, upgrade_from, source))
-        sub = os.path.join(self.staging, issue_id)
-        if self.hold:
-            with open(os.path.join(sub, filing.HOLD_MARK), "w", encoding="utf-8") as f:
-                f.write(self.hold)
-            return filing.Outcome("held", self.hold, [])
-        for n in os.listdir(sub):
-            os.remove(os.path.join(sub, n))
-        os.rmdir(sub)
-        return filing.Outcome("filed", "filed as Series A 002 (2020).cbz in Pub A\\Series A", ["x"])
-
-
-class TestFilingPositions(unittest.TestCase):
+class TestFiling(unittest.TestCase):
     tearDown, sub, finish = TestDownloads.tearDown, TestDownloads.sub, TestDownloads.finish
 
     def setUp(self):
         TestDownloads.setUp(self)
-        self.position = 2
-        self.filer = FakeFiler(self.staging)
-        self.dm = DownloadManager(self.air, self.mylar, self.runner, self.staging, self.db, poll=0.01,
-                                  clock=lambda: self.now, filer=self.filer, position=lambda: self.position)
 
-    def test_position_1_unchanged(self):
-        self.position = 1
-        self.dm.queue("j1", ["1:R1"])
-        self.finish()
-        self.dm.tick()
-        self.assertEqual(self.mylar.calls, [(self.sub(), "Series A 002 (2020).cbz", "a2", "A")])
-        self.assertEqual(self.filer.calls, [])
-
-    def test_position_2_files_through_filer(self):
+    def test_files_through_filer(self):
         self.dm.queue("j1", ["1:R1"])
         self.finish()
         self.dm.tick()
         self.assertEqual(self.filer.calls, [("a2", "A", False, None, "dc")])
-        self.assertEqual(self.mylar.calls, [])
         item = self.dm.items()[0]
         self.assertTrue(item["filed"])
         self.assertEqual(item["filed_by"], "app")
-        self.assertEqual(item["mylar_msg"], "filed as Series A 002 (2020).cbz in Pub A\\Series A")
+        self.assertEqual(item["msg"], "filed as Series A 002 (2020).cbz in Pub A\\Series A")
         self.now += 400
         self.dm.tick()
         self.assertEqual(self.dm.items(), [])  # cleared like any filed row
@@ -651,7 +390,7 @@ class TestFilingPositions(unittest.TestCase):
         self.dm.tick()
         self.assertEqual(len(self.filer.calls), 1)
 
-    def test_rar_only_folder_counts_as_finished_at_position_2(self):
+    def test_rar_only_folder_counts_as_finished(self):
         self.dm.queue("j1", ["1:R1"])
         os.makedirs(self.sub(), exist_ok=True)
         open(os.path.join(self.sub(), "x.part1.rar"), "wb").close()
@@ -661,15 +400,13 @@ class TestFilingPositions(unittest.TestCase):
 
     def test_held_folder_not_refiled(self):
         import filing
-        for pos in (1, 2, 3):
-            self.position = pos
-            os.makedirs(self.sub("aa1"), exist_ok=True)
-            open(os.path.join(self.sub("aa1"), "Series A Annual 001.cbz"), "wb").close()
-            with open(os.path.join(self.sub("aa1"), filing.HOLD_MARK), "w") as f:
-                f.write("path too long")
-            self.dm.tick()
-            self.dm.tick()
-            self.assertEqual((self.filer.calls, self.mylar.calls), ([], []), pos)
+        os.makedirs(self.sub("aa1"), exist_ok=True)
+        open(os.path.join(self.sub("aa1"), "Series A Annual 001.cbz"), "wb").close()
+        with open(os.path.join(self.sub("aa1"), filing.HOLD_MARK), "w") as f:
+            f.write("path too long")
+        self.dm.tick()
+        self.dm.tick()
+        self.assertEqual(self.filer.calls, [])
 
     def test_held_folder_after_restart_shows_held(self):
         import filing
@@ -696,22 +433,52 @@ class TestFilingPositions(unittest.TestCase):
         self.assertEqual((item["state"], item["held"]), ("failed", True))
         self.assertIn("unexpected", item["error"])
 
-    def test_orphan_at_position_2_goes_through_filer(self):
+    def test_upgrade_pick_hands_the_old_file_to_the_filer(self):
+        import downloads
+        old = "q:\\lib\\Series A 002 (2020).cbr"
+        self.runner.issue = dict(self.runner.issue, upgrade_from=old)
+        self.filer.hold = "path too long"  # held, so the staging folder (and its mark) stays to look at
+        self.dm.queue("j1", ["1:R1"])
+        with open(os.path.join(self.sub(), downloads.UPGRADE_MARK), encoding="utf-8") as f:
+            self.assertEqual(f.read(), old)
+        self.finish()
+        self.dm.tick()
+        self.assertEqual(self.filer.calls, [("a2", "A", False, old, "dc")])
+
+    def test_filed_row_kept_while_a_comic_is_still_in_staging(self):
+        import filing
+        leave = self.filer.file
+
+        def filed_but_left(issue_id, *a, **k):  # reports filed, yet the comic stays behind
+            self.filer.calls.append((issue_id,) + a)
+            return filing.Outcome("filed", "filed", ["x"])
+        self.filer.file = filed_but_left
+        self.dm.queue("j1", ["1:R1"])
+        self.finish()
+        self.dm.tick()
+        self.air.bundle_list = []
+        self.now += 10_000
+        self.dm.tick()
+        self.assertEqual([i["issue_id"] for i in self.dm.items()], ["a2"])  # the left-over file still shows
+        os.remove(os.path.join(self.sub(), "Series A 002 (2020).cbz"))
+        self.dm.tick()
+        self.assertEqual(self.dm.items(), [])
+        self.filer.file = leave
+
+    def test_orphan_goes_through_filer(self):
         os.makedirs(self.sub("a3"))
         open(os.path.join(self.sub("a3"), "Series A 003 (2020).cbz"), "wb").close()
         self.dm.tick()
         self.assertEqual(self.filer.calls, [("a3", "A", False, None, "")])
-        self.assertEqual(self.mylar.calls, [])
 
-    def test_position_read_when_filing(self):
-        self.position = 1
-        self.dm.queue("j1", ["1:R1"])
+    def test_an_upgrade_left_in_staging_is_still_an_upgrade_after_a_restart(self):
+        import downloads
+        os.makedirs(self.sub("a3"))
+        open(os.path.join(self.sub("a3"), "Series A 003 (2020) (digital).cbz"), "wb").close()
+        with open(os.path.join(self.sub("a3"), downloads.UPGRADE_MARK), "w", encoding="utf-8") as f:
+            f.write("q:\\lib\\Series A 003 (2020).cbr")
         self.dm.tick()
-        self.position = 2
-        self.finish()
-        self.dm.tick()
-        self.assertEqual(len(self.filer.calls), 1)
-        self.assertEqual(self.mylar.calls, [])
+        self.assertEqual(self.filer.calls, [("a3", "A", False, "q:\\lib\\Series A 003 (2020).cbr", "")])
 
     def test_retry_clears_hold(self):
         import filing
@@ -752,18 +519,6 @@ class TestFilingPositions(unittest.TestCase):
         self.dm.tick()
         self.assertEqual(len(self.filer.calls), 1)
 
-    def test_rescan_stuck_only_at_position_1(self):
-        self.position = 1
-        self.dm.queue("j1", ["1:R1"])
-        self.finish()
-        self.dm.tick()  # handed to Mylar, which leaves it
-        self.position = 2
-        self.now += 700
-        self.dm.tick()
-        self.assertEqual(self.mylar.rechecks, [])
-        self.assertTrue(os.path.exists(os.path.join(self.sub(), "Series A 002 (2020).cbz")))
-
-
 class TestRecycle(unittest.TestCase):
     def test_recycle_picks_file_or_folder(self):
         import downloads
@@ -784,15 +539,8 @@ class TestRecycle(unittest.TestCase):
 
 
 
-class TestRestoredRowsKeepTheirTitles(TestFilingPositions):
+class TestRestoredRowsKeepTheirTitles(TestFiling):
     """After a restart, a row rebuilt from the staging folder shows its series and number."""
-    def setUp(self):
-        TestFilingPositions.setUp(self)
-        import catalogue
-        cat = catalogue.Catalogue(os.path.join(self.tmp.name, "app.db"))
-        cat.sync_from_mylar(self.db)
-        self.dm = DownloadManager(self.air, self.mylar, self.runner, self.staging, self.db, poll=0.01,
-                                  clock=lambda: self.now, filer=self.filer, position=lambda: self.position, store=cat)
 
     def test_held_row(self):
         import filing
@@ -816,7 +564,7 @@ class TestOnQueued(TestDownloads):
     """Spec 2c: ComicVine's details are fetched when a download is queued, not when it is filed."""
     def test_called_once_per_queued_issue(self):
         got = []
-        self.dm = DownloadManager(self.air, self.mylar, self.runner, self.staging, self.db, poll=0.01,
+        self.dm = DownloadManager(self.air, self.runner, self.staging, poll=0.01,
                                   clock=lambda: self.now, on_queued=got.append)
         self.dm.queue("j1", ["1:R1"])
         self.dm.queue("j1", ["1:R1"])  # already queued: refused, not fetched again
@@ -825,6 +573,6 @@ class TestOnQueued(TestDownloads):
     def test_a_failing_hook_never_stops_the_queue(self):
         def boom(iid):
             raise RuntimeError("no")
-        self.dm = DownloadManager(self.air, self.mylar, self.runner, self.staging, self.db, poll=0.01,
+        self.dm = DownloadManager(self.air, self.runner, self.staging, poll=0.01,
                                   clock=lambda: self.now, on_queued=boom)
         self.assertTrue(self.dm.queue("j1", ["1:R1"])[0]["ok"])

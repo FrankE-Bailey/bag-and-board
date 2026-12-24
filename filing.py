@@ -216,13 +216,13 @@ class _Held(Exception):
 
 
 class Filer:
-    """Files finished downloads into the library (switchover positions 2 and 3), and does the other things that
+    """Files finished downloads into the library, and does the other things that
     move library files: the rename tool, keeping one duplicate and moving a variant. One lock serialises them all."""
 
-    def __init__(self, cat, lib, journal, staging: str, template, position, mylar=None, feed=None, recycle=None,
+    def __init__(self, cat, lib, journal, staging: str, template, feed=None, recycle=None,
                  measure=library.page_height):
         self.cat, self.lib, self.journal, self.staging = cat, lib, journal, staging
-        self.template, self.position, self.mylar = template, position, mylar
+        self.template = template
         self.feed = feed or activity.FEED
         self._recycle, self.measure = recycle, measure
         self.lock = threading.Lock()
@@ -245,14 +245,6 @@ class Filer:
             if not rel.startswith(".."):
                 return rel
         return folder
-
-    def _recheck(self, comic_id, what):
-        if self.position() != 2 or self.mylar is None:
-            return
-        try:
-            self.mylar.recheck_files(comic_id)
-        except Exception as e:  # noqa: BLE001 - Mylar being down never undoes what was filed
-            self._say(what, "filed, but asking Mylar to recheck the series failed: %s" % e, "error")
 
     def _series_folder(self, info):
         if info.get("location"):
@@ -292,8 +284,6 @@ class Filer:
                     continue
                 (filed if state == "filed" else binned).append((msg, target))
                 self._say(what, msg)
-            if filed:
-                self._recheck(comic_id, what)
             if held:
                 out = self._hold(sub, what, held)
                 out.paths = [t for _, t in filed]
@@ -382,7 +372,7 @@ class Filer:
         except Exception as e:  # noqa: BLE001 - the Recycle Bin call is a subprocess
             raise FilingError("%s: couldn't move it to the Recycle Bin: %s" % (name, e)) from None
 
-    # --- library tools (positions 2 and 3) ----------------------------------
+    # --- library tools ----------------------------------------------------
     def _rename_target(self, row):
         """The name the template gives an indexed file, or None when its issue isn't in the catalogue."""
         info = self.cat.filing_info(row["comic_id"], row["issue_id"], row["annual"])
@@ -411,7 +401,7 @@ class Filer:
 
     def rename_apply(self, keys: list) -> dict:
         with self.lock:
-            batch, problems, renamed, series = None, [], 0, []
+            batch, problems, renamed = None, [], 0
             for key in keys:
                 row = self.lib.row(key)
                 if row is None or not row.get("issue_id") or row.get("variant"):
@@ -437,10 +427,6 @@ class Filer:
                     continue
                 self.lib.note(row["issue_id"], target, row.get("height"), row["comic_id"], row["annual"])
                 renamed += 1
-                if row["comic_id"] not in series:
-                    series.append(row["comic_id"])
-            for cid in series:
-                self._recheck(cid, "rename")
             if renamed:
                 self.feed.add("library", "Renamed %d file%s" % (renamed, "" if renamed == 1 else "s"))
             return dict(renamed=renamed, problems=problems, batch=batch)
@@ -467,8 +453,6 @@ class Filer:
                 except Exception as e:  # noqa: BLE001 - the Recycle Bin call is a subprocess
                     problems.append("couldn't move %s to the Recycle Bin: %s" % (os.path.basename(h["path"]), e))
             self.lib.note(row["issue_id"], row["path"], row.get("height"), row["comic_id"], row["annual"])
-            if n:
-                self._recheck(row["comic_id"], "duplicates")
             return dict(recycled=n, problems=problems, batch=batch)
 
     def move_variant(self, key: str) -> dict:
@@ -487,7 +471,6 @@ class Filer:
             self.journal.move(batch, row["path"], target)
             if row.get("issue_id"):
                 self.lib.note(row["issue_id"], target, row.get("height"), row["comic_id"], row["annual"])
-                self._recheck(row["comic_id"], "variants")
             return dict(path=target, batch=batch)
 
     def undo(self, batch_id: str) -> list:

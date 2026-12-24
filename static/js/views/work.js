@@ -15,9 +15,6 @@ const seriesName = (folder) => {
 };
 const TITLES = {"dead-ends": "Dead ends", unmatched: "Unmatched files", duplicates: "Duplicates", variants: "Variants",
                 rename: "Rename files", history: "Filing history"};
-// the switchover position: the library tools that move files need 2 or 3
-const position = () => api("/api/settings").then(s => s.switchover).catch(() => 1);
-const NEEDS_2 = "Needs switchover position 2 or 3 (Settings → Switchover): while Mylar files, it owns the library.";
 const num = (i) => (i.annual ? "Annual #" : "#") + i.number;
 const open = async (path) => { try { await api("/api/open", {path}); } catch (e) { notice(e.message); } };
 const openBtn = (path) => el("button", {type: "button", text: "Open", onclick: () => open(path)});
@@ -117,11 +114,10 @@ export function render(root, params) {
 
   /* ---------- duplicates ---------- */
   async function duplicates() {
-    const [issues, pos] = await Promise.all([api("/api/library/duplicates").then(r => r.issues), position()]);
-    note.textContent = "· " + issues.length + " issues with more than one copy. " + (pos >= 2
-      ? "Keep this sends the issue's other copies to the Recycle Bin (undo it in Filing history)."
-      : "Report only — nothing is deleted while Mylar files.");
-    const keepBtn = (f, box) => pos < 2 ? null : el("button", {type: "button", text: "Keep this", onclick: async (ev) => {
+    const issues = (await api("/api/library/duplicates")).issues;
+    note.textContent = "· " + issues.length + " issues with more than one copy. " +
+      "Keep this sends the issue's other copies to the Recycle Bin (undo it in Filing history).";
+    const keepBtn = (f, box) => el("button", {type: "button", text: "Keep this", onclick: async (ev) => {
       ev.target.disabled = true;
       try {
         const r = await api("/api/duplicates/keep", {key: f.key});
@@ -148,10 +144,10 @@ export function render(root, params) {
 
   /* ---------- variants ---------- */
   async function variants() {
-    const [files, shelf, pos] = await Promise.all([api("/api/library/variants").then(r => r.files),
-                                                   api("/api/shelf").then(r => r.series), position()]);
+    const [files, shelf] = await Promise.all([api("/api/library/variants").then(r => r.files),
+                                              api("/api/shelf").then(r => r.series)]);
     const inVariants = (p) => baseName(folderOf(p)).toLowerCase() === "variants";
-    const moveBtn = (v) => pos < 2 || inVariants(v.path) ? null : el("button", {type: "button", text: "Move to Variants", onclick: async (ev) => {
+    const moveBtn = (v) => inVariants(v.path) ? null : el("button", {type: "button", text: "Move to Variants", onclick: async (ev) => {
       ev.target.disabled = true;
       try { const r = await api("/api/variants/move", {key: v.key}); ev.target.replaceWith(el("span", {class: "small st-finished", text: "moved to " + folderOf(r.path)})); }
       catch (e) { notice(e.message); ev.target.disabled = false; }
@@ -169,7 +165,6 @@ export function render(root, params) {
 
   /* ---------- rename files ---------- */
   async function rename(done) {
-    if (await position() < 2) return show(el("div", {class: "empty", text: NEEDS_2}));
     const items = (await api("/api/rename" + (params.comic_id ? "?comic_id=" + encodeURIComponent(params.comic_id) : ""))).items;
     note.textContent = "· " + (params.comic_id ? "this series" : "the whole library") + ": files whose name differs from the naming template. They stay in their folders.";
     if (!items.length) return show(done, el("div", {class: "empty", text: "Every file already has its template name."}));

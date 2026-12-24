@@ -235,14 +235,6 @@ class FakeLib:
                 {"path": path, "kind": "digital" if (height or 0) >= 2000 else "scan", "height": height})
 
 
-class FakeMylar:
-    def __init__(self):
-        self.rechecked = []
-
-    def recheck_files(self, comic_id):
-        self.rechecked.append(comic_id)
-        return "ok"
-
 
 class FilerCase(unittest.TestCase):
     def setUp(self):
@@ -265,11 +257,10 @@ class FilerCase(unittest.TestCase):
                       "release_date, annual, deleted, source) values ('i1', 'X', 'X', '1', 1, 'Wanted', '2011-06-01', "
                       "'2011-04-20', 0, 0, 'mylar')")
         c.close()
-        self.lib, self.mylar, self.feed = FakeLib(self.root), FakeMylar(), Activity()
+        self.lib, self.feed = FakeLib(self.root), Activity()
         self.journal = Journal(db, recycle=recycle)
-        self.position = 2
         self.filer = filing.Filer(self.cat, self.lib, self.journal, self.staging, lambda: filing.naming.DEFAULT_TEMPLATE,
-                                  lambda: self.position, mylar=self.mylar, feed=self.feed, recycle=recycle)
+                                  feed=self.feed, recycle=recycle)
         self.folder = os.path.join(self.root, "Image", "X", "V2011")
 
     def tearDown(self):
@@ -424,18 +415,6 @@ class TestFiler(FilerCase):
         self.assertEqual(out.state, "held")
         self.assertIn("path too long", out.message)
 
-    def test_position_2_rechecks_mylar_once(self):
-        self.stage("X 001 (2011) (digital).cbz")
-        self.stage("X 001 (2011) (VC - Greg Capullo).cbz")
-        self.file()
-        self.assertEqual(self.mylar.rechecked, ["X"])
-
-    def test_position_3_never_calls_mylar(self):
-        self.position = 3
-        self.stage("X 001 (2011) (digital).cbz")
-        self.assertEqual(self.file().state, "filed")
-        self.assertEqual(self.mylar.rechecked, [])
-
     def test_filing_and_rename_share_one_lock(self):
         self.stage("X 001 (2011) (digital).cbz")
         done = []
@@ -475,7 +454,6 @@ class TestLibraryTools(FilerCase):
         new = os.path.join(self.folder, "X 001 (2011).cbr")
         self.assertTrue(os.path.isfile(new))
         self.assertEqual(self.lib.noted[-1][:2], ("i1", new))
-        self.assertEqual(self.mylar.rechecked, ["X"])
         self.assertEqual(self.journal.batches()[0]["kind"], "rename")
         self.assertEqual(self.filer.undo(out["batch"]), [])
         self.assertTrue(os.path.isfile(os.path.join(self.folder, "X 1.cbr")))
@@ -621,10 +599,8 @@ class TestFilingNeverAltersArchives(FilerCase):
     """Hub rule: an altered download is a repack. Filing moves and renames; the bytes (and so the TTH) never change."""
     def setUp(self):
         super().setUp()
-        self.position = 3
         self.filer = filing.Filer(self.cat, self.lib, self.journal, self.staging,
-                                  lambda: filing.naming.DEFAULT_TEMPLATE, lambda: self.position, mylar=self.mylar,
-                                  feed=self.feed, recycle=self.recycle)
+                                  lambda: filing.naming.DEFAULT_TEMPLATE, feed=self.feed, recycle=self.recycle)
         real_check = filing.check
 
         def check(path, **kw):

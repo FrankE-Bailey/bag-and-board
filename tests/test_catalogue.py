@@ -7,9 +7,10 @@ import unittest
 import catalogue
 import comicvine
 from activity import Activity
-import mylar_db
+from tests import mylar_reference as mylar_db
 import store
 from tests.fakes import make_fixture_db
+from tests.fixture_catalogue import seed
 
 TODAY = "2026-11-30"
 
@@ -25,14 +26,14 @@ class CatalogueCase(unittest.TestCase):
         self.mylar = os.path.join(self.tmp.name, "mylar.db")
         make_fixture_db(self.mylar)
         self.cat = catalogue.Catalogue(os.path.join(self.tmp.name, "app.db"))
-        self.assertEqual(self.cat.sync_from_mylar(self.mylar), {"series": 2, "issues": 10})
+        self.assertEqual(seed(self.cat, self.mylar), {"series": 2, "issues": 10})
 
     def tearDown(self):
         self.tmp.cleanup()
 
 
 class TestCatalogueParity(CatalogueCase):
-    """Same fixture, same answers: the catalogue is a drop-in for mylar_db."""
+    """Same fixture, same answers as the reference queries (tests/mylar_reference.py)."""
 
     def test_list_series(self):
         for mode in ("wanted", "all"):
@@ -82,7 +83,7 @@ class TestHaveFromDisk(CatalogueCase):
         c.execute("update issues set Location = '' where IssueID = 'b1'")
         c.commit()
         c.close()
-        self.cat.sync_from_mylar(self.mylar)
+        seed(self.cat, self.mylar)
         self.assertEqual(self.missing("B"), {"b1": "Downloaded"})
 
     def test_file_on_disk_means_have(self):
@@ -161,7 +162,7 @@ class TestSharedIssueIds(CatalogueCase):
         """)
         c.commit()
         c.close()
-        self.cat.sync_from_mylar(self.mylar)
+        seed(self.cat, self.mylar)
 
     def test_both_copies_kept(self):
         for mode in ("wanted", "all"):
@@ -177,39 +178,21 @@ class TestSharedIssueIds(CatalogueCase):
         self.assertEqual(self.cat.comic_for_issue("aa1"), mylar_db.comic_for_issue(self.mylar, "aa1"))
 
     def test_resync_keeps_both(self):
-        self.cat.sync_from_mylar(self.mylar)
+        seed(self.cat, self.mylar)
         self.assertEqual(self.cat.counts()["issues"], 12)
 
 
 class TestCatalogueResync(CatalogueCase):
-    def test_resync_follows_mylar(self):
-        c = sqlite3.connect(self.mylar)
-        c.execute("update issues set Status='Downloaded', Location='Series A 002.cbz' where IssueID='a2'")
-        c.execute("delete from issues where IssueID='a3'")
-        c.execute("delete from comics where ComicID='B'")
-        c.commit()
-        c.close()
-        self.cat.sync_from_mylar(self.mylar)
-        self.assertEqual(self.cat.list_series("all", True, TODAY), mylar_db.list_series(self.mylar, "all", True, TODAY))
-        self.assertIsNone(self.cat.comic_for_issue("a3"))
-        self.assertIsNone(self.cat.comic_for_issue("b1"))
-
     def test_resync_keeps_cover_urls(self):
         conn = store.open_db(self.cat.path)
         try:
             conn.execute("update issues set cover_url='https://cv/x.jpg' where issue_id='a1'")
             conn.commit()
-            self.cat.sync_from_mylar(self.mylar)
+            seed(self.cat, self.mylar)
             self.assertEqual(conn.execute("select cover_url from issues where issue_id='a1'").fetchone()[0],
                              "https://cv/x.jpg")
         finally:
             conn.close()
-
-    def test_failed_sync_keeps_old_catalogue(self):
-        before = self.cat.list_series("all", True, TODAY)
-        with self.assertRaises(catalogue.CatalogueError):
-            self.cat.sync_from_mylar(os.path.join(self.tmp.name, "missing.db"))
-        self.assertEqual(self.cat.list_series("all", True, TODAY), before)
 
     def test_read_during_sync(self):
         # a reader on another thread while a sync runs sees whole data and no "database is locked"
@@ -228,15 +211,11 @@ class TestCatalogueResync(CatalogueCase):
         t.start()
         try:
             for _ in range(20):
-                self.cat.sync_from_mylar(self.mylar)
+                seed(self.cat, self.mylar)
         finally:
             stop.set()
             t.join()
         self.assertEqual(errors, [])
-
-    def test_synced_at(self):
-        self.assertIsNotNone(self.cat.synced_at())
-
 
 class FakeCV:
     def __init__(self, by_volume=None, fail=None):
@@ -285,13 +264,13 @@ class TestComicVineTopUp(CatalogueCase):
         c.execute("insert into issues values ('a7','A','Series A','7',7000,'Skipped',null,'2020-03-01','')")
         c.commit()
         c.close()
-        self.cat.sync_from_mylar(self.mylar)
+        seed(self.cat, self.mylar)
         self.assertEqual(plain(self.cat.missing_issues("A", "all", True, TODAY)),
                          mylar_db.missing_issues(self.mylar, "A", "all", True, TODAY))
 
     def test_resync_keeps_cv_issues(self):
         self.cat.add_cv_issues("A", [cvi("a7", "7")], now=1.0)
-        self.cat.sync_from_mylar(self.mylar)
+        seed(self.cat, self.mylar)
         self.assertEqual(self.cat.comic_for_issue("a7"), "A")
 
     def test_odd_numbers_sort_last(self):
@@ -317,13 +296,13 @@ class TestComicVineTopUp(CatalogueCase):
         c.execute("update comics set Status = case ComicID when 'B' then 'Paused' else 'Active' end")
         c.commit()
         c.close()
-        self.cat.sync_from_mylar(self.mylar)
+        seed(self.cat, self.mylar)
         self.assertEqual(self.cat.due_for_refresh(now=0.0, today=TODAY, limit=10), ["A"])
         c = sqlite3.connect(self.mylar)
         c.execute("update comics set Status = 'Active' where ComicID = 'B'")
         c.commit()
         c.close()
-        self.cat.sync_from_mylar(self.mylar)
+        seed(self.cat, self.mylar)
         self.assertEqual(self.cat.due_for_refresh(now=0.0, today=TODAY, limit=10), ["A", "B"])
 
     def test_ongoing_series_due_weekly(self):
@@ -339,20 +318,13 @@ class TestRefresh(CatalogueCase):
         self.now = 0.0
 
     def make(self, cv, mylar=None):
-        return catalogue.CatalogueRefresh(self.cat, mylar or self.mylar, cv, self.feed,
-                                          clock=lambda: self.now, today=lambda: TODAY)
+        seed(self.cat, mylar or self.mylar)
+        return catalogue.CatalogueRefresh(self.cat, cv, self.feed, clock=lambda: self.now, today=lambda: TODAY)
 
     def msgs(self):
         return [e["msg"] for e in self.feed.since(0)]
 
-    def test_refresh_skips_sync_at_position_3(self):
-        r = catalogue.CatalogueRefresh(self.cat, os.path.join(self.tmp.name, "gone.db"), None, self.feed,
-                                       clock=lambda: self.now, today=lambda: TODAY, position=lambda: 3)
-        r.tick()
-        self.assertEqual(r.status()["sync_error"], "off (switchover position 3)")
-        self.assertFalse(any("Mylar sync failed" in m for m in self.msgs()))
-
-    def test_tick_syncs_then_tops_up(self):
+    def test_tick_tops_up(self):
         cv = FakeCV({"A": [cvi("a7", "7")]})
         r = self.make(cv)
         r.tick()
@@ -423,17 +395,6 @@ class TestRefresh(CatalogueCase):
         r.tick()
         self.assertEqual(r.status()["cv"], "ok")
 
-    def test_sync_error_is_reported_then_cleared(self):
-        r = self.make(None, mylar=os.path.join(self.tmp.name, "gone.db"))
-        r.tick()
-        self.assertTrue(r.status()["sync_error"])
-        self.assertTrue(any("sync" in m.lower() for m in self.msgs()))
-        r.mylar_path = self.mylar
-        self.now += 200
-        r.tick()
-        self.assertIsNone(r.status()["sync_error"])
-
-
 if __name__ == "__main__":
     unittest.main()
 
@@ -453,7 +414,7 @@ class ReadModelCase(CatalogueCase):
         """)
         c.commit()
         c.close()
-        self.cat.sync_from_mylar(self.mylar)
+        seed(self.cat, self.mylar)
 
     def index(self, *rows):
         out = []
@@ -498,7 +459,7 @@ class TestShelf(ReadModelCase):
         c.execute("insert into issues values ('b3','B','Series B','3',3000,'Wanted',null,'2026-10-01','',null)")
         c.commit()
         c.close()
-        self.cat.sync_from_mylar(self.mylar)
+        seed(self.cat, self.mylar)
         self.assertTrue(self.shelf()["B"]["ongoing"])
 
 
@@ -579,7 +540,7 @@ class TestCovers(ReadModelCase):
         c.execute("update issues set cover_url = 'https://mine/a2.jpg' where issue_id = 'a2'")
         c.commit()
         c.close()
-        self.cat.sync_from_mylar(self.mylar)
+        seed(self.cat, self.mylar)
         self.assertEqual(self.cat.issue_cover_url("A", "a2", 0), "https://mine/a2.jpg")
         self.assertEqual(self.cat.issue_cover_url("A", "a9", 0), "https://cv/a9.jpg")
         self.assertIsNone(self.cat.issue_cover_url("A", "nope", 0))
@@ -593,7 +554,7 @@ class TestCovers(ReadModelCase):
         plain = os.path.join(self.tmp.name, "plain.db")
         make_fixture_db(plain)
         cat = catalogue.Catalogue(os.path.join(self.tmp.name, "plain-app.db"))
-        cat.sync_from_mylar(plain)
+        seed(cat, plain)
         self.assertIsNone(cat.issue_cover_url("A", "a1", 0))
 
 
@@ -738,20 +699,12 @@ class TestEdits(CatalogueCase):
         self.assertEqual(self.status("a2"), "Wanted")
         self.assertFalse(self.cat.settings_get("catalogue_edited", False))
 
-    def test_edit_sets_the_mark_and_locks_out_the_sync(self):
+    def test_edit_sets_the_mark(self):
         self.cat.set_issue_status("A", [("a3", 0)], "Skipped")  # no change: no mark
         self.assertFalse(self.cat.settings_get("catalogue_edited", False))
         self.cat.set_issue_status("A", [("a2", 0)], "Skipped")
         self.assertTrue(self.cat.settings_get("catalogue_edited", False))
-        with self.assertRaises(catalogue.CatalogueError):
-            self.cat.sync_from_mylar(self.mylar)
         self.assertEqual(self.status("a2"), "Skipped")
-
-    def test_refresh_at_position_1_leaves_edits_alone(self):
-        self.cat.set_series_fields("A", {"status": "Paused"})
-        r = catalogue.CatalogueRefresh(self.cat, self.mylar, None, Activity(), position=lambda: 1)
-        r.tick()
-        self.assertTrue(self.cat.series_detail("A")["paused"])
 
     def test_rename_series_renames_main_run_issue_names_not_annuals(self):
         got = self.cat.set_series_fields("A", {"name": "Series Alpha", "year": "2020"})
@@ -831,93 +784,9 @@ class TestAppSeries(CatalogueCase):
     def test_sync_keeps_app_series(self):
         self.cat.add_series("Z", "Series Z", "2021", "Pub Z", self.LOC, None)
         self.cat.add_cv_issues("Z", [cvi("z1", "1")], now=100.0)
-        self.cat.sync_from_mylar(self.mylar)
+        seed(self.cat, self.mylar)
         self.assertEqual(self.source("Z")[0], "app")
         self.assertEqual([i["number"] for i in self.cat.missing_issues("Z", "all", False, TODAY)], ["1"])
-
-    def test_sync_takes_over_app_series_mylar_has(self):
-        self.cat.add_series("Z", "Series Z", "2021", "Pub Z", self.LOC, None)
-        m = sqlite3.connect(self.mylar)
-        m.execute("insert into comics values ('Z', 'Series Z', '2021', 'Pub Z', 0, 0, 'q:\\Z')")
-        m.commit()
-        m.close()
-        self.cat.sync_from_mylar(self.mylar)
-        self.assertEqual(self.source("Z")[:2], (None, "q:\\Z"))
-
-
-class TestFormats(CatalogueCase):
-    """Task 1: a format per series, read once from Mylar's Type."""
-
-    def mylar_types(self, rows):
-        m = sqlite3.connect(self.mylar)
-        m.execute("alter table comics add column Type text")
-        for cid, t in rows:
-            m.execute("insert into comics (ComicID, ComicName, ComicYear, ComicPublisher, Have, Total, ComicLocation, "
-                      "Type) values (?, ?, '2020', 'Pub', 0, 1, null, ?)", (cid, "S " + cid, t))
-        m.commit()
-        m.close()
-        self.cat.sync_from_mylar(self.mylar)
-
-    def fmt(self, cid):
-        c = sqlite3.connect(self.cat.path)
-        try:
-            return c.execute("select format, format_source from series where comic_id = ?", (cid,)).fetchone()
-        finally:
-            c.close()
-
-    def test_import_maps_mylar_types(self):
-        self.mylar_types([("t", "TPB"), ("g", "GN"), ("h", "HC"), ("o", "One-Shot"), ("p", "Print"),
-                          ("d", "Digital"), ("n", None)])
-        self.assertEqual(self.cat.import_formats(self.mylar), 9)  # the fixture's A and B too
-        self.assertEqual({cid: self.fmt(cid) for cid in "tghopdnA"},
-                         {"t": ("trade", "mylar"), "g": ("gn", "mylar"), "h": ("hc", "mylar"), "o": ("oneshot", "mylar"),
-                          "p": ("issues", "mylar"), "d": ("issues", "mylar"), "n": ("issues", "mylar"),
-                          "A": ("issues", "mylar")})
-
-    def test_import_skips_series_you_set(self):
-        self.mylar_types([("t", "TPB")])
-        c = sqlite3.connect(self.cat.path)
-        c.execute("update series set format = 'issues', format_source = 'you' where comic_id = 't'")
-        c.commit()
-        c.close()
-        self.cat.import_formats(self.mylar)
-        self.assertEqual(self.fmt("t"), ("issues", "you"))
-
-    def test_import_runs_on_an_edited_catalogue(self):
-        self.mylar_types([("t", "TPB")])
-        self.cat.set_series_fields("A", {"name": "Renamed A"})
-        before = self.cat.series_detail("A")
-        self.cat.import_formats(self.mylar)
-        self.assertEqual(self.fmt("t"), ("trade", "mylar"))
-        after = self.cat.series_detail("A")
-        self.assertEqual({k: v for k, v in after.items() if k not in ("format", "trades")},
-                         {k: v for k, v in before.items() if k not in ("format", "trades")})
-
-    def test_missing_mylar_db_raises(self):
-        with self.assertRaises(catalogue.CatalogueError):
-            self.cat.import_formats(os.path.join(self.tmp.name, "nope.db"))
-
-    def test_detail_and_shelf_carry_format_and_trades(self):
-        d = self.cat.series_detail("A")
-        self.assertEqual((d["format"], d["trades"]), ("issues", "show"))
-        row = next(r for r in self.cat.shelf(TODAY, True) if r["comic_id"] == "A")
-        self.assertEqual((row["format"], row["trades"]), ("issues", "show"))
-
-    def test_import_once(self):
-        self.mylar_types([])
-        feed = Activity()
-        catalogue.import_formats_once(self.cat, self.mylar, feed)
-        self.assertTrue(self.cat.settings_get("formats_imported", False))
-        catalogue.import_formats_once(self.cat, os.path.join(self.tmp.name, "nope.db"), feed)  # already done: no read
-        lines = [e["msg"] for e in feed.since(0)]
-        self.assertEqual(len(lines), 1)
-        self.assertIn("Formats read from Mylar for", lines[0])
-
-    def test_import_once_failure_says_so_and_retries_later(self):
-        feed = Activity()
-        catalogue.import_formats_once(self.cat, os.path.join(self.tmp.name, "nope.db"), feed)
-        self.assertFalse(self.cat.settings_get("formats_imported", False))
-        self.assertIn("Couldn't read formats from Mylar", feed.since(0)[0]["msg"])
 
 
 class TestTradeIssueDicts(CatalogueCase):
@@ -999,8 +868,8 @@ class TestTradesLookup(CatalogueCase):
         c.close()
 
     def refresh(self, cv):
-        r = catalogue.CatalogueRefresh(self.cat, self.mylar, cv, self.feed, clock=lambda: 1000.0, today=lambda: TODAY,
-                                       position=lambda: 3, roots=lambda: (self.tmp.name,))
+        r = catalogue.CatalogueRefresh(self.cat, cv, self.feed, clock=lambda: 1000.0, today=lambda: TODAY,
+                                       roots=lambda: (self.tmp.name,))
         r._trades_pass(1000.0)
         return r
 

@@ -1,14 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {POSITIONS, describeBatch, undoLines} from "../../static/js/filing.js";
-
-test("POSITIONS follow the spec's switchover table", () => {
-  assert.deepEqual(POSITIONS.map((p) => p.n), [1, 2, 3]);
-  assert.deepEqual(POSITIONS.map((p) => p.title), ["Mylar files (start here)", "App files", "Mylar off"]);
-  assert.equal(POSITIONS[0].who, "Mylar, via forceProcess and today's 10-minute fallback");
-  assert.equal(POSITIONS[1].mylar, "Running, and told to recheck so it stays in step");
-  assert.equal(POSITIONS[2].mylar, "Not contacted");
-});
+import {describeBatch, undoLines} from "../../static/js/filing.js";
 
 test("describeBatch", () => {
   const e = (n) => Array.from({length: n}, () => ({op: "move", src: "a", dst: "b"}));
@@ -26,16 +18,6 @@ test("undoLines", () => {
   assert.deepEqual(undoLines([]), ["Undone."]);
   assert.deepEqual(undoLines(["Restore q:\\a.cbr from the Recycle Bin", "q:\\b.cbz has changed since; left as it is"]),
                    ["Undone, except:", "Restore q:\\a.cbr from the Recycle Bin", "q:\\b.cbz has changed since; left as it is"]);
-});
-
-test("queue wording never names Mylar once it's switched off", async () => {
-  const {handOff, switchoverDone} = await import("../../static/js/filing.js");
-  assert.equal(handOff(true), "filing…");
-  assert.equal(handOff(false), "handing to Mylar…");
-  assert.equal(switchoverDone(3, true), "Bag & Board runs on its own: it searches, downloads, files and adds series itself.");
-  assert.equal(switchoverDone(3, false), null);  // positions 1 and 2 still open: show the table
-  assert.equal(switchoverDone(2, true), null);
-  assert.doesNotMatch(switchoverDone(3, true), /Mylar/);
 });
 
 test("filing history names import batches by their title", async () => {

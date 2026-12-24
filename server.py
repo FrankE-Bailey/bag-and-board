@@ -1,4 +1,4 @@
-"""Mylar <-> AirDC++ missing-issue finder: HTTP server (JSON API + static page)."""
+"""Bag & Board: HTTP server (JSON API + static page)."""
 import datetime
 import json
 import logging
@@ -21,11 +21,10 @@ import scoring
 import source_set
 import catalogue as catalogue_mod
 import trades
-from catalogue import DEAD_END, CatalogueError, import_formats_once
+from catalogue import DEAD_END, CatalogueError
 from editing import EditError, Editor
 import comicvine
 from comicvine import ComicVineBusy, ComicVineError
-from mylar_api import MylarApiError
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATIC = os.path.join(HERE, "static")
@@ -48,7 +47,6 @@ CONTENT_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; c
                  ".jpeg": "image/jpeg", ".png": "image/png", ".gif": "image/gif", ".webp": "image/webp",
                  ".ico": "image/x-icon"}
 CHUNK = 1 << 20
-SWITCHOVER = (1, 2, 3)  # 1: Mylar files; 2: the app files and Mylar rechecks; 3: Mylar is off
 
 
 def content_type(path):
@@ -69,16 +67,10 @@ class ApiError(Exception):
         self.status = status
 
 
-def make_server(cfg, airdc, mylar_api, runner, downloads, host="127.0.0.1", port=None, feed=None, library=None,
-                catalogue=None, refresh=None, covers=None, cv=None, open_file=None, sources=None, position=None,
+def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed=None, library=None,
+                catalogue=None, refresh=None, covers=None, cv=None, open_file=None, sources=None,
                 filer=None, journal=None, editor=None, backup=None, details=None):
     feed = feed or activity.FEED
-    if position is None:
-        def position():
-            try:
-                return catalogue.settings_get("switchover", 1) if catalogue is not None else 1
-            except CatalogueError:
-                return 1
     run_id = secrets.token_hex(4)  # changes on every start, so an open page can tell the finder restarted
     health_cache = {"t": 0.0, "v": None}
     health_lock = threading.Lock()
@@ -90,20 +82,12 @@ def make_server(cfg, airdc, mylar_api, runner, downloads, host="127.0.0.1", port
         with health_lock:
             if not force and health_cache["v"] and time.monotonic() - health_cache["t"] < 15:
                 return health_cache["v"]
-        err = refresh.status().get("sync_error") if refresh is not None else None
-        if err and position() < 3:  # at position 3 the Mylar sync is off on purpose
-            cat = "Mylar sync failed: %s" % err
-        else:
-            try:
-                cat_call("list_series", "wanted", cfg.annuals_on, today())
-                cat = "ok"
-            except ApiError as e:
-                cat = str(e)
-        if position() >= 3:
-            mylar = "off"  # switched over: nothing asks Mylar anything
-        else:
-            mylar = "ok" if mylar_api.ping() else "unreachable"
-        v = {"catalogue": cat, "mylar_api": mylar, "airdcpp": airdc.status()}
+        try:
+            cat_call("list_series", "wanted", cfg.annuals_on, today())
+            cat = "ok"
+        except ApiError as e:
+            cat = str(e)
+        v = {"catalogue": cat, "airdcpp": airdc.status()}
         if sources is not None:
             v["sources"] = sources.statuses()
         with health_lock:
@@ -244,16 +228,10 @@ def make_server(cfg, airdc, mylar_api, runner, downloads, host="127.0.0.1", port
             fmt = body.get("format")
             if fmt is not None and fmt not in catalogue_mod.FORMATS:
                 raise ApiError(400, "format is one of %s" % ", ".join(catalogue_mod.FORMATS))
-            if position() >= 3:
-                try:
-                    return {"ok": True, "message": trades.add_from_cv(cv, catalogue, roots(), vid, fmt, feed)}
-                except trades.AddError as e:
-                    raise ApiError(e.status, str(e))
             try:
-                msg = mylar_api.add_comic(vid)
-            except MylarApiError as e:
-                raise ApiError(502, str(e))
-            return {"ok": True, "message": msg}
+                return {"ok": True, "message": trades.add_from_cv(cv, catalogue, roots(), vid, fmt, feed)}
+            except trades.AddError as e:
+                raise ApiError(e.status, str(e))
         if path == "/api/backups" and method in ("GET", "POST"):
             if backup is None:
                 raise ApiError(503, "Backups aren't set up")
@@ -268,9 +246,8 @@ def make_server(cfg, airdc, mylar_api, runner, downloads, host="127.0.0.1", port
             return {"display": cat_call("settings_get", "display", DISPLAY_DEFAULT), "fields": FIELDS,
                     "library_roots": roots(), "comicvine": comicvine.ready(cv), "comicvine_from": cv_from(),
                     "rules": cat_call("settings_get", "rules", scoring.DEFAULT_RULES), "rule_types": list(scoring.TYPES),
-                    "switchover": position(), "naming": cat_call("settings_get", "naming", naming.DEFAULT_TEMPLATE),
+                    "naming": cat_call("settings_get", "naming", naming.DEFAULT_TEMPLATE),
                     "naming_default": naming.DEFAULT_TEMPLATE,
-                    "catalogue_edited": bool(cat_call("settings_get", "catalogue_edited", False)),
                     "backup_dir": backup.folder_fn() if backup else None,
                     "fetch_details": bool(cat_call("settings_get", "fetch_details", True))}
         if method == "POST" and path == "/api/naming/preview":
@@ -279,17 +256,6 @@ def make_server(cfg, airdc, mylar_api, runner, downloads, host="127.0.0.1", port
             return set_cv_key(body)
         if method == "POST" and path == "/api/settings":
             out = {}
-            if isinstance(body, dict) and "switchover" in body:
-                pos = body["switchover"]
-                if type(pos) is not int or pos not in SWITCHOVER:
-                    raise ApiError(400, "switchover must be 1, 2 or 3")
-                if pos < 3 and cat_call("settings_get", "catalogue_edited", False):
-                    raise ApiError(409, "Your edits would be overwritten by Mylar's")
-                cat_call("settings_set", "switchover", pos)
-                with health_lock:
-                    health_cache["v"] = None
-                feed.add("catalogue", "Switchover position %d" % pos)
-                out["switchover"] = pos
             if isinstance(body, dict) and "naming" in body:
                 try:
                     naming.validate(body["naming"])
@@ -345,7 +311,7 @@ def make_server(cfg, airdc, mylar_api, runner, downloads, host="127.0.0.1", port
         return {"old": name, "new": naming.render(template, values, os.path.splitext(name)[1])}
 
     def cv_from():
-        """Where the ComicVine key in use comes from: "settings" (typed here), "app" (config.ini), "mylar", or ""."""
+        """Where the ComicVine key in use comes from: "settings" (typed here), "app" (config.ini) or ""."""
         if cat_call("settings_get", "comicvine_key", ""):
             return "settings"
         return getattr(cfg, "comicvine_from", "") if getattr(cfg, "comicvine_key", "") else ""
@@ -373,12 +339,10 @@ def make_server(cfg, airdc, mylar_api, runner, downloads, host="127.0.0.1", port
         return {"comicvine": comicvine.ready(cv), "comicvine_from": cv_from()}
 
     def route_filing(method, path, q, body):
-        """The library tools (positions 2 and 3), the undo journal and Retry filing."""
+        """The library tools, the undo journal and Retry filing."""
         def needs_filer():
             if filer is None:
                 raise ApiError(503, "Filing isn't set up")
-            if position() < 2:
-                raise ApiError(409, "Needs switchover position 2 or 3")
 
         def key_of(b):
             k = b.get("key") if isinstance(b, dict) else None
@@ -447,7 +411,7 @@ def make_server(cfg, airdc, mylar_api, runner, downloads, host="127.0.0.1", port
 
     def sources_answer():
         return dict(source_set.public(sources.settings()), statuses=sources.statuses(),
-                    indexers=sources.indexer_statuses(), mylar_indexers=config.mylar_indexers(getattr(cfg, "mylar_ini", "")))
+                    indexers=sources.indexer_statuses())
 
     def route_sources(method, path, body):
         """Settings for DC, Easynews and usenet: logins and keys go in, and only {set: true/false} comes out."""
@@ -725,34 +689,17 @@ def main():
     from filing import Filer
     from journal import Journal
     from library_index import LibraryIndex
-    from mylar_api import MylarApi
     from search_job import JobRunner
 
     setup_logging()
     cfg = config.load()
     airdc = AirDC(cfg.airdc_url, cfg.airdc_user, cfg.airdc_pass)
-    mylar = MylarApi(cfg.mylar_base, cfg.mylar_api_key)
     os.makedirs(cfg.staging_dir, exist_ok=True)
-    # The app's own catalogue: copied from Mylar now and every 2 minutes, topped up from ComicVine
+    # The app's own catalogue, topped up from ComicVine
     cat = Catalogue(cfg.app_db)
-
-    def position():
-        """The switchover position, read each time it matters, so a change in Settings applies at once."""
-        try:
-            return cat.settings_get("switchover", 1)
-        except CatalogueError:
-            return 1
-
-    if position() < 3:
-        try:
-            n = cat.sync_from_mylar(cfg.mylar_db)
-            log.info("Catalogue synced from Mylar: %d series, %d issues", n["series"], n["issues"])
-        except CatalogueError as e:
-            log.error("First catalogue sync failed (serving the last copy): %s", e)
-    import_formats_once(cat, cfg.mylar_db, activity.FEED)
     # one client, always: a key typed in Settings later is set on it, and comicvine.ready() says whether there is one
     cv = ComicVine(cat.settings_get("comicvine_key", "") or cfg.comicvine_key)
-    refresh = CatalogueRefresh(cat, cfg.mylar_db, cv, activity.FEED, position=position, roots=lambda: lib.roots_now())
+    refresh = CatalogueRefresh(cat, cv, activity.FEED, roots=lambda: lib.roots_now())
     # every comic file under the library folders, matched to its issue: "have" comes from these from the first pass
     lib = LibraryIndex(cat, cfg.library_roots, json_cache=os.path.join(HERE, "data", "library-cache.json"),
                        annuals_on=cfg.annuals_on)
@@ -762,10 +709,10 @@ def main():
     runner = JobRunner(sources=srcs, rules=srcs.rules,
                        on_searched=lambda cid, out: cat.record_searches(cid, out, time.time()))
     os.makedirs(os.path.join(HERE, "data"), exist_ok=True)
-    # filing (positions 2 and 3): every folder made, file moved and file binned is journalled, so it can be undone
-    # editing (position 3): an edit batch is undone through the editor, which re-matches the library after a folder
+    # filing: every folder made, file moved and file binned is journalled, so it can be undone
+    # editing: an edit batch is undone through the editor, which re-matches the library after a folder
     journal = Journal(cfg.app_db, revert=lambda changes: editor.revert(changes))
-    editor = Editor(cat, journal, position, lib.roots_now, lib.wake)
+    editor = Editor(cat, journal, lib.roots_now, lib.wake)
     def fetching():
         try:
             return bool(cat.settings_get("fetch_details", True))
@@ -773,10 +720,8 @@ def main():
             return True
     # ComicVine's details for each issue live in the database, never in the files (an altered file is a repack)
     details = issue_details.Fetcher(cat, cv, lib, enabled=fetching)
-    filer = Filer(cat, lib, journal, cfg.staging_dir, lambda: cat.settings_get("naming", naming.DEFAULT_TEMPLATE),
-                  position, mylar=mylar)
-    dl = DownloadManager(airdc, mylar, runner, cfg.staging_dir, cfg.mylar_db, on_upgrade=lib.note, store=cat,
-                         sources=srcs, filer=filer, position=position,
+    filer = Filer(cat, lib, journal, cfg.staging_dir, lambda: cat.settings_get("naming", naming.DEFAULT_TEMPLATE))
+    dl = DownloadManager(airdc, runner, cfg.staging_dir, store=cat, sources=srcs, filer=filer,
                          on_queued=lambda iid: details.prefetch(iid) if fetching() else None)
     runner.autopick = dl.queue
     runner.start()
@@ -784,8 +729,7 @@ def main():
     lib.start()
     refresh.start()
     from covers import Covers
-    cov = Covers(cat, os.path.join(HERE, "data", "covers"),
-                 mylar_cache_dir=os.path.join(os.path.dirname(os.path.abspath(cfg.mylar_db)), "cache"))
+    cov = Covers(cat, os.path.join(HERE, "data", "covers"))
     default_backups = os.path.join(os.path.dirname(os.path.abspath(cfg.app_db)), "backups")
 
     def backup_dir():
@@ -796,8 +740,8 @@ def main():
     backup = backups.Scheduler(cfg.app_db, backup_dir, activity.FEED)
     backup.start()
     details.start_background()
-    srv = make_server(cfg, airdc, mylar, runner, dl, library=lib, catalogue=cat, refresh=refresh, covers=cov, cv=cv,
-                      sources=srcs, position=position, filer=filer, journal=journal, editor=editor, backup=backup,
+    srv = make_server(cfg, airdc, runner, dl, library=lib, catalogue=cat, refresh=refresh, covers=cov, cv=cv,
+                      sources=srcs, filer=filer, journal=journal, editor=editor, backup=backup,
                       details=details)
     log.info("Serving on http://localhost:%d", cfg.port)
     try:

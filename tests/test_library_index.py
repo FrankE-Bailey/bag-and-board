@@ -2,6 +2,7 @@
 import unittest
 
 import library_index as li
+from tests.fixture_catalogue import seed
 
 SERIES = [("A", "Series A", r"q:\L\A"), ("T", "The Terrifics Annual", r"q:\L\T"), ("B", "Batman", "q:/L/B")]
 ISSUES = [
@@ -27,8 +28,8 @@ class TestMatchFile(unittest.TestCase):
         self.assertEqual(li._key("q:/L/A/x.cbz"), li._key(r"Q:\L\A\X.CBZ"))
 
     def test_mylar_name_first(self):
-        self.assertEqual(li.match_file(r"q:\L\B\Batman 616A (2003).cbr", index()), ("B", "b616", 0, "mylar", None))
-        self.assertEqual(li.match_file(r"q:\L\A\series a 001 (2020).CBZ", index()), ("A", "a1", 0, "mylar", None))
+        self.assertEqual(li.match_file(r"q:\L\B\Batman 616A (2003).cbr", index()), ("B", "b616", 0, "recorded", None))
+        self.assertEqual(li.match_file(r"q:\L\A\series a 001 (2020).CBZ", index()), ("A", "a1", 0, "recorded", None))
 
     def test_number_match(self):
         self.assertEqual(li.match_file(r"q:\L\A\Series A 002 (2020).cbz", index()), ("A", "a2", 0, "number", None))
@@ -137,7 +138,7 @@ class IndexCase(unittest.TestCase):
         make_fixture_db(self.mylar)
         self.relocate(self.a, self.b)
         self.cat = catalogue.Catalogue(os.path.join(self.tmp.name, "app.db"))
-        self.cat.sync_from_mylar(self.mylar)
+        seed(self.cat, self.mylar)
         self.heights = {}
         self.measured = []
         self.feed = Activity()
@@ -188,7 +189,7 @@ class TestLibraryIndex(IndexCase):
                                                reason="folder isn't a series", size=30 * 2**20)])
         rows = {r["issue_id"]: r for r in self.cat.files()}
         self.assertEqual((rows["a2"]["how"], rows["a2"]["kind"], rows["a2"]["grp"]), ("number", "digital", "Zone-Empire"))
-        self.assertEqual(rows["a1"]["how"], "mylar")
+        self.assertEqual(rows["a1"]["how"], "recorded")
         self.assertIsNotNone(self.cat.indexed_at())
         self.assertIn("Library: 4 files — 3 matched, 1 unmatched, 1 scans, 0 duplicates",
                       [e["msg"] for e in self.feed.since(0)])
@@ -404,7 +405,7 @@ class TestLibraryIndex(IndexCase):
         moved = os.path.join(self.lib, "Pub A", "Series A (2020)")
         shutil.move(self.a, moved)
         self.relocate(moved, self.b)
-        self.cat.sync_from_mylar(self.mylar)
+        seed(self.cat, self.mylar)
         ix.run_once()
         paths = {r["issue_id"]: r["path"] for r in self.cat.files() if r["issue_id"]}
         self.assertTrue(paths["a1"].startswith(moved))
@@ -504,7 +505,7 @@ class TestLibraryIndex(IndexCase):
         m.execute("update annuals set Status = 'Downloaded'")
         m.commit()
         m.close()
-        self.cat.sync_from_mylar(self.mylar)
+        seed(self.cat, self.mylar)
         self.put(self.a, "Series A 003.cbz", 1400)                # a3 is Skipped
         self.put(self.a, "Series A Annual 001 (2020).cbz", 1400)  # aa1 Downloaded
         self.put(self.a, "Series A Annual 002 (2020).cbz", 1400)  # aa2 Downloaded, but deleted
@@ -536,11 +537,10 @@ class TestLibraryIndex(IndexCase):
         ix.run_once()
         other = os.path.join(self.lib, "Other", "x 001.cbz")
         ix.assign(other, "B", "b2")
-        m = sqlite3.connect(self.mylar)
-        m.execute("delete from issues where IssueID = 'b2'")
-        m.commit()
-        m.close()
-        self.cat.sync_from_mylar(self.mylar)
+        c = sqlite3.connect(self.cat.path)
+        c.execute("delete from issues where issue_id = 'b2'")
+        c.commit()
+        c.close()
         ix.run_once()
         self.assertEqual({r["path"]: r["reason"] for r in ix.unmatched()}, {other: "folder isn't a series"})
 

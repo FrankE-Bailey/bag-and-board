@@ -4,7 +4,7 @@
 import {el, api} from "../core.js";
 import {FIELD_NAMES} from "../fields.js";
 import {TYPE_NAMES, SOURCE_NAMES, describe, checkRule} from "../rules.js";
-import {POSITIONS, switchoverDone, estimateText} from "../filing.js";
+import {estimateText} from "../filing.js";
 
 const clone = (x) => JSON.parse(JSON.stringify(x));
 
@@ -100,20 +100,9 @@ export function render(root) {
           onclick: () => { us.indexers.splice(n, 1); draw(); }})));
     });
     if (!us.indexers.length) list.append(el("div", {class: "muted small", text: "No indexers yet."}));
-    const have = new Set(us.indexers.map(i => i.name.toLowerCase()));
-    const mylar = S.switchover >= 3 ? [] : SRC.mylar_indexers.filter(m => !have.has(m.name.toLowerCase()));
-    const fromMylar = el("select", {"aria-label": "Add one of Mylar's indexers"},
-      el("option", {value: "", text: mylar.length ? "Add Mylar's…" : "Mylar's indexers are all here"}),
-      ...mylar.map((m, n) => el("option", {value: String(n), text: m.name + " — " + m.url})));
-    fromMylar.disabled = !mylar.length;
-    fromMylar.addEventListener("change", () => {
-      const m = mylar[Number(fromMylar.value)];
-      if (m) { us.indexers.push({name: m.name, url: m.url, enabled: m.enabled, keyState: {set: false, clear: false, typed: ""}}); draw(); }
-    });
     return el("div", {}, el("div", {class: "small", text: "Newznab indexers"}), list,
       el("div", {class: "acts-inline"},
-        el("button", {type: "button", text: "Add indexer", onclick: () => { us.indexers.push({name: "", url: "", enabled: true, keyState: {set: false, clear: false, typed: ""}}); draw(); }}),
-        ...(S.switchover >= 3 ? [] : [fromMylar, el("span", {class: "muted small", text: "Mylar's keys aren't copied: paste each key yourself."})])));
+        el("button", {type: "button", text: "Add indexer", onclick: () => { us.indexers.push({name: "", url: "", enabled: true, keyState: {set: false, clear: false, typed: ""}}); draw(); }})));
   }
   function sourcesSection() {
     const d = SRC.draft;
@@ -149,7 +138,7 @@ export function render(root) {
     d.usenet.sab.keyState = st(r.usenet.sab.key); delete d.usenet.sab.key;
     d.usenet.indexers = r.usenet.indexers.map(i => ({name: i.name, was: i.name, url: i.url, enabled: i.enabled, keyState: st(i.key)}));
     for (const n of Object.keys(SOURCE_NAMES)) d[n].name = n;
-    SRC = {draft: d, statuses: r.statuses, indexers: r.indexers || {}, mylar_indexers: r.mylar_indexers || []};
+    SRC = {draft: d, statuses: r.statuses, indexers: r.indexers || {}};
   }
   async function saveSources() {
     try { takeSources(await api("/api/settings/sources", sourcesBody())); draw(); say("sources saved"); }
@@ -191,34 +180,6 @@ export function render(root) {
     catch (e) { say(e.message); }
   }
 
-  /* ---------- switchover ---------- */
-  function switchoverSection() {
-    const done = switchoverDone(S.switchover, S.catalogue_edited);
-    if (done) return el("div", {class: "setting"}, el("h3", {text: "Switchover"}), el("div", {class: "muted small", text: done}));
-    let chosen = S.switchover;
-    const rows = POSITIONS.map(p => {
-      const locked = S.catalogue_edited && p.n < 3;  // Mylar's sync would overwrite the edits made here
-      const radio = el("input", {type: "radio", name: "switchover", value: String(p.n), checked: p.n === S.switchover,
-                                 disabled: locked});
-      radio.addEventListener("change", () => { chosen = p.n; });
-      return el("tr", {class: locked ? "faded" : null, title: locked ? "Your edits would be overwritten by Mylar's" : null},
-        el("td", {}, el("label", {}, radio, " " + p.n + ". " + p.title)),
-        el("td", {class: "small", text: p.who}), el("td", {class: "small", text: p.mylar}));
-    });
-    async function save() {
-      if (chosen === S.switchover) return;
-      if (chosen === 3 && !confirm("Mylar won't be contacted, and new series are added from ComicVine. Switch to position 3?")) return;
-      try { S.switchover = (await api("/api/settings", {switchover: chosen})).switchover; draw(); say("switchover saved"); }
-      catch (e) { say(e.message); }
-    }
-    return el("div", {class: "setting"}, el("h3", {text: "Switchover"}),
-      el("div", {class: "muted small", text: "Who files finished downloads. A change applies to downloads that finish from now on." +
-        (S.catalogue_edited ? " Positions 1 and 2 are closed: you've edited the catalogue here, and Mylar's copy would overwrite your edits." : "")}),
-      el("table", {}, el("thead", {}, el("tr", {}, el("th", {text: "Position"}), el("th", {text: "Who files"}), el("th", {text: "Mylar"}))),
-        el("tbody", {}, ...rows)),
-      el("div", {class: "acts"}, el("button", {type: "button", class: "primary", text: "Save switchover", onclick: save})));
-  }
-
   /* ---------- naming ---------- */
   function namingSection() {
     const input = el("input", {type: "text", value: S.naming, "aria-label": "Naming template", class: "wide", spellcheck: "false"});
@@ -240,7 +201,7 @@ export function render(root) {
       catch (e) { say(e.message); }
     }
     return el("div", {class: "setting"}, el("h3", {text: "Naming"}),
-      el("div", {class: "muted small", text: "How the app names the files it files (positions 2 and 3) and what Rename files offers. Fields: {series} {number} {year} {cover_date} {tags} {group} {height} {source} {size}. An empty field drops out with its brackets."}),
+      el("div", {class: "muted small", text: "How the app names the files it files and what Rename files offers. Fields: {series} {number} {year} {cover_date} {tags} {group} {height} {source} {size}. An empty field drops out with its brackets."}),
       input, preview,
       el("div", {class: "acts"},
         el("button", {type: "button", text: "Reset to default", onclick: () => { input.value = S.naming_default; show(); }}),
@@ -249,7 +210,6 @@ export function render(root) {
 
   function draw() {
     body.replaceChildren(
-      switchoverSection(),
       namingSection(),
       el("div", {class: "setting-row"},
         picker("cards", "On cover cards", "Shown under each cover in a series' gallery, in this order."),
@@ -311,7 +271,7 @@ export function render(root) {
   }
 
   /* ---------- ComicVine key ---------- */
-  const CV_FROM = {settings: "saved here", app: "from this app's config.ini", mylar: "borrowed from Mylar's config.ini — save your own here to run without Mylar"};
+  const CV_FROM = {settings: "saved here", app: "from this app's config.ini"};
   function comicvineKey() {
     CV.set = !!S.comicvine;
     const where = S.comicvine ? CV_FROM[S.comicvine_from] || "set" : "not set: searching ComicVine and adding series need one";

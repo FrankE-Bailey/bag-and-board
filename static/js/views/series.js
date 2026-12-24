@@ -4,7 +4,7 @@ import {href} from "../route.js";
 import {countLine, indexNote} from "../shelf.js";
 import {FIELD_NAMES, fieldValue, rawValue, badges, visible, isHad, searchable} from "../fields.js";
 import {placeholder, initials} from "./home.js";
-import {issueKey, pickRange, editable, CLOSED} from "../editing.js";
+import {issueKey, pickRange} from "../editing.js";
 import {FORMATS, badge, tradesSummary} from "../trades.js";
 
 const DEFAULT_DISPLAY = {cards: ["number", "year", "group", "height"], list: ["number", "year", "cover_date", "group", "height", "size", "tags"]};
@@ -23,7 +23,7 @@ export function render(root, params) {
   const V = {view: store.get("mad.gview", "grid"), missing: store.get("mad.gmissing", "1") === "1",
              size: Number(store.get("mad.gsize", "180")) || 180, sort: "number", dir: 1,
              series: null, issues: [], display: DEFAULT_DISPLAY, variants: null, gone: false,
-             detail: null, position: 1, picked: new Set(), last: null};
+             detail: null, picked: new Set(), last: null};
   const head = el("div", {class: "bar gallery-head"});
   const pickBar = el("div", {class: "bar pickbar", hidden: true});
   const strip = el("div", {class: "trades-strip", hidden: true});
@@ -44,10 +44,10 @@ export function render(root, params) {
       oninput: (e) => { V.size = +e.target.value; store.set("mad.gsize", String(V.size)); body.style.setProperty("--cover", V.size + "px"); }});
     const d = V.detail || {};
     const wanted = d.paused ? 0 : V.issues.filter(searchable).length;
-    const skipAnn = el("input", {type: "checkbox", disabled: !canEdit(),
+    const skipAnn = el("input", {type: "checkbox",
       onchange: (e) => editSeries({skip_annuals: e.target.checked})});
     skipAnn.checked = !!d.skip_annuals;
-    const tradesSel = el("select", {disabled: !canEdit(), "aria-label": "Trades",
+    const tradesSel = el("select", {"aria-label": "Trades",
       onchange: (e) => editSeries({trades: e.target.value})},
       ...[["off", "Off"], ["show", "Show"], ["collect", "Collect"]].map(([v, t]) => el("option", {value: v, text: t})));
     tradesSel.value = d.trades || "show";
@@ -63,8 +63,8 @@ export function render(root, params) {
         el("div", {class: "acts-inline small"},
           editBtn({text: d.paused ? "Resume" : "Pause", title: d.paused ? "Put this series back in Wanted and searches" : "Take this series out of Wanted and searches",
                    onclick: () => editSeries({paused: !d.paused})}),
-          el("label", {title: canEdit() ? "Annuals of this series aren't wanted" : CLOSED}, skipAnn, " Skip annuals"),
-          (d.format || "issues") === "issues" ? el("label", {title: canEdit() ? "Off: no Trades strip. Show: list this series' trades. Collect: also add new ones as Wanted" : CLOSED},
+          el("label", {title: "Annuals of this series aren't wanted"}, skipAnn, " Skip annuals"),
+          (d.format || "issues") === "issues" ? el("label", {title: "Off: no Trades strip. Show: list this series' trades. Collect: also add new ones as Wanted"},
             "Trades ", tradesSel) : null,
           editBtn({text: "Edit details", title: "Name, start year, publisher, folder and format", onclick: editDetails}),
           editBtn({text: "Skip all missing", disabled: !missing.some(searchable), onclick: () => setIssues(missing, "Skipped")}),
@@ -96,16 +96,14 @@ export function render(root, params) {
     return out.length ? el("div", {class: "acts"}, ...out) : null;
   }
 
-  /* ---------- editing (position 3) ---------- */
-  function canEdit() { return editable(V.position); }
+  /* ---------- editing ---------- */
   function canToggle(i) { return !isHad(i) && i.status !== "Not out yet"; }
   function editableIssues() { return V.issues.filter(canToggle); }
   function editBtn(attrs) {
-    const off = !canEdit() || attrs.disabled;
-    return el("button", {type: "button", ...attrs, disabled: off, title: canEdit() ? attrs.title : CLOSED});
+    return el("button", {type: "button", ...attrs});
   }
   function picker(i) {
-    if (!canToggle(i) || !canEdit()) return null;
+    if (!canToggle(i)) return null;
     const k = issueKey(i);
     const box = el("input", {type: "checkbox", class: "pick", "data-key": k, "aria-label": "Pick " + fieldValue(i, "number"),
       onclick: (e) => {
@@ -348,8 +346,8 @@ export function render(root, params) {
     try {
       let st;
       [g, st] = await Promise.all([api("/api/series/" + encodeURIComponent(id) + "/gallery"),
-        api("/api/settings").catch(() => ({display: DEFAULT_DISPLAY, switchover: 1}))]);
-      V.display = st.display || DEFAULT_DISPLAY; V.position = st.switchover || 1;
+        api("/api/settings").catch(() => ({display: DEFAULT_DISPLAY}))]);
+      V.display = st.display || DEFAULT_DISPLAY;
     } catch (e) { return body.replaceChildren(el("div", {class: "empty", text: e.message})); }
     if (V.gone) return;
     V.series = g.series; V.issues = g.issues; V.library = g.library; V.detail = g.detail;

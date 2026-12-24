@@ -1,8 +1,8 @@
 """Cover images, fetched once into data/covers/ and served from there.
 
-An issue's cover comes from its ComicVine URL (any size segment, and Mylar's dead cbsistatic host, rewritten to the
+An issue's cover comes from its ComicVine URL (any size segment, and the dead cbsistatic host, rewritten to the
 size wanted on comicvine.gamespot.com), or, when the catalogue has no URL, from the first page of your own file. A
-series' cover is Mylar's cached one, then its ComicVine URL, then the cover of its first issue. Failures are
+series' cover is its ComicVine URL, then the cover of its first issue. Failures are
 remembered for RETRY_AFTER seconds so a scrolling gallery doesn't refetch them, and two requests for one cover make
 one fetch. When a few fetches in a row fail on the network, fetching stops for DOWN_FOR seconds, so a ComicVine
 outage can't tie up every server thread. A cover fetched from a URL is cached under a hash of that image's path, so
@@ -27,7 +27,7 @@ TIMEOUT = 15  # seconds for a whole fetch, not only for each read
 DOWN_AFTER = 3  # network failures in a row before fetching pauses
 DOWN_FOR = 60
 MAX_BYTES = 20 << 20
-USER_AGENT = "mylar-airdcpp/1.0"
+USER_AGENT = "bag-and-board/1.0"
 _CV = re.compile(r"^https?://(?:comicvine\d*\.cbsistatic\.com|comicvine\.gamespot\.com/a|static\.comicvine\.com)"
                  r"/uploads/[^/]+/(.+)$")
 _SAFE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
@@ -84,11 +84,10 @@ class _HostDown(Exception):
 
 
 class Covers:
-    def __init__(self, cat, cache_dir, mylar_cache_dir=None, fetch=None, read_file=library.cover_image,
+    def __init__(self, cat, cache_dir, fetch=None, read_file=library.cover_image,
                  clock=time.time):
         self.cat = cat
         self.dir = cache_dir
-        self.mylar_dir = mylar_cache_dir
         self.fetch = fetch or _fetch
         self.read_file = read_file
         self.clock = clock
@@ -111,10 +110,6 @@ class Covers:
     def series(self, comic_id):
         if not _SAFE.match(str(comic_id)):
             return None
-        if self.mylar_dir:
-            p = os.path.join(self.mylar_dir, "%s.jpg" % comic_id)
-            if os.path.isfile(p):
-                return p
         return self._once(("series", comic_id), lambda: self._series(comic_id))
 
     # ---------- the work ----------

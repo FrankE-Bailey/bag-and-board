@@ -12,7 +12,7 @@ import urllib.request
 import threading
 
 BASE = "https://comicvine.gamespot.com/api"
-USER_AGENT = "mylar-airdcpp/1.0"
+USER_AGENT = "bag-and-board/1.0"
 PAGE = 100
 _LEADING = re.compile(r"^-?\d+(\.\d+)?")
 LAST = 10 ** 9  # sort position for issue numbers that aren't numbers

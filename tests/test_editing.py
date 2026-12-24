@@ -8,6 +8,7 @@ from editing import EditError, Editor
 from journal import Journal
 import store
 from tests.fakes import make_fixture_db
+from tests.fixture_catalogue import seed
 
 
 class EditorCase(unittest.TestCase):
@@ -21,13 +22,12 @@ class EditorCase(unittest.TestCase):
         mylar = os.path.join(t, "mylar.db")
         make_fixture_db(mylar)
         self.cat = catalogue.Catalogue(os.path.join(t, "app.db"))
-        self.cat.sync_from_mylar(mylar)
+        seed(self.cat, mylar)
         self.sql("update series set location = ? where comic_id = 'A'", self.a)
         self.sql("update series set location = ? where comic_id = 'B'", self.b)
-        self.pos = 3
         self.wakes = 0
         self.journal = Journal(self.cat.path, revert=lambda changes: self.ed.revert(changes))
-        self.ed = Editor(self.cat, self.journal, lambda: self.pos, lambda: (self.root,), self.wake)
+        self.ed = Editor(self.cat, self.journal, lambda: (self.root,), self.wake)
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -54,13 +54,6 @@ class EditorCase(unittest.TestCase):
 
 
 class TestEditor(EditorCase):
-    def test_closed_below_position_3(self):
-        self.pos = 2
-        self.assertEqual(self.refused(409, self.ed.set_issues, "A", [("a2", 0)], "Skipped"), editing.CLOSED)
-        self.assertEqual(self.refused(409, self.ed.set_series, "A", {"paused": True}), "Editing opens at position 3")
-        self.assertEqual(self.status("a2"), "Wanted")
-        self.assertFalse(self.cat.settings_get("catalogue_edited", False))
-
     def test_bulk_skip_is_one_batch(self):
         got = self.ed.set_issues("A", [("a2", 0), ("aa1", 1)], "Skipped")
         self.assertEqual(got["changed"], 2)
@@ -188,6 +181,3 @@ class TestFormatAndTrades(EditorCase):
         self.assertIn("Format must be one of", self.refused(400, self.ed.set_series, "A", {"format": "comic"}))
         self.refused(400, self.ed.set_series, "A", {"trades": "maybe"})
         self.refused(400, self.ed.set_series, "A", {"trades": True})
-        self.pos = 2
-        self.refused(409, self.ed.set_series, "A", {"format": "trade"})
-        self.refused(409, self.ed.set_series, "A", {"trades": "off"})

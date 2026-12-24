@@ -1,6 +1,6 @@
 """The library index: every comic file under the library roots, matched to its issue and described.
 
-Files are matched (in order) by a manual assignment, by the filename Mylar recorded for an issue of the
+Files are matched (in order) by a manual assignment, by the filename the catalogue recorded for an issue of the
 folder's series, then by the folder's series plus the issue number in the name. Nothing here touches the files.
 """
 import collections
@@ -77,7 +77,7 @@ def _parse(name: str):
 @dataclass
 class SeriesIndex:
     by_folder: dict = field(default_factory=dict)      # _key(series folder) -> comic_id
-    by_mylar_name: dict = field(default_factory=dict)  # (comic_id, filename.lower()) -> (issue_id, annual)
+    by_recorded_name: dict = field(default_factory=dict)  # (comic_id, filename.lower()) -> (issue_id, annual)
     by_number: dict = field(default_factory=dict)      # (comic_id, annual, number) -> [(issue_id, [years])]
     annual_series: set = field(default_factory=set)    # series whose own name says Annual
     collected: dict = field(default_factory=dict)      # comic_id of a trade, GN or HC series -> its main issue ids
@@ -101,7 +101,7 @@ class SeriesIndex:
             if not annual and cid in idx.collected:
                 idx.collected[cid].append(iid)
             if location:
-                idx.by_mylar_name[(cid, os.path.basename(location.replace("\\", "/")).lower())] = (iid, annual)
+                idx.by_recorded_name[(cid, os.path.basename(location.replace("\\", "/")).lower())] = (iid, annual)
             if number is not None and str(number).strip():
                 k = (cid, annual, matcher.normalise_issue(str(number)))
                 idx.by_number.setdefault(k, []).append((iid, _year(issue_date, release_date)))
@@ -117,7 +117,7 @@ def _trade_volume(path: str):
 
 
 def match_file(path: str, idx: SeriesIndex):
-    """(comic_id, issue_id, annual, how, reason): how is 'assigned', 'mylar' or 'number'; reason says why not."""
+    """(comic_id, issue_id, annual, how, reason): how is 'assigned', 'recorded' or 'number'; reason says why not."""
     a = idx.assignments.get(_key(path))
     if a:
         return a[0], a[1], 1 if a[2] else 0, "assigned", None
@@ -128,9 +128,9 @@ def match_file(path: str, idx: SeriesIndex):
     if cid is None:
         return None, None, None, None, "folder isn't a series"
     name = os.path.basename(path)
-    hit = idx.by_mylar_name.get((cid, name.lower()))
+    hit = idx.by_recorded_name.get((cid, name.lower()))
     if hit:
-        return cid, hit[0], hit[1], "mylar", None
+        return cid, hit[0], hit[1], "recorded", None
     p = _parse(name)
     number = p.issue if p else None
     mains = idx.collected.get(cid)
@@ -198,7 +198,7 @@ class LibraryIndex:
     def __init__(self, cat, roots=(), json_cache=None, measure=None, feed=None, every: float = 6 * 3600,
                  workers: int = 2, walk=os.walk, clock=time.time, annuals_on: bool = True):
         self.cat, self.roots, self.json_cache = cat, tuple(roots), json_cache
-        self.annuals_on = annuals_on  # Upgrade mode lists annuals only when Mylar has them on
+        self.annuals_on = annuals_on  # Upgrade mode lists annuals only when annuals are on
         self.measure = measure or page_height
         self.feed = feed or activity.FEED
         self.every, self.workers, self.walk, self.clock = every, workers, walk, clock
@@ -427,7 +427,7 @@ class LibraryIndex:
 
     def note(self, issue_id: str, path: str, height, comic_id=None, annual=None):
         """An upgrade just replaced an issue's file: record the new one, and forget its copies that are gone.
-        comic_id/annual say which copy of the issue it was (Mylar can hold one IssueID in two series)."""
+        comic_id/annual say which copy of the issue it was (one IssueID can be in two series)."""
         try:
             k = (comic_id, 1 if annual else 0) if comic_id is not None else self.cat.issue_key(issue_id)
             if k is None:
@@ -518,7 +518,7 @@ class LibraryIndex:
 
     def scans(self, comic_id=None) -> list:
         """Issues whose every copy is a scan: Upgrade mode's list. path/height are the tallest copy's.
-        As the old check: only issues Mylar has (Downloaded or Archived), annuals only with annuals on,
+        As the old check: only issues recorded as had (Downloaded or Archived), annuals only with annuals on,
         never a deleted annual."""
         info = self.cat.issue_info()
         out = []

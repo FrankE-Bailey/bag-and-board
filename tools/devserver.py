@@ -1,15 +1,14 @@
 """A dev server for checking the page in a browser: the real routes on port 8096, over a copy of data/app.db.
 
-AirDC++, downloads and Mylar's addComic are fakes. Searches run for real, but over fake DC, Easynews and usenet
+AirDC++ and downloads are fakes. Searches run for real, but over fake DC, Easynews and usenet
 sources that answer with made-up releases, and source settings are kept in the copy, so nothing here can reach
-AirDC++, Easynews, an indexer or SABnzbd, change Mylar or touch the live database. No refresh, download or index
+AirDC++, Easynews, an indexer or SABnzbd or touch the live database. No refresh, download or index
 thread is started. Covers are real (fetched from
 ComicVine) but cached in the scratch folder given.
 
     python tools/devserver.py <scratch folder> [port] [--filing]
 
---filing: switchover position 2 (set 3 in Settings to try editing) over a made-up library in the scratch folder;
---position3 starts it at position 3. Backups go to <scratch>\backups. Two series of the copy are pointed at
+--filing: over a made-up library in the scratch folder. Backups go to <scratch>\backups. Two series of the copy are pointed at
 scratch folders holding fake comics (one to rename, one duplicate, one variant), one fake download waits in scratch
 staging to be filed, and the Recycle Bin is a scratch folder. The real library, staging and Recycle Bin are never used.
 """
@@ -28,7 +27,6 @@ from catalogue import Catalogue  # noqa: E402
 from comicvine import ComicVine  # noqa: E402
 from covers import Covers  # noqa: E402
 from library_index import LibraryIndex  # noqa: E402
-from mylar_api import MylarApiError  # noqa: E402
 from search_job import JobRunner  # noqa: E402
 from source_set import SourceSet  # noqa: E402
 from sources import Batch, Hit, SourceError  # noqa: E402
@@ -76,21 +74,6 @@ class Air:
 
     def bundles(self):
         return []
-
-
-class Mylar:
-    def ping(self):
-        return True
-
-    def recheck_files(self, comic_id):
-        activity.FEED.add("mylar", "dev server: recheck of series %s was not sent to Mylar" % comic_id)
-        return "dev"
-
-    def force_process(self, *a):
-        raise MylarApiError("dev server: forceProcess was not sent to Mylar", unreachable=False)
-
-    def add_comic(self, comic_id):
-        raise MylarApiError("dev server: addComic for %s was not sent to Mylar" % comic_id)
 
 
 class Downloads:
@@ -172,7 +155,7 @@ def _fake_library(cat, scratch):
 
 
 def main():
-    args = [a for a in sys.argv[1:] if a not in ("--filing", "--position3")]
+    args = [a for a in sys.argv[1:] if a != "--filing"]
     filing_mode = "--filing" in sys.argv[1:]
     scratch = os.path.abspath(args[0])
     port = int(args[1]) if len(args) > 1 else 8096
@@ -192,8 +175,6 @@ def main():
     dst.close()
     src.close()
     cat = Catalogue(copy)
-    if not cat.settings_get("catalogue_edited", False):  # an edited catalogue is no longer Mylar's to overwrite
-        cat.sync_from_mylar(cfg.mylar_db)  # reads mylar.db only; brings Mylar's cover URLs into the copy
     filer = journal = editor = backup = None
     import issue_details
     details = issue_details.Fetcher(cat, None)  # no ComicVine in the dev server: Settings says it needs a key
@@ -212,27 +193,22 @@ def main():
         def to_bin(path):  # the dev Recycle Bin: a scratch folder
             n[0] += 1
             shutil.move(path, os.path.join(scratch, "bin", "%d-%s" % (n[0], os.path.basename(path))))
-        cat.settings_set("switchover", 3 if "--position3" in sys.argv[1:] else 2)
         lib = LibraryIndex(cat, (lib_root,), annuals_on=cfg.annuals_on)
         lib.run_once()
-
-        def position():
-            return cat.settings_get("switchover", 1)
         journal = Journal(copy, recycle=to_bin, revert=lambda changes: editor.revert(changes))
         import threading
         from editing import Editor
         # editing over the scratch library; a folder edit re-matches it with one pass on a thread
-        editor = Editor(cat, journal, position, lambda: (lib_root,),
+        editor = Editor(cat, journal, lambda: (lib_root,),
                         lambda: threading.Thread(target=lib.run_once, daemon=True).start())
         filer = Filer(cat, lib, journal, staging, lambda: cat.settings_get("naming", __import__("naming").DEFAULT_TEMPLATE),
-                      position, mylar=Mylar(), recycle=to_bin)
+                      recycle=to_bin)
         import backups
         backup = backups.Scheduler(copy, lambda: cat.settings_get("backup_dir", os.path.join(scratch, "backups")),
                                    activity.FEED)
     else:
         lib = LibraryIndex(cat, cfg.library_roots, annuals_on=cfg.annuals_on)  # last pass's rows; never walks
-    cov = Covers(cat, os.path.join(scratch, "covers"),
-                 mylar_cache_dir=os.path.join(os.path.dirname(os.path.abspath(cfg.mylar_db)), "cache"))
+    cov = Covers(cat, os.path.join(scratch, "covers"))
     cv = ComicVine(cfg.comicvine_key) if cfg.comicvine_key else None
     srcs = SourceSet(cat, Air(), cfg, build=DevSource)
     runner = JobRunner(sources=srcs, rules=srcs.rules)
@@ -240,11 +216,11 @@ def main():
     dl = Downloads()
     if filing_mode:
         # a real download watcher over scratch staging: the fake download there is filed as an orphan
-        dl = DownloadManager(Air(), Mylar(), runner, staging, cfg.mylar_db, poll=3, store=cat, recycle=to_bin,
-                             sources=OneSource(DCSource(Air(), 0, 0)), filer=filer, position=position)
+        dl = DownloadManager(Air(), runner, staging, poll=3, store=cat, sources=OneSource(DCSource(Air(), 0, 0)),
+                             filer=filer)
         dl.start()
-    srv = server.make_server(cfg, Air(), Mylar(), runner, dl, port=port, library=lib, catalogue=cat, covers=cov,
-                             cv=cv, open_file=lambda p: activity.FEED.add("mylar", "dev server: would open %s" % p),
+    srv = server.make_server(cfg, Air(), runner, dl, port=port, library=lib, catalogue=cat, covers=cov,
+                             cv=cv, open_file=lambda p: activity.FEED.add("library", "dev server: would open %s" % p),
                              sources=srcs, filer=filer, journal=journal, editor=editor, backup=backup, details=details)
     print("dev server on http://127.0.0.1:%d (catalogue copy %s)" % (port, copy), flush=True)
     srv.serve_forever()

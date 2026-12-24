@@ -17,6 +17,7 @@ import server
 from source_set import SourceSet
 from sources import Batch, SourceError
 from tests.fakes import make_fixture_db
+from tests.fixture_catalogue import seed
 
 
 class FakeAir:
@@ -26,21 +27,6 @@ class FakeAir:
     def status(self):
         return self.st
 
-
-class FakeMylar:
-    def __init__(self):
-        self.added, self.pings = [], 0
-
-    def ping(self):
-        self.pings += 1
-        return True
-
-    def add_comic(self, comic_id):
-        from mylar_api import MylarApiError
-        if comic_id == "666":
-            raise MylarApiError("Mylar didn't accept the series: no such id")
-        self.added.append(comic_id)
-        return "Successfully queued up adding id: %s" % comic_id
 
 
 JPEG = b"\xff\xd8\xff\xe0" + b"j" * 40
@@ -202,7 +188,7 @@ class FakeRefresh:
         return dict(self.st)
 
 
-REFRESH_OK = {"synced_at": 1.0, "sync_error": None, "series": 2, "issues": 10, "cv": "off", "cv_due": 0, "cv_added": 0}
+REFRESH_OK = {"series": 2, "issues": 10, "cv": "off", "cv_due": 0, "cv_added": 0}
 
 
 class FakeSource:
@@ -237,16 +223,15 @@ class TestServer(unittest.TestCase):
     def start(self, airdc_status="ok", library=None, refresh=None, cv=None, covers=False, sources=False, filer=None,
               journal=None, editing=False, backup=None, details=None):
         self.tmp = tempfile.TemporaryDirectory()
-        db = os.path.join(self.tmp.name, "mylar.db")
+        db = os.path.join(self.tmp.name, "fixture.db")
         make_fixture_db(db)
         self.cat = catalogue.Catalogue(os.path.join(self.tmp.name, "app.db"))
-        self.cat.sync_from_mylar(db)
-        self.cfg = config.Config(port=0, mylar_db=db, mylar_base="http://x", mylar_api_key="SECRETKEY",
-                                 annuals_on=True, airdc_url="http://127.0.0.1:5600", airdc_user="u",
+        seed(self.cat, db)
+        self.cfg = config.Config(port=0, annuals_on=True, airdc_url="http://127.0.0.1:5600", airdc_user="u",
                                  airdc_pass="SECRETPASS", staging_dir=self.tmp.name, search_gap=10, collect_wait=5)
         self.runner, self.dl = FakeRunner(), FakeDownloads()
         self.feed = Activity()
-        self.mylar_fake, self.opened = FakeMylar(), []
+        self.opened = []
         self.covers = FakeCovers(self.tmp.name) if covers else None
         self.sources = SourceSet(self.cat, FakeAir(airdc_status), self.cfg, build=FakeSource) if sources else None
         editor = None
@@ -254,9 +239,9 @@ class TestServer(unittest.TestCase):
             from editing import Editor
             from journal import Journal
             journal = Journal(self.cat.path, revert=lambda changes: editor.revert(changes))
-            editor = Editor(self.cat, journal, lambda: self.cat.settings_get("switchover", 1), lambda: (self.tmp.name,))
+            editor = Editor(self.cat, journal, lambda: (self.tmp.name,))
             filer = UndoFiler(journal)
-        self.srv = server.make_server(self.cfg, FakeAir(airdc_status), self.mylar_fake, self.runner, self.dl, port=0,
+        self.srv = server.make_server(self.cfg, FakeAir(airdc_status), self.runner, self.dl, port=0,
                                       feed=self.feed, library=library, catalogue=self.cat, refresh=refresh,
                                       covers=self.covers, cv=cv, open_file=self.opened.append, sources=self.sources,
                                       filer=filer, journal=journal, editor=editor,
@@ -461,11 +446,7 @@ class TestServer(unittest.TestCase):
         self.start()
         b = self.call("/api/health")[1]
         self.assertEqual(b["catalogue"], "ok")
-        self.assertNotIn("mylar_db", b)
-
-    def test_health_reports_a_failed_sync(self):
-        self.start(refresh=FakeRefresh(dict(REFRESH_OK, sync_error="database is locked")))
-        self.assertEqual(self.call("/api/health")[1]["catalogue"], "Mylar sync failed: database is locked")
+        self.assertNotIn("mylar_api", b)
 
     def test_catalogue_status(self):
         self.start(refresh=FakeRefresh(REFRESH_OK))
@@ -476,9 +457,8 @@ class TestServer(unittest.TestCase):
         self.start()
         self.assertEqual(self.call("/api/catalogue")[0], 503)
 
-    def test_series_read_from_catalogue_not_mylar(self):
+    def test_series_read_from_catalogue(self):
         self.start()
-        os.remove(self.cfg.mylar_db)  # the Mylar DB is gone, the catalogue still answers
         st, b = self.call("/api/series?mode=wanted")
         self.assertEqual((st, [s["comic_id"] for s in b["series"]]), (200, ["A"]))
         st, b = self.call("/api/series/A/issues?mode=all")
@@ -571,7 +551,7 @@ class TestServer(unittest.TestCase):
         st, data, h = self.raw("/api/file?path=" + q(real.upper()))
         self.assertEqual((st, len(data)), (200, 3_000_002))
         self.assertEqual(h["Content-Disposition"], "attachment; filename*=UTF-8''mad-test-file.cbz")
-        for bad in (os.path.join(os.path.dirname(real), "..", "config.ini"), os.path.join(self.tmp.name, "mylar.db"),
+        for bad in (os.path.join(os.path.dirname(real), "..", "config.ini"), os.path.join(self.tmp.name, "fixture.db"),
                     "", "nope"):
             self.assertEqual(self.raw("/api/file?path=" + q(bad))[0], 404, bad)
         self.assertEqual(self.raw("/api/file")[0], 404)
@@ -624,15 +604,8 @@ class TestServer(unittest.TestCase):
         self.assertEqual(self.call("/api/cv/search?q=x")[0], 400)
         self.assertEqual(self.call("/api/cv/search")[0], 400)
 
-    def test_add_series(self):
+    def test_add_series_validation(self):
         self.start()
-        st, b = self.call("/api/series/add", {"volume_id": "17993"})
-        self.assertEqual((st, b["ok"]), (200, True))
-        self.assertIn("17993", b["message"])
-        self.assertEqual(self.mylar_fake.added, ["17993"])
-        st, b = self.call("/api/series/add", {"volume_id": "666"})
-        self.assertEqual(st, 502)
-        self.assertIn("no such id", b["error"])
         for bad in ({}, {"volume_id": "12; drop"}, {"volume_id": 5}, None):
             self.assertEqual(self.call("/api/series/add", bad if bad is not None else [])[0], 400)
 
@@ -650,17 +623,6 @@ class TestServer(unittest.TestCase):
                     {"display": {"cards": []}}, {"display": "x"}, {}):
             self.assertEqual(self.call("/api/settings", bad)[0], 400, bad)
         self.assertEqual(self.call("/api/settings")[1]["display"], new)
-
-    def test_switchover_setting(self):
-        self.start(library=FakeLibrary())
-        st, b = self.call("/api/settings")
-        self.assertEqual((b["switchover"], b["naming"], b["naming_default"]),
-                         (1, "{series} {number} ({year}) {tags}", "{series} {number} ({year}) {tags}"))
-        self.assertEqual(self.call("/api/settings", {"switchover": 2}), (200, {"switchover": 2}))
-        self.assertEqual(self.call("/api/settings")[1]["switchover"], 2)
-        for bad in (0, 4, "2", None, True):
-            self.assertEqual(self.call("/api/settings", {"switchover": bad})[0], 400, bad)
-        self.assertEqual(self.call("/api/settings")[1]["display"], server.DISPLAY_DEFAULT)  # untouched
 
     def test_naming_setting_validated(self):
         self.start(library=FakeLibrary())
@@ -707,35 +669,19 @@ class TestServer(unittest.TestCase):
         self.assertEqual((st, b), (200, {"comicvine": False, "comicvine_from": ""}))
         self.assertEqual((cv.api_key, self.cat.settings_get("comicvine_key", "")), ("", ""))
 
-    def test_health_catalogue_ok_with_sync_off_at_position_3(self):
-        self.start(refresh=FakeRefresh(dict(REFRESH_OK, sync_error="off (switchover position 3)")))
-        self.cat.settings_set("switchover", 3)
-        self.assertEqual(self.call("/api/health")[1]["catalogue"], "ok")  # the sync is off on purpose, not failing
-
-    def test_health_mylar_off_at_position_3(self):
-        self.start()
-        self.cat.settings_set("switchover", 3)
-        st, b = self.call("/api/health")
-        self.assertEqual(b["mylar_api"], "off")
-        self.assertEqual(self.mylar_fake.pings, 0)
-
-    def test_add_series_at_position_3_uses_comicvine(self):
+    def test_add_series_uses_comicvine(self):
         self.start(cv=FakeCV(), library=FakeLibrary())
-        self.cat.settings_set("switchover", 3)
         st, b = self.call("/api/series/add", {"volume_id": "17993"})
         self.assertEqual((st, b["ok"]), (200, True))
-        self.assertEqual(self.mylar_fake.added, [])
         self.assertEqual([i["number"] for i in self.cat.missing_issues("17993", "all", False, "2026-12-23")], ["1", "2"])
         self.assertEqual(self.cat.comic_location("17993"), os.path.join("q:\\Comics", "Image", "Invincible", "V2003"))
         self.assertEqual(self.call("/api/series/add", {"volume_id": "17993"})[0], 409)
         self.tearDown()
         self.start()
-        self.cat.settings_set("switchover", 3)
         self.assertEqual(self.call("/api/series/add", {"volume_id": "17993"})[0], 503)
 
     def test_add_series_takes_a_format(self):
         self.start(cv=FakeCV(), library=FakeLibrary())
-        self.cat.settings_set("switchover", 3)
         self.assertEqual(self.call("/api/series/add", {"volume_id": "17993", "format": "trade"})[0], 200)
         self.assertEqual(self.cat.series_detail("17993")["format"], "trade")
         self.assertEqual(self.call("/api/series/add", {"volume_id": "1", "format": "comic"})[0], 400)
@@ -750,22 +696,9 @@ class TestServer(unittest.TestCase):
         self.assertEqual(self.call("/api/series/A/trades/hide", {"volume_id": "x;", "hidden": True})[0], 400)
         self.assertEqual(self.call("/api/series/nope/trades")[0], 404)
 
-    def test_add_series_at_position_2_uses_mylar(self):
-        self.start(cv=FakeCV())
-        self.cat.settings_set("switchover", 2)
-        self.assertEqual(self.call("/api/series/add", {"volume_id": "17993"})[0], 200)
-        self.assertEqual(self.mylar_fake.added, ["17993"])
-
-    def test_filing_routes_need_position_2(self):
+    def test_filing_routes(self):
         f = FakeFiler()
         self.start(filer=f, journal=FakeJournal())
-        calls = [("/api/rename?comic_id=B", None), ("/api/rename", {"keys": ["k1"]}),
-                 ("/api/duplicates/keep", {"key": "k1"}), ("/api/variants/move", {"key": "k1"})]
-        for path, body in calls:
-            st, b = self.call(path, body)
-            self.assertEqual((st, b["error"]), (409, "Needs switchover position 2 or 3"), path)
-        self.assertEqual(f.calls, [])
-        self.cat.settings_set("switchover", 2)
         self.assertEqual(self.call("/api/rename?comic_id=B")[1]["items"][0]["new_name"], "Series B 001 (2019).cbz")
         self.assertEqual(self.call("/api/rename", {"keys": ["k1"]})[1]["renamed"], 1)
         self.assertEqual(self.call("/api/duplicates/keep", {"key": "k1"})[1]["recycled"], 1)
@@ -837,10 +770,8 @@ if __name__ == "__main__":
 class TestEditRoutes(unittest.TestCase):
     start, call, tearDown = TestServer.start, TestServer.call, TestServer.tearDown
 
-    def open(self, position=3):
+    def open(self):
         self.start(editing=True)
-        if position != 1:
-            self.assertEqual(self.call("/api/settings", {"switchover": position})[0], 200)
 
     def skip(self, iid="a2", status="Skipped"):
         return self.call("/api/series/A/issues/status", {"issues": [{"issue_id": iid, "annual": False}],
@@ -849,12 +780,6 @@ class TestEditRoutes(unittest.TestCase):
     def gallery_status(self, iid="a2"):
         g = self.call("/api/series/A/gallery")[1]
         return next(i["status"] for i in g["issues"] if i["issue_id"] == iid)
-
-    def test_edit_routes_closed_below_3(self):
-        self.open(2)
-        self.assertEqual(self.skip(), (409, {"error": "Editing opens at position 3"}))
-        self.assertEqual(self.call("/api/series/A/edit", {"paused": True})[0], 409)
-        self.assertEqual(self.gallery_status(), "Wanted")
 
     def test_skip_and_undo_through_history(self):
         self.open()
@@ -883,21 +808,6 @@ class TestEditRoutes(unittest.TestCase):
         d = self.call("/api/series/A/gallery")[1]["detail"]
         self.assertEqual((d["name"], d["paused"], d["skip_annuals"]), ("Series A", True, False))
         self.assertEqual(self.call("/api/series?mode=wanted")[1]["series"], [])
-
-    def test_switch_back_blocked_after_an_edit(self):
-        self.open()
-        self.skip()
-        self.assertTrue(self.call("/api/settings")[1]["catalogue_edited"])
-        for pos in (1, 2):
-            self.assertEqual(self.call("/api/settings", {"switchover": pos}),
-                             (409, {"error": "Your edits would be overwritten by Mylar's"}))
-        self.assertEqual(self.call("/api/settings", {"switchover": 3})[0], 200)
-        self.assertEqual(self.call("/api/settings")[1]["switchover"], 3)
-
-    def test_switch_back_allowed_before_any_edit(self):
-        self.open()
-        self.assertFalse(self.call("/api/settings")[1]["catalogue_edited"])
-        self.assertEqual(self.call("/api/settings", {"switchover": 2})[0], 200)
 
     def test_edit_routes_need_json_and_local(self):
         self.open()
@@ -939,7 +849,7 @@ class TestSourceSettings(unittest.TestCase):
         self.assertEqual(b["usenet"]["sab"]["key"], {"set": True})
         self.assertEqual(b["easynews"]["user"], "frank")
         self.assertIn("statuses", b)
-        self.assertIn("mylar_indexers", b)
+        self.assertNotIn("mylar_indexers", b)
         self.assertEqual(self.stored()["easynews"]["password"], "PW-easy-123")
         self.call("/api/settings/sources")
         self.call("/api/settings")
@@ -982,7 +892,7 @@ class TestSourceSettings(unittest.TestCase):
             {"usenet": {"indexers": [{"name": "A", "url": "https://a.example", "key": "k"},
                                      {"name": "a", "url": "https://b.example", "key": "k"}]}},
             {"usenet": {"indexers": [{"name": " ", "url": "https://a.example", "key": "k"}]}},
-            {"usenet": {"sab": {"category": " Comic-Related "}}},
+            {"usenet": {"sab": {"category": 5}}},
             {"usenet": {"sab": {"url": "javascript:alert(1)"}}},
             {"easynews": {"enabled": "yes"}},
             {"easynews": {"password": 5}},

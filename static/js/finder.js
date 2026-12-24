@@ -4,7 +4,6 @@ import {el, api, store, app, on, emit, notice} from "./core.js";
 import {size, day} from "./format.js";
 import {href} from "./route.js";
 import {formatWhy} from "./rules.js";
-import {editable, CLOSED} from "./editing.js";
 import {badge, issueLabel} from "./trades.js";
 
 const MODES = ["wanted", "all", "upgrade"];
@@ -13,8 +12,7 @@ export function render(root, params) {
   const S = {mode: MODES.includes(params.view) ? params.view : "wanted", series: [], sort: "name", dir: 1, filter: "",
              current: null, job: null, jobTimer: null, lastJob: null, picks: new Set(), expanded: new Set(),
              auto: store.get("mad.auto", "") === "1", smart: store.get("mad.smart", "1") === "1",
-             libTimer: null, libWas: null, libLoaded: 0, gone: false, timers: new Set(), position: 1, skipped: new Set()};
-  api("/api/settings").then(st => { S.position = st.switchover || 1; }).catch(() => {});
+             libTimer: null, libWas: null, libLoaded: 0, gone: false, timers: new Set(), skipped: new Set()};
   const later = (fn, ms) => { const t = setTimeout(() => { S.timers.delete(t); if (!S.gone) fn(); }, ms); S.timers.add(t); return t; };
   store.set("mad.mode", S.mode);
 
@@ -60,7 +58,7 @@ export function render(root, params) {
     root.querySelectorAll("[data-needs-airdc]").forEach(b => { b.disabled = !app.airdcOk || (b.dataset.needsPicks !== undefined && !S.picks.size); });
   }
   const offs = [on("health", buttons), on("restart", () => { if (S.job) loseJob(); }),
-                on("filed", () => later(loadSeries, 20000))];  // give Mylar time to move the file and update the DB
+                on("filed", () => later(loadSeries, 20000))];  // give the library index time to see the filed file
 
   /* ---------- series list ---------- */
   function what() { return S.mode === "upgrade" ? "scans to upgrade" : "missing issues"; }
@@ -218,8 +216,8 @@ export function render(root, params) {
       box.append(el("h3", {}, el("span", {text: iss.sibling ? iss.series : label}),
         iss.sibling ? el("span", {class: "badge fmt", title: "a sibling trade: filled from this search, never searched on its own", text: "sibling"}) : null,
         el("span", {class: "muted small", text: iss.status + (iss.query.startsWith('from "') ? " · Smart Search: found in the “" + iss.query.slice(6, -1) + "” results" : " · searched “" + iss.query + "”")}),
-        S.mode === "wanted" ? el("button", {type: "button", class: "right small", text: "Skip", disabled: !editable(S.position),
-          title: editable(S.position) ? "Don't want this issue (undo in Filing history). A download already sent still arrives." : CLOSED,
+        S.mode === "wanted" ? el("button", {type: "button", class: "right small", text: "Skip",
+          title: "Don't want this issue (undo in Filing history). A download already sent still arrives.",
           onclick: () => skipIssue(iss)}) : null));
       if (!iss.results.length) {
         box.append(el("div", {class: "muted small", text: "Nothing found" + (iss.hidden ? " (" + iss.hidden + " non-matching hidden)" : "")}));

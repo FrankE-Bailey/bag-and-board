@@ -3,7 +3,6 @@ import unittest
 
 from activity import Activity
 from airdcpp import AirDC
-from mylar_api import MylarApi
 from search_job import JobRunner
 from tests.fakes import FakeHttp
 from tests.test_search_job import Clock, FakeAirDC, R, issue
@@ -61,19 +60,6 @@ class TestAirDCLogged(unittest.TestCase):
         bad = [e for e in self.feed.since(0) if "404" in e["msg"]]
         self.assertEqual([e["level"] for e in bad], ["error"])
 
-
-class TestMylarLogged(unittest.TestCase):
-    def test_force_process_logged_without_key(self):
-        fake = FakeHttp(lambda m, p, q, b: (200, "Successfully submitted request for post-processing"))
-        try:
-            feed = Activity()
-            MylarApi(fake.url, "SECRETKEY", feed=feed).force_process("q:\\s\\1", "A 001.cbz", "1", "C")
-            got = feed.since(0)
-            self.assertIn("forceProcess", got[-1]["msg"])
-            self.assertIn("Successfully submitted", json.dumps(got))
-            self.assertNotIn("SECRETKEY", json.dumps(got))
-        finally:
-            fake.close()
 
 
 class TestSearchLogged(unittest.TestCase):

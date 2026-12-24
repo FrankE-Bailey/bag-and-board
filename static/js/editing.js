@@ -1,6 +1,4 @@
 // Pure: the pieces of catalogue editing the pages share. No DOM.
-export const CLOSED = "Editing opens at position 3";
-export const editable = (position) => position >= 3;
 
 // an issue and an annual can share an issue id
 export const issueKey = (i) => i.issue_id + "|" + (i.annual ? 1 : 0);

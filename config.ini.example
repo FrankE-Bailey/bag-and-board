@@ -1,5 +1,7 @@
 [app]
 port = 8095
+; Want annuals alongside each series's issues
+annuals_on = true
 staging_dir = q:\Media\mylar_airdc
 search_gap_seconds = 10
 collect_wait_seconds = 5
@@ -16,14 +18,10 @@ url = http://127.0.0.1:5600
 user = mylar-airdcpp
 password = CHANGE-ME
 
-[mylar]
-config_ini = Q:\Mylar3\config.ini
-db = Q:\Mylar3\mylar.db
-
 [comicvine]
-; Optional. Leave blank to use Mylar's own ComicVine key from its config.ini.
+; Your ComicVine API key (or set it in Settings). Searching ComicVine and adding series need one.
 api_key =
 
 [library]
-; Folders holding your comics, separated by ";". Leave blank to use the folder that holds every series.
+; Folders holding your comics, separated by ";". Leave blank to use the deepest folder that holds every series.
 ; roots = q:\Comics\! --- ! Mylar ! --- !

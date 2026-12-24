@@ -20,7 +20,6 @@ DEFAULTS = {
     "easynews": {"enabled": False, "user": "", "password": ""},
     "usenet": {"enabled": False, "indexers": [], "sab": {"url": "http://localhost:8085", "key": "", "category": ""}},
 }
-MYLAR_CATEGORY = "comic-related"  # Mylar's own SAB category: Mylar would grab our downloads
 
 
 def merged(stored) -> dict:
@@ -138,9 +137,6 @@ def apply(stored, body) -> dict:
             if not isinstance(sab["category"], str):
                 raise ValueError("SABnzbd category must be text")
             cur["category"] = sab["category"].strip()
-        if cur["category"].lower() == MYLAR_CATEGORY:
-            raise ValueError("SABnzbd category can't be %s: that's Mylar's, and Mylar would take these downloads"
-                             % MYLAR_CATEGORY)
     return out
 
 

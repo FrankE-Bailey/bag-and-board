@@ -2,9 +2,12 @@
 
 ![Bag & Board](static/logo.png)
 
-Formerly the Mylar AirDC++ Finder.
+Formerly the Mylar AirDC++ Finder; it no longer needs Mylar.
 
-This is a small local web page that sits beside Mylar. It lists your Mylar series with missing issues and searches the DC++ hubs through AirDC++ for one series at a time. The results you tick are downloaded and handed to Mylar, which files them.
+A local web app for a comic collection. It keeps its own catalogue of your series (topped up from ComicVine), finds
+missing issues on the DC++ hubs (through AirDC++), Easynews and usenet, downloads the ones you pick and files them
+into your library. Downloaded archives are never altered: files are only moved, renamed or unpacked from multi-part
+RARs, and their metadata lives in the app's own database.
 
 ## Setup (one-off)
 
@@ -14,7 +17,8 @@ This is a small local web page that sits beside Mylar. It lists your Mylar serie
    - `user` and `password`: the web user's login
 
    `config.ini` is git-ignored.
-3. **Mylar settings:** these are read from `Q:\Mylar3\config.ini`. Nothing needs changing there.
+3. **ComicVine:** put your API key in `[comicvine]` (or paste it in Settings). Add series from the Add series page.
+4. **Library:** list the folders that hold your comics in `[library] roots`.
 
 ## Run
 
@@ -26,19 +30,19 @@ To start it with Windows:
 
 ## Using it
 
-1. **Choose a mode.** **Wanted only** shows issues Mylar has marked Wanted. **All missing** shows every issue you don't have, except future ones and those marked Archived or Ignored.
+1. **Choose a mode.** **Wanted only** shows issues marked Wanted. **All missing** shows every issue you don't have, except future ones and those marked Archived or Ignored.
 2. **Click a series** to search for each of its missing issues.
    - Searches are spaced at least 10 s apart so the hubs don't ban you.
    - A series with more than 40 missing issues asks how many to search first.
 3. **Download what you want.** Tick the results you want and press **Download ticked**.
-   - Each file goes to `q:\Media\mylar_airdc\<IssueID>\`, a folder Mylar doesn't watch.
-   - When a file finishes, the tool asks Mylar to post-process it against that exact issue.
-   - The Queue panel shows progress and when the file has been handed to Mylar.
+   - Each file goes to `<staging_dir>\<IssueID>\` first.
+   - When a file finishes, the app files it into the series folder under the naming template (Settings).
+   - The Queue panel shows progress and when the file has been filed; Filing history can undo it.
 4. **Or let it pick.** Tick **Auto-download best** before clicking a series. When the search finishes, each issue's best pick (marked ★) is queued for you.
    - The pick score is the sum of points from the `[scoring]` section of `config.ini`: `digital`, `empire` and `largest` (the biggest matching file). Each defaults to 10.
    - Ties go to the higher match score. Trades/TPBs are never auto-picked. The Activity pane lists what was queued and anything that was refused.
 
-If the tool is closed while downloads finish, it hands those files to Mylar the next time it starts.
+If the app is closed while downloads finish, it files them the next time it starts.
 
 ## Backups
 

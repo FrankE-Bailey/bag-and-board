@@ -188,19 +188,8 @@ class TestIssueCovers(CoversCase):
 
 
 class TestSeriesCovers(CoversCase):
-    def test_series_prefers_mylar_cache(self):
-        mylar = os.path.join(self.tmp.name, "mylar-cache")
-        os.makedirs(mylar)
-        with open(os.path.join(mylar, "A.jpg"), "wb") as f:
-            f.write(JPEG)
-        c = self.make(FakeCat(series_urls={"A": "https://comicvine.gamespot.com/a/uploads/scale_large/A.jpg"}),
-                      mylar_cache_dir=mylar)
-        self.assertEqual(c.series("A"), os.path.join(mylar, "A.jpg"))
-        self.assertEqual(self.fetched, [])
-
-    def test_series_url_when_no_mylar_cache(self):
-        c = self.make(FakeCat(series_urls={"A": "https://comicvine.gamespot.com/a/uploads/scale_large/A.jpg"}),
-                      mylar_cache_dir=os.path.join(self.tmp.name, "nope"))
+    def test_series_from_its_url(self):
+        c = self.make(FakeCat(series_urls={"A": "https://comicvine.gamespot.com/a/uploads/scale_large/A.jpg"}))
         self.assertIsNotNone(c.series("A"))
         self.assertEqual(self.fetched, ["https://comicvine.gamespot.com/a/uploads/scale_small/A.jpg"])
 
