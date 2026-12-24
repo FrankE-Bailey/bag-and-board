@@ -323,6 +323,29 @@ class TestSearchJob(unittest.TestCase):
         r.run_pending()
         self.assertEqual(calls, [(jid, ["dc:1:emp", "dc:1:vc", "dc:1:vc2"])])
 
+    def test_unlabelled_variant_is_still_a_variant(self):
+        a = self.pick_answers()
+        a["Terra Obscura 003"].append(R("ratio", "Terra Obscura 003 (2003) 1-in-25.cbz", sources=99, size=800_000))
+        r = self.make(answers=a)
+        jid = r.submit("C1", "Terra Obscura", [issue(3)])
+        r.run_pending()
+        rows = {x["rid"]: x for x in r.get(jid)["issues"][0]["results"]}
+        self.assertEqual((rows["dc:1:ratio"]["variant"], rows["dc:1:ratio"]["best"]), ("variant", False))
+
+    def test_auto_download_skips_variants_already_held_and_repeats(self):
+        a = self.variant_answers()
+        a["Terra Obscura 003"].append(R("vc3", "Terra Obscura 003 (2003) (Cover Only) (ScanDog).cbr", sources=2, size=900_000))
+        r = self.make(answers=a)
+        r.held_variants = lambda cid, iid, annual: {"alex ross variant cover"} if (cid, iid, annual) == ("C1", "i3", False) else set()
+        calls = []
+        r.autopick = lambda job, rids: calls.append(rids) or [dict(rid=x, ok=True, error=None) for x in rids]
+        r.submit("C1", "Terra Obscura", [issue(3)], auto=True)
+        r.run_pending()
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][0], "dc:1:emp")
+        self.assertEqual(len([x for x in calls[0] if x in ("dc:1:vc", "dc:1:vc3")]), 1)  # one per name
+        self.assertNotIn("dc:1:vc2", calls[0])  # already in the library
+
     def test_no_auto_download_unless_asked(self):
         r = self.make(answers=self.pick_answers())
         calls = []

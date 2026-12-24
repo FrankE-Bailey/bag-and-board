@@ -25,6 +25,7 @@ import variants
 
 log = logging.getLogger(__name__)
 HOLD_MARK = ".held"
+VARIANT_SUB = re.compile(r"\.v[0-9a-f]{8}$")  # staging\\<issue id>.v<8 hex>: a variant cover's own folder
 VARIANT_MARK = ".variant"  # in a staging folder: a variant cover from a search, filed into Variants (holds its label)
 COMIC_EXT = tuple("." + e for e in matcher.EXTENSIONS)  # .cbr .cbz .cb7 .pdf
 VARIANTS = "Variants"  # a series folder's subfolder for variant covers
@@ -528,4 +529,8 @@ class Filer:
                     if e["op"] == "move" and os.path.isfile(e["src"]) and os.path.isdir(sub):
                         with open(os.path.join(sub, HOLD_MARK), "w", encoding="utf-8") as f:
                             f.write("undone")
+                        if VARIANT_SUB.search(os.path.basename(sub)):  # a variant's own folder stays one
+                            label = library_index.describe(e["dst"] or "", 0, None)["variant"] or "variant"
+                            with open(os.path.join(sub, VARIANT_MARK), "w", encoding="utf-8") as f:
+                                f.write(label)
             return problems

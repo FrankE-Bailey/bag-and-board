@@ -3,6 +3,7 @@
 Read-only: this walks folders and reads names and sizes, never a file's contents. Moving what it finds is the
 Filer's job (Filer.collect_variants), so the moves are journalled and can be undone.
 """
+import contextlib
 import os
 import re
 
@@ -33,6 +34,9 @@ def pick_series(name: str, year, series: list):
     if not cands:
         return None, "no series called %s" % name
     if len(cands) == 1:
+        y = _year(cands[0].get("year"))
+        if year is not None and y is not None and y > year:  # a file from before the series began isn't it
+            return None, "no series called %s started by %d" % (name, year)
         return cands[0]["comic_id"], None
     many = "%d series called %s" % (len(cands), name)
     if year is None:
@@ -95,7 +99,9 @@ def find(folders, cat, lib) -> dict:
     location = {r[0]: r[2] for r in rows_series}
     series = [dict(comic_id=cid, name=s["name"], year=s["year"]) for cid, s in info.items()]
     number = {(r[0], r[1], 1 if r[2] else 0): r[3] for r in rows_issues}
-    tied = {k for k, r in dict(getattr(lib, "rows", {}) or {}).items() if r.get("issue_id")}
+    with getattr(lib, "lock", None) or contextlib.nullcontext():  # a library pass may be changing the rows
+        rows = getattr(lib, "rows", None)
+        tied = {k for k, r in (rows if rows is not None else {}).items() if r.get("issue_id")}
 
     files, unmatched = _walk(folders)
     matched = []
@@ -120,7 +126,9 @@ def find(folders, cat, lib) -> dict:
         if not location.get(cid):
             unmatched.append(dict(path=path, reason="series has no folder yet"))
             continue
-        _, iid, annual, _, why = library_index.match_in_series(name, cid, idx)
+        _, iid, annual, how, why = library_index.match_in_series(name, cid, idx)
+        if how == "trade":  # "any file in a one-book trade's folder is that book" never holds for a variant cover
+            iid, why = None, "the series is a one-book trade; a variant cover isn't the book"
         if iid is None:
             unmatched.append(dict(path=path, reason=why))
             continue

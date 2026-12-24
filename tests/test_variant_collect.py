@@ -1,6 +1,7 @@
 """Collecting stray variant covers: found by name or folder, matched to their issue, moved into the series."""
 import os
 import tempfile
+import types
 import unittest
 
 import catalogue
@@ -19,7 +20,7 @@ class FakeCat:
         return {s["comic_id"]: dict(comic_id=s["comic_id"], name=s["name"], year=s["year"]) for s in self.series}
 
     def index_inputs(self):
-        return ([(s["comic_id"], s["name"], s["location"], "comic") for s in self.series], self.issues, {})
+        return ([(s["comic_id"], s["name"], s["location"], s.get("format", "comic")) for s in self.series], self.issues, {})
 
 
 class FakeLib:
@@ -77,6 +78,13 @@ class TestPickSeries(CollectCase):
         s = [dict(comic_id="b40", name="Batman", year="1940"), dict(comic_id="b16", name="Batman", year="2016")]
         self.assertEqual(variant_collect.pick_series("Batman", 2018, s), ("b16", None))
         self.assertEqual(variant_collect.pick_series("Batman", 1990, s), ("b40", None))
+
+    def test_only_series_started_after_the_file_is_no_match(self):
+        s = [dict(comic_id="lo", name="Lore Remastered", year="2025")]
+        self.assertEqual(variant_collect.pick_series("Lore Remastered", 2024, s),
+                         (None, "no series called Lore Remastered started by 2024"))
+        self.assertEqual(variant_collect.pick_series("Lore Remastered", 2025, s), ("lo", None))
+        self.assertEqual(variant_collect.pick_series("Lore Remastered", None, s), ("lo", None))
 
     def test_tie_unmatched(self):
         s = [dict(comic_id="b40", name="Batman", year="1940"), dict(comic_id="b16", name="Batman", year="2016")]
@@ -225,6 +233,36 @@ class TestCollect(CollectCase):
         self.assertEqual(out["skipped"], [dict(path=a, reason="no longer there")])
         self.assertEqual(out["moved"], 1)
         self.assertFalse(os.path.exists(b))
+
+
+
+
+class TestLockedRows(unittest.TestCase):
+    def test_rows_read_under_the_library_lock(self):
+        import threading
+        seen = []
+
+        class Rows(dict):
+            def items(self):
+                seen.append(lock.locked())
+                return super().items()
+        lock = threading.Lock()
+        lib = types.SimpleNamespace(rows=Rows(), lock=lock)
+        cat = types.SimpleNamespace(comics_info=lambda: {}, index_inputs=lambda: ([], [], {}))
+        variant_collect.find([], cat, lib)
+        self.assertEqual(seen, [True])
+
+
+class TestOneBookTrade(CollectCase):
+    def test_a_variant_is_never_the_one_book_trade(self):
+        lore = os.path.join(self.tmp.name, "lib", "Image", "Lore Remastered", "V2025")
+        os.makedirs(lore)
+        self.series.append(dict(comic_id="lo", name="Lore Remastered", year="2025", location=lore, format="trade"))
+        self.issues.append(("lo", "lo1", 0, "1", "2025-04-01", None, None))
+        self.put(self.done, "Lore Remastered 002 (2025) (Ashley Wood Pumpkin Variant) (Digital).cbz")
+        r = self.find()
+        self.assertEqual(r["matched"], [])
+        self.assertEqual(len(r["unmatched"]), 1)
 
 
 if __name__ == "__main__":

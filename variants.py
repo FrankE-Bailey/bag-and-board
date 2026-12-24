@@ -145,3 +145,10 @@ def label(name: str):
 def is_variant(name: str, size) -> bool:
     """A variant: named like one and small enough to be one (a full issue named "... Variant" stays an issue)."""
     return is_variant_name(name) and size is not None and size <= MAX_VARIANT_BYTES
+
+
+def held_labels(rows, issue_id, annual) -> set:
+    """The lowercased labels of the variant covers already held for one issue, from LibraryIndex.variants() rows:
+    a search's variant result with one of these labels isn't downloaded again."""
+    return {(r.get("label") or "variant").lower() for r in rows
+            if r.get("issue_id") == issue_id and bool(r.get("annual")) == bool(annual)}

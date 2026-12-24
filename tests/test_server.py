@@ -93,7 +93,7 @@ class FakeDownloads:
         return []
 
     def retry(self, issue_id):
-        return issue_id == "a2"
+        return issue_id in ("a2", "4000-123.v1a2b3c4d")
 
 
 class FakeFiler:
@@ -748,6 +748,8 @@ class TestServer(unittest.TestCase):
         self.assertEqual(self.call("/api/filing/retry", {"issue_id": "a2"}), (200, {"ok": True}))
         self.assertEqual(self.call("/api/filing/retry", {"issue_id": "zz"})[0], 404)
         self.assertEqual(self.call("/api/filing/retry", {"issue_id": 3})[0], 400)
+        self.assertEqual(self.call("/api/filing/retry", {"issue_id": "4000-123.v1a2b3c4d"}), (200, {"ok": True}))
+        self.assertEqual(self.call("/api/filing/retry", {"issue_id": "../x"})[0], 400)
 
     def test_js_served_as_javascript(self):
         self.start()
@@ -1041,6 +1043,9 @@ class TestVariantCollectRoutes(unittest.TestCase):
         self.assertEqual((st, b["moved"], b["batch"]), (200, 1, "b4"))
         self.assertEqual(f.calls[-1], ("collect", [found["matched"][1]]))
         self.assertEqual(lib.woken, 1)
+        with mock.patch("variant_collect.find", return_value=found):
+            st, b = self.call("/api/variants/collect", {"keys": ["k1", "gone"]})
+        self.assertEqual(b["skipped"], [dict(path="gone", reason="no longer there")])
         for bad in ({"keys": "k1"}, {"keys": [1]}, {}):
             self.assertEqual(self.call("/api/variants/collect", bad)[0], 400, bad)
 

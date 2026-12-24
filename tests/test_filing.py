@@ -670,3 +670,11 @@ class TestVariantDownloads(FilerCase):
         self.assertEqual(self.filer.file("i1", "X", False, sub=self.SUB).state, "filed")
         self.assertTrue(os.path.isfile(os.path.join(self.folder, "X 001 (2011) (Zone).cbz")))
         self.assertEqual(self.binned, [filing.VARIANT_MARK])
+
+    def test_undoing_a_filed_variant_keeps_it_a_variant(self):
+        self.stage_variant("X 001 (2011) (Ross).cbz", "Alex Ross Variant Cover")
+        self.filer.file("i1", "X", False, sub=self.SUB)
+        self.assertEqual(self.filer.undo(self.journal.batches()[0]["id"]), [])
+        sub = os.path.join(self.staging, self.SUB)
+        self.assertTrue(os.path.isfile(os.path.join(sub, filing.HOLD_MARK)))
+        self.assertTrue(os.path.isfile(os.path.join(sub, filing.VARIANT_MARK)))

@@ -22,6 +22,7 @@ import source_set
 import catalogue as catalogue_mod
 import trades
 import variant_collect
+import variants
 from catalogue import DEAD_END, CatalogueError
 from editing import EditError, Editor
 import comicvine
@@ -401,6 +402,10 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                 return found
             want = set(keys)
             out = filer.collect_variants([m for m in found["matched"] if m["key"] in want])
+            # ticked in the preview but not found now: moved, renamed or gone since
+            still = {m["key"] for m in found["matched"]}
+            out["skipped"] = list(out["skipped"]) + [dict(path=k, reason="no longer there") for k in keys
+                                                     if k not in still]
             library.wake()
             return out
         if method == "POST" and path in ("/api/duplicates/keep", "/api/variants/move"):
@@ -447,7 +452,8 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
             return details.status()
         if method == "POST" and path == "/api/filing/retry":
             iid = body.get("issue_id") if isinstance(body, dict) else None
-            if not isinstance(iid, str) or not re.fullmatch(r"[\w-]{1,40}", iid):
+            # a variant cover's row is its own staging folder: <issue id>.v<8 hex>
+            if not isinstance(iid, str) or not re.fullmatch(r"[\w-]{1,40}(\.v[0-9a-f]{8})?", iid):
                 raise ApiError(400, "Expected {issue_id: \"<issue id>\"}")
             if not downloads.retry(iid):
                 raise ApiError(404, "Nothing held in staging for that issue")
@@ -769,6 +775,7 @@ def main():
     dl = DownloadManager(airdc, runner, cfg.staging_dir, store=cat, sources=srcs, filer=filer,
                          on_queued=lambda iid: details.prefetch(iid) if fetching() else None)
     runner.autopick = dl.queue
+    runner.held_variants = lambda cid, iid, annual: variants.held_labels(lib.variants(cid), iid, annual)
     runner.start()
     dl.start()
     lib.start()

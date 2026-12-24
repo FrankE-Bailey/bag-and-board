@@ -71,6 +71,7 @@ class JobRunner:
         self.on_searched = on_searched
         self.feed = feed or activity.FEED
         self.rules = rules or (lambda: scoring.DEFAULT_RULES)
+        self.held_variants = None  # (comic_id, issue_id, annual) -> lowercased labels of variants already held
         self.autopick = None  # (job_id, rids) -> results, set to DownloadManager.queue once that exists
         self.sources = sources or OneSource(DCSource(airdc, gap, collect_wait, sleep=sleep, clock=clock, feed=self.feed))
         self.clock = clock
@@ -239,11 +240,29 @@ class JobRunner:
         except Exception:  # noqa: BLE001 - recording outcomes must never fail the search
             log.exception("search outcomes for %s not recorded", job["id"])
 
+    def _held(self, iss):
+        if self.held_variants is None:
+            return set()
+        try:
+            return set(self.held_variants(iss.get("comic_id"), iss.get("issue_id"), bool(iss.get("annual"))))
+        except Exception:  # noqa: BLE001 - a library lookup failing never stops a download
+            log.exception("variants held for %s not read", iss.get("issue_id"))
+            return set()
+
     def _auto_download(self, job):
         with self.lock:
-            # each issue's best pick, then every variant cover found for it
-            rids = [r["rid"] for x in job["issues"] for r in sorted(x["results"], key=lambda r: not r["best"])
-                    if r["best"] or r.get("variant")]
+            issues = [(x["issue"], list(x["results"])) for x in job["issues"]]
+        # each issue's best pick, then each variant cover found for it: one per name, none already in the library
+        rids = []
+        for iss, results in issues:
+            held = self._held(iss)
+            names = set()
+            for r in sorted(results, key=lambda r: not r["best"]):
+                if r["best"]:
+                    rids.append(r["rid"])
+                elif r.get("variant") and r["variant"].lower() not in held and r["name"].lower() not in names:
+                    names.add(r["name"].lower())
+                    rids.append(r["rid"])
         if not rids or self.autopick is None:
             return
         out = self.autopick(job["id"], rids)
@@ -293,7 +312,7 @@ class JobRunner:
                              # a trade is never a single issue's pick; for a trade series it's what's wanted
                              trade=matcher.is_trade(h.name) and (iss.get("format") or "issues") == "issues",
                              # a small "cover only" / "variant cover" file: fetched beside the issue, filed in Variants
-                             variant=variants.label(h.name) if variants.is_variant(h.name, h.size) else None)
+                             variant=(variants.label(h.name) or "variant") if variants.is_variant(h.name, h.size) else None)
             hits[h.rid] = (src.name, h)
         self._mark_pick(rows.values())
         ordered = sorted(rows.values(), key=lambda x: -x["score"])

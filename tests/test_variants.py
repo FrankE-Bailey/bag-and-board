@@ -85,5 +85,13 @@ class TestVariants(unittest.TestCase):
         self.assertFalse(variants.is_variant("Batman 402 (1986) (digital) (Empire).cbz", 1000))
 
 
+class TestHeldLabels(unittest.TestCase):
+    def test_labels_of_one_issue(self):
+        rows = [dict(issue_id="i1", annual=0, label="Cover Only"), dict(issue_id="i1", annual=1, label="Annual VC"),
+                dict(issue_id="i2", annual=0, label="Other"), dict(issue_id="i1", annual=0, label=None)]
+        self.assertEqual(variants.held_labels(rows, "i1", False), {"cover only", "variant"})
+        self.assertEqual(variants.held_labels(rows, "i1", True), {"annual vc"})
+
+
 if __name__ == "__main__":
     unittest.main()
