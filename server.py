@@ -23,6 +23,7 @@ import catalogue as catalogue_mod
 import trades
 import variant_collect
 import variants
+import volume_pass
 from catalogue import DEAD_END, CatalogueError
 from editing import EditError, Editor
 import comicvine
@@ -736,6 +737,7 @@ def main():
     from airdcpp import AirDC
     from catalogue import Catalogue, CatalogueRefresh
     from comicvine import ComicVine
+    from cvdb import CvStore
     from downloads import DownloadManager
     from filing import Filer
     from journal import Journal
@@ -750,6 +752,9 @@ def main():
     cat = Catalogue(cfg.app_db)
     # one client, always: a key typed in Settings later is set on it, and comicvine.ready() says whether there is one
     cv = ComicVine(cat.settings_get("comicvine_key", "") or cfg.comicvine_key)
+    cvdb = CvStore(cfg.app_db)
+    vpass = volume_pass.VolumePass(cat, cv, cvdb)  # off until Start is pressed on the Explore page
+    vpass.start_background()
     refresh = CatalogueRefresh(cat, cv, activity.FEED, roots=lambda: lib.roots_now())
     # every comic file under the library folders, matched to its issue: "have" comes from these from the first pass
     lib = LibraryIndex(cat, cfg.library_roots, json_cache=os.path.join(HERE, "data", "library-cache.json"),

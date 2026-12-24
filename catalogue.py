@@ -215,9 +215,8 @@ class Catalogue:
                       (now, message, comic_id))
         self._read(q)
 
-    def due_for_refresh(self, now: float, today: str, limit: int) -> list:
-        """Series due a ComicVine check: never checked first, then the longest ago. Ongoing series are due
-        weekly, the rest every 90 days. Paused series are left alone."""
+    def ongoing_series(self, today: str) -> set:
+        """comic_ids of series with an issue dated within ONGOING_WINDOW days of today."""
         def q(c):
             t = datetime.date.fromisoformat(today)
             lo = (t - datetime.timedelta(days=ONGOING_WINDOW)).isoformat()
@@ -227,6 +226,15 @@ class Catalogue:
                 d = _effective_date(rdate, idate)
                 if d is not None and lo <= d <= hi:
                     ongoing.add(cid)
+            return ongoing
+        return self._read(q)
+
+    def due_for_refresh(self, now: float, today: str, limit: int) -> list:
+        """Series due a ComicVine check: never checked first, then the longest ago. Ongoing series are due
+        weekly, the rest every 90 days. Paused series are left alone."""
+        ongoing = self.ongoing_series(today)
+
+        def q(c):
             due = []
             for cid, at, err in c.execute("select comic_id, cv_refreshed_at, cv_error from series "
                                           "where status is null or status != 'Paused' "
