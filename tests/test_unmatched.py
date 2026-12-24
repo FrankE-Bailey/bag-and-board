@@ -285,6 +285,12 @@ class TestFolders(FoldersCase):
         self.assertEqual((r["matched"], r["left"], r["batch"]), (2, [], None))
         self.assertIn("Added Groo (1985)", r["message"])
 
+    def test_add_refuses_a_folder_a_series_uses(self):
+        with self.assertRaises(ApplyError) as e:
+            self.svc.apply({"path": self.zot, "action": "add", "volume_id": "2"})
+        self.assertEqual((e.exception.status, e.exception.message), (409, "Zot (1984) already uses that folder"))
+        self.assertNotIn("2", self.cat.comics_info())
+
     def test_add_refused(self):
         with self.assertRaises(ApplyError) as e:
             self.svc.apply({"path": self.groo, "action": "add", "volume_id": "INV"})

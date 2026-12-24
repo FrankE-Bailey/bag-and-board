@@ -278,6 +278,9 @@ class UnmatchedFolders:
         vid, fmt = body.get("volume_id"), body.get("format")
         if not isinstance(vid, str) or not vid:
             raise ApplyError(400, "Expected a volume_id")
+        for cid, _name, location, *_ in self.cat.index_inputs()[0]:
+            if location and _key(location) == _key(folder):  # one folder, one series: as the editor holds
+                raise ApplyError(409, "%s already uses that folder" % self.cat.series_label(cid))
         try:
             message = trades.add_from_cv(self._cv, self.cat, tuple(self.roots_fn() or ()), vid, fmt, self.feed,
                                          folder=folder)
