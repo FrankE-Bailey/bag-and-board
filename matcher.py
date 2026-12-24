@@ -293,3 +293,72 @@ def query_name(series: str) -> str:
     s = re.sub(r"[^\w\s]+", " ", series)
     s = re.sub(r"^\s*the\s+", "", s, flags=re.I)
     return re.sub(r"\s+", " ", s).strip()
+
+
+@dataclass
+class PackParsed:
+    series: str
+    first: int
+    last: int
+    year: int | None
+    tags: list
+
+
+_PACK_RANGE = re.compile(r"(?:^|\s)#?(\d{1,4})\s*-\s*#?(\d{1,4})$")
+PACK_MAX = 200  # a wider "range" is a year span or a typo, not a pack
+
+
+def as_comic(name: str) -> str:
+    """A name as the matcher reads it: a .zip (a GetComics pack or a plain comic) is read as a .cbz."""
+    return name[:-4] + ".cbz" if name.lower().endswith(".zip") else name
+
+
+def parse_pack(name: str):
+    """A file name or post title read as a pack of issues ("Batman - Dark Detective 001-006 (2005) (digital).zip",
+    "Batman – Dark Detective #1 – 6 (2005)"), or None."""
+    base = name.replace("–", "-").replace("—", "-")
+    ext = base.rpartition(".")[2].lower()
+    if ext in EXTENSIONS + ("zip",) and "." in base:
+        base = base.rpartition(".")[0]
+    base = base.replace("_", " ")
+    year, tags = None, []
+    for g in re.findall(r"[\(\[]([^\)\]]*)[\)\]]", base):
+        g = g.strip()
+        d = re.fullmatch(r"(?:%s)?(19[3-9]\d|20[0-3]\d)(?:[-.](?:0?[1-9]|1[0-2])(?:[-.][0-3]?\d)?)?" % _MONTH, g, re.I)
+        if d and year is None:
+            year = int(d.group(1))
+        elif g:
+            tags.append(g)
+    text = re.sub(r"\s+", " ", re.sub(r"[\(\[][^\)\]]*[\)\]]", " ", base)).strip()
+    m = _PACK_RANGE.search(text)
+    if not m:
+        return None
+    first, last = int(m.group(1)), int(m.group(2))
+    if not first < last or last - first >= PACK_MAX:
+        return None
+    series = re.sub(r"\s+", " ", text[:m.start()]).strip(" -#")
+    if not series:
+        return None
+    return PackParsed(series=series, first=first, last=last, year=year, tags=tags)
+
+
+def pack_covers(name: str, issue: dict):
+    """A match score when the pack named `name` holds the wanted single issue, else None."""
+    if (issue.get("format") or "issues") != "issues":
+        return None
+    p = parse_pack(name)
+    if p is None or not re.fullmatch(r"\d+", str(issue.get("number") or "")):
+        return None
+    if not ({normalise_series(p.series), normalise_series(p.series, False)}
+            & {normalise_series(issue["series"]), normalise_series(issue["series"], False)}):
+        return None
+    if not p.first <= int(issue["number"]) <= p.last:
+        return None
+    want_year = issue.get("year")
+    off = None
+    if p.year is not None and want_year is not None:
+        span = (p.last - p.first) // 12 + 1
+        if not p.year - YEAR_TOLERANCE <= want_year <= p.year + span + YEAR_TOLERANCE:
+            return None
+        off = 0 if want_year >= p.year else p.year - want_year
+    return _points([t.lower() for t in p.tags], off, 0, 0)

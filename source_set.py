@@ -10,15 +10,17 @@ import urllib.parse
 import activity
 import scoring
 from easynews import EasynewsSource
+from getcomics import GetComicsSource
 from newznab import Indexer, NewznabSearch, UsenetSource, redact
 from sabnzbd import SAB
 from sources import LABELS, DCSource
 
-NAMES = ("dc", "easynews", "usenet")
+NAMES = ("dc", "easynews", "usenet", "getcomics")
 DEFAULTS = {
     "dc": {"enabled": True},
     "easynews": {"enabled": False, "user": "", "password": ""},
     "usenet": {"enabled": False, "indexers": [], "sab": {"url": "http://localhost:8085", "key": "", "category": ""}},
+    "getcomics": {"enabled": False},  # no login: nothing secret
 }
 
 
@@ -156,6 +158,8 @@ class SourceSet:
             return DCSource(self.airdc, self.cfg.search_gap, self.cfg.collect_wait, feed=self.feed)
         if name == "easynews":
             return EasynewsSource(s["user"], s["password"], feed=self.feed)
+        if name == "getcomics":
+            return GetComicsSource(feed=self.feed)
         search = NewznabSearch([Indexer(i["name"], i["url"], i.get("key", ""), i.get("enabled", True))
                                 for i in s["indexers"]], feed=self.feed)
         return UsenetSource(search, SAB(s["sab"]["url"], s["sab"]["key"], s["sab"]["category"]), feed=self.feed,

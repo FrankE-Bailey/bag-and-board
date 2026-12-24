@@ -1,7 +1,7 @@
 """A dev server for checking the page in a browser: the real routes on port 8096, over a copy of data/app.db.
 
-AirDC++ and downloads are fakes. Searches run for real, but over fake DC, Easynews and usenet
-sources that answer with made-up releases, and source settings are kept in the copy, so nothing here can reach
+AirDC++ and downloads are fakes. Searches run for real, but over fake DC, Easynews, usenet and GetComics
+sources that answer with made-up releases (GetComics adds a pack of #1-12 for any series), and source settings are kept in the copy, so nothing here can reach
 AirDC++, Easynews, an indexer or SABnzbd or touch the live database. No refresh, download or index
 thread is started. Covers are real (fetched from
 ComicVine) but cached in the scratch folder given.
@@ -10,9 +10,11 @@ ComicVine) but cached in the scratch folder given.
 
 --filing: over a made-up library in the scratch folder. Backups go to <scratch>\backups. Two series of the copy are pointed at
 scratch folders holding fake comics (one to rename, one duplicate, one variant), one fake download waits in scratch
-staging to be filed, and the Recycle Bin is a scratch folder. The real library, staging and Recycle Bin are never used.
+staging to be filed, and the Recycle Bin is a scratch folder. Downloads are made up on the spot in scratch staging
+(a GetComics pack is a zip of tiny comics, split into each issue's folder and filed). The real library, staging and Recycle Bin are never used.
 """
 import os
+import re
 import shutil
 import sqlite3
 import sys
@@ -29,14 +31,16 @@ from covers import Covers  # noqa: E402
 from library_index import LibraryIndex  # noqa: E402
 from search_job import JobRunner  # noqa: E402
 from source_set import SourceSet  # noqa: E402
-from sources import Batch, Hit, SourceError  # noqa: E402
+from sources import Batch, Hit, Progress, SourceError, folder_key  # noqa: E402
 
 MB = 1 << 20
 CANNED = {  # made-up releases per source: the same digital release on two sources shows how rules break the tie
     "dc": [("{q} (digital) (Zone-Empire).cbz", 31), ("{q} (c2c) (Scanner).cbr", 22)],
     "easynews": [("{q} (digital) (Zone-Empire).cbz", 31), ("{q} (digital-hybrid).cbr", 45)],
     "usenet": [("{q} (digital) (Minutemen-Thoth).cbz", 52)],
+    "getcomics": [("{q} (digital) (Zone-Empire).zip", 33)],
 }
+PACK_RANGE = (1, 12)
 
 
 class DevSource:
@@ -44,6 +48,7 @@ class DevSource:
 
     def __init__(self, name, settings):
         self.name, self.settings, self.n = name, settings, 0
+        self.done = {}
 
     def _ready(self):
         if self.name == "easynews":
@@ -59,7 +64,30 @@ class DevSource:
         hits = [Hit(self.name, "%d-%d" % (self.n, k), name.format(q=pattern), mb * MB, sources=3 if self.name == "dc" else 0,
                     free_slots=1 if self.name == "dc" else 0, key="%s-%d" % (pattern, k))
                 for k, (name, mb) in enumerate(CANNED[self.name])]
+        series = re.sub(r"\s+#?\d+$", "", pattern)
+        if self.name == "getcomics" and series != pattern:
+            hits.append(Hit(self.name, "%d-pack" % self.n, "%s %03d-%03d (digital) (Zone-Empire).zip" % ((series,) + PACK_RANGE),
+                            180 * MB, key="%s-pack" % series, pack=PACK_RANGE))
         return Batch(None, hits)
+
+    def download(self, hit, target):
+        """Made up at once in scratch staging: a pack is a zip of tiny comics, anything else one tiny comic."""
+        import zipfile
+        folder = target.rstrip("\\/")
+        if hit.pack:
+            series = re.sub(r"\s+\d+-\d+.*$", "", hit.name)
+            tmp = os.path.join(folder, "tmp.cbz")
+            with zipfile.ZipFile(os.path.join(folder, hit.name), "w") as z:
+                for n in range(hit.pack[0], hit.pack[1] + 1):
+                    _cbz(tmp, 3056)
+                    z.write(tmp, "%s %03d (digital) (Zone-Empire).cbz" % (series, n))
+            os.remove(tmp)
+        else:
+            _cbz(os.path.join(folder, os.path.splitext(hit.name)[0] + ".cbz"), 3056)
+        self.done[folder_key(folder)] = Progress("finished", 1.0)
+
+    def progress(self):
+        return dict(self.done)
 
     def release(self, handle):
         pass
@@ -183,7 +211,6 @@ def main():
         from downloads import DownloadManager
         from filing import Filer
         from journal import Journal
-        from sources import DCSource, OneSource
         for d in ("lib", "staging", "bin"):
             shutil.rmtree(os.path.join(scratch, d), ignore_errors=True)
         os.makedirs(os.path.join(scratch, "bin"))
@@ -216,8 +243,8 @@ def main():
     dl = Downloads()
     if filing_mode:
         # a real download watcher over scratch staging: the fake download there is filed as an orphan
-        dl = DownloadManager(Air(), runner, staging, poll=3, store=cat, sources=OneSource(DCSource(Air(), 0, 0)),
-                             filer=filer)
+        dl = DownloadManager(Air(), runner, staging, poll=3, store=cat, sources=srcs, filer=filer)
+        dl.recycle = to_bin  # a split pack's leftovers go to the scratch Recycle Bin
         dl.start()
     srv = server.make_server(cfg, Air(), runner, dl, port=port, library=lib, catalogue=cat, covers=cov,
                              cv=cv, open_file=lambda p: activity.FEED.add("library", "dev server: would open %s" % p),

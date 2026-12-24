@@ -146,6 +146,15 @@ class JobRunner:
                     return name, hit, dict(x["issue"], result_name=hit.name, variant=row.get("variant"))
         raise KeyError(rid)
 
+    def pack_cover(self, job_id: str, rid: str) -> list:
+        """The issues of a job (not sibling trades) a pack result holds, in the job's order; KeyError if unknown."""
+        name, hit, _ = self.lookup(job_id, rid)
+        if not getattr(hit, "pack", None):
+            return []
+        with self.lock:
+            issues = [dict(x["issue"]) for x in self.jobs[job_id]["issues"] if not x["issue"].get("sibling")]
+        return [i for i in issues if matcher.pack_covers(hit.name, i) is not None]
+
     def run_pending(self):
         """Run every queued job on the calling thread (tests, or the worker loop)."""
         while True:
@@ -275,8 +284,10 @@ class JobRunner:
     @staticmethod
     def _mark_pick(rows):
         """The best non-trade, non-variant result by points, then size, then match score is the one auto-download takes.
-        Trades/TPBs are never the pick."""
-        singles = [x for x in rows if not x["trade"] and not x["variant"]]
+        Trades/TPBs are never the pick; a pack is, only when no single file matched."""
+        rows = list(rows)
+        singles = [x for x in rows if not x["trade"] and not x["variant"] and not x.get("pack")] or \
+            [x for x in rows if x.get("pack")]
         for x in rows:
             x["best"] = False
         if singles:
@@ -289,8 +300,13 @@ class JobRunner:
         rows, hits, hidden, lines = {}, {}, 0, []
         rules = self.rules()
         for src, h in pairs:
-            s, tvol = matcher.judge(h.name, iss, h.sources, h.free_slots)
-            if digital_only and not matcher.is_digital(h.name):
+            name = matcher.as_comic(h.name)  # a GetComics .zip is read as the comic (or pack) it holds
+            pack = getattr(h, "pack", None)
+            if pack:  # one download holding a range of issues: never an upgrade
+                s, tvol = (None if digital_only else matcher.pack_covers(h.name, iss)), None
+            else:
+                s, tvol = matcher.judge(name, iss, h.sources, h.free_slots)
+            if digital_only and not matcher.is_digital(name):
                 s = None
             label = LABELS.get(src.name, src.name)
             lines.append((float("-inf"), "✗ %s  [%s]" % (h.name, label)) if s is None
@@ -307,12 +323,16 @@ class JobRunner:
             vol = tvol or (int(iss["number"]) if collected and int(iss.get("count") or 2) > 1
                            and str(iss["number"]).isdigit() else None)
             how = ("matched as Vol. %d" % vol) if vol else ("matched as a trade" if collected else "")
+            if pack:
+                how = "pack #%d-%d" % pack
             rows[key] = dict(rid=h.rid, name=h.name, size=h.size, sources=h.sources, free_slots=h.free_slots,
                              score=s, source=src.name, label=label, pick=pick, why=why, trade_volume=tvol, how=how,
                              # a trade is never a single issue's pick; for a trade series it's what's wanted
                              trade=matcher.is_trade(h.name) and (iss.get("format") or "issues") == "issues",
                              # a small "cover only" / "variant cover" file: fetched beside the issue, filed in Variants
-                             variant=(variants.label(h.name) or "variant") if variants.is_variant(h.name, h.size) else None)
+                             variant=None if pack else
+                             (variants.label(name) or "variant") if variants.is_variant(name, h.size) else None,
+                             pack=("#%d-%d" % pack) if pack else None)
             hits[h.rid] = (src.name, h)
         self._mark_pick(rows.values())
         ordered = sorted(rows.values(), key=lambda x: -x["score"])

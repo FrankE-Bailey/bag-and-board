@@ -154,5 +154,68 @@ class TestPooledSearch(unittest.TestCase):
         self.assertEqual(dc.searched, ["Terra Obscura 2003 digital empire"])  # no per-issue searches needed
 
 
+
+PACK = "Terra Obscura 001-006 (2003) (digital) (Zone-Empire).zip"
+
+
+class PackSource(FakeSource):
+    """GetComics-like: pack hits carry their range."""
+
+    def search(self, pattern, limit, cancelled):
+        b = super().search(pattern, limit, cancelled)
+        for h in b.hits:
+            if h.name.endswith(".zip") and "-0" in h.name:
+                h.pack = (1, 6)
+        return b
+
+
+class TestPacks(unittest.TestCase):
+    def test_pack_row_matches_every_issue_it_covers(self):
+        gc = PackSource("getcomics", answers={"Terra Obscura 003": [(PACK, 300)], "Terra Obscura 004": [(PACK, 300)],
+                                              "Terra Obscura 009": [(PACK, 300)]})
+        r, _ = runner(gc)
+        jid = r.submit("C1", "Terra Obscura", [issue(3), issue(4), issue(9)])
+        r.run_pending()
+        j = r.get(jid)
+        three, four, nine = (x["results"] for x in j["issues"])
+        self.assertEqual((three[0]["pack"], three[0]["how"], three[0]["best"]), ("#1-6", "pack #1-6", True))
+        self.assertTrue(four[0]["best"])
+        self.assertEqual(nine, [])  # #9 isn't in a 1-6 pack
+        covered = r.pack_cover(jid, three[0]["rid"])
+        self.assertEqual([i["issue_id"] for i in covered], ["i3", "i4"])
+
+    def test_single_beats_pack_for_the_pick(self):
+        gc = PackSource("getcomics", answers={"Terra Obscura 003": [(PACK, 300), ("Terra Obscura 003 (2003).cbr", 20)]})
+        r, _ = runner(gc)
+        jid = r.submit("C1", "Terra Obscura", [issue(3)])
+        r.run_pending()
+        rows = r.get(jid)["issues"][0]["results"]
+        self.assertEqual(len(rows), 2)
+        self.assertEqual([x["name"] for x in rows if x["best"]], ["Terra Obscura 003 (2003).cbr"])
+
+
+    def test_no_packs_in_upgrade_mode(self):
+        gc = PackSource("getcomics", answers={"Terra Obscura 003": [(PACK, 300)]})
+        r, _ = runner(gc)
+        jid = r.submit("C1", "Terra Obscura", [issue(3)], upgrade=True)
+        r.run_pending()
+        self.assertEqual(r.get(jid)["issues"][0]["results"], [])
+
+    def test_a_single_zip_is_matched_as_a_comic(self):
+        gc = FakeSource("getcomics", answers={"Terra Obscura 003": [("Terra Obscura 003 (2003) (digital).zip", 20)]})
+        r, _ = runner(gc)
+        jid = r.submit("C1", "Terra Obscura", [issue(3)])
+        r.run_pending()
+        rows = r.get(jid)["issues"][0]["results"]
+        self.assertEqual(([x["name"] for x in rows], rows[0]["pack"]), (["Terra Obscura 003 (2003) (digital).zip"], None))
+
+    def test_pack_cover_unknown_rid(self):
+        r, _ = runner(FakeSource("getcomics"))
+        jid = r.submit("C1", "Terra Obscura", [issue(3)])
+        r.run_pending()
+        with self.assertRaises(KeyError):
+            r.pack_cover(jid, "getcomics:nope")
+
+
 if __name__ == "__main__":
     unittest.main()

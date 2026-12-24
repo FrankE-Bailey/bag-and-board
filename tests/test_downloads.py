@@ -362,6 +362,151 @@ class TestDownloadsFromSources(unittest.TestCase):
         self.assertEqual((item["state"], item["progress"], item["source"]), ("downloading", 0.5, "Usenet"))
 
 
+PACK = "Series A 001-006 (2020) (digital).zip"
+
+
+class PackRunner(FakeRunner):
+    """A search of Series A #2 and #4 whose result gc:5-0 is a pack of #1-6."""
+
+    def __init__(self):
+        super().__init__()
+        self.four = dict(self.issue, issue_id="a4", number="4")
+
+    def lookup(self, job, rid):
+        if rid != "getcomics:5-0":
+            return super().lookup(job, rid)
+        return "getcomics", Hit("getcomics", "5-0", PACK, 300, key="5-0", pack=(1, 6)), \
+            dict(self.issue, result_name=PACK, variant=None)
+
+    def pack_cover(self, job, rid):
+        return [dict(self.issue), dict(self.four)] if rid == "getcomics:5-0" else []
+
+
+class TestPackDownloads(unittest.TestCase):
+    def setUp(self):
+        import packs
+        self.tmp = tempfile.TemporaryDirectory()
+        self.staging = os.path.join(self.tmp.name, "staging")
+        os.makedirs(self.staging)
+        self.db = os.path.join(self.tmp.name, "fixture.db")
+        make_fixture_db(self.db)
+        import catalogue
+        self.cat = catalogue.Catalogue(os.path.join(self.tmp.name, "app.db"))
+        seed(self.cat, self.db)
+        self.air, self.runner, self.feed = FakeAir(), PackRunner(), Activity()
+        self.gc = FakeSource("getcomics")
+        self.filer = FakeFiler(self.staging)
+        self.binned = []
+        self.dm = self.make()
+        self.pdir = os.path.join(self.staging, packs.folder_name("getcomics", "5-0"))
+
+    def make(self):
+        dm = DownloadManager(self.air, self.runner, self.staging, poll=0.01, clock=lambda: 1000.0, feed=self.feed,
+                             sources=Set(DCSource(self.air, 0, 0), self.gc), filer=self.filer, store=self.cat)
+        dm.recycle = self.bin
+        return dm
+
+    def bin(self, path):
+        self.binned.append(os.path.basename(path))
+        os.remove(path)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def land(self, names):
+        import zipfile
+        with zipfile.ZipFile(os.path.join(self.pdir, PACK), "w") as z:
+            for n in names:
+                z.writestr(n, b"PK\x03\x04" + n.encode())
+        self.gc.prog = {folder_key(self.pdir): Progress("finished", 1.0)}
+
+    def test_one_download_one_row_per_covered_issue(self):
+        import packs
+        out = self.dm.queue("j1", ["getcomics:5-0"])
+        self.assertEqual([x["ok"] for x in out], [True])
+        self.assertEqual(self.gc.downloads, [("5-0", self.pdir + os.sep)])
+        rows = sorted(self.dm.items(), key=lambda i: i["issue_id"])
+        self.assertEqual([(r["issue_id"], r["pack_name"], r["source"]) for r in rows],
+                         [("a2", PACK, "GetComics"), ("a4", PACK, "GetComics")])
+        m = packs.read_manifest(self.pdir)
+        self.assertEqual(([i["issue_id"] for i in m["issues"]], m["comic_id"]), (["a2", "a4"], "A"))
+
+    def test_rows_follow_the_packs_progress(self):
+        self.dm.queue("j1", ["getcomics:5-0"])
+        self.gc.prog = {folder_key(self.pdir): Progress("downloading", 0.3)}
+        self.dm.tick()
+        self.assertEqual({(i["state"], i["progress"]) for i in self.dm.items()}, {("downloading", 0.3)})
+
+    def test_same_pack_again_is_ok_and_not_downloaded_twice(self):
+        self.dm.queue("j1", ["getcomics:5-0"])
+        out = self.dm.queue("j1", ["getcomics:5-0"])
+        self.assertEqual([(x["ok"], x["error"]) for x in out], [(True, None)])
+        self.assertEqual(len(self.gc.downloads), 1)
+
+    def test_issue_already_queued_keeps_its_own_download(self):
+        self.dm.queue("j1", ["1:R1"])  # #2 from DC
+        out = self.dm.queue("j1", ["getcomics:5-0"])  # picked for #2: #2 is busy, so it fails, and nothing starts
+        self.assertEqual(out[0]["ok"], False)
+        self.assertEqual(self.gc.downloads, [])
+
+    def test_finished_pack_is_split_and_filed(self):
+        self.dm.queue("j1", ["getcomics:5-0"])
+        self.land(["Series A 00%d (2020) (digital).cbz" % n for n in range(1, 7)])
+        self.dm.tick()
+        self.assertEqual(sorted(c[0] for c in self.filer.calls), ["a2", "a4"])
+        self.assertTrue(all(i["filed"] and i["state"] == "finished" for i in self.dm.items()))
+        self.assertFalse(os.path.exists(self.pdir))
+        self.assertIn(PACK, self.binned)
+        self.assertIn("Series A 001 (2020) (digital).cbz", self.binned)
+
+    def test_issue_not_in_the_pack_fails(self):
+        self.dm.queue("j1", ["getcomics:5-0"])
+        self.land(["Series A 002 (2020) (digital).cbz"])
+        self.dm.tick()
+        rows = {i["issue_id"]: i for i in self.dm.items()}
+        self.assertEqual(rows["a2"]["filed"], True)
+        self.assertEqual((rows["a4"]["state"], rows["a4"]["error"]), ("failed", "#4 isn't in the pack"))
+
+    def test_split_failure_holds_the_pack(self):
+        import filing
+        self.dm.queue("j1", ["getcomics:5-0"])
+        with open(os.path.join(self.pdir, PACK), "wb") as f:
+            f.write(b"broken")
+        self.gc.prog = {folder_key(self.pdir): Progress("finished", 1.0)}
+        self.dm.tick()
+        self.assertTrue(all(i["state"] == "failed" and "can't be opened" in i["error"] for i in self.dm.items()))
+        self.assertTrue(os.path.exists(os.path.join(self.pdir, filing.HOLD_MARK)))
+
+    def test_failed_pack_fails_every_row(self):
+        self.dm.queue("j1", ["getcomics:5-0"])
+        self.gc.prog = {folder_key(self.pdir): Progress("failed", 0.0, "Gave up on every GetComics link")}
+        self.dm.tick()
+        self.assertEqual({i["state"] for i in self.dm.items()}, {"failed"})
+
+    def test_rows_exist_before_the_download_starts(self):
+        # a source that lands the file at once must never meet a watcher pass that takes the pack for a leftover
+        seen = []
+        self.gc.download = lambda hit, target: seen.append(sorted(i["issue_id"] for i in self.dm.items()))
+        self.dm.queue("j1", ["getcomics:5-0"])
+        self.assertEqual(seen, [["a2", "a4"]])
+
+    def test_rows_removed_when_the_download_cant_start(self):
+        def refuse(hit, target):
+            raise SourceError("other", "nope")
+        self.gc.download = refuse
+        out = self.dm.queue("j1", ["getcomics:5-0"])
+        self.assertEqual((out[0]["ok"], out[0]["error"], self.dm.items()), (False, "nope", []))
+
+    def test_a_finished_pack_left_after_a_restart_is_split(self):
+        self.dm.queue("j1", ["getcomics:5-0"])
+        self.land(["Series A 002 (2020).cbz", "Series A 004 (2020).cbz"])
+        self.gc.prog = {}
+        dm = self.make()  # a restart: no rows, the pack folder still there
+        dm.tick()
+        dm.tick()
+        self.assertEqual(sorted(c[0] for c in self.filer.calls), ["a2", "a4"])
+
+
 class TestFiling(unittest.TestCase):
     tearDown, sub, finish = TestDownloads.tearDown, TestDownloads.sub, TestDownloads.finish
 

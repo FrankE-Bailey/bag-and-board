@@ -75,7 +75,8 @@ def staged(folder: str) -> list:
     except OSError:
         return []
     vols = {n for v in _rar_sets(names).values() for n in v}
-    return [n for n in names if (_is_comic(n) or n in vols) and os.path.isfile(os.path.join(folder, n))]
+    return [n for n in names if (_is_comic(n) or n in vols or n.lower().endswith(".zip"))
+            and os.path.isfile(os.path.join(folder, n))]
 
 
 def _comics(folder):
@@ -96,12 +97,58 @@ def _listing(run, unrar, path):
     return [line.strip() for line in out.splitlines() if line.strip()]
 
 
+def _unzip(folder, name, recycle):
+    """A .zip in staging: one holding comics (a pack) has them copied out byte for byte and is recycled; one
+    holding only pages is a comic, renamed .cbz."""
+    from easynews import safe_name  # late: a small helper, not a dependency on the source
+    path = os.path.join(folder, name)
+    try:
+        with zipfile.ZipFile(path) as z:
+            infos = [i for i in z.infolist() if not i.is_dir()]
+            comics = [i for i in infos if _is_comic(i.filename)]
+            if comics:
+                if any(i.flag_bits & 1 for i in comics):
+                    raise FilingError("%s is password-protected" % name)
+                outs = [os.path.join(folder, safe_name(i.filename.replace("\\", "/").rsplit("/", 1)[-1])) for i in comics]
+                clash = next((o for o in outs if os.path.exists(o)), None) or \
+                    next((o for n, o in enumerate(outs) if o in outs[:n]), None)
+                if clash:
+                    raise FilingError("%s holds %s, which is already in staging" % (name, os.path.basename(clash)))
+                for i, out in zip(comics, outs):
+                    with z.open(i) as src, open(out + ".part", "wb") as dst:
+                        while True:
+                            chunk = src.read(1 << 20)
+                            if not chunk:
+                                break
+                            dst.write(chunk)
+                    os.replace(out + ".part", out)
+                pages = False
+            else:
+                pages = any(library.IMAGE.search(i.filename) for i in infos)
+    except (zipfile.BadZipFile, zipfile.LargeZipFile, RuntimeError, NotImplementedError) as e:
+        raise FilingError("%s can't be opened (%s)" % (name, type(e).__name__)) from None
+    if comics:
+        recycle(path)
+    elif pages:
+        target = os.path.join(folder, name[:-4] + ".cbz")
+        if os.path.exists(target):
+            raise FilingError("%s and %s.cbz are both in staging" % (name, name[:-4]))
+        os.rename(path, target)
+    else:
+        raise FilingError("%s holds no comic" % name)
+
+
 def unpack(folder: str, unrar=library.UNRAR, run=subprocess.run, recycle=None) -> list:
-    """Unpack any rar sets in a staging folder; returns the comic files now in it. A set holding comics has them
-    extracted and its volumes recycled; a single .rar holding only pages is a comic, renamed .cbr."""
-    sets = _rar_sets(sorted(os.listdir(folder)))
-    if sets and recycle is None:
+    """Unpack any rar sets and zips in a staging folder; returns the comic files now in it. A set or zip holding
+    comics has them extracted and is recycled; a single .rar or .zip holding only pages is a comic, renamed .cbr
+    or .cbz. A comic's own bytes are never changed."""
+    names = sorted(os.listdir(folder))
+    sets = _rar_sets(names)
+    zips = [n for n in names if n.lower().endswith(".zip") and os.path.isfile(os.path.join(folder, n))]
+    if (sets or zips) and recycle is None:
         from downloads import recycle  # late: downloads imports this module
+    for name in zips:
+        _unzip(folder, name, recycle)
     for stem, vols in sets.items():
         first = os.path.join(folder, vols[0])
         if not unrar:

@@ -1,6 +1,6 @@
 // Point rules: how the best of the matching results is picked. Pure helpers for the settings page and the finder.
 export const TYPE_NAMES = {contains: "Name contains", regex: "Name matches (regex)", size: "Size in MB", source: "Source is"};
-export const SOURCE_NAMES = {dc: "DC", easynews: "Easynews", usenet: "Usenet"};
+export const SOURCE_NAMES = {dc: "DC", easynews: "Easynews", usenet: "Usenet", getcomics: "GetComics"};
 const RANGE = /^\s*(\d+(?:\.\d+)?)?\s*-\s*(\d+(?:\.\d+)?)?\s*$/;
 
 function range(value) {

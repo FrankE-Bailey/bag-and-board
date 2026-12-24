@@ -304,3 +304,39 @@ class TestCommaTitles(unittest.TestCase):
         self.assertIsNotNone(matcher.score(p, "Sabrina, the Teenage Witch", "1", 1971, 1, 0))
         q = matcher.parse_filename("Gwenpool, The Unbelievable 024 (2017).cbr")
         self.assertIsNotNone(matcher.score(q, "The Unbelievable Gwenpool", "24", 2017, 1, 0))
+
+class TestPacks(unittest.TestCase):
+    """GetComics packs: one file or post covering a range of issues."""
+    def test_parse_pack_file_and_title(self):
+        import matcher
+        p = matcher.parse_pack("Batman - Dark Detective 001-006 (2005) (digital) (Marika-Empire).zip")
+        self.assertEqual((p.series, p.first, p.last, p.year), ("Batman - Dark Detective", 1, 6, 2005))
+        self.assertIn("digital", p.tags)
+        t = matcher.parse_pack("Batman \u2013 Dark Detective #1 \u2013 6 (2005)")
+        self.assertEqual((t.series, t.first, t.last, t.year), ("Batman - Dark Detective", 1, 6, 2005))
+        self.assertEqual(matcher.parse_pack("X-Men 1-12 (1991).cbz").last, 12)
+
+    def test_not_packs(self):
+        import matcher
+        for name in ("Batman 028 (2017).cbr", "Batman #28 (2017)", "Spider-Man 2099 001 (1992).cbz",
+                     "Batman 006-001 (2005).zip", "Batman 1-500 (1940).zip", "Batman - Dark Detective (2005)"):
+            self.assertIsNone(matcher.parse_pack(name), name)
+
+    def test_pack_covers(self):
+        import matcher
+        name = "Batman - Dark Detective 001-006 (2005) (digital) (Marika-Empire).zip"
+        want = {"series": "Batman: Dark Detective", "number": "3", "year": 2005, "format": "issues"}
+        self.assertIsNotNone(matcher.pack_covers(name, want))
+        self.assertIsNone(matcher.pack_covers(name, dict(want, number="7")))
+        self.assertIsNone(matcher.pack_covers(name, dict(want, number="3.1")))
+        self.assertIsNone(matcher.pack_covers(name, dict(want, series="Batman")))
+        self.assertIsNone(matcher.pack_covers(name, dict(want, year=2012)))
+        self.assertIsNone(matcher.pack_covers(name, dict(want, format="trade")))
+        # a long run spans years: a 2008 issue of a 1-50 pack from 2005 is in it
+        self.assertIsNotNone(matcher.pack_covers("Foo 001-050 (2005).zip",
+                                                 {"series": "Foo", "number": "40", "year": 2008}))
+
+    def test_as_comic(self):
+        import matcher
+        self.assertEqual(matcher.as_comic("X 001 (2020).zip"), "X 001 (2020).cbz")
+        self.assertEqual(matcher.as_comic("X 001 (2020).cbr"), "X 001 (2020).cbr")

@@ -12,6 +12,7 @@ import traceback
 import activity
 import filing
 import matcher
+import packs
 from catalogue import CatalogueError
 from sources import LABELS, DCSource, OneSource, SourceError, folder_key
 
@@ -57,6 +58,7 @@ class DownloadManager:
         self.staging, self.poll = staging_dir, poll
         self.store = store  # the app's catalogue, for issue lookups
         self.items_by_issue = {}
+        self.recycle = recycle  # where a split pack's leftovers go (the Recycle Bin)
         self.lock = threading.Lock()
 
     def _title(self, cid, iid, annual):
@@ -94,6 +96,9 @@ class DownloadManager:
                 continue
             real = iss["issue_id"]
             variant = iss.get("variant")
+            if getattr(hit, "pack", None) and not variant:
+                out.append(self._queue_pack(job_id, rid, name, hit, iss))
+                continue
             # a variant cover gets its own folder and row, so it never takes the issue's one download
             iid = "%s.v%s" % (real, hashlib.sha1(iss.get("result_name", rid).encode("utf-8")).hexdigest()[:8]) \
                 if variant else real
@@ -142,6 +147,152 @@ class DownloadManager:
                 except Exception as e:  # noqa: BLE001 - a missing detail never stops a download
                     log.info("after queueing %s: %s", iid, e)
         return out
+
+    def _queue_pack(self, job_id, rid, name, hit, iss):
+        """One download for a pack, into staging\\pack.<hash>\\, and a row for each issue of the search it holds
+        that has no live download of its own; the picked issue first."""
+        real = iss["issue_id"]
+        try:
+            covered = list(getattr(self.runner, "pack_cover", lambda j, r: [])(job_id, rid))
+        except KeyError:
+            covered = []
+        covered = [iss] + [i for i in covered if i["issue_id"] != real]
+        pname = packs.folder_name(name, hit.key or hit.id)
+        pdir = self._sub(pname)
+
+        def live(i):
+            return i is not None and not i["filed"] and i["state"] != "failed"
+        with self.lock:
+            cur = self.items_by_issue.get(real)
+            if live(cur) and cur.get("pack") == pname:
+                return dict(rid=rid, issue_id=real, ok=True, error=None)  # already coming in this pack
+            if live(cur):
+                return dict(rid=rid, issue_id=real, ok=False,
+                            error="#%s is already queued — one download per issue." % iss["number"])
+            started = any(live(i) and i.get("pack") == pname for i in self.items_by_issue.values())
+            new = [i for i in covered if not live(self.items_by_issue.get(i["issue_id"]))]
+            # the rows go in first: a watcher pass must never meet the folder without them and take it for a leftover
+            before = {i["issue_id"]: self.items_by_issue.get(i["issue_id"]) for i in new}
+            for i in new:
+                self.items_by_issue[i["issue_id"]] = dict(
+                    issue_id=i["issue_id"], comic_id=i.get("comic_id") or iss["comic_id"], series=i["series"],
+                    number=i["number"], name=hit.name, state="queued", progress=0.0, error=None, filed=False, msg=None,
+                    since=self.wall(), upgrade_from=None, annual=bool(i.get("annual")), source=LABELS.get(name, name),
+                    src=name, pack=pname, pack_name=hit.name)
+
+        def undo():
+            with self.lock:
+                for iid, old in before.items():
+                    if old is None:
+                        self.items_by_issue.pop(iid, None)
+                    else:
+                        self.items_by_issue[iid] = old
+        try:
+            os.makedirs(pdir, exist_ok=True)
+            old = packs.read_manifest(pdir) if started else None
+            have = {i["issue_id"] for i in (old or {}).get("issues", [])}
+            keep = ("issue_id", "number", "annual", "series", "year", "volume", "format", "comic_id")
+            packs.write_manifest(pdir, {"comic_id": iss["comic_id"], "name": hit.name, "source": name,
+                                        "issues": (old or {}).get("issues", []) +
+                                        [{k: i.get(k) for k in keep} for i in new if i["issue_id"] not in have]})
+            if not started:
+                src = self.sources.get(name)
+                if src is None:
+                    raise SourceError("other", "%s is turned off — turn it on in Settings or pick another result"
+                                      % LABELS.get(name, name))
+                src.download(hit, pdir + os.sep)
+        except SourceError as e:
+            undo()
+            msg = "Search expired — search this series again." if e.kind == "expired" else str(e)
+            self.feed.add("download", "Couldn't queue %s: %s" % (hit.name, msg), level="error")
+            return dict(rid=rid, issue_id=real, ok=False, error=msg)
+        except OSError as e:
+            undo()
+            return dict(rid=rid, issue_id=real, ok=False, error="Can't create staging folder: %s" % e)
+        self.feed.add("download", "Queued the pack %s for %s #%s → %s" % (
+            hit.name, iss["series"], ", #".join(str(i["number"]) for i in new), pdir))
+        for i in new:
+            if self.on_queued is not None:
+                try:
+                    self.on_queued(i["issue_id"])
+                except Exception as e:  # noqa: BLE001 - a missing detail never stops a download
+                    log.info("after queueing %s: %s", i["issue_id"], e)
+        return dict(rid=rid, issue_id=real, ok=True, error=None)
+
+    def _packs(self, per_source, by_folder):
+        """Rows waiting on a pack follow its download; once it's whole it is split into their own folders."""
+        with self.lock:
+            waiting = {}
+            for i in self.items_by_issue.values():
+                if i.get("pack") and not i["filed"]:
+                    waiting.setdefault(i["pack"], []).append(i)
+        for pname, rows in waiting.items():
+            pdir = self._sub(pname)
+            src = rows[0].get("src")
+            b = (per_source.get(src, {}) if src else by_folder).get(folder_key(pdir))
+            if b and b.state != "finished":
+                for item in rows:
+                    with self.lock:
+                        was = item["state"]
+                        item.update(state=b.state, progress=b.progress, error=b.error)
+                    if was != b.state:
+                        self._said(item, "%s%s" % (b.state, ": " + b.error if b.error else ""))
+                    if b.state == "failed":
+                        with self.lock:
+                            item.pop("pack", None)
+                            item["filed"] = True  # nothing more to do: search again
+                continue
+            if not b and not [n for n in filing.staged(pdir)]:
+                continue  # not there yet (or after a restart, never finished)
+            self._split(pname, pdir, rows)
+
+    def _split(self, pname, pdir, rows):
+        try:
+            got = packs.split(pdir, self.staging, recycle=self.recycle)
+        except (filing.FilingError, OSError) as e:
+            why = "the pack can't be split: %s" % e
+            try:
+                with open(os.path.join(pdir, filing.HOLD_MARK), "w", encoding="utf-8") as f:
+                    f.write(why)
+            except OSError:
+                pass
+            for item in rows:
+                with self.lock:
+                    item.pop("pack", None)
+                self._fail(item, why, filed=True)
+            return
+        self.feed.add("download", "Split the pack %s: %s" % (rows[0].get("pack_name") or pname, ", ".join(
+            "#%s %s" % (i["number"], "✓" if got.get(i["issue_id"]) else "✗") for i in rows)))
+        for item in rows:
+            with self.lock:
+                item.pop("pack", None)
+            if not got.get(item["issue_id"]):
+                self._fail(item, "#%s isn't in the pack" % item["number"], filed=True)
+            else:
+                with self.lock:
+                    item.update(state="finished", progress=1.0, error=None, name=got[item["issue_id"]])
+                self._said(item, "taken from the pack: %s" % got[item["issue_id"]])
+
+    def _pack_orphan(self, pname, pdir, by_folder):
+        """A pack folder with no rows (after a restart): rows rebuilt from its manifest once its download is whole."""
+        b = by_folder.get(folder_key(pdir))
+        if (b and b.state in ACTIVE) or os.path.exists(os.path.join(pdir, filing.HOLD_MARK)) or not filing.staged(pdir):
+            return
+        m = packs.read_manifest(pdir)
+        if not m:
+            return
+        with self.lock:
+            for i in m["issues"]:
+                iid = i.get("issue_id")
+                if not iid or iid in self.items_by_issue:
+                    continue
+                self.items_by_issue[iid] = dict(
+                    issue_id=iid, comic_id=i.get("comic_id") or m.get("comic_id"), series=i.get("series") or "",
+                    number=i.get("number") or "", name=m.get("name") or "", state="finished", progress=1.0, error=None,
+                    filed=False, msg=None, since=self.wall(), upgrade_from=None, annual=bool(i.get("annual")),
+                    source=LABELS.get(m.get("source"), m.get("source") or ""), src=None, pack=pname,
+                    pack_name=m.get("name") or "")
+        self.feed.add("download", "Found the pack %s left in the staging folder" % (m.get("name") or pname))
 
     def items(self) -> list:
         with self.lock:
@@ -279,9 +430,12 @@ class DownloadManager:
 
     def tick(self):
         per_source, by_folder = self._progress()
+        self._packs(per_source, by_folder)
         with self.lock:
             tracked = list(self.items_by_issue.values())
         for item in tracked:
+            if item.get("pack"):
+                continue  # follows its pack until that is split
             if item["filed"]:
                 self._held_again(item)
                 continue
@@ -375,6 +529,13 @@ class DownloadManager:
             return
         for iid in subs:
             sub = self._sub(iid)
+            if iid.startswith(packs.PREFIX):
+                if packs.is_pack(sub):
+                    with self.lock:
+                        followed = any(i.get("pack") == iid for i in self.items_by_issue.values())
+                    if not followed:
+                        self._pack_orphan(iid, sub, by_folder)
+                continue
             with self.lock:
                 if iid in self.items_by_issue or not os.path.isdir(sub):
                     continue

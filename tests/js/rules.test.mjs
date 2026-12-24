@@ -6,7 +6,7 @@ const r = (type, value, score = 10, label = "L") => ({label, type, value, score}
 
 test("type and source names", () => {
   assert.deepEqual(Object.keys(TYPE_NAMES), ["contains", "regex", "size", "source"]);
-  assert.deepEqual(SOURCE_NAMES, {dc: "DC", easynews: "Easynews", usenet: "Usenet"});
+  assert.deepEqual(SOURCE_NAMES, {dc: "DC", easynews: "Easynews", usenet: "Usenet", getcomics: "GetComics"});
 });
 
 test("describe", () => {
@@ -31,7 +31,7 @@ test("checkRule messages match the server's", () => {
   assert.equal(checkRule(r("size", "9-3")), "L: size must be a range in MB like 20-200, 20- or -5");
   assert.equal(checkRule(r("size", "-")), "L: size must be a range in MB like 20-200, 20- or -5");
   assert.equal(checkRule(r("size", "2.5-10")), null);
-  assert.equal(checkRule(r("source", "ftp")), "L: source must be one of dc, easynews, usenet");
+  assert.equal(checkRule(r("source", "ftp")), "L: source must be one of dc, easynews, usenet, getcomics");
   assert.equal(checkRule(r("source", "DC")), null);
 });
 

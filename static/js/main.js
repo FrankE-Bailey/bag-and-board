@@ -50,6 +50,7 @@ async function health() {
   if (src.dc !== "off") add("AirDC++", h.airdcpp);
   if (src.easynews && src.easynews !== "off") add("Easynews", src.easynews);
   if (src.usenet && src.usenet !== "off") add("Usenet", src.usenet);
+  if (src.getcomics && src.getcomics !== "off") add("GetComics", src.getcomics);
   const msgs = [];
   if (h.catalogue !== "ok") msgs.push(h.catalogue);
   if (src.dc !== "off" && h.airdcpp !== "ok") msgs.push(AIRDC_MSG[h.airdcpp] || ("AirDC++: " + h.airdcpp));
@@ -90,7 +91,7 @@ async function loadQueue() {
     const pct = Math.round((it.progress || 0) * 100);
     return el("div", {class: "row"},
       el("div", {}, el("div", {text: (it.series ? it.series + " #" + it.number : "Issue " + it.issue_id) + (it.variant ? " · variant cover" : "")}),
-        el("div", {class: "muted small", text: it.name || ""})),
+        el("div", {class: "muted small", text: it.pack ? "in pack " + (it.pack_name || it.name || "") : it.name || ""})),
       it.filed || it.state === "failed" ? null : el("span", {class: "prog", title: pct + "%"}, el("i", {style: "width:" + pct + "%"})),
       el("div", {class: "qst"}, st, it.since ? agoEl(it.since, "muted small") : null));
   }));

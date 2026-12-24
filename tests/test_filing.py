@@ -142,6 +142,41 @@ class TestUnpack(unittest.TestCase):
         with self.assertRaises(FilingError):
             unpack(self.d, unrar=None, run=Run({}), recycle=Bin())
 
+    def zip_of(self, name, entries):
+        with zipfile.ZipFile(os.path.join(self.d, name), "w") as z:
+            for n, data in entries.items():
+                z.writestr(n, data)
+
+    def test_zip_of_comics_extracted_unchanged_and_recycled(self):
+        inner = cbz(os.path.join(self.tmp.name, "src", "X 001.cbz"))
+        with open(inner, "rb") as f:
+            raw = f.read()
+        self.zip_of("X 001-002 (2020).zip", {"X 001-002/X 001.cbz": raw, "X 001-002/X 002.cbr": b"Rar!\x1a\x07rest",
+                                             "readme.txt": b"hi"})
+        self.assertEqual(staged(self.d), ["X 001-002 (2020).zip"])
+        rec = Bin()
+        got = unpack(self.d, unrar=None, run=Run({}), recycle=rec)
+        self.assertEqual(sorted(os.path.basename(p) for p in got), ["X 001.cbz", "X 002.cbr"])
+        self.assertEqual(rec.got, ["X 001-002 (2020).zip"])
+        with open(os.path.join(self.d, "X 001.cbz"), "rb") as f:
+            self.assertEqual(f.read(), raw)  # the comic's bytes are never changed
+
+    def test_zip_of_pages_becomes_cbz(self):
+        self.zip_of("X 001.zip", {"p01.jpg": b"j", "p02.jpg": b"j"})
+        got = unpack(self.d, unrar=None, run=Run({}), recycle=Bin())
+        self.assertEqual(got, [os.path.join(self.d, "X 001.cbz")])
+
+    def test_zip_of_nothing_raises(self):
+        self.zip_of("X.zip", {"a.txt": b"x"})
+        with self.assertRaises(FilingError):
+            unpack(self.d, unrar=None, run=Run({}), recycle=Bin())
+
+    def test_zip_name_clash_raises(self):
+        cbz(os.path.join(self.d, "X 001.cbz"))
+        self.zip_of("pack.zip", {"X 001.cbz": b"PK\x03\x04other"})
+        with self.assertRaises(FilingError):
+            unpack(self.d, unrar=None, run=Run({}), recycle=Bin())
+
     def test_plain_comics_pass_through(self):
         cbz(os.path.join(self.d, "X 001.cbz"))
         self.touch("info.nfo")

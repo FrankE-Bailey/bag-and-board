@@ -6,7 +6,7 @@ file and then to the match score."""
 import re
 
 TYPES = ("contains", "regex", "size", "source")
-SOURCES = {"dc": "DC", "easynews": "Easynews", "usenet": "Usenet"}
+SOURCES = {"dc": "DC", "easynews": "Easynews", "usenet": "Usenet", "getcomics": "GetComics"}
 MAX_RULES = 50
 MAX_SCORE = 100
 _MB = 1 << 20

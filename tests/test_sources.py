@@ -87,6 +87,11 @@ class TestDCSource(unittest.TestCase):
         self.assertEqual((e.kind, str(e)), ("expired", "gone"))
         self.assertEqual(Hit("easynews", "abc", "n", 1).rid, "easynews:abc")
 
+    def test_hit_mirrors_and_pack_default_empty(self):
+        h = Hit("getcomics", "1-0", "n.zip", 1, mirrors=("b",), pack=(1, 6))
+        self.assertEqual((h.mirrors, h.pack), (("b",), (1, 6)))
+        self.assertEqual((Hit("dc", "x", "n", 1).mirrors, Hit("dc", "x", "n", 1).pack), ((), None))
+
 
 if __name__ == "__main__":
     unittest.main()
