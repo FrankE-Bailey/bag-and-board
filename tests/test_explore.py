@@ -393,6 +393,24 @@ class TestExplore(ExploreCase):
         self.assertNotIn(KEY, self.db.entity("person", "40439")["cv_error"])
         self.assertIn("***", self.db.entity("person", "40439")["cv_error"])
 
+    def test_comicvine_error_text_redacted(self):
+        self.cv.fail, self.cv.fail_times = comicvine.ComicVineError("bad reply from ?api_key=" + KEY), 1
+        with self.assertLogs("mylar-airdcpp", "INFO") as logs:
+            jid = self.ex.fetch_entity("person", "40439")
+        job = self.jobs.get(jid)
+        self.assertEqual((job["state"], job["message"]), ("failed", "bad reply from ?api_key=***"))
+        self.assertEqual(self.db.entity("person", "40439")["cv_error"], "bad reply from ?api_key=***")
+        self.assertTrue(logs.output)
+        self.assertFalse([x for x in logs.output if KEY in x])
+
+    def test_jobs_redact_unguarded_work(self):
+        self.assertEqual(self.jobs.redact, self.ex._redact)  # Explore hands its client's redaction to Jobs
+        jobs = explore.Jobs(inline=True, redact=lambda t: t.replace(KEY, "***"))
+        with self.assertLogs("mylar-airdcpp", "WARNING") as logs:
+            jid = jobs.submit("raw", lambda: (_ for _ in ()).throw(RuntimeError("key " + KEY)))
+        self.assertEqual(jobs.get(jid)["message"], "RuntimeError: key ***")
+        self.assertFalse([x for x in logs.output if KEY in x])
+
     def test_search_cv_saves_names(self):
         self.link(["1"], eid="1")  # fetched: its details stay
         self.cv.results = [

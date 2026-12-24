@@ -190,3 +190,57 @@ class TestQueue(unittest.TestCase):
         self.assertEqual(f.queue(["i1", "i2"]), 2)
         self.assertEqual([c[0] for c in self.cv.calls], ["i1", "i2"])
         self.assertEqual(self.slept, [])
+
+    def test_busy_explore_does_not_hold_up_filing(self):
+        now = [50.0]
+        f = issue_details.Fetcher(self.cat, self.cv, Lib([]), clock=lambda: now[0], sleep=self.slept.append,
+                                  start=False)
+        f.queue(["i1"])
+        self.cv.fail, self.cv.once = comicvine.ComicVineBusy("explore floor", resume_at=50.0 + 600), True
+        self.assertTrue(f._worker_once())  # refused: held, not slept on
+        f.prefetch("i2")
+        self.assertTrue(f._worker_once())
+        self.assertEqual(self.cv.calls, [("i1", "explore"), ("i2", "filing")])
+        self.assertEqual(self.slept, [])
+        self.assertFalse(f._worker_once())  # i1 isn't due yet
+        now[0] = 651.0
+        self.assertTrue(f._worker_once())
+        self.assertEqual(self.cv.calls[-1], ("i1", "explore"))
+        self.assertEqual(self.cat.cv_issue_version("i1"), comicvine.FIELDS_VERSION)
+        self.assertEqual(self.slept, [])
+
+    def test_worker_thread_takes_filing_while_explore_is_held(self):
+        import threading
+        import time
+        f = issue_details.Fetcher(self.cat, self.cv, Lib([]), sleep=self.slept.append)
+        self.cv.fail, self.cv.once = comicvine.ComicVineBusy("explore floor", resume_at=time.time() + 600), True
+        f.queue(["i1"])
+        for _ in range(300):
+            if self.cv.calls:
+                break
+            threading.Event().wait(0.01)
+        f.prefetch("i2")
+        for _ in range(300):
+            if self.cat.cv_issue_version("i2"):
+                break
+            threading.Event().wait(0.01)
+        self.assertEqual(self.cat.cv_issue_version("i2"), comicvine.FIELDS_VERSION)
+        self.assertIsNone(self.cat.cv_issue_version("i1"))
+        self.assertEqual(self.slept, [])
+
+    def test_inline_always_busy_gives_up(self):
+        f = self.fetcher(inline=True)
+        self.cv.fail = comicvine.ComicVineBusy("budget")
+        self.assertEqual(f.queue(["i1"]), 1)
+        self.assertEqual(self.slept, [60] * issue_details.INLINE_WAITS)
+        self.assertEqual(len(self.cv.calls), issue_details.INLINE_WAITS + 1)
+
+    def test_errors_logged_redacted(self):
+        key = "0123456789abcdef0123456789abcdef01234567"
+        self.cv._redact = lambda t: t.replace(key, "***")
+        f = self.fetcher(inline=True)
+        self.cv.fail = comicvine.ComicVineError("bad reply api_key=" + key)
+        with self.assertLogs("mylar-airdcpp", "INFO") as logs:
+            f.queue(["i1"])
+        self.assertTrue(logs.output)
+        self.assertFalse([x for x in logs.output if key in x])

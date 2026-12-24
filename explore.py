@@ -26,8 +26,10 @@ class Jobs:
     """Background work the page polls by id ("x<n>-<run>"; run is new each start, so an old page's id isn't
     mistaken for a new job)."""
 
-    def __init__(self, clock=time.time, sleep=time.sleep, inline=False):
-        self.clock, self.sleep, self.inline = clock, sleep, inline
+    def __init__(self, clock=time.time, sleep=time.sleep, inline=False, redact=None):
+        """redact: takes secrets (the ComicVine key) out of a failure's text before it is logged or kept; Explore
+        sets it to its client's when it is left None."""
+        self.clock, self.sleep, self.inline, self.redact = clock, sleep, inline, redact
         self.run = secrets.token_hex(3)
         self._n = itertools.count(1)
         self._jobs, self._lock = {}, threading.Lock()
@@ -76,6 +78,7 @@ class Jobs:
                 continue
             except Exception as e:  # noqa: BLE001 - a job's failure is its answer
                 msg = str(e) if isinstance(e, comicvine.ComicVineError) else "%s: %s" % (type(e).__name__, e)
+                msg = self.redact(msg) if self.redact else msg
                 log.warning("Explore job %s failed: %s", job_id, msg)
                 return self._set(job_id, state="failed", message=msg)
             return self._set(job_id, state="done", message=None, result=result)
@@ -87,19 +90,25 @@ class Explore:
     def __init__(self, cat, cv, cvdb, fetcher, jobs, clock=time.time):
         self.cat, self.cv, self.cvdb, self.fetcher, self.clock = cat, cv, cvdb, fetcher, clock
         self.jobs = jobs
+        if getattr(jobs, "redact", None) is None:
+            jobs.redact = self._redact
+
+    def _redact(self, text: str) -> str:
+        redact = getattr(self.cv, "_redact", None)
+        return redact(text) if redact else text
 
     def _redacted(self, e) -> str:
-        """A failure's text with the ComicVine key taken out (ComicVine's own errors already are)."""
-        if isinstance(e, comicvine.ComicVineError):
-            return str(e)
-        return self.cv._redact("%s: %s" % (type(e).__name__, e))
+        """A failure's text with the ComicVine key taken out, whoever made it."""
+        text = str(e) if isinstance(e, comicvine.ComicVineError) else "%s: %s" % (type(e).__name__, e)
+        return self._redact(text)
 
     def _guard(self, work):
-        """work, with any failure that isn't ComicVine's own turned into a redacted ComicVineError."""
+        """work, with every failure but a busy ComicVine (which the job waits out; its text isn't shown) turned
+        into a ComicVineError whose text is redacted."""
         def run():
             try:
                 return work()
-            except comicvine.ComicVineError:
+            except comicvine.ComicVineBusy:
                 raise
             except Exception as e:  # noqa: BLE001 - reported through the job, redacted
                 raise comicvine.ComicVineError(self._redacted(e)) from None
