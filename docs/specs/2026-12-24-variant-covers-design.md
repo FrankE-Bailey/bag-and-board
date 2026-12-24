@@ -64,7 +64,7 @@ A new `variant_collect.py`, run from the Variants page:
 ### 3. Issue display: badge and variant view page
 
 - The badge stays as it is ("N variants"); clicking it now goes to the **variant view page**
-  `#/series/<comic_id>/issue/<issue_id>/variants?annual=0|1` instead of the popover (the popover is removed).
+  `#/series/<comic_id>/variants?issue=<issue_id>&annual=0|1` instead of the popover (the popover is removed).
 - The page shows the issue's main cover first, then one card per variant: its cover (large, click to zoom in the
   existing lightbox style, arrow keys step through them), its label ("Gary Frank Variant"), file name and size,
   and Open (as today) and Show in folder. A back link returns to the series.
