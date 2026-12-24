@@ -526,3 +526,80 @@ class TestLibraryTools(FilerCase):
         self.assertEqual(self.filer.undo(b), [])
         with open(os.path.join(self.staging, "i1", filing.HOLD_MARK), encoding="utf-8") as f:
             self.assertEqual(f.read(), "undone")
+
+
+LOST_INFO = {"series": "The Unbelievable Gwenpool: Lost In The Plot", "number": "1", "year": 2018, "volume": None,
+             "format": "trade", "count": 1}
+
+
+class TestConfirmTrades(unittest.TestCase):
+    def test_confirm_accepts_trade_names(self):
+        kileko = "Gwenpool, The Unbelievable v05 - Lost In The Plot (2018) (Digital) (Kileko-Empire).cbr"
+        self.assertIsNone(filing.confirm(kileko, None, LOST_INFO))
+        self.assertIn("doesn't match", filing.confirm("001 The Unbelievable Gwenpool 024.cbr", None, LOST_INFO))
+
+    def test_trade_comicinfo_names_the_parent(self):
+        # a trade's ComicInfo.xml often says the parent series and the volume number: the name already decided it
+        kileko = "Gwenpool, The Unbelievable v05 - Lost In The Plot (2018) (Digital) (Kileko-Empire).cbr"
+        self.assertIsNone(filing.confirm(kileko, {"Series": "The Unbelievable Gwenpool", "Number": "5"}, LOST_INFO))
+
+
+class TestTradeFiling(FilerCase):
+    NAME = "The Unbelievable Gwenpool: Lost In The Plot"
+
+    def setUp(self):
+        super().setUp()
+        c = store.open_db(self.cat.path)
+        with c:
+            c.execute("update series set name = ?, format = 'trade'", (self.NAME,))
+            c.execute("update issues set series_name = ?, issue_date = '2018-01-01', release_date = '2018-01-01'",
+                      (self.NAME,))
+        c.close()
+        self.folder = filing.naming.series_folder(self.root, "Image", self.NAME, "2011")
+
+    def test_trade_filed_with_its_volume(self):
+        self.stage("Gwenpool, The Unbelievable v05 - Lost In The Plot (2018) (Digital) (Kileko-Empire).cbz")
+        out = self.file(source="dc")
+        self.assertEqual(out.state, "filed", self.said())
+        name = os.path.basename(out.paths[0])
+        self.assertTrue(name.startswith("The Unbelievable Gwenpool Vol. 05 - Lost In The Plot (2018)"), name)
+        self.assertEqual(name, "The Unbelievable Gwenpool Vol. 05 - Lost In The Plot (2018) (Digital) (Kileko-Empire).cbz")
+        self.assertEqual(self.cat.filing_info("X", "i1", 0)["trade_volume"], 5)
+
+
+class TestTradeRename(FilerCase):
+    def setUp(self):
+        super().setUp()
+        c = store.open_db(self.cat.path)
+        with c:
+            c.execute("update series set name = 'The Walking Dead', format = 'trade', location = ?", (self.folder,))
+            c.execute("update issues set series_name = 'The Walking Dead', number = '5', int_number = 5")
+            c.execute("insert into issues (issue_id, comic_id, series_name, number, int_number, status, issue_date, "
+                      "release_date, annual, deleted, source) values ('i2', 'X', 'The Walking Dead', '6', 6, 'Wanted', "
+                      "'2011-09-01', null, 0, 0, 'mylar')")
+        c.close()
+
+    def test_rename_offers_trade_names(self):
+        k = self.lib.add(cbz(os.path.join(self.folder, "The Walking Dead 005 (2011).cbr"), 1450))
+        self.assertEqual([(x["key"], x["new_name"]) for x in self.filer.rename_preview()],
+                         [(k, "The Walking Dead Vol. 05 (2011).cbr")])
+
+
+class TestConfirmTradeRuns(unittest.TestCase):
+    def test_numbered_run_keeps_the_comicinfo_number_check(self):
+        twd = {"series": "The Walking Dead", "number": "5", "year": 2006, "volume": None, "format": "trade", "count": 32}
+        name = "The Walking Dead Vol. 05 (2006).cbz"
+        self.assertIsNone(filing.confirm(name, {"Series": "The Walking Dead", "Number": "5"}, twd))
+        self.assertEqual(filing.confirm(name, {"Number": "6"}, twd), "ComicInfo.xml says #6")
+
+
+class TestRenameKeepsTradeVolume(FilerCase):
+    def test_vol_kept_when_the_catalogue_has_none(self):
+        name = "The Unbelievable Gwenpool: Lost In The Plot"
+        c = store.open_db(self.cat.path)
+        with c:
+            c.execute("update series set name = ?, format = 'trade', location = ?", (name, self.folder))
+            c.execute("update issues set series_name = ?, issue_date = '2018-01-01'", (name,))
+        c.close()
+        self.lib.add(cbz(os.path.join(self.folder, "The Unbelievable Gwenpool Vol. 05 - Lost In The Plot (2018).cbz"), 3000))
+        self.assertEqual(self.filer.rename_preview(), [])

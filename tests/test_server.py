@@ -1,5 +1,6 @@
 import json
 import os
+import sqlite3
 import tempfile
 import threading
 import time
@@ -332,6 +333,30 @@ class TestServer(unittest.TestCase):
         self.assertEqual(st, 409)
         self.assertEqual(b["error"], "AirDC++ isn't reachable at http://127.0.0.1:5600")
         self.assertEqual(self.runner.submitted, [])
+
+    def test_search_route_adds_siblings_for_a_one_book_trade(self):
+        self.start()
+        for cid, name in (("L", "The Unbelievable Gwenpool: Lost In The Plot"),
+                          ("H", "Gwenpool, The Unbelievable: Head of M.O.D.O.K.")):
+            self.cat.add_series(cid, name, "2018", "Marvel", "q:\\" + cid, None)
+            self.cat.add_cv_issues(cid, [dict(issue_id=cid + "1", number="1", cover_date="2018-01-01", store_date=None,
+                                             cover_url=None, name=None)], now=1.0)
+        c = sqlite3.connect(self.cat.path)
+        c.execute("update series set format = 'trade' where comic_id in ('L', 'H')")
+        c.commit()
+        c.close()
+        st, b = self.call("/api/series/L/search", {"mode": "wanted", "smart": True})
+        self.assertEqual(st, 200)
+        cid, series, issues = self.runner.submitted[0]
+        self.assertEqual([(i["issue_id"], bool(i.get("sibling"))) for i in issues], [("L1", False), ("H1", True)])
+        self.call("/api/series/A/search", {"mode": "wanted"})
+        self.assertFalse(any(i.get("sibling") for i in self.runner.submitted[1][2]))
+
+    def test_series_list_carries_format(self):
+        self.start()
+        self.cat.set_series_format("A", "trade", "you")
+        rows = {r["comic_id"]: r["format"] for r in self.call("/api/series?mode=all")[1]["series"]}
+        self.assertEqual(rows["A"], "trade")
 
     def test_search_subset(self):
         self.start()
@@ -707,6 +732,23 @@ class TestServer(unittest.TestCase):
         self.cat.settings_set("switchover", 3)
         self.assertEqual(self.call("/api/series/add", {"volume_id": "17993"})[0], 503)
 
+    def test_add_series_takes_a_format(self):
+        self.start(cv=FakeCV(), library=FakeLibrary())
+        self.cat.settings_set("switchover", 3)
+        self.assertEqual(self.call("/api/series/add", {"volume_id": "17993", "format": "trade"})[0], 200)
+        self.assertEqual(self.cat.series_detail("17993")["format"], "trade")
+        self.assertEqual(self.call("/api/series/add", {"volume_id": "1", "format": "comic"})[0], 400)
+
+    def test_trades_routes(self):
+        self.start()
+        st, b = self.call("/api/series/A/trades")
+        self.assertEqual((st, b["setting"], b["in_catalogue"], b["on_comicvine"], b["hidden"]), (200, "show", [], [], 0))
+        st, b = self.call("/api/series/A/trades/hide", {"volume_id": "901", "hidden": True})
+        self.assertEqual(st, 200)
+        self.assertEqual(self.call("/api/series/A/trades")[1]["hidden"], 1)
+        self.assertEqual(self.call("/api/series/A/trades/hide", {"volume_id": "x;", "hidden": True})[0], 400)
+        self.assertEqual(self.call("/api/series/nope/trades")[0], 404)
+
     def test_add_series_at_position_2_uses_mylar(self):
         self.start(cv=FakeCV())
         self.cat.settings_set("switchover", 2)
@@ -823,6 +865,15 @@ class TestEditRoutes(unittest.TestCase):
         self.assertEqual(h["entries"][0]["change"]["label"], "Series A #2")
         self.assertEqual(self.call("/api/journal/%s/undo" % b["batch"], {}), (200, {"problems": []}))
         self.assertEqual(self.gallery_status(), "Wanted")
+
+    def test_format_and_trades_edits_through_the_route(self):
+        self.open()
+        st, b = self.call("/api/series/A/edit", {"format": "trade"})
+        self.assertEqual((st, b["series"]["format"]), (200, "trade"))
+        st, b = self.call("/api/series/A/edit", {"trades": "collect"})
+        self.assertEqual((st, b["series"]["trades"]), (200, "collect"))
+        self.assertEqual(self.call("/api/series/A/edit", {"format": "comic"})[0], 400)
+        self.assertEqual(self.call("/api/series/A/gallery")[1]["detail"]["format"], "trade")
 
     def test_series_edit_and_detail_in_gallery(self):
         self.open()

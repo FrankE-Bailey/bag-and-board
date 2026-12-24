@@ -56,6 +56,22 @@ MIGRATIONS = [
     """
     alter table series add column skip_annuals integer not null default 0;
     """,
+    # Trades: a format per series (where it came from: mylar, cv or you), its trades setting and the last ComicVine
+    # trades lookup; a one-book trade's volume number; the trades ComicVine has for a series, and the ones hidden
+    """
+    alter table series add column format text not null default 'issues';
+    alter table series add column format_source text;
+    alter table series add column trades text not null default 'show';
+    alter table series add column trades_checked_at real;
+    alter table issues add column trade_volume integer;
+    create table series_trades (comic_id text not null, volume_id text not null, name text, start_year text,
+                                issues integer, cover_url text, primary key (comic_id, volume_id));
+    create table hidden_trades (comic_id text not null, volume_id text not null, primary key (comic_id, volume_id));
+    """,
+    # 8: the ComicVine description of a series' trades, so Collect adds only collected editions
+    """
+    alter table series_trades add column deck text;
+    """,
 ]
 
 

@@ -1,4 +1,5 @@
-// Add series: search ComicVine by name and hand the chosen volume to Mylar (side by side, Mylar's catalogue rules).
+// Add series: search ComicVine by name and add the chosen volume, with its format (Mylar adds it below position 3).
+import {FORMATS} from "./trades.js";
 import {el, api} from "./core.js";
 
 export function openAddSeries(prefill = "") {
@@ -19,15 +20,18 @@ export function openAddSeries(prefill = "") {
         : el("button", {type: "button", class: "primary", text: "Add", onclick: async (e) => {
             const b = e.target; b.disabled = true; b.textContent = "Adding…";
             try {
-              await api("/api/series/add", {volume_id: v.volume_id});
-              b.replaceWith(el("span", {class: "st-finished small", text: "Added to Mylar — it appears here within 2 minutes"}));
+              const done = await api("/api/series/add", {volume_id: v.volume_id, format: fmt.value});
+              b.replaceWith(el("span", {class: "st-finished small", text: (done && done.message) || "Added"}));
             } catch (err) { b.disabled = false; b.textContent = "Add"; status.textContent = err.message; }
           }});
+      const fmt = el("select", {"aria-label": "Format of " + (v.name || "this series"), class: "small"},
+        ...Object.entries(FORMATS).map(([k, t]) => el("option", {value: k, text: t})));
+      fmt.value = v.format || "issues";
       const img = v.cover_url && /^https:\/\//.test(v.cover_url) ? el("img", {src: v.cover_url, alt: "", loading: "lazy"}) : el("div", {class: "noimg"});
       return el("div", {class: "cv-row"}, img,
         el("div", {}, el("div", {}, el("strong", {text: v.name || "?"}), " ", el("span", {class: "muted", text: v.start_year ? "(" + v.start_year + ")" : ""})),
           el("div", {class: "muted small", text: [v.publisher, v.issues + " issue" + (v.issues === 1 ? "" : "s"), "CV " + v.volume_id].filter(Boolean).join(" · ")})),
-        act);
+        v.in_catalogue ? act : el("div", {class: "acts-inline"}, fmt, act));
     }));
   }
   box.addEventListener("keydown", (e) => { if (e.key === "Enter") search(); });

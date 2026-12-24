@@ -75,12 +75,16 @@ class SeriesIndex:
     by_mylar_name: dict = field(default_factory=dict)  # (comic_id, filename.lower()) -> (issue_id, annual)
     by_number: dict = field(default_factory=dict)      # (comic_id, annual, number) -> [(issue_id, [years])]
     annual_series: set = field(default_factory=set)    # series whose own name says Annual
+    collected: dict = field(default_factory=dict)      # comic_id of a trade, GN or HC series -> its main issue ids
     assignments: dict = field(default_factory=dict)    # _key(path) -> (comic_id, issue_id, annual)
 
     @classmethod
     def build(cls, rows_series, rows_issues, assignments):
         idx = cls()
-        for cid, name, location in rows_series:
+        for row in rows_series:
+            cid, name, location = row[:3]
+            if len(row) > 3 and row[3] in ("trade", "gn", "hc"):
+                idx.collected[cid] = []
             if location:
                 idx.by_folder[_key(location)] = cid
             if name and _ANNUAL.search(name):
@@ -89,6 +93,8 @@ class SeriesIndex:
         for cid, iid, annual, number, issue_date, release_date, location in rows_issues:
             annual = 1 if annual else 0
             known.add((cid, iid, annual))
+            if not annual and cid in idx.collected:
+                idx.collected[cid].append(iid)
             if location:
                 idx.by_mylar_name[(cid, os.path.basename(location.replace("\\", "/")).lower())] = (iid, annual)
             if number is not None and str(number).strip():
@@ -97,6 +103,12 @@ class SeriesIndex:
         # a hand match to an issue the catalogue no longer has is dropped: the file is matched afresh
         idx.assignments = {k: v for k, v in assignments.items() if (v[0], v[1], 1 if v[2] else 0) in known}
         return idx
+
+
+def _trade_volume(path: str):
+    """A one-book trade's own volume number from its file name ("... v05 - Lost In The Plot"), or None."""
+    t = matcher.parse_trade(_as_comic(os.path.basename(path)))
+    return int(t.number) if t and t.marked and t.number and t.number.isdigit() else None
 
 
 def match_file(path: str, idx: SeriesIndex):
@@ -116,6 +128,14 @@ def match_file(path: str, idx: SeriesIndex):
         return cid, hit[0], hit[1], "mylar", None
     p = _parse(name)
     number = p.issue if p else None
+    mains = idx.collected.get(cid)
+    if mains is not None and len(mains) == 1 and not _ANNUAL.search(name) and is_comic(name):
+        # a one-book trade's folder holds that book: whatever its file is called
+        return cid, mains[0], 0, "trade", None
+    if mains:
+        t = matcher.parse_trade(_as_comic(name))
+        if t and t.marked and t.number:
+            number = t.number
     sx = None
     for m in _SUFFIXED.finditer(_BRACKETS.sub(" ", os.path.splitext(name)[0].replace("_", " "))):
         sx = m
@@ -196,7 +216,7 @@ class LibraryIndex:
         """The deepest folder holding every series folder (one per drive)."""
         series = self.cat.index_inputs()[0]
         by_drive = collections.defaultdict(list)
-        for _, _, loc in series:
+        for _, _, loc, *_ in series:
             if loc:
                 n = os.path.normpath(loc)
                 by_drive[os.path.splitdrive(n)[0].lower()].append(n)
@@ -324,6 +344,11 @@ class LibraryIndex:
                                 or os.path.exists(r["path"])}
             try:
                 self.cat.replace_files(list(rows.values()), now)
+                vols = [(r["comic_id"], r["issue_id"], v) for r in rows.values()
+                        if r.get("how") == "trade" and not r.get("variant")
+                        for v in [_trade_volume(r["path"])] if v]
+                if vols:
+                    self.cat.fill_trade_volumes(vols)
             except CatalogueError as e:
                 return self._fail("couldn't save the library index: %s" % e)
             with self.lock:

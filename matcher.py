@@ -8,6 +8,8 @@ EXTENSIONS = ("cbr", "cbz", "cb7", "pdf")
 DIGITAL_BONUS = 30
 EMPIRE_BONUS = 25
 TRADE_PENALTY = 150  # a collected edition must rank below any single issue, whatever its tags
+TRADE_MARKER_BONUS = 15  # for a trade series: "Vol. 05" says trade, a bare "005" could be a single issue
+TRADE_BARE_YEAR_TOLERANCE = 1  # so a bare number must be dated with the trade, not with the issues before it
 _TRADE = re.compile(r"\b(?:tpb|volume|omnibus|collection|trade)\b|\bvol\.", re.I)
 _VOLSUFFIX = re.compile(r"\s+(v|vol|volume)\s*\d+$")
 # A file dated further than this from the issue's cover date is the same number in another run of the
@@ -33,8 +35,28 @@ def _volume(series: str):
     return int(m.group(1)) if m and int(m.group(1)) < 100 else None
 
 
-def normalise_series(name: str) -> str:
-    s = name.lower().replace("&", " and ")
+_INVERTED = re.compile(r"^(.+?),\s+(the|a|an)\s+(.+?)\s*$", re.I)
+_TRAILING_ARTICLE = re.compile(r"^(.+?),\s+(the|a|an)\s*$", re.I)  # "Walking Dead, The"
+_PART = re.compile(r"\s*:\s*|\s+-\s+")
+
+
+def uninvert(name: str) -> str:
+    """A library-style "Gwenpool, The Unbelievable" read as "The Unbelievable Gwenpool", and "Walking Dead, The" as
+    "The Walking Dead" (also ", A" and ", An").
+    Only the part before the first ":" or " - " is turned round; "Batman, Inc." stays as it is."""
+    m = _PART.search(name)
+    head, rest = (name[:m.start()], name[m.start():]) if m else (name, "")
+    inv = _INVERTED.match(head)
+    end = _TRAILING_ARTICLE.match(head)
+    if end:
+        head = "%s %s" % (end.group(2), end.group(1))
+    elif inv:
+        head = "%s %s %s" % (inv.group(2), inv.group(3), inv.group(1))
+    return head + rest
+
+
+def normalise_series(name: str, turn: bool = True) -> str:
+    s = (uninvert(name) if turn else name).lower().replace("&", " and ")
     s = re.sub(r"[^a-z0-9]+", " ", s).strip()
     s = re.sub(r"^the\s+", "", s)
     s = _VOLSUFFIX.sub("", s)
@@ -103,7 +125,10 @@ def parse_filename(filename: str):
 def score(parsed, want_series: str, want_issue: str, want_year, sources: int, free_slots: int, want_volume=None):
     if parsed is None or parsed.issue is None:
         return None
-    if normalise_series(parsed.series) != normalise_series(want_series):
+    # both spellings: "Gwenpool, The Unbelievable" is "The Unbelievable Gwenpool", but "Sabrina, the Teenage
+    # Witch" is also plain "Sabrina the Teenage Witch"
+    if not ({normalise_series(parsed.series), normalise_series(parsed.series, False)}
+            & {normalise_series(want_series), normalise_series(want_series, False)}):
         return None
     if parsed.issue != normalise_issue(want_issue):
         return None
@@ -113,14 +138,22 @@ def score(parsed, want_series: str, want_issue: str, want_year, sources: int, fr
         dated = parsed.year is not None and want_year is not None and abs(parsed.year - want_year) <= YEAR_TOLERANCE
         if not dated:
             return None
-    pts = 0
+    off = None
     if parsed.year is not None and want_year is not None:
         off = abs(parsed.year - want_year)
         if off > YEAR_TOLERANCE:
             return None
-        pts += 20 if off <= 1 else 0
+    pts = _points(parsed.tags, off, sources, free_slots)
+    if is_trade(parsed.raw):
+        pts -= TRADE_PENALTY
+    return pts
+
+
+def _points(tags, off, sources: int, free_slots: int) -> int:
+    """The points every match earns: a close year, digital, Empire, tags, sources and free slots."""
+    pts = 20 if off is not None and off <= 1 else 0
     # Frank prefers digital releases, and among those the Empire group ("digital-Empire", "Son of Ultron-Empire")
-    tags = [t.lower() for t in parsed.tags]
+    tags = [t.lower() for t in tags]
     if _digital(tags):
         pts += DIGITAL_BONUS
     if _empire(tags):
@@ -132,9 +165,102 @@ def score(parsed, want_series: str, want_issue: str, want_year, sources: int, fr
     pts += min(2 * max(sources, 0), 20)
     if free_slots > 0:
         pts += 10
-    if is_trade(parsed.raw):
-        pts -= TRADE_PENALTY
     return pts
+
+
+# --- trades, one-shots and graphic novels ------------------------------------------------------------------------
+
+_MARKER = re.compile(r"(?:^|\s)(?:vol(?:ume)?\.?|v|tpb|book)\s*(\d{1,3})(?=\s|$|[^\w.])", re.I)
+_FORMAT_WORDS = re.compile(r"\b(?:tpb|hc|gn|ogn|omnibus|deluxe edition|collection)\b", re.I)
+_TRAILING_NUMBER = re.compile(r"(?:^|\s)#?(\d{1,4}(?:\.\d+)?)\s*$")
+
+
+@dataclass
+class TradeParsed:
+    head: str          # the name before the volume marker (or before a trailing number)
+    tail: str          # the name after the marker: a one-book trade's subtitle
+    number: str | None
+    marked: bool       # "Vol. 05", "v05", "TPB 5", "Book 5": says trade, where a bare "005" could be an issue
+    year: int | None
+    tags: list
+    raw: str
+
+
+def parse_trade(filename: str):
+    """A file name read as a collected edition (or one-shot): None unless it's a comic file."""
+    p = parse_filename(filename)
+    if p is None:
+        return None
+    base = filename.rpartition(".")[0].replace("_", " ")
+    base = re.sub(r"(\d)\.((?:19[3-9]|20[0-3])\d)(?!\d)", r"\1 \2", base)  # dotted names, as parse_filename
+    base = re.sub(r"(?<!\d)\.|\.(?!\d)", " ", base)
+    text = re.sub(r"[\(\[][^\)\]]*[\)\]]", " ", base)
+    text = re.sub(r"\s+of\s+\d+", " ", text, flags=re.I)
+    text = re.sub(r"\s+", " ", text).strip()
+    year = p.year
+    end = re.search(r"\s((?:19[3-9]|20[0-3])\d)$", text)
+    # a bare year at the end after another number ("The.Walking.Dead.Vol.05.2006") is the date, not a number
+    if end and (int(end.group(1)) == year or (year is None and re.search(r"\d", text[:end.start()]))):
+        year, text = int(end.group(1)), text[:end.start()]
+    m = _MARKER.search(text)
+    if m and re.fullmatch(r"\s*#?\d{1,4}(?:\.\d+)?\s*", text[m.end():]):
+        # "The New Mutants v1 005": a run volume, then the issue number
+        head, tail, number, marked = text[:m.start()], "", text[m.end():].strip(" #"), False
+    elif m:
+        head, tail, number, marked = text[:m.start()], text[m.end():], m.group(1), True
+    else:
+        t = _TRAILING_NUMBER.search(text)
+        head, tail, number, marked = (text[:t.start()], "", t.group(1), False) if t else (text, "", None, False)
+    clean = lambda x: re.sub(r"\s+", " ", _FORMAT_WORDS.sub(" ", x)).strip(" -#")  # noqa: E731
+    return TradeParsed(head=clean(head), tail=clean(tail), number=normalise_issue(number) if number else None,
+                       marked=marked, year=year, tags=p.tags, raw=filename)
+
+
+def _key(text: str) -> str:
+    """A name compared part by part ("Parent: Subtitle", "Parent - Subtitle"), each part normalised."""
+    return " ".join(x for x in (normalise_series(part) for part in _PART.split(text)) if x)
+
+
+def judge(name: str, issue: dict, sources: int, free_slots: int):
+    """(score or None, trade volume or None) for a file name against a wanted issue, read the way the issue's
+    series format needs: single issues as score() reads them; trades, graphic novels, hardcovers and one-shots by
+    their volume marker and name. The trade volume is a one-book trade's own number ("Vol. 05 - Lost In The Plot")."""
+    fmt = issue.get("format") or "issues"
+    if fmt == "issues":
+        return score(parse_filename(name), issue["series"], issue["number"], issue.get("year"), sources, free_slots,
+                     issue.get("volume")), None
+    p = parse_trade(name)
+    if p is None:
+        return None, None
+    want_year = issue.get("year")
+    off = abs(p.year - want_year) if p.year is not None and want_year is not None else None
+    if off is not None and off > YEAR_TOLERANCE:
+        return None, None
+    whole = _key(p.head + (" - " + p.tail if p.tail else ""))
+    want = issue["series"]
+    if fmt == "oneshot":
+        if whole != _key(want) or p.number not in (None, "1"):
+            return None, None
+        return _points(p.tags, off, sources, free_slots), None
+    if int(issue.get("count") or 2) > 1:  # a numbered run of trades: the number is the volume
+        if _key(p.head) != _key(want) or p.number != normalise_issue(str(issue["number"])):
+            return None, None
+        if not p.marked and (off is None or off > TRADE_BARE_YEAR_TOLERANCE):
+            return None, None
+        return _points(p.tags, off, sources, free_slots) + (TRADE_MARKER_BONUS if p.marked else 0), None
+    # one book: "Parent: Subtitle", whatever volume number the release marks it with. A bare number is an issue
+    # of the miniseries it collects ("Batman - Damned 001"), never the book; a book with no subtitle is Vol. 1.
+    if p.number is not None and not p.marked:
+        return None, None
+    parts = _PART.split(want, maxsplit=1)
+    if len(parts) < 2 and p.number not in (None, "1"):
+        return None, None
+    vol = int(p.number) if p.marked and p.number and p.number.isdigit() else None
+    if whole == _key(want):
+        return _points(p.tags, off, sources, free_slots), vol
+    if len(parts) == 2 and not p.tail and off is not None and _key(p.head) == _key(parts[1]) and p.number in (None, "1"):
+        return _points(p.tags, off, sources, free_slots), vol  # the subtitle alone, dated with the trade
+    return None, None
 
 
 def _digital(tags) -> bool:

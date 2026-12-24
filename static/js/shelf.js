@@ -1,4 +1,5 @@
 // Pure: the library home's filters, sorts and count line. No DOM.
+import {collected} from "./trades.js";
 
 export const SORTS = ["name", "year", "publisher", "total", "have", "wanted", "scans", "digital"];
 
@@ -14,7 +15,14 @@ export function filterSeries(rows, f = {}) {
     (!f.publisher || r.publisher === f.publisher) &&
     (!f.run || f.run === "any" || (f.run === "ongoing") === !!r.ongoing) &&
     (!f.wanted || r.wanted > 0) &&
-    (!f.scans || r.scans > 0));
+    (!f.scans || r.scans > 0) &&
+    formatFits(r.format || "issues", f.format));
+}
+
+// the Format filter: all, issues, collected (trades, graphic novels, hardcovers) or oneshot
+function formatFits(fmt, want) {
+  if (!want || want === "all") return true;
+  return want === "collected" ? collected(fmt) : fmt === want;
 }
 
 const share = (n, d) => (d ? n / d : 0);

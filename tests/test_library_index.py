@@ -572,3 +572,45 @@ class TestWake(IndexCase):
         idx.wake()
         self.assertTrue(done.wait(5), "no pass after wake()")
         self.assertEqual(len(passes), 2)
+
+
+class TestTradesInIndex(unittest.TestCase):
+    def idx(self):
+        series = [("W", "The Walking Dead", r"q:\L\W", "trade"),
+                  ("L", "The Unbelievable Gwenpool: Lost In The Plot", r"q:\L\L", "trade")]
+        issues = [("W", "w5", 0, "5", "2006-01-01", None, None), ("W", "w6", 0, "6", "2007-01-01", None, None),
+                  ("L", "l1", 0, "1", "2018-01-01", None, None)]
+        return li.SeriesIndex.build(series, issues, {})
+
+    def test_numbered_run_by_marker(self):
+        self.assertEqual(li.match_file(r"q:\L\W\The Walking Dead Vol. 05 (2006).cbz", self.idx()), ("W", "w5", 0, "number", None))
+        self.assertEqual(li.match_file(r"q:\L\W\The Walking Dead 006 (2007).cbr", self.idx()), ("W", "w6", 0, "number", None))
+
+    def test_one_book_trade_takes_its_file(self):
+        p = r"q:\L\L\Gwenpool, The Unbelievable v05 - Lost In The Plot (2018) (Digital) (Kileko-Empire).cbr"
+        self.assertEqual(li.match_file(p, self.idx()), ("L", "l1", 0, "trade", None))
+        self.assertEqual(li.match_file(r"q:\L\L\Lost In The Plot.cbz", self.idx()), ("L", "l1", 0, "trade", None))
+
+    def test_three_column_series_rows_still_build(self):
+        self.assertEqual(li.match_file(r"q:\L\A\Series A 002 (2020).cbz", index()), ("A", "a2", 0, "number", None))
+
+
+class TestRunVolumeInIndex(unittest.TestCase):
+    def test_v1_issue_files_in_a_mislabelled_trade_series(self):
+        idx = li.SeriesIndex.build([("N", "The New Mutants", r"q:\L\N", "trade")],
+                                   [("N", "n1", 0, "1", "1983-03-01", None, None),
+                                    ("N", "n5", 0, "5", "1983-07-01", None, None)], {})
+        self.assertEqual(li.match_file(r"q:\L\N\The New Mutants v1 005 (1983).cbr", idx), ("N", "n5", 0, "number", None))
+
+
+class TestIndexLearnsTradeVolumes(IndexCase):
+    def test_one_book_trade_file_sets_its_volume(self):
+        c = sqlite3.connect(self.cat.path)
+        c.execute("update series set format = 'trade', name = 'Series B: The Book' where comic_id = 'B'")
+        c.execute("delete from issues where comic_id = 'B' and issue_id != (select min(issue_id) from issues where comic_id = 'B' and annual = 0)")
+        c.commit()
+        iid = c.execute("select issue_id from issues where comic_id = 'B'").fetchone()[0]
+        c.close()
+        self.put(self.b, "Series B v04 - The Book (2019) (digital).cbz", 3000)
+        self.index(roots=(self.lib,)).run_once()
+        self.assertEqual(self.cat.filing_info("B", iid, 0)["trade_volume"], 4)

@@ -14,6 +14,11 @@ from tests.fakes import make_fixture_db
 TODAY = "2026-11-30"
 
 
+def plain(issues):
+    """Issue dicts without the series format and count, which Mylar's own reader doesn't give: for parity tests."""
+    return [{k: v for k, v in i.items() if k not in ("format", "count")} for i in issues]
+
+
 class CatalogueCase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -38,7 +43,7 @@ class TestCatalogueParity(CatalogueCase):
     def test_missing_issues(self):
         for mode in ("wanted", "all"):
             for ann in (True, False):
-                self.assertEqual(self.cat.missing_issues("A", mode, ann, TODAY),
+                self.assertEqual(plain(self.cat.missing_issues("A", mode, ann, TODAY)),
                                  mylar_db.missing_issues(self.mylar, "A", mode, ann, TODAY))
 
     def test_downloaded_issues(self):
@@ -163,7 +168,7 @@ class TestSharedIssueIds(CatalogueCase):
             for ann in (True, False):
                 self.assertEqual(self.cat.list_series(mode, ann, TODAY), mylar_db.list_series(self.mylar, mode, ann, TODAY))
                 for cid in ("A", "J"):
-                    self.assertEqual(self.cat.missing_issues(cid, mode, ann, TODAY),
+                    self.assertEqual(plain(self.cat.missing_issues(cid, mode, ann, TODAY)),
                                      mylar_db.missing_issues(self.mylar, cid, mode, ann, TODAY))
         key = lambda i: (i["comic_id"], i["issue_id"], i["annual"])
         for ann in (True, False):
@@ -281,7 +286,7 @@ class TestComicVineTopUp(CatalogueCase):
         c.commit()
         c.close()
         self.cat.sync_from_mylar(self.mylar)
-        self.assertEqual(self.cat.missing_issues("A", "all", True, TODAY),
+        self.assertEqual(plain(self.cat.missing_issues("A", "all", True, TODAY)),
                          mylar_db.missing_issues(self.mylar, "A", "all", True, TODAY))
 
     def test_resync_keeps_cv_issues(self):
@@ -681,7 +686,8 @@ class TestWantedMeaning(CatalogueCase):
 
     def test_series_detail(self):
         d = self.cat.series_detail("A")
-        self.assertEqual(set(d), {"comic_id", "name", "year", "publisher", "location", "paused", "skip_annuals"})
+        self.assertEqual(set(d), {"comic_id", "name", "year", "publisher", "location", "paused", "skip_annuals",
+                                  "format", "trades"})
         self.assertEqual((d["name"], d["year"], d["publisher"], d["paused"], d["skip_annuals"]),
                          ("Series A", "2020", "Pub A", False, False))
         self.assertIsNone(self.cat.series_detail("nope"))
@@ -837,3 +843,286 @@ class TestAppSeries(CatalogueCase):
         m.close()
         self.cat.sync_from_mylar(self.mylar)
         self.assertEqual(self.source("Z")[:2], (None, "q:\\Z"))
+
+
+class TestFormats(CatalogueCase):
+    """Task 1: a format per series, read once from Mylar's Type."""
+
+    def mylar_types(self, rows):
+        m = sqlite3.connect(self.mylar)
+        m.execute("alter table comics add column Type text")
+        for cid, t in rows:
+            m.execute("insert into comics (ComicID, ComicName, ComicYear, ComicPublisher, Have, Total, ComicLocation, "
+                      "Type) values (?, ?, '2020', 'Pub', 0, 1, null, ?)", (cid, "S " + cid, t))
+        m.commit()
+        m.close()
+        self.cat.sync_from_mylar(self.mylar)
+
+    def fmt(self, cid):
+        c = sqlite3.connect(self.cat.path)
+        try:
+            return c.execute("select format, format_source from series where comic_id = ?", (cid,)).fetchone()
+        finally:
+            c.close()
+
+    def test_import_maps_mylar_types(self):
+        self.mylar_types([("t", "TPB"), ("g", "GN"), ("h", "HC"), ("o", "One-Shot"), ("p", "Print"),
+                          ("d", "Digital"), ("n", None)])
+        self.assertEqual(self.cat.import_formats(self.mylar), 9)  # the fixture's A and B too
+        self.assertEqual({cid: self.fmt(cid) for cid in "tghopdnA"},
+                         {"t": ("trade", "mylar"), "g": ("gn", "mylar"), "h": ("hc", "mylar"), "o": ("oneshot", "mylar"),
+                          "p": ("issues", "mylar"), "d": ("issues", "mylar"), "n": ("issues", "mylar"),
+                          "A": ("issues", "mylar")})
+
+    def test_import_skips_series_you_set(self):
+        self.mylar_types([("t", "TPB")])
+        c = sqlite3.connect(self.cat.path)
+        c.execute("update series set format = 'issues', format_source = 'you' where comic_id = 't'")
+        c.commit()
+        c.close()
+        self.cat.import_formats(self.mylar)
+        self.assertEqual(self.fmt("t"), ("issues", "you"))
+
+    def test_import_runs_on_an_edited_catalogue(self):
+        self.mylar_types([("t", "TPB")])
+        self.cat.set_series_fields("A", {"name": "Renamed A"})
+        before = self.cat.series_detail("A")
+        self.cat.import_formats(self.mylar)
+        self.assertEqual(self.fmt("t"), ("trade", "mylar"))
+        after = self.cat.series_detail("A")
+        self.assertEqual({k: v for k, v in after.items() if k not in ("format", "trades")},
+                         {k: v for k, v in before.items() if k not in ("format", "trades")})
+
+    def test_missing_mylar_db_raises(self):
+        with self.assertRaises(catalogue.CatalogueError):
+            self.cat.import_formats(os.path.join(self.tmp.name, "nope.db"))
+
+    def test_detail_and_shelf_carry_format_and_trades(self):
+        d = self.cat.series_detail("A")
+        self.assertEqual((d["format"], d["trades"]), ("issues", "show"))
+        row = next(r for r in self.cat.shelf(TODAY, True) if r["comic_id"] == "A")
+        self.assertEqual((row["format"], row["trades"]), ("issues", "show"))
+
+    def test_import_once(self):
+        self.mylar_types([])
+        feed = Activity()
+        catalogue.import_formats_once(self.cat, self.mylar, feed)
+        self.assertTrue(self.cat.settings_get("formats_imported", False))
+        catalogue.import_formats_once(self.cat, os.path.join(self.tmp.name, "nope.db"), feed)  # already done: no read
+        lines = [e["msg"] for e in feed.since(0)]
+        self.assertEqual(len(lines), 1)
+        self.assertIn("Formats read from Mylar for", lines[0])
+
+    def test_import_once_failure_says_so_and_retries_later(self):
+        feed = Activity()
+        catalogue.import_formats_once(self.cat, os.path.join(self.tmp.name, "nope.db"), feed)
+        self.assertFalse(self.cat.settings_get("formats_imported", False))
+        self.assertIn("Couldn't read formats from Mylar", feed.since(0)[0]["msg"])
+
+
+class TestTradeIssueDicts(CatalogueCase):
+    def test_missing_issues_carry_format_and_count(self):
+        c = sqlite3.connect(self.cat.path)
+        c.execute("update series set format = 'trade' where comic_id = 'A'")
+        c.commit()
+        c.close()
+        out = self.cat.missing_issues("A", "wanted", True, TODAY)
+        mains = [i for i in out if not i["annual"]]
+        self.assertTrue(mains)
+        self.assertEqual({(i["format"], i["series"]) for i in mains}, {("trade", "Series A")})
+        self.assertEqual({i["count"] for i in out}, {self.main_count("A")})
+        info = self.cat.filing_info("A", mains[0]["issue_id"], 0)
+        self.assertEqual((info["format"], info["count"]), ("trade", self.main_count("A")))
+
+    def main_count(self, cid):
+        c = sqlite3.connect(self.cat.path)
+        try:
+            return c.execute("select count(*) from issues where comic_id = ? and annual = 0", (cid,)).fetchone()[0]
+        finally:
+            c.close()
+
+
+class TestSiblingTrades(CatalogueCase):
+    def add_trade(self, cid, name, status="Wanted", pub="Marvel", have=False):
+        self.cat.add_series(cid, name, "2018", pub, "q:\\" + cid, None)
+        self.cat.add_cv_issues(cid, [dict(issue_id=cid + "1", number="1", cover_date="2018-01-01", store_date=None,
+                                         cover_url=None, name=None)], now=1.0)
+        c = sqlite3.connect(self.cat.path)
+        c.execute("update series set format = 'trade' where comic_id = ?", (cid,))
+        c.execute("update issues set status = ? where comic_id = ?", ("Downloaded" if have else status, cid))
+        if have:
+            c.execute("update issues set location = 'x.cbz' where comic_id = ?", (cid,))
+        c.commit()
+        c.close()
+
+    def test_sibling_trades(self):
+        self.add_trade("L", "The Unbelievable Gwenpool: Lost In The Plot")
+        self.add_trade("H", "Gwenpool, The Unbelievable: Head of M.O.D.O.K.")
+        self.add_trade("T", "The Unbelievable Gwenpool: Totally In Continuity", have=True)
+        self.add_trade("X", "The Unbelievable Gwenpool: Other Publisher", pub="Elsewhere")
+        sib = self.cat.sibling_trades("L", TODAY)
+        self.assertEqual([(i["comic_id"], i["format"], i["series"]) for i in sib],
+                         [("H", "trade", "Gwenpool, The Unbelievable: Head of M.O.D.O.K.")])
+        self.assertEqual(self.cat.sibling_trades("A", TODAY), [])  # not a trade
+
+
+
+class TrCV:
+    """A fake ComicVine for the trades lookup."""
+    def __init__(self, found=None, busy=False):
+        self.found, self.busy, self.searched = found or [], busy, []
+
+    def volume_issues(self, vid):
+        return [cvi(vid + "-1", "1", "2018-01-01")]
+
+    def volume(self, vid):
+        return next(dict(v) for v in self.found if v["volume_id"] == vid)
+
+    def search_volumes(self, name, limit=20):
+        self.searched.append(name)
+        if self.busy:
+            raise comicvine.ComicVineBusy("busy")
+        return [dict(v) for v in self.found]
+
+
+GWEN_TRADES = [dict(volume_id="901", name="The Unbelievable Gwenpool: Lost In The Plot", start_year="2021",
+                    publisher="Pub A", issues=1, cover_url="https://cv/l.jpg", deck="Collects #20-25")]
+
+
+class TestTradesLookup(CatalogueCase):
+    def setUp(self):
+        super().setUp()
+        self.feed = Activity()
+        c = sqlite3.connect(self.cat.path)
+        c.execute("update series set name = 'The Unbelievable Gwenpool' where comic_id = 'A'")
+        c.commit()
+        c.close()
+
+    def refresh(self, cv):
+        r = catalogue.CatalogueRefresh(self.cat, self.mylar, cv, self.feed, clock=lambda: 1000.0, today=lambda: TODAY,
+                                       position=lambda: 3, roots=lambda: (self.tmp.name,))
+        r._trades_pass(1000.0)
+        return r
+
+    def test_show_caches_and_lists(self):
+        self.refresh(TrCV(GWEN_TRADES))
+        t = self.cat.trades_of("A")
+        self.assertEqual(t["setting"], "show")
+        self.assertEqual([v["volume_id"] for v in t["on_comicvine"]], ["901"])
+        self.assertNotIn("901", self.cat.comics_info())
+
+    def test_collect_adds_as_wanted_trade(self):
+        self.cat.set_series_trades("A", "collect")
+        self.refresh(TrCV(GWEN_TRADES))
+        self.assertIn("901", self.cat.comics_info())
+        self.assertEqual(self.cat.series_detail("901")["format"], "trade")
+        self.assertEqual([i["status"] for i in self.cat.missing_issues("901", "wanted", False, TODAY)], ["Wanted"])
+        t = self.cat.trades_of("A")
+        self.assertEqual(([v["comic_id"] for v in t["in_catalogue"]], t["on_comicvine"]), (["901"], []))
+
+    def test_hidden_trades_stay_out(self):
+        self.cat.hide_trade("A", "901", True)
+        self.cat.set_series_trades("A", "collect")
+        self.refresh(TrCV(GWEN_TRADES))
+        self.assertNotIn("901", self.cat.comics_info())
+        self.assertEqual((self.cat.trades_of("A")["on_comicvine"], self.cat.trades_of("A")["hidden"]), ([], 1))
+        self.assertEqual([v["volume_id"] for v in self.cat.trades_of("A")["hidden_trades"]], ["901"])
+        self.cat.hide_trade("A", "901", False)
+        self.assertEqual(self.cat.trades_of("A")["hidden"], 0)
+
+    def test_off_series_never_looked_up_and_five_per_pass(self):
+        c = sqlite3.connect(self.cat.path)
+        for n in range(8):
+            c.execute("insert into series (comic_id, name, year, publisher) values (?, ?, '2020', 'Pub A')",
+                      ("Z%d" % n, "Z%d" % n))
+        c.execute("update series set trades = 'off' where comic_id = 'A'")
+        c.commit()
+        c.close()
+        cv = TrCV()
+        self.refresh(cv)
+        self.assertEqual(len(cv.searched), catalogue.TRADES_PER_PASS)
+        self.assertNotIn("The Unbelievable Gwenpool", cv.searched)
+
+    def test_busy_leaves_series_unchecked(self):  # Review Focus 5
+        cv = TrCV(busy=True)
+        self.refresh(cv)
+        self.assertEqual(len(cv.searched), 1)
+        c = sqlite3.connect(self.cat.path)
+        self.assertEqual(c.execute("select count(*) from series where trades_checked_at is not null").fetchone()[0], 0)
+        c.close()
+
+
+class TestGalleryTrades(CatalogueCase):
+    def test_gallery_rows_carry_format_count_and_volume(self):
+        c = sqlite3.connect(self.cat.path)
+        c.execute("update series set format = 'trade' where comic_id = 'A'")
+        c.execute("update issues set trade_volume = 5 where comic_id = 'A' and issue_id = 'a1'")
+        c.commit()
+        c.close()
+        rows = self.cat.gallery("A", TODAY, True)
+        a1 = next(i for i in rows if i["issue_id"] == "a1")
+        self.assertEqual((a1["format"], a1["trade_volume"]), ("trade", 5))
+        self.assertEqual({i["count"] for i in rows}, {sum(1 for i in rows if not i["annual"])})
+        self.assertEqual({i["format"] for i in rows if i["annual"]}, {"issues"})
+
+
+
+class TestStripStateAndParents(CatalogueCase):
+    """Final review: the strip's have/wanted comes from the files on disk; a trade run is never a parent."""
+    def add(self, cid, name, year, fmt, status="Wanted"):
+        c = sqlite3.connect(self.cat.path)
+        c.execute("insert into series (comic_id, name, year, publisher, format) values (?, ?, ?, 'Pub A', ?)",
+                  (cid, name, year, fmt))
+        c.execute("insert into issues (issue_id, comic_id, series_name, number, int_number, status, issue_date, annual, "
+                  "deleted, source) values (?, ?, ?, '1', 1, ?, ?, 0, 0, 'cv')", (cid + "1", cid, name, status, year + "-01-01"))
+        c.commit()
+        c.close()
+
+    def test_have_from_files(self):
+        c = sqlite3.connect(self.cat.path)
+        c.execute("update series set name = 'Gwen' where comic_id = 'A'")
+        c.commit()
+        c.close()
+        self.add("T", "Gwen: The Book", "2021", "trade")
+        c = sqlite3.connect(self.cat.path)
+        c.execute("insert into meta (key, value) values ('library_indexed_at', '1') on conflict do nothing")
+        c.execute("insert into files (key, path, comic_id, issue_id, annual, kind) values ('k', 'x.cbz', 'T', 'T1', 0, 'digital')")
+        c.commit()
+        c.close()
+        [t] = self.cat.trades_of("A")["in_catalogue"]
+        self.assertEqual((t["have"], t["wanted"]), (1, 0))
+
+    def test_trade_run_is_not_a_parent(self):
+        self.add("W3", "Walking", "2003", "issues")
+        self.add("W4", "Walking", "2004", "trade")
+        self.add("N", "Walking: Negan", "2017", "trade")
+        self.assertEqual([t["comic_id"] for t in self.cat.trades_of("W3")["in_catalogue"]], ["N"])
+        self.assertEqual(self.cat.trades_of("W4")["in_catalogue"], [])
+
+
+
+class TestCollectOnlyTrades(TestTradesLookup):
+    """Final review: Collect adds only what looks collected, keeps ComicVine's guess, and catches up on later passes."""
+    MIXED = GWEN_TRADES + [dict(volume_id="902", name="The Unbelievable Gwenpool: Urban Legends", start_year="2021",
+                                publisher="Pub A", issues=20, cover_url=None, deck="An anthology series")]
+
+    def test_collect_skips_non_trades_and_keeps_the_guess(self):
+        self.cat.set_series_trades("A", "collect")
+        self.refresh(TrCV(self.MIXED))
+        have = self.cat.comics_info()
+        self.assertIn("901", have)
+        self.assertNotIn("902", have)
+        c = sqlite3.connect(self.cat.path)
+        self.assertEqual(c.execute("select format, format_source from series where comic_id = '901'").fetchone(),
+                         ("trade", "cv"))
+        c.close()
+        self.assertEqual([v["volume_id"] for v in self.cat.trades_of("A")["on_comicvine"]], ["902"])  # Add by hand
+
+    def test_collect_set_later_catches_up_without_a_new_lookup(self):
+        self.refresh(TrCV(self.MIXED))           # Show: looked up, nothing added
+        self.assertNotIn("901", self.cat.comics_info())
+        self.cat.set_series_trades("A", "collect")
+        cv = TrCV(self.MIXED)
+        self.refresh(cv)
+        self.assertEqual(cv.searched, [n for n in cv.searched if n != "The Unbelievable Gwenpool"])
+        self.assertIn("901", self.cat.comics_info())

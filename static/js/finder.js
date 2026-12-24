@@ -5,6 +5,7 @@ import {size, day} from "./format.js";
 import {href} from "./route.js";
 import {formatWhy} from "./rules.js";
 import {editable, CLOSED} from "./editing.js";
+import {badge, issueLabel} from "./trades.js";
 
 const MODES = ["wanted", "all", "upgrade"];
 
@@ -99,7 +100,8 @@ export function render(root, params) {
     tbody.replaceChildren();
     for (const s of rows) {
       tbody.append(el("tr", {class: S.current && S.current.comic_id === s.comic_id ? "cur" : "", onclick: () => openSeries(s)},
-        el("td", {}, el("span", {text: s.name}), " ", el("span", {class: "muted small", text: s.year ? "(" + s.year + ")" : ""})),
+        el("td", {}, el("span", {text: s.name}), " ", el("span", {class: "muted small", text: s.year ? "(" + s.year + ")" : ""}),
+          badge(s.format) ? el("span", {class: "badge fmt", text: badge(s.format)}) : null),
         el("td", {class: "muted", text: s.publisher || ""}),
         el("td", {class: "n muted", text: s.have + "/" + s.total}),
         el("td", {class: "n", text: s.missing}),
@@ -212,7 +214,9 @@ export function render(root, params) {
     for (const iss of j.issues) {
       if (!iss.query || S.skipped.has(iss.issue_id + "|" + (iss.annual ? 1 : 0))) continue;
       const box = el("div", {class: "issue"});
-      box.append(el("h3", {}, el("span", {text: (iss.annual ? "Annual #" : "#") + iss.number}),
+      const label = iss.annual ? "Annual #" + iss.number : issueLabel(iss.format, iss.count, iss.number, null);
+      box.append(el("h3", {}, el("span", {text: iss.sibling ? iss.series : label}),
+        iss.sibling ? el("span", {class: "badge fmt", title: "a sibling trade: filled from this search, never searched on its own", text: "sibling"}) : null,
         el("span", {class: "muted small", text: iss.status + (iss.query.startsWith('from "') ? " · Smart Search: found in the “" + iss.query.slice(6, -1) + "” results" : " · searched “" + iss.query + "”")}),
         S.mode === "wanted" ? el("button", {type: "button", class: "right small", text: "Skip", disabled: !editable(S.position),
           title: editable(S.position) ? "Don't want this issue (undo in Filing history). A download already sent still arrives." : CLOSED,
@@ -237,6 +241,7 @@ export function render(root, params) {
             el("span", {class: "num", title: "points: " + formatWhy(r.why), text: r.pick + " pts"}),
             el("span", {class: "num", title: "match score", text: r.score}));
           if (r.best) grid.append(el("span", {class: "why small muted", text: "↳ picked for " + formatWhy(r.why)}));
+          if (r.how) grid.append(el("span", {class: "why small muted", text: "↳ " + r.how}));
         }
         box.append(grid);
         if (iss.results.length > 5 || iss.hidden) {

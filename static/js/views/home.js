@@ -3,6 +3,7 @@ import {el, api, store} from "../core.js";
 import {href} from "../route.js";
 import {filterSeries, sortSeries, countLine, indexNote} from "../shelf.js";
 import {openAddSeries} from "../addseries.js";
+import {badge} from "../trades.js";
 
 const KEY = "mad.shelf";
 const SORT_NAMES = {name: "Name", year: "Year", publisher: "Publisher", total: "Issues", have: "Share had",
@@ -19,7 +20,7 @@ export function placeholder(text, cls) {
 export function render(root) {
   let saved = {};
   try { saved = JSON.parse(store.get(KEY, "{}")) || {}; } catch (e) { saved = {}; }
-  const f = Object.assign({q: "", publisher: "", run: "any", wanted: false, scans: false, sort: "name", dir: 1}, saved);
+  const f = Object.assign({q: "", publisher: "", run: "any", format: "all", wanted: false, scans: false, sort: "name", dir: 1}, saved);
   let rows = [], timer = null, gone = false;
   const save = () => store.set(KEY, JSON.stringify(f));
 
@@ -29,6 +30,9 @@ export function render(root) {
   const run = el("select", {"aria-label": "Ongoing or ended", onchange: (e) => { f.run = e.target.value; draw(); }},
     ...[["any", "Ongoing or ended"], ["ongoing", "Ongoing"], ["ended", "Ended"]].map(([v, t]) => el("option", {value: v, text: t})));
   run.value = f.run;
+  const fmt = el("select", {"aria-label": "Format", onchange: (e) => { f.format = e.target.value; draw(); }},
+    ...[["all", "All formats"], ["issues", "Issues"], ["collected", "Collected"], ["oneshot", "One-shot"]].map(([v, t]) => el("option", {value: v, text: t})));
+  fmt.value = f.format;
   const tick = (key, text) => {
     const c = el("input", {type: "checkbox", onchange: (e) => { f[key] = e.target.checked; draw(); }});
     c.checked = !!f[key];
@@ -42,7 +46,7 @@ export function render(root) {
   const note = el("span", {class: "muted small"});
   const grid = el("div", {class: "shelf"});
   root.append(el("section", {class: "panel"},
-    el("div", {class: "bar"}, q, pub, run, tick("wanted", "Has wanted"), tick("scans", "Has scans"), sort, dir, count, note,
+    el("div", {class: "bar"}, q, pub, run, fmt, tick("wanted", "Has wanted"), tick("scans", "Has scans"), sort, dir, count, note,
       el("button", {type: "button", class: "primary right", text: "Add series", onclick: () => openAddSeries()})),
     grid));
 
@@ -50,6 +54,7 @@ export function render(root) {
     const img = el("img", {src: "/api/cover/series/" + encodeURIComponent(r.comic_id), alt: "", loading: "lazy"});
     img.addEventListener("error", () => img.replaceWith(placeholder(initials(r.name))));
     const badges = el("div", {class: "badges"});
+    if (badge(r.format)) badges.append(el("span", {class: "badge fmt", text: badge(r.format)}));
     if (r.wanted) badges.append(el("span", {class: "badge wanted", text: r.wanted + " wanted"}));
     if (r.scans) badges.append(el("span", {class: "badge scan", text: r.scans + " scans"}));
     return el("a", {class: "card", href: href("series", {id: r.comic_id}), title: r.name + (r.publisher ? " — " + r.publisher : "")},

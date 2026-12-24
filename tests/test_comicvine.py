@@ -63,7 +63,7 @@ class TestComicVine(unittest.TestCase):
             "id": 796, "name": "Batman", "start_year": "1940", "publisher": {"name": "DC Comics"},
             "count_of_issues": 713, "image": {"small_url": "https://cv/b.jpg"}}}])
         self.assertEqual(cv.volume("796"), {"volume_id": "796", "name": "Batman", "start_year": "1940",
-                                            "publisher": "DC Comics", "issues": 713, "cover_url": "https://cv/b.jpg"})
+                                            "publisher": "DC Comics", "issues": 713, "cover_url": "https://cv/b.jpg", "deck": None})
         self.assertIn("/volume/4050-796/", self.urls[0])
         bad = self.make([{"status_code": 1, "results": []}])
         with self.assertRaises(comicvine.ComicVineError) as e:
@@ -115,9 +115,9 @@ class TestSearchVolumes(unittest.TestCase):
         cv = comicvine.ComicVine("KEY123", fetch=fetch, sleep=lambda s: None)
         got = cv.search_volumes("Invincible & co")
         self.assertEqual(got[0], {"volume_id": "17993", "name": "Invincible", "start_year": "2003",
-                                  "publisher": "Image", "issues": 145, "cover_url": "https://cv/s.jpg"})
+                                  "publisher": "Image", "issues": 145, "cover_url": "https://cv/s.jpg", "deck": None})
         self.assertEqual(got[1], {"volume_id": "5", "name": "Odd", "start_year": None, "publisher": None,
-                                  "issues": 0, "cover_url": None})
+                                  "issues": 0, "cover_url": None, "deck": None})
         self.assertIn("/search/?", urls[0])
         self.assertIn("resources=volume", urls[0])
         self.assertIn("query=Invincible+%26+co", urls[0])

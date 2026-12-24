@@ -157,3 +157,37 @@ class TestAtomicAndBatched(EditorCase):
         self.assertLessEqual(opened.call_count, 6)
         self.assertEqual(self.sql("select count(*) from issues where issue_id like 'x%' and status = 'Wanted'")[0][0],
                          300)
+
+
+class TestFormatAndTrades(EditorCase):
+    def fmt(self):
+        return tuple(self.sql("select format, format_source, trades from series where comic_id = 'A'")[0])
+
+    def test_format_edit_and_undo(self):
+        before = self.fmt()
+        got = self.ed.set_series("A", {"format": "trade"})
+        self.assertEqual(self.fmt()[:2], ("trade", "you"))
+        self.assertEqual(got["series"]["format"], "trade")
+        [b] = self.journal.batches()
+        self.assertEqual(b["title"], "Edited Series A (2020): format")
+        self.assertEqual(self.journal.undo(got["batch"]), [])
+        self.assertEqual(self.fmt(), before)
+
+    def test_trades_setting_and_undo(self):
+        got = self.ed.set_series("A", {"trades": "collect"})
+        self.assertEqual(self.journal.batches()[0]["title"], "Trades collected for Series A (2020)")
+        self.ed.set_series("A", {"trades": "off"})
+        self.assertEqual(self.journal.batches()[0]["title"], "Trades off for Series A (2020)")
+        self.ed.set_series("A", {"trades": "show"})
+        self.assertEqual(self.journal.batches()[0]["title"], "Trades shown for Series A (2020)")
+        self.journal.undo(self.journal.batches()[0]["id"])
+        self.assertEqual(self.fmt()[2], "off")
+        self.assertEqual(got["series"]["trades"], "collect")
+
+    def test_bad_values(self):
+        self.assertIn("Format must be one of", self.refused(400, self.ed.set_series, "A", {"format": "comic"}))
+        self.refused(400, self.ed.set_series, "A", {"trades": "maybe"})
+        self.refused(400, self.ed.set_series, "A", {"trades": True})
+        self.pos = 2
+        self.refused(409, self.ed.set_series, "A", {"format": "trade"})
+        self.refused(409, self.ed.set_series, "A", {"trades": "off"})

@@ -61,3 +61,11 @@ test("visible, had and searchable", () => {
   for (const s of ["Wanted", "Missing file", "Dead end"]) assert.equal(searchable({status: s}), true, s);
   for (const s of ["Have", "Skipped", "Not out yet", "Archived"]) assert.equal(searchable({status: s}), false, s);
 });
+
+test("number labels follow the series' format", () => {
+  assert.equal(fieldValue({number: "5", format: "trade", count: 32}, "number"), "Vol. 5");
+  assert.equal(fieldValue({number: "1", format: "trade", count: 1, trade_volume: 5}, "number"), "Vol. 5");
+  assert.equal(fieldValue({number: "1", format: "trade", count: 1}, "number"), "The book");
+  assert.equal(fieldValue({number: "1", annual: true, format: "issues", count: 32}, "number"), "Annual #1");
+  assert.equal(fieldValue({number: "402"}, "number"), "#402");
+});

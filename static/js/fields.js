@@ -1,5 +1,6 @@
 // Pure: what an issue shows on a cover card, a list row or in the lightbox. No DOM.
 // FIELDS must match server.FIELDS: the settings page lists the server's, this formats them.
+import {issueLabel} from "./trades.js";
 import {size, day} from "./format.js";
 
 export const FIELDS = ["number", "year", "cover_date", "tags", "group", "height", "source", "size"];
@@ -12,7 +13,7 @@ export const searchable = (i) => ["Wanted", "Missing file", "Dead end"].includes
 export function fieldValue(i, name) {
   const b = i.best || {};
   switch (name) {
-    case "number": return (i.annual ? "Annual #" : "#") + i.number;
+    case "number": return i.annual ? "Annual #" + i.number : issueLabel(i.format, i.count, i.number, i.trade_volume);
     case "year": return i.year ? String(i.year) : "";
     case "cover_date": return i.cover_date || "";
     case "tags": return (b.tags || []).join(", ");

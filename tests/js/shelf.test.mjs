@@ -74,3 +74,12 @@ test("indexNote says where the counts come from", async () => {
                "Library index failed: q: gone — counts are from the last pass");
   assert.equal(indexNote(undefined), "");
 });
+
+test("format filter", () => {
+  const f = [{comic_id: "a", format: "issues"}, {comic_id: "b", format: "trade"}, {comic_id: "c", format: "hc"},
+             {comic_id: "d", format: "oneshot"}, {comic_id: "e"}];
+  assert.deepEqual(ids(filterSeries(f, {format: "collected"})), ["b", "c"]);
+  assert.deepEqual(ids(filterSeries(f, {format: "issues"})), ["a", "e"]);
+  assert.deepEqual(ids(filterSeries(f, {format: "oneshot"})), ["d"]);
+  assert.deepEqual(ids(filterSeries(f, {format: "all"})), ["a", "b", "c", "d", "e"]);
+});

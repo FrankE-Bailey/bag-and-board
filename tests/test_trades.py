@@ -1,0 +1,70 @@
+import unittest
+
+import trades
+
+
+class TestParents(unittest.TestCase):
+    def test_parent_key_reads_inverted_names(self):
+        self.assertEqual(trades.parent_key("Gwenpool, The Unbelievable: Head of M.O.D.O.K."),
+                         trades.parent_key("The Unbelievable Gwenpool: Lost In The Plot"))
+        self.assertEqual(trades.parent_key("The Unbelievable Gwenpool - Marvel Legacy Primer Pages"), "unbelievable gwenpool")
+        self.assertIsNone(trades.parent_key("The Walking Dead"))
+
+    def test_pick_parent_by_era(self):  # Review Focus 3
+        trade = dict(comic_id="T", name="Batman: Rebirth Deluxe Edition", year="2017", publisher="DC Comics")
+        cands = [dict(comic_id="B40", name="Batman", year="1940", publisher="DC Comics"),
+                 dict(comic_id="B16", name="Batman", year="2016", publisher="DC Comics"),
+                 dict(comic_id="B18", name="Batman", year="2018", publisher="DC Comics"),   # starts after the trade
+                 dict(comic_id="BM", name="Batman", year="2016", publisher="Other Pub"),
+                 dict(comic_id="T", name="Batman: Rebirth Deluxe Edition", year="2017", publisher="DC Comics")]
+        self.assertEqual(trades.pick_parent(trade, cands), "B16")
+        self.assertIsNone(trades.pick_parent(dict(trade, name="Batman Rebirth"), cands))
+
+
+class TestFileNames(unittest.TestCase):
+    LOST = dict(series="The Unbelievable Gwenpool: Lost In The Plot", number="1", format="trade", count=1)
+
+    def test_numbered_run(self):
+        self.assertEqual(trades.file_series(dict(series="The Walking Dead", number="5", format="trade", count=32), None),
+                         ("The Walking Dead Vol. 05", ""))
+
+    def test_one_book(self):
+        self.assertEqual(trades.file_series(self.LOST, 5), ("The Unbelievable Gwenpool Vol. 05 - Lost In The Plot", ""))
+        self.assertEqual(trades.file_series(self.LOST, None), ("The Unbelievable Gwenpool - Lost In The Plot", ""))
+
+    def test_issues_and_oneshots_unchanged(self):
+        self.assertEqual(trades.file_series(dict(series="Batman", number="402", format="issues", count=700), None),
+                         ("Batman", "402"))
+        self.assertEqual(trades.file_series(dict(series="Dark Nights: X", number="1", format="oneshot", count=1), None),
+                         ("Dark Nights: X", "1"))
+
+
+class TestGuess(unittest.TestCase):
+    def test_guess_format(self):
+        self.assertEqual(trades.guess_format("Batman: Year One", "Collects Batman #404-407.", 1), "trade")
+        self.assertEqual(trades.guess_format("The Walking Dead", "Trade paperback collections", 32), "trade")
+        self.assertEqual(trades.guess_format("Absolute Sandman", "Oversized hardcover.", 5), "hc")
+        self.assertEqual(trades.guess_format("Daredevil HC", None, 1), "hc")
+        self.assertEqual(trades.guess_format("Maus", "A graphic novel by Art Spiegelman", 1), "gn")
+        self.assertEqual(trades.guess_format("Dark Nights: Metal", None, 1), "oneshot")
+        self.assertEqual(trades.guess_format("Batman", None, 700), "issues")
+        self.assertEqual(trades.guess_format("Batman", "", 0), "issues")
+        self.assertEqual(trades.guess_format("Torch", "Torchwood", 1), "oneshot")  # whole words only
+
+    def test_lookup_filter(self):
+        parent = dict(name="The Unbelievable Gwenpool", publisher="Marvel", year="2016", last_year=2018)
+        vols = [dict(volume_id="1", name="Unbelievable Gwenpool, The: Lost In The Plot", publisher="Marvel", start_year="2018"),
+                dict(volume_id="2", name="The Unbelievable Gwenpool - Head of M.O.D.O.K.", publisher="Marvel", start_year="2017"),
+                dict(volume_id="3", name="The Unbelievable Gwenpool: Other", publisher="Elsewhere", start_year="2017"),
+                dict(volume_id="4", name="The Unbelievable Gwenpool: Much Later", publisher="Marvel", start_year="2025"),
+                dict(volume_id="5", name="The Unbelievable Gwenpool", publisher="Marvel", start_year="2016"),
+                dict(volume_id="6", name="The Unbelievable Gwenpoolish: X", publisher="Marvel", start_year="2017")]
+        self.assertEqual([v["volume_id"] for v in trades.lookup_filter(parent, vols)], ["1", "2"])
+
+
+class TestColons(unittest.TestCase):
+    def test_colons_become_dashes(self):
+        self.assertEqual(trades.file_series(dict(series="Batman: Detective Comics", number="5", format="trade", count=9), None),
+                         ("Batman - Detective Comics Vol. 05", ""))
+        self.assertEqual(trades.file_series(dict(series="Star Wars: Doctor Aphra: Unspeakable", number="1", format="trade",
+                                                 count=1), 2), ("Star Wars Vol. 02 - Doctor Aphra - Unspeakable", ""))

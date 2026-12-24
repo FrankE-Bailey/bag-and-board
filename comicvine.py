@@ -105,14 +105,14 @@ class ComicVine:
             raise ComicVineError(self._redact("ComicVine: %s" % err))
         return data
 
-    VOLUME_FIELDS = "id,name,start_year,publisher,count_of_issues,image"
+    VOLUME_FIELDS = "id,name,start_year,publisher,count_of_issues,image,deck"
 
     @staticmethod
     def _volume(r) -> dict:
         pub, img = r.get("publisher") or {}, r.get("image") or {}
         return {"volume_id": str(r["id"]), "name": r.get("name"), "start_year": r.get("start_year"),
                 "publisher": pub.get("name"), "issues": int(r.get("count_of_issues") or 0),
-                "cover_url": img.get("small_url")}
+                "cover_url": img.get("small_url"), "deck": r.get("deck")}
 
     def search_volumes(self, name: str, limit: int = 20) -> list:
         """Volumes (series) whose name matches, as ComicVine ranks them."""

@@ -172,3 +172,135 @@ class TestScore(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestTrades(unittest.TestCase):
+    """Collected editions, one-shots and inverted names (matcher.judge)."""
+    LOST = dict(series="The Unbelievable Gwenpool: Lost In The Plot", number="1", year=2018, format="trade", count=1)
+    TWD5 = dict(series="The Walking Dead", number="5", year=2006, format="trade", count=32)
+
+    def j(self, name, issue, sources=0, free=0):
+        import matcher
+        return matcher.judge(name, issue, sources, free)
+
+    def test_gwenpool_trades_match_with_volume(self):
+        names = ["Gwenpool, The Unbelievable Vol. 05 - Lost In The Plot (2018) (digital) (Minutemen-Thoth).cbz",
+                 "Gwenpool, The Unbelievable v05 - Lost In The Plot (2018) (Digital) (Kileko-Empire).cbr",
+                 "The Unbelievable Gwenpool Vol. 05 - Lost In The Plot (2018) (digital) (Minutemen-Thoth).cbz"]
+        got = [self.j(n, self.LOST) for n in names]
+        for s, vol in got:
+            self.assertIsNotNone(s)
+            self.assertEqual(vol, 5)
+        self.assertEqual(max(range(3), key=lambda k: got[k][0]), 1)  # the Empire one
+
+    def test_single_issue_is_not_the_trade(self):
+        self.assertEqual(self.j("001 The Unbelievable Gwenpool 024.cbr", self.LOST), (None, None))
+        self.assertEqual(self.j("The Unbelievable Gwenpool 024 (2018).cbr", self.LOST), (None, None))
+
+    def test_numbered_run(self):
+        marked, _ = self.j("The Walking Dead Vol. 05 (2006).cbz", self.TWD5)
+        bare, _ = self.j("The Walking Dead 005 (2006).cbr", self.TWD5)
+        import matcher
+        self.assertEqual(marked - bare, matcher.TRADE_MARKER_BONUS)
+        self.assertIsNotNone(self.j("The Walking Dead Vol. 05 - The Best Defense (2006).cbz", self.TWD5)[0])
+        self.assertIsNotNone(self.j("The Walking Dead TPB 5 (2006).cbz", self.TWD5)[0])
+        self.assertIsNone(self.j("The Walking Dead Vol. 06 (2006).cbz", self.TWD5)[0])
+
+    def test_single_two_years_older_is_not_the_trade(self):  # Review Focus 4
+        self.assertIsNone(self.j("The Walking Dead 005 (2004).cbr", self.TWD5)[0])
+        self.assertIsNone(self.j("The Walking Dead 005.cbr", self.TWD5)[0])  # no year: can't tell
+
+    def test_mislabelled_run_still_matches_its_issues(self):  # Review Focus 1
+        nm = dict(series="The New Mutants", number="5", year=1983, format="trade", count=107)
+        self.assertIsNotNone(self.j("The New Mutants 005 (1983).cbr", nm)[0])
+
+    def test_subtitle_alone_needs_the_year(self):  # Review Focus 2
+        org = dict(series="The Expanse: Origins", number="1", year=2018, format="trade", count=1)
+        self.assertIsNotNone(self.j("Origins (2018).cbz", org)[0])
+        self.assertIsNone(self.j("Origins 001 (2011).cbz", org)[0])
+        self.assertIsNone(self.j("Origins (2011).cbz", org)[0])
+
+    def test_oneshot(self):
+        bwl = dict(series="Dark Nights: The Batman Who Laughs", number="1", year=2019, format="oneshot", count=1)
+        self.assertIsNotNone(self.j("Dark Nights - The Batman Who Laughs (2019) (digital).cbz", bwl)[0])
+        self.assertIsNotNone(self.j("Dark Nights - The Batman Who Laughs 001 (2019) (digital).cbz", bwl)[0])
+        self.assertIsNone(self.j("Dark Nights - The Batman Who Laughs 002 (2019).cbz", bwl)[0])
+
+    def test_issues_series_unchanged_except_uninversion(self):
+        g = dict(series="The Unbelievable Gwenpool", number="24", year=2017, format="issues", volume=None)
+        self.assertIsNotNone(self.j("Gwenpool, The Unbelievable 024 (2017).cbr", g)[0])
+        single, _ = self.j("The Unbelievable Gwenpool 024 (2017) (Scanner).cbr", g)
+        tpb, _ = self.j("The Unbelievable Gwenpool 024 (2017) (TPB).cbr", g)
+        import matcher
+        self.assertEqual(single - tpb, matcher.TRADE_PENALTY)
+
+    def test_uninvert(self):
+        import matcher
+        self.assertEqual(matcher.uninvert("Gwenpool, The Unbelievable"), "The Unbelievable Gwenpool")
+        self.assertEqual(matcher.uninvert("Gwenpool, The Unbelievable: Head of M.O.D.O.K."),
+                         "The Unbelievable Gwenpool: Head of M.O.D.O.K.")
+        self.assertEqual(matcher.uninvert("Tale, A Grim"), "A Grim Tale")
+        self.assertEqual(matcher.uninvert("Batman, Inc."), "Batman, Inc.")
+
+
+class TestTrailingArticle(unittest.TestCase):
+    def test_article_at_the_end(self):
+        import matcher
+        self.assertEqual(matcher.uninvert("Walking Dead, The"), "The Walking Dead")
+        self.assertEqual(matcher.uninvert("Unbelievable Gwenpool, The: Lost In The Plot"),
+                         "The Unbelievable Gwenpool: Lost In The Plot")
+        self.assertEqual(matcher.uninvert("Batman, Inc."), "Batman, Inc.")
+
+
+class TestOneBookRejectsSingles(unittest.TestCase):
+    """Final review, critical: a one-book trade never takes its own miniseries' single issues."""
+    def j(self, name, **kw):
+        import matcher
+        return matcher.judge(name, dict(dict(number="1", year=2019, format="hc", count=1), **kw), 1, 0)
+
+    def test_bare_numbers_are_issues(self):
+        damned = dict(series="Batman: Damned")
+        self.assertIsNone(self.j("Batman - Damned 001 (2018) (digital) (Zone-Empire).cbr", **damned)[0])
+        self.assertIsNotNone(self.j("Batman - Damned (2019).cbz", **damned)[0])
+        self.assertIsNone(self.j("Watchmen 007 (1987).cbr", series="Watchmen", year=1987, format="gn")[0])
+        self.assertIsNotNone(self.j("Watchmen (1987).cbr", series="Watchmen", year=1987, format="gn")[0])
+        self.assertIsNone(self.j("The Expanse - Origins 004 (2017).cbr", series="The Expanse: Origins", year=2018)[0])
+
+    def test_no_subtitle_takes_only_volume_one(self):
+        saga = dict(series="Saga", year=2012, format="trade")
+        self.assertIsNone(self.j("Saga Vol. 02 (2013).cbz", **saga)[0])
+        self.assertEqual(self.j("Saga Vol. 01 (2012).cbz", **saga)[1], 1)
+        self.assertIsNotNone(self.j("Saga (2012) (digital).cbz", **saga)[0])
+
+    def test_marked_volumes_still_fine_with_a_subtitle(self):
+        self.assertEqual(self.j("Gwenpool, The Unbelievable v05 - Lost In The Plot (2018) (Digital) (Kileko-Empire).cbr",
+                                series="The Unbelievable Gwenpool: Lost In The Plot", year=2018, format="trade")[1], 5)
+
+
+class TestTradeNameShapes(unittest.TestCase):
+    """Final review: dotted names, and a run volume before an issue number."""
+    NM = dict(series="The New Mutants", number="5", year=1983, format="trade", count=107)
+    TWD = dict(series="The Walking Dead", number="5", year=2006, format="trade", count=32)
+
+    def j(self, name, issue):
+        import matcher
+        return matcher.judge(name, issue, 1, 0)[0]
+
+    def test_dotted(self):
+        self.assertIsNotNone(self.j("The.New.Mutants.005.1983.cbr", self.NM))
+        self.assertIsNotNone(self.j("The.Walking.Dead.Vol.05.2006.cbz", self.TWD))
+        self.assertIsNone(self.j("The.Walking.Dead.Vol.06.2007.cbz", self.TWD))
+
+    def test_run_volume_then_issue(self):
+        self.assertIsNotNone(self.j("The New Mutants v1 005 (1983).cbr", self.NM))
+        self.assertIsNone(self.j("The New Mutants v1 006 (1983).cbr", self.NM))
+
+
+class TestCommaTitles(unittest.TestCase):
+    """Final review: a real title with ", the" still matches its plain spelling."""
+    def test_sabrina(self):
+        import matcher
+        p = matcher.parse_filename("Sabrina the Teenage Witch 001 (1971).cbr")
+        self.assertIsNotNone(matcher.score(p, "Sabrina, the Teenage Witch", "1", 1971, 1, 0))
+        q = matcher.parse_filename("Gwenpool, The Unbelievable 024 (2017).cbr")
+        self.assertIsNotNone(matcher.score(q, "The Unbelievable Gwenpool", "24", 2017, 1, 0))
