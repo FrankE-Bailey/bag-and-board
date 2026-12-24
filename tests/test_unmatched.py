@@ -128,6 +128,13 @@ class TestPlan(unittest.TestCase):
         p = folder_plan(sib, files(sib, ["Heavy Metal Magazine 001.cbz"]), idx, series)
         self.assertEqual(p["action"], "link")
 
+    def test_catalogue_name_with_an_accent(self):
+        folder = r"q:\L\Epic\Sergio Aragones Groo the Wanderer\V1985"
+        series = dict(SERIES, GROO={"name": "Sergio Aragonés Groo the Wanderer", "year": "1985", "publisher": "Marvel",
+                                    "location": None})
+        p = folder_plan(folder, files(folder, ["Sergio Aragones Groo the Wanderer 001.cbz"]), IDX, series)
+        self.assertEqual((p["action"], p["suggestion"]["comic_id"]), ("link", "GROO"))
+
     def test_name_from_files_when_folder_name_is_unknown(self):
         folder = r"q:\L\Misc\stuff"
         p = folder_plan(folder, files(folder, ["Invincible 001.cbz", "Invincible 002.cbz"]), IDX, SERIES)
@@ -152,6 +159,13 @@ class TestBestVolume(unittest.TestCase):
         rs = [vol("a", "Zot", "1984", "Eclipse"), vol("b", "Zot", "1990", "Dark Horse Comics", 99)]
         self.assertEqual(best_volume(rs, "Zot", "1990", "Dark Horse"), "b")
         self.assertEqual(best_volume(rs, "Zot", "1984", "Dark Horse"), "a")
+
+    def test_accents_are_folded(self):
+        # the folder drops the accent ComicVine keeps: "Aragones" / "Aragonés"
+        rs = [vol("3508", "Sergio Aragonés Groo the Wanderer", "1985", "Marvel", 120),
+              vol("50872", "Sergio Aragones' Groo The Wanderer - Artist's Edition", "2012", "IDW Publishing")]
+        self.assertEqual(best_volume(rs, "Sergio Aragones Groo the Wanderer", "1985", "Epic"), "3508")
+        self.assertEqual(best_volume([vol("9", "Elan", "2001", None)], "Élan", "2001", None), "9")
 
     def test_more_issues_then_cv_order(self):
         rs = [vol("a", "Zot", 1984, None, 5), vol("b", "Zot", 1984, None, 9), vol("c", "Zot", 1984, None, 9)]

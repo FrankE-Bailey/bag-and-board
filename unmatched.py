@@ -7,6 +7,7 @@ import collections
 import os
 import re
 import threading
+import unicodedata
 
 import comicvine
 import matcher
@@ -18,6 +19,12 @@ _VFOLDER = re.compile(r"^v(\d{4})$", re.I)
 _PAREN_YEAR = re.compile(r"^(.*?)\s*\((\d{4})\)\s*$")
 _RANK = {"high": 0, "medium": 1, "low": 2}
 _NOT_A_SERIES = "folder isn't a series"
+
+
+def _norm(name: str) -> str:
+    """matcher.normalise_series with accents folded first: a folder named "Aragones" matches ComicVine's accented e."""
+    flat = unicodedata.normalize("NFKD", name or "")
+    return matcher.normalise_series("".join(ch for ch in flat if not unicodedata.combining(ch)))
 
 
 def folder_identity(folder: str):
@@ -44,7 +51,7 @@ def _distance(a, b) -> int:
 
 def _candidates(norm: str, folder: str, year, publisher, series: dict) -> list:
     """Series named like this, best first: its folder, same year, same publisher, nearest year."""
-    found = [c for c, s in series.items() if matcher.normalise_series(s["name"]) == norm]
+    found = [c for c, s in series.items() if _norm(s["name"]) == norm]
 
     def rank(c):
         s = series[c]
@@ -60,7 +67,7 @@ def _majority_name(files: list):
     for f in files:
         p = _parse(os.path.basename(f["path"]))
         if p and p.series:
-            names[matcher.normalise_series(p.series)] += 1
+            names[_norm(p.series)] += 1
     return names.most_common(1)[0][0] if names else None
 
 
@@ -70,7 +77,7 @@ def _choose(folder, name, year, publisher, files, idx, series, comic_id):
     owner = idx.by_folder.get(_key(folder))
     if owner in series:
         return owner
-    for norm in (matcher.normalise_series(name), _majority_name(files)):
+    for norm in (_norm(name), _majority_name(files)):
         found = _candidates(norm, folder, year, publisher, series) if norm else []
         if found:
             return found[0]
@@ -128,7 +135,7 @@ def folder_plan(folder: str, files: list, idx, series: dict, comic_id=None) -> d
         plan["action"] = "rematch"
     else:
         plan["action"] = "files"
-    sure = (matcher.normalise_series(s["name"]) == matcher.normalise_series(name) and year is not None
+    sure = (_norm(s["name"]) == _norm(name) and year is not None
             and s.get("year") == year and files and plan["paired"] >= 0.8 * len(files))
     plan["confidence"] = "high" if sure else "medium"
     return plan
@@ -147,8 +154,8 @@ def _publisher_match(a, b) -> bool:
 def best_volume(results: list, name: str, year, publisher):
     """volume_id of the likeliest ComicVine result for a folder: same name (required), then same start year, same
     publisher, more issues; ties keep ComicVine's order. None when no result is named like the folder."""
-    norm = matcher.normalise_series(name)
-    found = [r for r in results if norm and matcher.normalise_series(r.get("name") or "") == norm]
+    norm = _norm(name)
+    found = [r for r in results if norm and _norm(r.get("name") or "") == norm]
     if not found:
         return None
 
