@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {groupByFolder, groupBySeries, folderOf, baseName, isVariantFolder, collectSummary} from "../../static/js/work.js";
+import {groupByFolder, groupBySeries, folderOf, baseName, isVariantFolder, collectSummary,
+  actionLabel, progressText, skipToEnd, previewRows, keyAction} from "../../static/js/work.js";
 
 test("folders and names from Windows and / paths", () => {
   assert.equal(folderOf("q:\\Comics\\Other\\x 001.cbz"), "q:\\Comics\\Other");
@@ -46,4 +47,48 @@ test("collect summary", () => {
   assert.equal(collectSummary({matched: [1, 2], unmatched: [1]}), "2 to collect · 1 left where it is");
   assert.equal(collectSummary({matched: [1], unmatched: [1, 2, 3]}), "1 to collect · 3 left where they are");
   assert.equal(collectSummary({matched: [], unmatched: []}), "Nothing to collect");
+});
+
+test("actionLabel", () => {
+  assert.equal(actionLabel({action: "rematch"}), "Re-match");
+  assert.equal(actionLabel({action: "link"}), "Link folder");
+  assert.equal(actionLabel({action: "add"}), "Add & link");
+  assert.equal(actionLabel({action: "files", pairs: [{issue_id: "a"}, {reason: "x"}]}), "Match 1 file");
+  assert.equal(actionLabel({action: "files", pairs: [{issue_id: "a"}, {issue_id: "b"}]}), "Match 2 files");
+  assert.equal(actionLabel({action: "files", pairs: []}), "Match 0 files");
+});
+
+test("progressText", () => assert.equal(progressText(108, 12, 1560), "12 of 108 folders resolved · 1,560 files left"));
+
+test("skipToEnd", () => {
+  const plans = [{folder: "a"}, {folder: "b"}, {folder: "c"}];
+  assert.deepEqual(skipToEnd(plans, "a").map((p) => p.folder), ["b", "c", "a"]);
+  assert.deepEqual(plans.map((p) => p.folder), ["a", "b", "c"]);  // the input is untouched
+  assert.deepEqual(skipToEnd(plans, "zz").map((p) => p.folder), ["a", "b", "c"]);
+});
+
+test("previewRows puts problems first and counts the rest", () => {
+  const pairs = [...Array(10)].map((_, i) => ({path: "q:\\F\\x " + i + ".cbz", issue_id: "i" + i}));
+  pairs[9] = {path: "q:\\F\\x 9.cbz", reason: "no issue number in the name"};
+  pairs[5] = {path: "q:\\F\\x 5.cbz", issue_id: "i5", conflict: true};
+  const {rows, more} = previewRows(pairs);
+  assert.equal(rows[0].path, "q:\\F\\x 5.cbz");
+  assert.equal(rows[1].reason, "no issue number in the name");
+  assert.equal(rows[2].path, "q:\\F\\x 0.cbz");
+  assert.equal(rows.length, 8);
+  assert.equal(more, 2);
+  assert.equal(previewRows(pairs.slice(0, 3)).more, 0);
+});
+
+test("keyAction ignores typing and modifiers", () => {
+  assert.equal(keyAction({key: "j", target: {tagName: "DIV"}}), "next");
+  assert.equal(keyAction({key: "k", target: {tagName: "DIV"}}), "prev");
+  assert.equal(keyAction({key: "Enter", target: {tagName: "DIV"}}), "apply");
+  assert.equal(keyAction({key: "s", target: {tagName: "DIV"}}), "skip");
+  assert.equal(keyAction({key: "/", target: {tagName: "DIV"}}), "search");
+  assert.equal(keyAction({key: "x", target: {tagName: "DIV"}}), null);
+  assert.equal(keyAction({key: "j"}), "next");
+  for (const tagName of ["INPUT", "SELECT", "TEXTAREA"]) assert.equal(keyAction({key: "j", target: {tagName}}), null);
+  assert.equal(keyAction({key: "j", target: {tagName: "DIV", isContentEditable: true}}), null);
+  for (const m of ["ctrlKey", "metaKey", "altKey"]) assert.equal(keyAction({key: "Enter", [m]: true, target: {tagName: "DIV"}}), null);
 });

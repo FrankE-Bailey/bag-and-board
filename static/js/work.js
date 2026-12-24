@@ -43,3 +43,33 @@ export function groupBySeries(rows) {
   }
   return groups.sort((a, b) => (!a.series - !b.series) || byText(a.series, b.series));
 }
+
+// the button word for a plan's action
+export function actionLabel(plan) {
+  if (plan.action === "rematch") return "Re-match";
+  if (plan.action === "link") return "Link folder";
+  if (plan.action === "add") return "Add & link";
+  const n = (plan.pairs || []).filter((p) => p.issue_id).length;
+  return "Match " + n + (n === 1 ? " file" : " files");
+}
+
+export const progressText = (total, resolved, filesLeft) =>
+  resolved + " of " + total + " folders resolved · " + filesLeft.toLocaleString("en-US") + " files left";
+
+// a new list with that folder's plan moved last
+export const skipToEnd = (plans, folder) => [...plans.filter((p) => p.folder !== folder), ...plans.filter((p) => p.folder === folder)];
+
+// the first `limit` pairs, problems (unpaired or conflicting) first, then by file name; `more` counts the hidden
+export function previewRows(pairs, limit = 8) {
+  const bad = (p) => !!(p.reason || p.conflict);
+  const sorted = [...pairs].sort((a, b) => (bad(b) - bad(a)) || byText(baseName(a.path), baseName(b.path)));
+  return {rows: sorted.slice(0, limit), more: Math.max(0, sorted.length - limit)};
+}
+
+// what a key press means on the Unmatched page; null while typing or with a shortcut modifier
+export function keyAction(e) {
+  const t = e.target;
+  if (e.ctrlKey || e.metaKey || e.altKey) return null;
+  if (t && (["INPUT", "SELECT", "TEXTAREA"].includes(t.tagName) || t.isContentEditable)) return null;
+  return {j: "next", k: "prev", Enter: "apply", s: "skip", "/": "search"}[e.key] || null;
+}
