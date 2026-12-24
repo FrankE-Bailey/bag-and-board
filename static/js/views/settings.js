@@ -10,7 +10,7 @@ import {statusLines} from "../explore.js";
 const clone = (x) => JSON.parse(JSON.stringify(x));
 
 export function render(root) {
-  let S = null, SRC = null, gone = false, statusTimer = null;
+  let S = null, SRC = null, gone = false, statusTimer = null, statusGen = 0;
   const CV = {set: false, clear: false, typed: ""};  // the ComicVine key box: blank keeps the key in use
   const msg = el("span", {class: "muted small"});
   const body = el("div", {class: "pad settings"}, el("div", {class: "muted", text: "Loading…"}));
@@ -241,16 +241,18 @@ export function render(root) {
       catch (e) { c.checked = !c.checked; say(e.message); }
     };
     const budget = el("div", {});
-    const passBtn = el("button", {type: "button", text: "…", disabled: true});
+    const passBtn = el("button", {type: "button", text: "Start series credits", hidden: true});
     let running = false;
     const show = (s) => {
       budget.replaceChildren(...statusLines(s).map((t) => el("div", {class: "small", text: t})));
-      if (s && s.volume_pass) { running = !!s.volume_pass.running; passBtn.textContent = running ? "Pause series credits" : "Start series credits"; passBtn.disabled = false; }
+      if (s && s.volume_pass) { running = !!s.volume_pass.running; passBtn.textContent = running ? "Pause series credits" : "Start series credits"; passBtn.disabled = false; passBtn.hidden = false; }
+      else { passBtn.hidden = true; budget.append(el("div", {class: "small muted", text: "Series credits aren't available in this setup."})); }
     };
-    const refreshStatus = () => {
+    const refreshStatus = () => {  // a newer call (or a redraw) retires this one: only the latest chain updates and re-arms
       clearTimeout(statusTimer);
-      api("/api/explore/status").then((s) => { if (!gone) show(s); }).catch((e) => { if (!gone) budget.replaceChildren(el("div", {class: "small muted", text: e.message})); })
-        .finally(() => { if (!gone) statusTimer = setTimeout(refreshStatus, 30000); });
+      const mine = ++statusGen, live = () => !gone && mine === statusGen;
+      api("/api/explore/status").then((s) => { if (live()) show(s); }).catch((e) => { if (live()) budget.replaceChildren(el("div", {class: "small muted", text: e.message})); })
+        .finally(() => { if (live()) statusTimer = setTimeout(refreshStatus, 30000); });
     };
     passBtn.onclick = async () => {
       passBtn.disabled = true;

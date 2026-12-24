@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import {creditLabel, TABS, ROLE_CHIPS, roleMatches, rolesNote, truncatedNote, bySeries, missingBySeries, stubRequests, statusLines}
+import {creditLabel, roleText, newViewState, setOpen, TABS, ROLE_CHIPS, roleMatches, rolesNote, truncatedNote, bySeries, missingBySeries, stubRequests, statusLines}
   from "../../static/js/explore.js";
 
 test("tabs and chips", () => {
@@ -30,9 +30,11 @@ test("notes", () => {
                "48 issues without roles yet — about 20 min");
   assert.equal(rolesNote({have: [], wanted: [], skipped: [], missing: []}), "");
   assert.equal(rolesNote({have: [r([])], wanted: [], skipped: [], missing: []}), "");
-  assert.equal(truncatedNote({listed: 200, issue_count: 300}), "ComicVine listed 200 of 300 issues");
-  assert.equal(truncatedNote({listed: 300, issue_count: 300}), "");
-  assert.equal(truncatedNote({listed: 0, issue_count: null}), "");
+  assert.equal(truncatedNote({listed: 200, issue_count: 300}, true), "ComicVine listed 200 of 300 issues");
+  assert.equal(truncatedNote({listed: 300, issue_count: 300}, false), "");
+  assert.equal(truncatedNote({listed: 0, issue_count: 300}, false), "");  // never fetched: the server says not truncated
+  assert.equal(truncatedNote({listed: 0, issue_count: 300}), "");
+  assert.equal(truncatedNote({listed: 200, issue_count: 300}, undefined), "");
 });
 
 test("grouping", () => {
@@ -60,6 +62,19 @@ test("grouping", () => {
 
 test("credit labels", () => {
   assert.equal(creditLabel({name: "Alan Moore", count: 12}), "Alan Moore (12)");
+});
+
+test("role text", () => {
+  assert.equal(roleText(null), "role unknown");
+  assert.equal(roleText(["writer", "cover"]), "writer, cover");
+  assert.equal(roleText([]), "");
+});
+
+test("view state survives a rebuild", () => {
+  const s = newViewState();
+  assert.deepEqual(s, {chip: "any", showMissing: false, open: {have: true, wanted: true, skipped: false}});
+  setOpen(s, "skipped", true); setOpen(s, "have", false); setOpen(s, "bogus", true);
+  assert.deepEqual(s.open, {have: false, wanted: true, skipped: true});
 });
 
 test("stub requests", () => {

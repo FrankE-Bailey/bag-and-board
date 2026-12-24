@@ -221,3 +221,4 @@ dialog.popover .field input{width:100%;box-sizing:border-box}
 .ex-foot{border-top:1px solid var(--line)}
 .ex-foot div{margin:2px 0}
 .credit-row{display:flex;flex-wrap:wrap;gap:4px 6px;align-items:center;margin:2px 0}
+.badge.norole{border-style:dashed}

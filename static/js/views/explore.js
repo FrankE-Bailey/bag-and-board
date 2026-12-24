@@ -2,7 +2,7 @@
 // sorted into what the library has, wants, skips, and doesn't have in the catalogue.
 import {el, api, agoEl} from "../core.js";
 import {href} from "../route.js";
-import {TABS, ROLE_CHIPS, statusLines, roleMatches, rolesNote, truncatedNote, bySeries, missingBySeries, stubRequests, stubLabel}
+import {TABS, ROLE_CHIPS, statusLines, roleText, newViewState, setOpen, roleMatches, rolesNote, truncatedNote, bySeries, missingBySeries, stubRequests, stubLabel}
   from "../explore.js";
 import {openAddSeries} from "../addseries.js";
 
@@ -111,17 +111,17 @@ export function render(root, params) {
             el("span", {class: "muted small", text: " first appeared in "}),
             f.comic_id ? el("a", {href: href("series", {id: f.comic_id}), text: (f.series || "?") + " #" + (f.number == null ? "?" : f.number)})
                        : el("span", {text: (f.series || "?") + " #" + (f.number == null ? "?" : f.number)}))));
-      }));
+      }).filter((x) => x != null));
     }
     load("");
   }
 
   /* ---------- an entity: a creator, character or team ---------- */
-  function notKnown(path, label) {
+  function notKnown(path, label, reload) {
     const line = el("div", {class: "muted small"});
     const b = el("button", {type: "button", class: "primary", text: "Fetch from ComicVine (1 request)", onclick: () => {
       b.disabled = true;
-      startJob(path, line, () => entityPage(true));
+      startJob(path, line, () => reload(true));
     }});
     put(el("h2", {text: "Not known here yet"}), el("p", {class: "muted", text: "This " + label + " isn't in the app's database yet."}),
         el("div", {class: "acts-inline"}, b), line);
@@ -135,12 +135,13 @@ export function render(root, params) {
         https(e.site_url) ? el("a", {href: e.site_url, target: "_blank", rel: "noopener noreferrer", text: "On ComicVine"}) : null));
   }
 
+  const viewState = newViewState();  // kept across rebuilds: the chip, which groups are open
   async function entityPage(fetchedNow) {
     let v;
     try { v = await api("/api/explore/entity/" + encodeURIComponent(kind) + "/" + encodeURIComponent(id)); }
     catch (e) {
       if (gone) return;
-      if (/not known/i.test(e.message)) return notKnown("/api/explore/entity/" + encodeURIComponent(kind) + "/" + encodeURIComponent(id) + "/fetch", KIND_NAMES[kind] || "entry");
+      if (e.status === 404) return notKnown("/api/explore/entity/" + encodeURIComponent(kind) + "/" + encodeURIComponent(id) + "/fetch", KIND_NAMES[kind] || "entry", entityPage);
       return put(el("div", {class: "empty", text: e.message}));
     }
     if (gone) return;
@@ -151,14 +152,14 @@ export function render(root, params) {
       startJob("/api/explore/entity/" + encodeURIComponent(kind) + "/" + encodeURIComponent(id) + "/fetch", line, () => entityPage(true));
     };
     const refreshBtn = el("button", {type: "button", class: "small", text: "Refresh", onclick: refresh});
-    const trunc = truncatedNote(e);
+    const trunc = truncatedNote(e, v.truncated);
     const info = el("div", {class: "muted small"},
       e.issue_count != null ? "ComicVine lists " + plural(e.issue_count, "issue") : "Not fetched from ComicVine yet",
       e.fetched_at ? " · fetched " : null, e.fetched_at ? agoEl(e.fetched_at) : null, " · ", refreshBtn,
       trunc ? el("div", {text: trunc}) : null,
       e.cv_error ? el("div", {class: "st-failed", text: "Last fetch failed: " + e.cv_error}) : null);
 
-    let chip = "any", showMissing = false;
+    const VS = viewState;
     const groupsBox = el("div", {class: "ex-groups"});
     const chipBar = kind === "person" ? el("div", {class: "ex-chips"}) : null;
     const note = kind === "person" ? rolesNote(v.groups) : "";
@@ -173,40 +174,41 @@ export function render(root, params) {
 
     function drawChips() {
       if (!chipBar) return;
-      chipBar.replaceChildren(...ROLE_CHIPS.map(([key, label]) => el("button", {type: "button", class: "chip" + (key === chip ? " on" : ""), text: label,
-        onclick: () => { chip = key; drawChips(); drawGroups(); }})));
+      chipBar.replaceChildren(...ROLE_CHIPS.map(([key, label]) => el("button", {type: "button", class: "chip" + (key === VS.chip ? " on" : ""), text: label,
+        onclick: () => { VS.chip = key; drawChips(); drawGroups(); }})));
     }
     function seriesBlock(sg) {
       return el("div", {class: "ex-sgroup"},
         el("a", {href: href("series", {id: sg.comic_id}), text: (sg.series || "?") + (sg.year ? " (" + sg.year + ")" : "")}),
         el("span", {class: "muted small", text: " · " + plural(sg.rows.length, "issue")}),
         el("div", {class: "ex-nums"}, ...sg.rows.map((r) =>
-          el("a", {class: "badge", href: href("series", {id: r.comic_id}),
-                   title: r.roles && r.roles.length ? r.roles.join(", ") : "",
+          el("a", {class: "badge" + (kind === "person" && r.roles == null ? " norole" : ""), href: href("series", {id: r.comic_id}),
+                   title: kind === "person" ? roleText(r.roles) : "",
                    text: (r.annual ? "Annual " : "#") + (r.number == null ? "?" : r.number)}))));
     }
     function drawGroups() {
       const shown = {};
-      for (const g of ["have", "wanted", "skipped"]) shown[g] = v.groups[g].filter((r) => roleMatches(r.roles, chip));
-      const parts = ["have", "wanted", "skipped"].map((g) => el("details", {class: "ex-group " + g, open: g !== "skipped"},
+      for (const g of ["have", "wanted", "skipped"]) shown[g] = v.groups[g].filter((r) => roleMatches(r.roles, VS.chip));
+      const parts = ["have", "wanted", "skipped"].map((g) => el("details", {class: "ex-group " + g, open: VS.open[g],
+        ontoggle: (ev) => setOpen(VS, g, ev.target.open)},
         el("summary", {text: GROUP_NAMES[g] + " (" + shown[g].length + ")"}),
-        shown[g].length ? bySeries(shown[g]).map(seriesBlock) : el("div", {class: "muted small", text: "None."})));
+        ...(shown[g].length ? bySeries(shown[g]).map(seriesBlock) : [el("div", {class: "muted small", text: "None."})])));
       parts.push(missingGroup());
       groupsBox.replaceChildren(...parts.flat().filter((x) => x != null));
     }
     function missingGroup() {
       const missing = v.groups.missing, n = missing.length;
       const m = missingBySeries(missing);
-      const open = el("details", {class: "ex-group missing", open: showMissing},
+      const open = el("details", {class: "ex-group missing", open: VS.showMissing},
         el("summary", {text: GROUP_NAMES.missing + " (" + n + ")"}));
-      if (chip !== "any") { open.append(el("div", {class: "muted small", text: "Issues outside your catalogue have no roles yet. Choose Any to see them."})); return open; }
+      if (VS.chip !== "any") { open.append(el("div", {class: "muted small", text: "Issues outside your catalogue have no roles yet. Choose Any to see them."})); return open; }
       if (!n) { open.append(el("div", {class: "muted small", text: "None."})); return open; }
       const mline = el("div", {class: "muted small"});
-      if (!showMissing) {
+      if (!VS.showMissing) {
         const reqs = stubRequests(m.unfetched);
         open.append(el("div", {class: "muted small"}, plural(n, "issue") + " · ",
           el("button", {type: "button", class: "small", text: m.unfetched ? "Show (about " + plural(reqs, "request") + ")" : "Show", onclick: () => {
-            showMissing = true;
+            VS.showMissing = true;
             if (m.unfetched) startJob("/api/explore/entity/" + encodeURIComponent(kind) + "/" + encodeURIComponent(id) + "/stubs", mline, () => entityPage(true));
             drawGroups();
           }})), mline);
@@ -232,7 +234,7 @@ export function render(root, params) {
     try { v = await api("/api/explore/arc/" + encodeURIComponent(id)); }
     catch (e) {
       if (gone) return;
-      if (/not known/i.test(e.message)) return notKnown("/api/explore/arc/" + encodeURIComponent(id) + "/fetch", "story arc");
+      if (e.status === 404) return notKnown("/api/explore/arc/" + encodeURIComponent(id) + "/fetch", "story arc", arcPage);
       return put(el("div", {class: "empty", text: e.message}));
     }
     if (gone) return;

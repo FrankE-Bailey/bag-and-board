@@ -25,10 +25,21 @@ export function rolesNote(groups) {
   return n ? `${n} issue${n === 1 ? "" : "s"} without roles yet — ${estimateText(n / ROLES_PER_HOUR)}` : "";
 }
 
-export function truncatedNote(entity) {
+// the server decides whether the list was cut short (it has to have been fetched); this only words it
+export function truncatedNote(entity, truncated) {
   const e = entity || {};
-  return e.issue_count > e.listed ? `ComicVine listed ${e.listed} of ${e.issue_count} issues` : "";
+  return truncated === true ? `ComicVine listed ${e.listed} of ${e.issue_count} issues` : "";
 }
+
+// what an issue's badge says about its roles: null means its details haven't arrived yet
+export function roleText(roles) {
+  if (roles == null) return "role unknown";
+  return roles.join(", ");
+}
+
+// the view state an entity page keeps while it rebuilds (after a fetch, a chip click): which groups are open, the chip
+export function newViewState() { return {chip: "any", showMissing: false, open: {have: true, wanted: true, skipped: false}}; }
+export function setOpen(state, group, open) { if (group in state.open) state.open[group] = !!open; return state; }
 
 const byName = (a, b) => {
   const x = (a || "").toLowerCase(), y = (b || "").toLowerCase();
