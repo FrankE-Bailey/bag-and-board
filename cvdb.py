@@ -120,12 +120,14 @@ class CvStore:
 
     def save_names(self, rows: list, now: float) -> None:
         """Keep ComicVine search results ({kind, entity_id, name, issue_count, image_url}) so the local search finds
-        them next time. An entity that has been fetched keeps its own details."""
+        them next time. An entity that has been fetched keeps its own details. An unknown count (None: ComicVine gives
+        none for people, teams and arcs) is kept unknown, not 0."""
         def w(c):
             self.touch_entities(c, [(r["kind"], r["entity_id"], r.get("name")) for r in rows])
             c.executemany("update cv_entity set issue_count = ?, image_url = coalesce(?, image_url) "
                           "where kind = ? and entity_id = ? and fetched_at is null",
-                          [(int(r.get("issue_count") or 0), r.get("image_url"), r["kind"], str(r["entity_id"]))
+                          [(int(r["issue_count"]) if r.get("issue_count") else None, r.get("image_url"), r["kind"],
+                            str(r["entity_id"]))
                            for r in rows])
         self._write(w)
 

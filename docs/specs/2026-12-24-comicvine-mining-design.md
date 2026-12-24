@@ -213,6 +213,27 @@ Answers are plain SQL joins against `issues` and `series`. Nothing about the com
 
   Record the answers in this spec.
 
+### Live check results (2026-12-24, about 17 requests at "user" priority)
+
+- **Field names differ per resource:**
+  - person: the issue list is `issues`, not `issue_credits`; the count is the misspelled
+    `count_of_isssue_appearances` and is None.
+  - character: `issue_credits` and a real `count_of_issue_appearances` (Batman: 25456, both).
+  - team: `issue_credits`; the misspelled count is 0.
+  - story arc: `issues`; the misspelled count is 0.
+
+  So a count is used only when it is a positive `count_of_issue_appearances`. Otherwise the count is the list's
+  length, and person, team and arc lists are treated as complete: the "listed N of M" note never fires for them.
+  Stan Lee lists 5159 issues, not a round cap. Person and team search results have no count, which shows as
+  unknown, not as 0.
+- **Search:** limit 20 is honoured. `/search` never returns story arcs, so arcs are found with
+  `story_arcs?filter=name:<text>`, a contains-match on names like `"Batman" Knightfall`. The text has `,` `|` `:`
+  taken out. The request is billed to the story_arc bucket, and the Arcs tab's "Search ComicVine" uses it.
+- **Arc order is curated:** Knightfall's `issues` come in reading order and interleave titles, so ComicVine's
+  order is shown as is.
+- **First appearance:** `first_appeared_in_issue` is filled on characters and teams (Batman → issue 105764).
+- **`characters` accepts `filter=id:a|b`:** the deferred bulk first-appearance fill (§6) is viable.
+
 ## Out of scope
 
 - Writing any metadata into comic files (ComicInfo.xml or similar).

@@ -268,9 +268,20 @@ class ComicVine:
 
     ENTITY_RESOURCES = {"person": "person", "character": "character", "team": "team", "story_arc": "arc"}
 
+    @staticmethod
+    def _known_count(r) -> "int | None":
+        """ComicVine's issue count when it gave a usable one, else None. People, teams and arcs carry only the
+        misspelled count_of_isssue_appearances, which is None or 0 (live check 2026-12-24): unknown, not 0."""
+        for key in ("count_of_issue_appearances", "count_of_isssue_appearances"):
+            n = r.get(key)
+            if isinstance(n, (int, str)) and str(n).isdigit() and int(n) > 0:
+                return int(n)
+        return None
+
     def search_entities(self, query: str, priority: str = "user") -> list:
-        """People, characters, teams and story arcs whose name matches, as ComicVine ranks them."""
-        data = self._get("search", {"resources": "person,character,team,story_arc", "query": query, "limit": 20,
+        """People, characters and teams whose name matches, as ComicVine ranks them (its /search never answers with
+        story arcs: search_arcs finds those). issue_count is None when ComicVine gave no usable count."""
+        data = self._get("search", {"resources": "person,character,team", "query": query, "limit": 20,
                                     "field_list": "id,name,count_of_issue_appearances,image,deck,resource_type"},
                          priority)  # resource_type: without it ComicVine may leave out the field we sort on
         try:
@@ -281,15 +292,51 @@ class ComicVine:
                     continue
                 img = r.get("image") or {}
                 out.append({"kind": kind, "entity_id": str(r["id"]), "name": r.get("name"),
-                            "issue_count": int(r.get("count_of_issue_appearances") or 0),
+                            "issue_count": self._known_count(r),
                             "image_url": img.get("small_url"), "deck": r.get("deck")})
             return out
         except (KeyError, TypeError, AttributeError, ValueError) as e:
             raise ComicVineError("ComicVine sent an unexpected reply (%s)" % type(e).__name__) from None
 
+    _FILTER_BREAKERS = re.compile(r"[,|:]")
+
+    def search_arcs(self, query: str, priority: str = "user") -> list:
+        """Story arcs whose name contains the text (story_arcs?filter=name:, 1 request; ComicVine names them with
+        their title first, e.g. '"Batman" Knightfall'), in search_entities' shape with kind "arc". Characters that
+        would break the filter (, | :) are taken out; with nothing left, nothing is asked."""
+        text = " ".join(self._FILTER_BREAKERS.sub("", query or "").split())
+        if not text:
+            return []
+        data = self._get("story_arcs", {"filter": "name:" + text, "limit": 20,
+                                        "field_list": "id,name,deck,image,publisher,count_of_isssue_appearances"},
+                         priority)
+        try:
+            out = []
+            for r in data.get("results") or []:
+                img = r.get("image") or {}
+                out.append({"kind": "arc", "entity_id": str(r["id"]), "name": r.get("name"),
+                            "issue_count": self._known_count(r), "image_url": img.get("small_url"),
+                            "deck": r.get("deck")})
+            return out
+        except (KeyError, TypeError, AttributeError, ValueError) as e:
+            raise ComicVineError("ComicVine sent an unexpected reply (%s)" % type(e).__name__) from None
+
     ENTITY_PATHS = {"person": "person/4040-", "character": "character/4005-", "team": "team/4060-"}
-    ENTITY_FIELDS = ("id,name,site_detail_url,image,count_of_issue_appearances,issue_credits,volume_credits,"
-                     "story_arc_credits,first_appeared_in_issue,date_last_updated")
+    # The field names differ per resource (live check 2026-12-24): a person's issues are `issues`, a character's
+    # and a team's `issue_credits`; only characters carry a usable count_of_issue_appearances.
+    _CHAR_FIELDS = ("id,name,site_detail_url,image,count_of_issue_appearances,issue_credits,volume_credits,"
+                    "story_arc_credits,first_appeared_in_issue,date_last_updated")
+    ENTITY_FIELDS = {"person": "id,name,site_detail_url,image,issues,volume_credits,story_arc_credits,date_last_updated",
+                     "character": _CHAR_FIELDS, "team": _CHAR_FIELDS}
+    ENTITY_ISSUES = {"person": ("issues", "issue_credits"), "character": ("issue_credits", "issues"),
+                     "team": ("issue_credits", "issues")}
+
+    @classmethod
+    def _issue_count(cls, r, ids) -> int:
+        """ComicVine's count when usable, else the length of the list it sent (each id once), so an unknown count
+        never makes a list look cut short."""
+        n = cls._known_count(r)
+        return n if n is not None else len(dict.fromkeys(ids))
 
     def entity(self, kind: str, entity_id: str, priority: str = "user") -> dict:
         """One person, character or team: who they are and the ids of every issue they appear in. volume_credits is
@@ -299,17 +346,18 @@ class ComicVine:
         if not _ID.fullmatch(str(entity_id)):
             raise ValueError("not a ComicVine id: %r" % (entity_id,))
         timeout = LONG_TIMEOUT if kind in ("person", "character") else None  # long credit lists are slow
-        data = self._get(self.ENTITY_PATHS[kind] + str(entity_id), {"field_list": self.ENTITY_FIELDS}, priority,
+        data = self._get(self.ENTITY_PATHS[kind] + str(entity_id), {"field_list": self.ENTITY_FIELDS[kind]}, priority,
                          timeout=timeout)
         try:
             r = data["results"]
             if not isinstance(r, dict):
                 raise TypeError("results")
             img, first = r.get("image") or {}, r.get("first_appeared_in_issue") or {}
+            key, other = self.ENTITY_ISSUES[kind]
+            ids = [str(x["id"]) for x in (r.get(key) if r.get(key) is not None else r.get(other)) or []]
             return {"kind": kind, "entity_id": str(entity_id), "name": r.get("name"),
                     "site_url": r.get("site_detail_url"), "image_url": img.get("small_url"),
-                    "issue_count": int(r.get("count_of_issue_appearances") or 0),
-                    "issue_ids": [str(x["id"]) for x in r.get("issue_credits") or []],
+                    "issue_count": self._issue_count(r, ids), "issue_ids": ids,
                     "arcs": [{"entity_id": str(x["id"]), "name": x.get("name")}
                              for x in r.get("story_arc_credits") or []],
                     "first_issue_id": str(first["id"]) if first.get("id") is not None else None,
@@ -318,7 +366,8 @@ class ComicVine:
             raise ComicVineError("ComicVine sent an unexpected reply (%s)" % type(e).__name__) from None
 
     def story_arc(self, arc_id: str, priority: str = "user") -> dict:
-        """One story arc: its name and the ids of its issues, in ComicVine's order."""
+        """One story arc: its name and the ids of its issues, in ComicVine's (curated reading) order. ComicVine
+        gives an arc no usable count, so the count is the list's length unless it does."""
         if not _ID.fullmatch(str(arc_id)):
             raise ValueError("not a ComicVine id: %r" % (arc_id,))
         data = self._get("story_arc/4045-" + str(arc_id),
@@ -327,10 +376,10 @@ class ComicVine:
             r = data["results"]
             if not isinstance(r, dict):
                 raise TypeError("results")
+            ids = [str(x["id"]) for x in r.get("issues") or []]
             return {"arc_id": str(arc_id), "name": r.get("name"), "deck": r.get("deck"),
                     "publisher": (r.get("publisher") or {}).get("name"),
-                    "issue_count": int(r.get("count_of_issue_appearances") or 0),
-                    "issue_ids": [str(x["id"]) for x in r.get("issues") or []]}
+                    "issue_count": self._issue_count(r, ids), "issue_ids": ids}
         except (KeyError, TypeError, AttributeError, ValueError) as e:
             raise ComicVineError("ComicVine sent an unexpected reply (%s)" % type(e).__name__) from None
 

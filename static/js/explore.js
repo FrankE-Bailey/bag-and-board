@@ -28,7 +28,12 @@ export function rolesNote(groups) {
 // the server decides whether the list was cut short (it has to have been fetched); this only words it
 export function truncatedNote(entity, truncated) {
   const e = entity || {};
-  return truncated === true ? `ComicVine listed ${e.listed} of ${e.issue_count} issues` : "";
+  return truncated === true && e.issue_count > 0 ? `ComicVine listed ${e.listed} of ${e.issue_count} issues` : "";
+}
+
+// a ComicVine search result's count: ComicVine gives none for creators, teams and arcs, which is unknown, not 0
+export function countText(n) {
+  return typeof n === "number" && n > 0 ? `${n} issue${n === 1 ? "" : "s"}` : "issue count unknown";
 }
 
 // what an issue's badge says about its roles: null means its details haven't arrived yet

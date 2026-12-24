@@ -2,7 +2,7 @@
 // sorted into what the library has, wants, skips, and doesn't have in the catalogue.
 import {el, api, agoEl} from "../core.js";
 import {href} from "../route.js";
-import {TABS, ROLE_CHIPS, statusLines, roleText, newViewState, setOpen, roleMatches, rolesNote, truncatedNote, bySeries, missingBySeries, stubRequests, stubLabel}
+import {TABS, ROLE_CHIPS, statusLines, roleText, newViewState, setOpen, roleMatches, rolesNote, truncatedNote, countText, bySeries, missingBySeries, stubRequests, stubLabel}
   from "../explore.js";
 import {openAddSeries} from "../addseries.js";
 
@@ -56,12 +56,12 @@ export function render(root, params) {
     const cvBtn = el("button", {type: "button", text: "Search ComicVine (1 request)", disabled: true, onclick: async () => {
       cvBtn.disabled = true; status.textContent = "Searching ComicVine…";
       try {
-        const r = await api("/api/explore/search-cv", {q: box.value.trim()});
+        const r = await api("/api/explore/search-cv", {q: box.value.trim(), kind: k});
         status.textContent = r.results.length ? plural(r.results.length, "result") + " from ComicVine" : "ComicVine found nothing by that name.";
         out.replaceChildren(...r.results.map((x) => el("div", {class: "ex-row"},
           https(x.image_url) ? el("img", {class: "ex-thumb", src: x.image_url, alt: "", loading: "lazy"}) : null,
           el("div", {}, entityLink(x), " ", el("span", {class: "badge", text: KIND_NAMES[x.kind] || x.kind}),
-            el("div", {class: "muted small", text: [plural(x.issue_count || 0, "issue"), x.deck].filter(Boolean).join(" · ")})))));
+            el("div", {class: "muted small", text: [countText(x.issue_count), x.deck].filter(Boolean).join(" · ")})))));
       } catch (e) { status.textContent = e.message; }
       cvBtn.disabled = box.value.trim().length < 2;
     }});

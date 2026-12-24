@@ -117,3 +117,18 @@ test("no innerHTML anywhere in the pages", () => {
   walk(new URL("../../static/js", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1"));
   assert.deepEqual(hits, []);
 });
+
+test("an unknown ComicVine count is never shown as 0 issues", async () => {
+  const {countText, truncatedNote} = await import("../../static/js/explore.js");
+  assert.equal(countText(1), "1 issue");
+  assert.equal(countText(25456), "25456 issues");
+  for (const n of [null, undefined, 0]) assert.equal(countText(n), "issue count unknown");
+  assert.equal(truncatedNote({listed: 200, issue_count: null}, true), "");
+  assert.equal(truncatedNote({listed: 200, issue_count: 0}, true), "");
+});
+
+test("the ComicVine search names the tab's kind, so the Arcs tab uses the arc search", () => {
+  const src = fs.readFileSync(new URL("../../static/js/views/explore.js", import.meta.url), "utf8");
+  assert.match(src, /api\("\/api\/explore\/search-cv", \{q: box\.value\.trim\(\), kind: k\}\)/);
+  assert.ok(!src.includes('plural(x.issue_count || 0'));
+});

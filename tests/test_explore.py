@@ -47,6 +47,10 @@ class FakeCV:
         self.search_calls.append((query, priority))
         return list(self.results)
 
+    def search_arcs(self, query, priority="user"):
+        self.search_calls.append(("arcs", query, priority))
+        return list(self.results)
+
 
 class FakeFetcher:
     def __init__(self):
@@ -451,6 +455,52 @@ class TestExplore(ExploreCase):
         self.ex.search_cv("watchmen")
         self.assertEqual((self.db.entity("team", "2")["name"], self.db.entity("team", "2")["issue_count"]),
                          ("Watchmen II", 41))
+
+
+    def test_search_cv_arcs_use_the_arc_search(self):
+        self.cv.results = [{"kind": "arc", "entity_id": "40761", "name": '"Batman" Knightfall', "issue_count": None,
+                            "image_url": None, "deck": None}]
+        self.assertEqual(self.ex.search_cv("knightfall", "arc"), self.cv.results)
+        self.assertEqual(self.cv.search_calls, [("arcs", "knightfall", "user")])
+        self.assertEqual([r["entity_id"] for r in self.db.search_names("knight", "arc")], ["40761"])
+        for kind in (None, "person", "character", "team"):
+            self.cv.search_calls.clear()
+            self.ex.search_cv("moore", kind)
+            self.assertEqual(self.cv.search_calls, [("moore", "user")], kind)
+
+    def test_search_cv_unknown_count_is_kept_unknown(self):
+        self.db.save_names([{"kind": "person", "entity_id": "40382", "name": "Alan Moore", "issue_count": 0}],
+                           self.now)  # what the old client stored for a person's unknown count
+        self.cv.results = [{"kind": "person", "entity_id": "40382", "name": "Alan Moore", "issue_count": None,
+                            "image_url": None, "deck": None}]
+        self.ex.search_cv("moore")
+        self.assertIsNone(self.db.entity("person", "40382")["issue_count"])
+        self.assertIsNone(self.db.search_names("moore", "person")[0]["issue_count"])
+        v = self.ex.entity_view("person", "40382")
+        self.assertFalse(v["truncated"])
+
+    def test_real_replies_are_never_truncated_by_an_unknown_count(self):
+        """The real client over ComicVine's real reply shapes (faked, no network): a person's `issues` (an id
+        listed twice), a team's issue_credits and an arc's issues all come with no usable count."""
+        replies = iter([
+            {"status_code": 1, "results": {"id": 40382, "name": "Alan Moore", "count_of_isssue_appearances": None,
+                                           "issues": [{"id": 1}, {"id": 2}, {"id": 2}, {"id": 3}]}},
+            {"status_code": 1, "results": {"id": 5701, "name": "Doom Patrol", "count_of_isssue_appearances": 0,
+                                           "issue_credits": [{"id": 4}, {"id": 5}]}},
+            {"status_code": 1, "results": {"id": 1699, "name": "Batman", "count_of_issue_appearances": 9,
+                                           "issue_credits": [{"id": 6}]}},
+            {"status_code": 1, "results": {"id": 40761, "name": "Knightfall", "count_of_isssue_appearances": 0,
+                                           "issues": [{"id": 7}, {"id": 8}]}}])
+        cv = comicvine.ComicVine(KEY, fetch=lambda url, **k: next(replies), sleep=lambda s: None)
+        ex = explore.Explore(self.cat, cv, self.db, None, self.jobs, clock=lambda: self.now)
+        for kind, eid in (("person", "40382"), ("team", "5701"), ("character", "1699")):
+            self.assertEqual(self.jobs.get(ex.fetch_entity(kind, eid))["state"], "done")
+        p, t = ex.entity_view("person", "40382"), ex.entity_view("team", "5701")
+        self.assertEqual((p["entity"]["issue_count"], p["entity"]["listed"], p["truncated"]), (3, 3, False))
+        self.assertEqual((t["entity"]["issue_count"], t["entity"]["listed"], t["truncated"]), (2, 2, False))
+        self.assertTrue(ex.entity_view("character", "1699")["truncated"])  # a real count above the list still shows
+        self.assertEqual(self.jobs.get(ex.fetch_arc("40761"))["state"], "done")
+        self.assertEqual(ex.arc_view("40761")["arc"]["issue_count"], 2)
 
 
 def arc_detail(ids, name="Invincible War", count=None):

@@ -416,25 +416,60 @@ class TestEntities(unittest.TestCase):
         return urlparse(self.urls[i]).path, parse_qs(urlparse(self.urls[i]).query)
 
     def test_search_entities_request_and_shape(self):
+        # the real reply (live check 2026-12-24): people and teams carry the misspelled count_of_isssue_appearances,
+        # None or 0, so their count is unknown; characters carry the real count_of_issue_appearances
         cv = self.make([page([
-            {"resource_type": "person", "id": 40439, "name": "Robert Kirkman", "count_of_issue_appearances": 900,
-             "image": {"small_url": "https://cv/rk.jpg"}, "deck": "Writer"},
-            {"resource_type": "story_arc", "id": 55, "name": "Invincible War", "count_of_issue_appearances": None,
+            {"resource_type": "person", "id": 40382, "name": "Alan Moore", "count_of_isssue_appearances": None,
+             "image": {"small_url": "https://cv/am.jpg"}, "deck": "Writer"},
+            {"resource_type": "character", "id": 1699, "name": "Batman", "count_of_issue_appearances": 25456,
              "image": None, "deck": None},
-            {"resource_type": "volume", "id": 17993, "name": "Invincible"}], 3)])
+            {"resource_type": "team", "id": 5701, "name": "Doom Patrol", "count_of_isssue_appearances": 0,
+             "image": None, "deck": None},
+            {"resource_type": "volume", "id": 17993, "name": "Invincible"}], 4)])
         got = cv.search_entities("kirkman")
         path, q = self.query()
         self.assertEqual(path, "/api/search/")
-        self.assertEqual(q["resources"], ["person,character,team,story_arc"])
+        self.assertEqual(q["resources"], ["person,character,team"])  # /search never answers with story arcs
         self.assertEqual(q["field_list"], ["id,name,count_of_issue_appearances,image,deck,resource_type"])
         self.assertIn("resource_type", q["field_list"][0].split(","))  # the field results are sorted by
         self.assertEqual(q["limit"], ["20"])
         self.assertEqual(q["query"], ["kirkman"])
         self.assertEqual(got, [
-            {"kind": "person", "entity_id": "40439", "name": "Robert Kirkman", "issue_count": 900,
-             "image_url": "https://cv/rk.jpg", "deck": "Writer"},
-            {"kind": "arc", "entity_id": "55", "name": "Invincible War", "issue_count": 0, "image_url": None,
+            {"kind": "person", "entity_id": "40382", "name": "Alan Moore", "issue_count": None,
+             "image_url": "https://cv/am.jpg", "deck": "Writer"},
+            {"kind": "character", "entity_id": "1699", "name": "Batman", "issue_count": 25456, "image_url": None,
+             "deck": None},
+            {"kind": "team", "entity_id": "5701", "name": "Doom Patrol", "issue_count": None, "image_url": None,
              "deck": None}])
+
+    def test_search_arcs_request_and_shape(self):
+        # /search never finds story arcs; story_arcs?filter=name: does (a contains-match)
+        cv = self.make([page([
+            {"id": 40761, "name": '"Batman" Knightfall', "deck": "Bane breaks the Bat.",
+             "image": {"small_url": "https://cv/kf.jpg"}, "publisher": {"id": 10, "name": "DC Comics"},
+             "count_of_isssue_appearances": 0}], 1)])
+        got = cv.search_arcs("  Knight,fall: | x ")
+        path, q = self.query()
+        self.assertEqual(path, "/api/story_arcs/")
+        self.assertEqual(q["filter"], ["name:Knightfall x"])
+        self.assertEqual(q["field_list"], ["id,name,deck,image,publisher,count_of_isssue_appearances"])
+        self.assertEqual(q["limit"], ["20"])
+        self.assertEqual(cv.remaining("story_arc"), cv.per_hour - 1)
+        self.assertEqual(cv.remaining("search"), cv.per_hour)
+        self.assertEqual(got, [{"kind": "arc", "entity_id": "40761", "name": '"Batman" Knightfall',
+                                "issue_count": None, "image_url": "https://cv/kf.jpg",
+                                "deck": "Bane breaks the Bat."}])
+
+    def test_search_arcs_nothing_left_asks_nothing(self):
+        cv = self.make([])
+        self.assertEqual(cv.search_arcs(" ,|: "), [])
+        self.assertEqual(self.urls, [])
+
+    def test_search_arcs_malformed(self):
+        cv = self.make([page([{"name": "no id"}], 1)])
+        with self.assertRaises(comicvine.ComicVineError) as e:
+            cv.search_arcs("knightfall")
+        self.assertEqual(str(e.exception), "ComicVine sent an unexpected reply (KeyError)")
 
     def test_search_entities_malformed(self):
         cv = self.make([page([{"resource_type": "person", "name": "no id"}], 1)])
@@ -447,25 +482,55 @@ class TestEntities(unittest.TestCase):
                          {"person": "person/4040-", "character": "character/4005-", "team": "team/4060-"})
 
     def test_entity_person(self):
+        # the real person reply: the list is `issues` and the count is the misspelled count_of_isssue_appearances,
+        # None; the count is then the list's length (an id listed twice counted once)
         cv = self.make([{"status_code": 1, "error": "OK", "results": {
             "id": 40439, "name": "Robert Kirkman", "site_detail_url": "https://cv/person/40439",
-            "image": {"small_url": "https://cv/rk.jpg"}, "count_of_issue_appearances": 2,
-            "issue_credits": [{"id": 1, "name": "a"}, {"id": 2}],
+            "image": {"small_url": "https://cv/rk.jpg"}, "count_of_isssue_appearances": None,
+            "issues": [{"id": 1, "name": "a"}, {"id": 2}, {"id": 1}],
             "volume_credits": [{"id": 17993, "name": "Invincible"}],
             "story_arc_credits": [{"id": 55, "name": "Invincible War"}],
-            "first_appeared_in_issue": {"id": 9}, "date_last_updated": "2024-01-02 03:04:05"}}])
+            "date_last_updated": "2024-01-02 03:04:05"}}])
         got = cv.entity("person", "40439")
         path, q = self.query()
         self.assertEqual(path, "/api/person/4040-40439/")
-        self.assertEqual(q["field_list"], ["id,name,site_detail_url,image,count_of_issue_appearances,issue_credits,"
-                                           "volume_credits,story_arc_credits,first_appeared_in_issue,date_last_updated"])
+        self.assertEqual(q["field_list"], ["id,name,site_detail_url,image,issues,volume_credits,story_arc_credits,"
+                                           "date_last_updated"])
         self.assertEqual(self.kws, [{"timeout": 120}])
         self.assertEqual(got, {"kind": "person", "entity_id": "40439", "name": "Robert Kirkman",
                                "site_url": "https://cv/person/40439", "image_url": "https://cv/rk.jpg",
-                               "issue_count": 2, "issue_ids": ["1", "2"],
+                               "issue_count": 2, "issue_ids": ["1", "2", "1"],
                                "arcs": [{"entity_id": "55", "name": "Invincible War"}],
-                               "first_issue_id": "9", "date_last_updated": "2024-01-02 03:04:05"})
+                               "first_issue_id": None, "date_last_updated": "2024-01-02 03:04:05"})
         self.assertNotIn("volume_credits", got)
+
+    def test_entity_character_real_reply(self):
+        cv = self.make([{"status_code": 1, "error": "OK", "results": {
+            "id": 1699, "name": "Batman", "count_of_issue_appearances": 3,
+            "issue_credits": [{"id": 7}, {"id": 8}], "first_appeared_in_issue": {"id": 105764, "name": None,
+                                                                                "issue_number": "27"}}}])
+        got = cv.entity("character", "1699")
+        q = self.query()[1]
+        self.assertEqual(q["field_list"], ["id,name,site_detail_url,image,count_of_issue_appearances,issue_credits,"
+                                           "volume_credits,story_arc_credits,first_appeared_in_issue,"
+                                           "date_last_updated"])
+        self.assertEqual((got["issue_count"], got["issue_ids"], got["first_issue_id"]), (3, ["7", "8"], "105764"))
+
+    def test_entity_team_real_reply(self):
+        # a team lists issue_credits, but its count is the misspelled count_of_isssue_appearances, 0
+        cv = self.make([{"status_code": 1, "error": "OK", "results": {
+            "id": 5701, "name": "Doom Patrol", "count_of_isssue_appearances": 0,
+            "issue_credits": [{"id": 7}, {"id": 8}, {"id": 9}], "first_appeared_in_issue": {"id": 4}}}])
+        got = cv.entity("team", "5701")
+        self.assertEqual(self.query()[1]["field_list"][0].split(",")[4:6],
+                         ["count_of_issue_appearances", "issue_credits"])
+        self.assertEqual((got["issue_count"], got["issue_ids"]), (3, ["7", "8", "9"]))
+
+    def test_entity_list_falls_back_to_the_other_name(self):
+        cv = self.make([{"status_code": 1, "results": {"id": 1, "issue_credits": [{"id": 5}]}},
+                        {"status_code": 1, "results": {"id": 2, "issues": [{"id": 6}]}}])
+        self.assertEqual(cv.entity("person", "1")["issue_ids"], ["5"])
+        self.assertEqual(cv.entity("character", "2")["issue_ids"], ["6"])
 
     def test_entity_character_long_timeout(self):
         cv = self.make([{"status_code": 1, "results": {"id": 1699, "name": "Batman"}}])
@@ -506,13 +571,21 @@ class TestEntities(unittest.TestCase):
     def test_story_arc_request_keeps_api_order(self):
         cv = self.make([{"status_code": 1, "error": "OK", "results": {
             "id": 55, "name": "Invincible War", "deck": "A war.", "publisher": {"id": 31, "name": "Image"},
-            "count_of_issue_appearances": 3, "issues": [{"id": 30}, {"id": 10}, {"id": 20}]}}])
+            "count_of_issue_appearances": 4, "issues": [{"id": 30}, {"id": 10}, {"id": 20}]}}])
         got = cv.story_arc("55")
         path, q = self.query()
         self.assertEqual(path, "/api/story_arc/4045-55/")
         self.assertEqual(q["field_list"], ["id,name,deck,publisher,count_of_issue_appearances,issues"])
         self.assertEqual(got, {"arc_id": "55", "name": "Invincible War", "deck": "A war.", "publisher": "Image",
-                               "issue_count": 3, "issue_ids": ["30", "10", "20"]})
+                               "issue_count": 4, "issue_ids": ["30", "10", "20"]})
+
+    def test_story_arc_real_reply_counts_its_list(self):
+        # the real arc reply: the count is the misspelled count_of_isssue_appearances, 0
+        cv = self.make([{"status_code": 1, "error": "OK", "results": {
+            "id": 40761, "name": '"Batman" Knightfall', "publisher": {"name": "DC Comics"},
+            "count_of_isssue_appearances": 0, "issues": [{"id": 491}, {"id": 492}, {"id": 659}]}}])
+        got = cv.story_arc("40761")
+        self.assertEqual((got["issue_count"], got["issue_ids"]), (3, ["491", "492", "659"]))
 
     def test_story_arc_sparse_reply(self):
         cv = self.make([{"status_code": 1, "error": "OK", "results": {"id": 55, "name": "X", "publisher": None,

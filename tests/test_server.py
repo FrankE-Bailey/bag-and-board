@@ -1063,6 +1063,12 @@ class FakeExploreCV:
             raise self.fail
         return list(self.results)
 
+    def search_arcs(self, query, priority="user"):
+        if self.fail is not None:
+            raise self.fail
+        return [{"kind": "arc", "entity_id": "40761", "name": '"Batman" Knightfall', "issue_count": None,
+                 "image_url": None, "deck": None}]
+
     def story_arc(self, arc_id, priority="user"):
         return {"arc_id": str(arc_id), "name": "Big Arc", "deck": None, "publisher": None, "issue_count": 2,
                 "issue_ids": ["a2", "9002"]}
@@ -1109,6 +1115,19 @@ class TestExploreRoutes(unittest.TestCase):
         self.assertEqual(self.call("/api/explore/search?q=moore&kind=person")[1]["results"][0]["name"], "Alan Moore")
         self.assertEqual(self.call("/api/explore/search-cv", {"q": "m"})[0], 400)
         self.assertEqual(self.call("/api/explore/search-cv", ["moore"])[0], 400)
+
+    def test_search_cv_by_kind(self):
+        self.start()
+        self.cv.results = [{"kind": "person", "entity_id": "40439", "name": "Alan Moore", "issue_count": None,
+                            "image_url": None}]
+        st, b = self.call("/api/explore/search-cv", {"q": "knightfall", "kind": "arc"})
+        self.assertEqual((st, [(r["kind"], r["entity_id"], r["issue_count"]) for r in b["results"]]),
+                         (200, [("arc", "40761", None)]))
+        self.assertEqual(self.call("/api/explore/search?q=knight&kind=arc")[1]["results"][0]["entity_id"], "40761")
+        st, b = self.call("/api/explore/search-cv", {"q": "moore", "kind": "person"})
+        self.assertEqual((st, [r["entity_id"] for r in b["results"]]), (200, ["40439"]))
+        self.assertEqual(self.call("/api/explore/search-cv", {"q": "moore", "kind": "volume"})[0], 400)
+        self.assertEqual(self.call("/api/explore/search-cv", {"q": "moore", "kind": ["arc"]})[0], 400)
 
     def test_search_cv_errors(self):
         self.start()

@@ -501,13 +501,16 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                 raise ApiError(400, "Type at least 2 letters")
             return {"results": explore.cvdb.search_names(name, kind)}
         if method == "POST" and path == "/api/explore/search-cv":
-            name = post_dict().get("q")
+            body = post_dict()
+            name, kind = body.get("q"), body.get("kind")
             if not comicvine.ready(cv):
                 raise ApiError(503, "Searching ComicVine needs a ComicVine key (Settings → Library)")
             if not isinstance(name, str) or len(name.strip()) < 2:
                 raise ApiError(400, "Type at least 2 letters")
+            if kind is not None and kind not in explore_mod.SEARCH_KINDS:
+                raise ApiError(400, "kind is one of %s" % ", ".join(explore_mod.SEARCH_KINDS))
             try:
-                return {"results": explore.search_cv(name.strip())}
+                return {"results": explore.search_cv(name.strip(), kind)}
             except ComicVineBusy as e:
                 raise ApiError(503, say(e))
             except Exception as e:  # noqa: BLE001 - answered as a bad gateway, with the key redacted

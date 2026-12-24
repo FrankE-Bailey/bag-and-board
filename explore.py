@@ -208,8 +208,12 @@ class Explore:
         v["stale"] = fetched is None or self.clock() - fetched > self.ARC_STALE
         return v
 
-    def search_cv(self, q: str) -> list:
-        """Search ComicVine for people, characters, teams and arcs (1 request), keeping the names found."""
-        results = self.cv.search_entities(q, priority="user")
+    def search_cv(self, q: str, kind: "str | None" = None) -> list:
+        """Search ComicVine (1 request), keeping the names found: story arcs by name when kind is "arc" (ComicVine's
+        /search never finds arcs), else people, characters and teams."""
+        if kind == "arc":
+            results = self.cv.search_arcs(q, priority="user")
+        else:
+            results = self.cv.search_entities(q, priority="user")
         self.cvdb.save_names(results, self.clock())
         return results
