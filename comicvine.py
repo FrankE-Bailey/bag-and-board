@@ -1,8 +1,9 @@
 """A small ComicVine client: a volume's issues, paced to stay well inside ComicVine's limits.
 
-ComicVine allows about 200 requests an hour per type of lookup and asks for no more than one a second, so this
-client keeps requests at least `gap` seconds apart and refuses (ComicVineBusy) once `per_hour` requests have been
-made in the last hour. The API key never appears in an error message."""
+ComicVine allows about 200 requests an hour per type of lookup (resource) and asks for no more than one a second,
+so this client keeps any two requests at least `gap` seconds apart and refuses (ComicVineBusy) once `per_hour`
+requests to one resource have been made in the last hour. When ComicVine asks us to slow down, every resource pauses
+for 10, then 30, then 60 minutes. The API key never appears in an error message."""
 import json
 import re
 import time
@@ -25,7 +26,12 @@ class ComicVineError(Exception):
 
 
 class ComicVineBusy(ComicVineError):
-    """This hour's request budget is used up; try again later."""
+    """This hour's request budget is used up, or ComicVine asked us to slow down; try again later. resume_at is the
+    wall-clock time (epoch seconds) when a request may go out again, if known."""
+
+    def __init__(self, message: str, resume_at: "float | None" = None):
+        super().__init__(message)
+        self.resume_at = resume_at
 
 
 KEY = re.compile(r"[0-9A-Fa-f]{40}")  # a ComicVine API key: 40 hexadecimal characters
@@ -52,27 +58,51 @@ def int_number(number) -> int:
     return v if abs(v) < LAST else LAST  # SQLite integers stop at 2**63; real issue numbers are far below this
 
 
-def _fetch(url: str) -> dict:
+def _fetch(url: str, timeout: float = 30) -> dict:
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
-    with urllib.request.urlopen(req, timeout=30) as r:
+    with urllib.request.urlopen(req, timeout=timeout) as r:
         return json.load(r)
 
 
-# Calls left this hour below which each kind of work stops, so background passes always leave room for what a
-# person is doing (spec 0a). "user" stops only when the budget is spent.
+# Calls left this hour (in the request's own bucket) below which each kind of work stops, so background passes
+# always leave room for what a person is doing (spec 0a). "user" stops only when the budget is spent; "explore" is
+# a detail a person is waiting on from the Explore pages.
 FIELDS_VERSION = 2  # version of the issue fields fetched; a stored row with a lower one is fetched again, last
-FLOORS = {"user": 0, "filing": 10, "releases": 30, "refresh": 40, "import": 60, "bulk": 80}
+FLOORS = {"user": 0, "filing": 10, "explore": 20, "releases": 30, "refresh": 40, "import": 60, "bulk": 80}
+
+# One budget per ComicVine resource. A list endpoint shares its detail's bucket ("issues" with "issue").
+BUCKETS = ("issue", "volume", "person", "character", "team", "story_arc", "search", "other")
+_PLURALS = {"issues": "issue", "volumes": "volume", "people": "person", "characters": "character",
+            "teams": "team", "story_arcs": "story_arc"}
+BACKOFF = (600, 1800, 3600)  # seconds every bucket pauses after the 1st, 2nd, 3rd+ rate-limit reply in a row
+BACKOFF_RESET = 3600  # the step starts over once this long has passed after a pause ended with no new rate limit
+LONG_TIMEOUT = 120  # seconds, for person/character details: long credit lists are slow to come back
+HOUR = 3600
+
+
+def bucket(path: str) -> str:
+    """The budget a request path spends: its resource ("volume/4050-1" -> "volume", "people" -> "person")."""
+    head = path.strip("/").split("/", 1)[0]
+    head = _PLURALS.get(head, head)
+    return head if head in BUCKETS else "other"
+
+
+def _hhmm(epoch: float) -> str:
+    return time.strftime("%H:%M", time.localtime(epoch))
 
 
 class ComicVine:
     def __init__(self, api_key: str, fetch=None, clock=time.monotonic, sleep=time.sleep,
-                 per_hour: int = 180, gap: float = 1.1):
+                 per_hour: int = 180, gap: float = 1.1, wall=time.time):
         self.api_key = api_key
         self.fetch = fetch or _fetch
-        self.clock, self.sleep = clock, sleep
+        self.clock, self.sleep, self.wall = clock, sleep, wall
         self.per_hour, self.gap = per_hour, gap
-        self._sent = []  # clock times of requests in the last hour
-        self._lock = threading.Lock()  # the refresh thread and web requests share one client and one budget
+        self._sent = {b: [] for b in BUCKETS}  # bucket -> clock times of its requests in the last hour
+        self._last = None  # clock time of the last request in any bucket (the gap is global)
+        self._until = None  # clock time a rate-limit pause ends; in memory only, so a restart starts at step 0
+        self._step = 0  # how many rate-limit replies in a row (capped at len(BACKOFF))
+        self._lock = threading.Lock()  # the refresh thread and web requests share one client and its budgets
 
     def _redact(self, text: str) -> str:
         for k in {self.api_key, urllib.parse.quote(self.api_key)}:
@@ -80,45 +110,87 @@ class ComicVine:
                 text = text.replace(k, "***")
         return text
 
-    def remaining(self) -> int:
-        """Requests left in the current rolling hour."""
+    def _prune(self, now: float) -> None:
+        for b, ts in self._sent.items():
+            self._sent[b] = [t for t in ts if now - t < HOUR]
+
+    def _to_wall(self, at: float) -> float:
+        """A clock time as a wall-clock epoch."""
+        return self.wall() + (at - self.clock())
+
+    def remaining(self, bucket: "str | None" = None) -> int:
+        """Requests left in the current rolling hour for one bucket; with None, the fewest left in any bucket."""
+        with self._lock:
+            self._prune(self.clock())
+            if bucket is None:
+                return min(self.per_hour - len(ts) for ts in self._sent.values())
+            return self.per_hour - len(self._sent[bucket])
+
+    def budgets(self) -> dict:
+        """Every bucket's use this hour and any rate-limit pause, for the status line."""
         with self._lock:
             now = self.clock()
-            return self.per_hour - sum(1 for t in self._sent if now - t < 3600)
+            self._prune(now)
+            paused = self._until is not None and now < self._until
+            step = self._step
+            if step and self._until is not None and now >= self._until + BACKOFF_RESET:
+                step = 0  # an hour of quiet after the pause: the next rate limit starts at 10 minutes again
+            until = self._to_wall(self._until) if paused else None
+            return {"buckets": {b: {"used": len(ts), "left": self.per_hour - len(ts), "per_hour": self.per_hour}
+                                for b, ts in self._sent.items()},
+                    "paused_until": until, "resume": _hhmm(until) if paused else None, "backoff_step": step}
 
-    def _get(self, path: str, params: dict, priority: str = "user") -> dict:
+    def _paused(self) -> ComicVineBusy:
+        at = self._to_wall(self._until)
+        return ComicVineBusy("ComicVine asked us to slow down; resuming at %s" % _hhmm(at), resume_at=at)
+
+    def _back_off(self) -> ComicVineBusy:
+        """ComicVine sent a rate-limit reply: pause every bucket, 10, then 30, then 60 minutes."""
+        t = self.clock()
+        if self._step and t >= self._until + BACKOFF_RESET:
+            self._step = 0
+        self._step = min(self._step + 1, len(BACKOFF))
+        self._until = t + BACKOFF[self._step - 1]
+        return self._paused()
+
+    def _get(self, path: str, params: dict, priority: str = "user", timeout: "float | None" = None) -> dict:
         if priority not in FLOORS:
             raise ValueError("unknown ComicVine priority %r" % priority)
-        with self._lock:  # one request at a time, so the gap and the hourly budget hold across threads
-            if priority != "user":
-                now = self.clock()
-                left = self.per_hour - sum(1 for t in self._sent if now - t < 3600)
-                if left <= FLOORS[priority]:
-                    raise ComicVineBusy("ComicVine budget kept for other work (%d left this hour)" % left)
-            return self._get_locked(path, params)
+        b = bucket(path)
+        with self._lock:  # one request at a time, so the gap, the budgets and the backoff hold across threads
+            now = self.clock()
+            if self._until is not None and now < self._until:
+                raise self._paused()
+            self._prune(now)
+            sent = self._sent[b]
+            left = self.per_hour - len(sent)
+            free_at = self._to_wall((sent[0] if sent else now) + HOUR)  # when the oldest request leaves the hour
+            if priority != "user" and left <= FLOORS[priority]:
+                raise ComicVineBusy("ComicVine budget kept for other work (%d left this hour)" % left,
+                                    resume_at=free_at)
+            if left <= 0:
+                raise ComicVineBusy("ComicVine request budget used up for this hour", resume_at=free_at)
+            if self._last is not None and now - self._last < self.gap:
+                self.sleep(self.gap - (now - self._last))
+            self._last = self.clock()
+            sent.append(self._last)
+            return self._send(path, params, timeout)
 
-    def _get_locked(self, path: str, params: dict) -> dict:
-        now = self.clock()
-        self._sent = [t for t in self._sent if now - t < 3600]
-        if len(self._sent) >= self.per_hour:
-            raise ComicVineBusy("ComicVine request budget used up for this hour")
-        if self._sent and now - self._sent[-1] < self.gap:
-            self.sleep(self.gap - (now - self._sent[-1]))
-        self._sent.append(self.clock())
+    def _send(self, path: str, params: dict, timeout) -> dict:
         q = dict(params, api_key=self.api_key, format="json")
         url = "%s/%s/?%s" % (BASE, path, urllib.parse.urlencode(q, safe=":,"))
         try:
-            data = self.fetch(url)
+            data = self.fetch(url) if timeout is None else self.fetch(url, timeout=timeout)
         except ComicVineError:
             raise
         except urllib.error.HTTPError as e:
             if e.code in RATE_LIMITED:
-                raise ComicVineBusy("ComicVine asked us to slow down (HTTP %d)" % e.code) from None
+                raise self._back_off() from None
             raise ComicVineError(self._redact("ComicVine request failed: %s" % e)) from None
         except Exception as e:  # network or JSON trouble
             raise ComicVineError(self._redact("ComicVine request failed: %s" % e)) from None
         if isinstance(data, dict) and data.get("status_code") == RATE_LIMIT_STATUS:
-            raise ComicVineBusy("ComicVine rate limit reached")
+            raise self._back_off()
         if not isinstance(data, dict) or data.get("status_code") != 1:
             err = data.get("error") if isinstance(data, dict) else "unexpected reply"
             raise ComicVineError(self._redact("ComicVine: %s" % err))
