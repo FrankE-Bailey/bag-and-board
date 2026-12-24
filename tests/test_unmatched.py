@@ -110,6 +110,24 @@ class TestPlan(unittest.TestCase):
         idx = li.SeriesIndex.build(SERIES_ROWS + [("OTHER", "Providence", r"q:\L\Else")], ISSUES, {})
         self.assertEqual(folder_plan(PROV, prov_files(2), idx, series)["suggestion"]["comic_id"], "PROV")
 
+    def test_subfolder_of_the_series_folder_is_files_never_link(self):
+        home = r"q:\L\Heavy Metal\Heavy Metal Magazine\V1977"
+        series = dict(SERIES, HM={"name": "Heavy Metal Magazine", "year": "1977", "publisher": "Heavy Metal", "location": home})
+        issues = ISSUES + [("HM", "h%d" % n, 0, str(n), "1977-01-01", None, None) for n in (1, 2)]
+        idx = li.SeriesIndex.build(SERIES_ROWS + [("HM", "Heavy Metal Magazine", home)], issues, {})
+        folder = home + "\\new"
+        fs = files(folder, ["Heavy Metal Magazine 001.cbz", "Heavy Metal Magazine 002.cbz", "Heavy Metal Magazine 009.cbz"],
+                   "not in its series folder")
+        p = folder_plan(folder, fs, idx, series)
+        self.assertEqual((p["action"], p["suggestion"]["comic_id"], p["pinned_from"]), ("files", "HM", None))
+        self.assertEqual([x.get("issue_id") for x in p["pairs"]], ["h1", "h2", None])
+        upper = folder_plan(home.upper() + "\\NEW", fs, idx, series)
+        self.assertEqual(upper["action"], "files")
+        # a sibling whose name only starts like the series folder is still a link
+        sib = home + " extra"
+        p = folder_plan(sib, files(sib, ["Heavy Metal Magazine 001.cbz"]), idx, series)
+        self.assertEqual(p["action"], "link")
+
     def test_name_from_files_when_folder_name_is_unknown(self):
         folder = r"q:\L\Misc\stuff"
         p = folder_plan(folder, files(folder, ["Invincible 001.cbz", "Invincible 002.cbz"]), IDX, SERIES)
@@ -270,6 +288,27 @@ class TestFolders(FoldersCase):
         self.assertEqual(self.cat.series_detail("INV")["location"], self.image)  # pinned hand matches may stay
         self.assertEqual(len(self.unmatched_in(self.sky)), 2)
 
+    def test_link_refuses_a_folder_another_series_uses(self):
+        self.series("SKY", "Sky Thing", "2010", "Skybound", self.sky, 1)
+        with self.assertRaises(ApplyError) as e:
+            self.svc.apply({"path": self.sky, "action": "link", "comic_id": "INV"})
+        self.assertEqual((e.exception.status, e.exception.message), (409, "Sky Thing (2010) already uses that folder"))
+        self.assertEqual({x["how"] for x in self.ix.rows_for("INV")}, {"number"})  # nothing pinned
+        self.assertEqual(self.cat.series_detail("INV")["location"], self.image)
+
+    def test_assign_refusals_are_409(self):
+        def refuse(path, *a, **k):
+            raise ValueError("it moved")
+        self.ix.assign = refuse
+        with self.assertRaises(ApplyError) as e:
+            self.svc.apply({"path": self.zot, "action": "files",
+                            "issues": [{"path": self.zot2, "comic_id": "ZOT", "issue_id": "zot2", "annual": 0}]})
+        self.assertEqual((e.exception.status, e.exception.message), (409, self.zot2 + ": it moved"))
+        with self.assertRaises(ApplyError) as e:
+            self.svc.apply({"path": self.sky, "action": "link", "comic_id": "INV"})
+        self.assertEqual(e.exception.status, 409)
+        self.assertTrue(e.exception.message.endswith(": it moved"))
+
     def test_link_checks_before_pinning(self):
         for svc, body, status in (
                 (UnmatchedFolders(self.ix, self.cat, None, None, lambda: ()), {"comic_id": "INV"}, 503),
@@ -330,6 +369,24 @@ class TestFolders(FoldersCase):
         self.assertEqual([(x["format"], x["in_catalogue"]) for x in r["results"]], [("issues", False), ("oneshot", False)])
         with self.assertRaises(RuntimeError) as e:
             UnmatchedFolders(self.ix, self.cat, self.editor, None, lambda: ()).cv(self.groo)
+        self.assertIn("needs a ComicVine key", str(e.exception))
+
+    def test_cv_by_another_name(self):
+        names = []
+        search = self.stub.search_volumes
+        self.stub.search_volumes = lambda name, **k: names.append(name) or search(name, **k)
+        r = self.svc.cv(self.zot, "  Groo ")
+        self.assertEqual((names, r["best"]), (["Groo"], "2"))  # scored on the name, with the folder's year 1984: Epic's 1985 wins on issues
+        self.svc.cv(self.zot, "GROO")
+        self.svc.cv(self.zot)
+        self.assertEqual(names, ["Groo", "Zot"])  # cached per folder and name, case ignored
+        r = self.svc.cv(self.groo, "Groo")
+        self.assertEqual(r["best"], "2")
+        for bad in ("", " x ", "   "):
+            with self.assertRaises(ValueError):
+                self.svc.cv(self.zot, bad)
+        with self.assertRaises(RuntimeError) as e:
+            UnmatchedFolders(self.ix, self.cat, self.editor, None, lambda: ()).cv(self.groo, "Groo")
         self.assertIn("needs a ComicVine key", str(e.exception))
 
 

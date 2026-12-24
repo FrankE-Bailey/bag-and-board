@@ -99,8 +99,9 @@ The 108 folders / 1,720 files on 2026-12-24 (scratch copy of `app.db`):
   - `files` (`issues`: `[{path, comic_id, issue_id, annual}]`): `library.assign` for each, all checked before any
     is written; one bad pair fails the call with its path.
   - Answers how many of the folder's files are now matched and lists the ones left with their reasons.
-  - Undo: a `link` / `add` is undone from Filing history like any folder edit; pinned hand matches stay (they are
-    correct either way). Hand matches have no undo today, and none is added.
+  - Undo: a `link` is undone from Filing history like any folder edit; pinned hand matches stay (they are
+    correct either way). An `add` has no undo: the series stays in the catalogue (pause or edit it from its page).
+    Hand matches have no undo today, and none is added.
 
 ### 4. ComicVine, looked up as you go
 

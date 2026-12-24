@@ -345,7 +345,8 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
             try:
                 if path.endswith("/plan"):
                     return folders.plan(folder, q.get("comic_id") or "")
-                return folders.cv(folder)
+                name = q.get("name")
+                return folders.cv(folder, name if isinstance(name, str) else None)
             except ComicVineBusy as e:
                 raise ApiError(503, str(e))
             except ComicVineError as e:

@@ -94,6 +94,15 @@ def _pairs(files: list, cid: str, idx) -> list:
     return out
 
 
+def _inside(folder: str, location: str) -> bool:
+    """A folder below (not at) a series' own folder."""
+    a, b = _key(folder), _key(location)
+    try:
+        return a != b and os.path.commonpath([a, b]) == b
+    except ValueError:  # other drives
+        return False
+
+
 def folder_plan(folder: str, files: list, idx, series: dict, comic_id=None) -> dict:
     """How to match this folder: its series (or none), the action, each file's issue, and how sure we are."""
     name, year, publisher = folder_identity(folder)
@@ -111,7 +120,9 @@ def folder_plan(folder: str, files: list, idx, series: dict, comic_id=None) -> d
     plan["pairs"] = _pairs(files, cid, idx)
     plan["paired"] = sum(1 for x in plan["pairs"] if "issue_id" in x)
     here = bool(s.get("location")) and _key(s["location"]) == _key(folder)
-    if not here:
+    if not here and s.get("location") and _inside(folder, s["location"]):
+        plan["action"] = "files"  # linking would move the series into its own subfolder
+    elif not here:
         plan["action"], plan["pinned_from"] = "link", s.get("location")
     elif all(f["reason"] == _NOT_A_SERIES for f in files):
         plan["action"] = "rematch"
@@ -164,6 +175,14 @@ def _label(folder: str) -> str:
     return "%s (%s)" % (name, year) if year else name
 
 
+def _assign(library, path, cid, iid, annual):
+    """A hand match; the index's refusal is a 409 naming the file."""
+    try:
+        library.assign(path, cid, iid, annual)
+    except ValueError as e:
+        raise ApplyError(409, "%s: %s" % (path, e))
+
+
 class UnmatchedFolders:
     """The Unmatched files page's folders: a plan for each, ComicVine's likely volumes, and one call to apply one."""
 
@@ -209,14 +228,19 @@ class UnmatchedFolders:
             raise LookupError("No such series")
         return folder_plan(folder, files, idx, series, comic_id)
 
-    def cv(self, folder: str) -> dict:
-        """ComicVine's volumes named like the folder, and the likeliest; kept for the process's life."""
+    def cv(self, folder: str, name=None) -> dict:
+        """ComicVine's volumes named like the folder (or `name`), and the likeliest; kept for the process's life."""
+        if name is not None:
+            name = name.strip()
+            if len(name) < 2:
+                raise ValueError("Search ComicVine for a name of 2 letters or more")
         if not comicvine.ready(self._cv):
             raise RuntimeError(NO_KEY)
-        k = _key(folder)
+        own, year, publisher = folder_identity(folder)
+        name = name or own
+        k = (_key(folder), name.casefold())
         if k in self._cv_cache:
             return self._cv_cache[k]
-        name, year, publisher = folder_identity(folder)
         found = self._cv.search_volumes(name)
         have = self.cat.comics_info()
         results = [dict(r, in_catalogue=r["volume_id"] in have,
@@ -261,11 +285,12 @@ class UnmatchedFolders:
             raise ApplyError(400, "Expected a comic_id")
         if cid not in self.cat.comics_info():
             raise ApplyError(404, "No such series")
+        self._refuse_used(folder, cid)
         here = _key(folder)
         # the series' matches elsewhere become hand matches first, so they stay matched once its folder moves here
         for r in self.library.rows_for(cid):
             if r["issue_id"] and r["how"] != "assigned" and _key(_folder_of(r["path"])) != here:
-                self.library.assign(r["path"], cid, r["issue_id"], r["annual"])
+                _assign(self.library, r["path"], cid, r["issue_id"], r["annual"])
         try:
             out = self.editor.set_series(cid, {"location": folder})
         except EditError as e:
@@ -278,9 +303,7 @@ class UnmatchedFolders:
         vid, fmt = body.get("volume_id"), body.get("format")
         if not isinstance(vid, str) or not vid:
             raise ApplyError(400, "Expected a volume_id")
-        for cid, _name, location, *_ in self.cat.index_inputs()[0]:
-            if location and _key(location) == _key(folder):  # one folder, one series: as the editor holds
-                raise ApplyError(409, "%s already uses that folder" % self.cat.series_label(cid))
+        self._refuse_used(folder)
         try:
             message = trades.add_from_cv(self._cv, self.cat, tuple(self.roots_fn() or ()), vid, fmt, self.feed,
                                          folder=folder)
@@ -289,6 +312,12 @@ class UnmatchedFolders:
         done = self.library.rematch(folder)
         self.library.wake()
         return self._reply(done, message)
+
+    def _refuse_used(self, folder, cid=None):
+        """One folder, one series (as the editor holds): 409 when a series other than `cid` uses this folder."""
+        for other, _name, location, *_ in self.cat.index_inputs()[0]:
+            if other != cid and location and _key(location) == _key(folder):
+                raise ApplyError(409, "%s already uses that folder" % self.cat.series_label(other))
 
     def _files(self, folder, body):
         items = body.get("issues")
@@ -308,7 +337,7 @@ class UnmatchedFolders:
                 raise ApplyError(400, "%s: issue %s isn't in that series" % (p, it["issue_id"]))
             checked.append((p, it["comic_id"], it["issue_id"], annual))
         for p, cid, iid, annual in checked:
-            self.library.assign(p, cid, iid, annual)
+            _assign(self.library, p, cid, iid, annual)
         left = [{"path": f["path"], "reason": f["reason"]} for f in self.library.unmatched()
                 if _key(_folder_of(f["path"])) == here]
         done = {"matched": len(checked), "left": left}

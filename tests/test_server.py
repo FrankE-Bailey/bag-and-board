@@ -430,6 +430,12 @@ class TestServer(unittest.TestCase):
         cv.search_volumes = FakeCV().search_volumes
         st, b = self.call(path)
         self.assertEqual((st, [r["in_catalogue"] for r in b["results"]], b["best"]), (200, [True, False], None))
+        names = []
+        cv.search_volumes = lambda name, **k: names.append(name) or FakeCV().search_volumes(name)
+        st, b = self.call(path + "&name=%s" % urllib.parse.quote(" Invincible "))
+        self.assertEqual((st, names, b["best"]), (200, ["Invincible"], "17993"))
+        self.assertEqual(self.call(path + "&name=x")[0], 400)
+        self.assertEqual(self.call(path + "&name=%20")[0], 400)
 
     def test_folder_routes_need_the_index(self):
         self.start()

@@ -66,11 +66,12 @@ export function previewRows(pairs, limit = 8) {
   return {rows: sorted.slice(0, limit), more: Math.max(0, sorted.length - limit)};
 }
 
-// what a key press means on the Unmatched page; null while typing or with a shortcut modifier
+// what a key press means on the Unmatched page; null while typing, with a shortcut modifier, or for a held Enter
 export function keyAction(e) {
   const t = e.target;
   if (e.ctrlKey || e.metaKey || e.altKey) return null;
   if (t && (["INPUT", "SELECT", "TEXTAREA"].includes(t.tagName) || t.isContentEditable)) return null;
+  if (e.key === "Enter" && e.repeat) return null;  // a held Enter applies one card, not a run of them
   return {j: "next", k: "prev", Enter: "apply", s: "skip", "/": "search"}[e.key] || null;
 }
 
@@ -90,4 +91,10 @@ export function numberRange(pairs) {
 export function yearClash(plan) {
   const s = plan.suggestion, a = parseInt(plan.year, 10), b = s ? parseInt(s.year, 10) : NaN;
   return Number.isNaN(a) || Number.isNaN(b) || a === b ? null : {folder: a, series: b};
+}
+
+// the start year a ComicVine volume would need for this folder, when the folder names one and the volume differs
+export function volumeYearClash(plan, v) {
+  const a = parseInt(plan.year, 10), b = v ? parseInt(v.start_year, 10) : NaN;
+  return Number.isNaN(a) || Number.isNaN(b) || a === b ? null : {folder: a, volume: b};
 }

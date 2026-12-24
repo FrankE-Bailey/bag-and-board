@@ -5,7 +5,7 @@ import {describeEdit} from "../editing.js";
 import {href} from "../route.js";
 import {size, day} from "../format.js";
 import {groupBySeries, baseName, folderOf, isVariantFolder, collectSummary,
-        actionLabel, progressText, skipToEnd, previewRows, keyAction, filesMatched, numberRange, yearClash} from "../work.js";
+        actionLabel, progressText, skipToEnd, previewRows, keyAction, filesMatched, numberRange, yearClash, volumeYearClash} from "../work.js";
 import {FORMATS} from "../trades.js";
 
 let forms = 0;
@@ -93,7 +93,7 @@ export function render(root, params) {
     // a card per folder, in the server's order; `cur` is the one the keys act on
     const list = el("div", {class: "fcards"});
     let cards = plans.map(plan => ({folder: plan.folder, plan, node: el("div", {class: "fcard"}), done: false}));
-    let cur = null;
+    let cur = null, lookTimer = 0;
     const cvSeen = new Set();
     const needsCv = (p) => p.action === "add" || p.confidence !== "high";
     const label = (s) => s.name + (s.year ? " (" + s.year + ")" : "");
@@ -111,7 +111,9 @@ export function render(root, params) {
       c.node.classList.add("current");
       c.node.setAttribute("aria-current", "true");
       if (scroll) c.node.scrollIntoView({block: "nearest"});
-      lookup(c);
+      // looked up once it stays current a moment, so holding j doesn't ask ComicVine for every card passed
+      clearTimeout(lookTimer);
+      lookTimer = setTimeout(() => { if (!gone && cur === c) lookup(c); }, 300);
     }
     // the next card not done, `step` cards along (falling back the other way); none leaves no card current
     function move(step, fallback) {
@@ -140,18 +142,43 @@ export function render(root, params) {
       catch (e) { r = {error: e.message}; }
       c.cv = r; c.cvBusy = false;
       if (gone || c.done) return;
-      const best = !r.error && r.results.find(v => v.volume_id === r.best);
-      if (c.plan.action === "add" && best && best.in_catalogue) return replan(c, best.volume_id);
+      const best = bestOf(r);
+      if (c.plan.action === "add" && best && best.in_catalogue && !c.handPicked) return replan(c, best.volume_id);
       // a catalogue series of another year: ComicVine's volume of the folder's year is the likelier match
       const clash = ["link", "files"].includes(c.plan.action) && yearClash(c.plan);
-      if (clash && best && !best.in_catalogue && parseInt(best.start_year, 10) === clash.folder) return pickVolume(c, best);
-      if (c.plan.action === "add" && best) choose(c, best);
-      else if (c.plan.action === "add" && !r.error && r.results.length) c.open = true;
+      if (clash && !c.handPicked && best && !best.in_catalogue && sameYear(c.plan, best)) {
+        const was = c.plan.suggestion;
+        pickVolume(c, best);
+        c.note = "Switched to ComicVine's " + volLabel(best) + ": the catalogue's " + label(was) + " is another volume.";
+      } else if (c.plan.action === "add" && !c.chosen) preselect(c);
       draw(c);
     }
+    const bestOf = (r) => (r && !r.error && r.results.find(v => v.volume_id === r.best)) || null;
+    // the folder names a year and the volume started in it
+    const sameYear = (p, v) => p.year != null && v.start_year != null && !volumeYearClash(p, v);
     function choose(c, v) { c.chosen = v; c.fmt = v.format || "issues"; }
-    async function replan(c, cid) {
+    // an add card's volume: ComicVine's likeliest only when it started in the folder's year; else Frank picks
+    function preselect(c) {
+      const b = bestOf(c.cv);
+      if (b && !b.in_catalogue && sameYear(c.plan, b)) choose(c, b);
+      else c.chosen = null;
+    }
+    // ComicVine searched for another name (Enter or the button); the volume list shows what it found
+    async function searchCv(c, name) {
+      name = (name || "").trim();
+      if (name.length < 2 || c.searching) return;
+      c.searching = true; c.cvSaid = "Searching ComicVine…"; draw(c);
+      try {
+        c.cv = await api("/api/library/folders/cv?path=" + encodeURIComponent(c.folder) + "&name=" + encodeURIComponent(name));
+        c.cvSaid = c.cv.results.length ? "" : "ComicVine found nothing for " + name;
+        if (c.plan.action === "add" && !c.busy) preselect(c);
+      } catch (e) { c.cvSaid = e.message; }
+      c.searching = false;
+      if (!gone && !c.done) draw(c);
+    }
+    async function replan(c, cid, hand) {
       if (c.busy) return;
+      if (hand) { c.handPicked = true; c.note = ""; }
       c.msg = "Loading…"; draw(c);
       try {
         c.plan = await api("/api/library/folders/plan?path=" + encodeURIComponent(c.folder) + "&comic_id=" + encodeURIComponent(cid));
@@ -160,9 +187,10 @@ export function render(root, params) {
       if (!gone) draw(c);
     }
     // a ComicVine volume picked from the list: a catalogue series re-plans, any other is added
-    function pickVolume(c, v) {
+    function pickVolume(c, v, hand) {
       if (c.busy) return;
-      if (v.in_catalogue) return replan(c, v.volume_id);
+      if (hand) { c.handPicked = true; c.note = ""; }
+      if (v.in_catalogue) return replan(c, v.volume_id, hand);
       if (c.plan.action !== "add") {
         c.plan = {...c.plan, action: "add", suggestion: null, pinned_from: null, paired: 0,
                   pairs: c.plan.pairs.map(p => ({path: p.path, size: p.size, number: p.number == null ? null : p.number}))};
@@ -185,7 +213,7 @@ export function render(root, params) {
       try { r = await api("/api/library/folders/apply", body); }
       catch (e) { c.busy = false; c.msg = e.message; if (!gone) draw(c); return; }
       c.busy = false;
-      if (gone) return;
+      if (gone || c.done) return;  // finished meanwhile (its last file matched by hand)
       filesLeft -= filesMatched(p.count, handled(p), r.left.length);
       finish(c, folderLabel(p.folder) + " → " + target(c) + ": " + r.matched + " matched" + (r.left.length ? ", " + r.left.length + " left" : ""),
              r.left, r.batch);
@@ -256,7 +284,7 @@ export function render(root, params) {
           (numberRange(c.plan.pairs) ? " · your " + plural(c.plan.count, "file") + (c.plan.count === 1 ? " runs " : " run ") + numberRange(c.plan.pairs) : "")});
       }
       if (c.cvBusy) return el("div", {class: "muted small", text: "Looking up ComicVine…"});
-      if (c.cv && !c.cv.error) return el("div", {class: "muted small", text: c.cv.results.length ? "Pick a ComicVine volume under Different series…" : "ComicVine found nothing by this name"});
+      if (c.cv && !c.cv.error) return el("div", {class: "muted small", text: c.cv.results.length ? "Pick the ComicVine volume below" : "ComicVine found nothing by this name"});
       return c.cv ? null : el("div", {class: "muted small", text: "Not in your catalogue"});
     }
 
@@ -269,10 +297,14 @@ export function render(root, params) {
         .catch(e => { said.textContent = e.message; });
       box.addEventListener("change", () => {
         const m = /· (\S+)$/.exec(box.value);
-        if (m && shelf && shelf.some(s => s.comic_id === m[1])) replan(c, m[1]);
+        if (m && shelf && shelf.some(s => s.comic_id === m[1])) replan(c, m[1], true);
       });
       c.box = box;
-      const kids = [box, dl];
+      return el("div", {class: "match"}, box, dl, said, c.plan.action === "add" ? null : cvPicker(c));
+    }
+    // ComicVine's volumes as a pick list, and a box to search it for another name
+    function cvPicker(c) {
+      const kids = [];
       const res = c.cv && !c.cv.error ? c.cv.results : [];
       if (res.length) {
         const ordered = [...res].sort((a, b) => (b.volume_id === c.cv.best) - (a.volume_id === c.cv.best));
@@ -280,16 +312,23 @@ export function render(root, params) {
           ...ordered.map(v => el("option", {value: v.volume_id, text: volLabel(v) + (v.publisher ? " · " + v.publisher : "") + " · " +
             plural(v.issues || 0, "issue") + (v.in_catalogue ? " · in your catalogue" : "") + (v.volume_id === c.cv.best ? " · likeliest" : "")})));
         sel.value = c.chosen ? c.chosen.volume_id : "";
-        sel.addEventListener("change", () => { const v = res.find(x => x.volume_id === sel.value); if (v) pickVolume(c, v); });
+        sel.addEventListener("change", () => { const v = res.find(x => x.volume_id === sel.value); if (v) pickVolume(c, v, true); });
         kids.push(sel);
       }
-      return el("div", {class: "match"}, ...kids, said);
+      const q = el("input", {type: "search", placeholder: "Search ComicVine for…", "aria-label": "Search ComicVine for", value: c.cvName || ""});
+      q.addEventListener("input", () => { c.cvName = q.value; });
+      q.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); searchCv(c, q.value); } });
+      c.cvBox = q;
+      kids.push(q, el("button", {type: "button", text: "Search", disabled: !!c.searching, onclick: () => searchCv(c, q.value)}),
+                el("span", {class: "muted small", text: c.cvSaid || ""}));
+      return el("div", {class: "match cvpick"}, ...kids);
     }
 
     function draw(c) {
       const p = c.plan, n = c.node;
       const focused = c.box && document.activeElement === c.box ? c.box.value : null;
-      c.box = null; c.primary = null;
+      const cvFocused = c.cvBox && document.activeElement === c.cvBox;
+      c.box = null; c.cvBox = null; c.primary = null;
       if (c.done) {
         n.className = "fcard done" + (c === cur ? " current" : "");
         const line = el("div", {class: "st-finished small", text: c.line + " "},
@@ -328,12 +367,17 @@ export function render(root, params) {
                                 onclick: () => { c.open = !c.open; setCurrent(c); draw(c); if (c.open && c.box) c.box.focus(); }}),
                   el("button", {type: "button", text: "Skip", onclick: () => skip(c)}));
       n.className = "fcard" + (c === cur ? " current" : "");
-      const clash = p.action !== "add" && yearClash(p);
+      const clash = p.action !== "add" && yearClash(p), vclash = p.action === "add" && c.chosen && volumeYearClash(p, c.chosen);
       const warn = clash ? el("div", {class: "small st-failed", text: "This folder says " + clash.folder + "; " + label(p.suggestion) +
-        " started in " + clash.series + "."}) : null;
-      n.replaceChildren(...[head, suggestion(c), warn, pinned, cvErr, previewTable(c), acts, c.open ? seriesPanel(c) : null,
+        " started in " + clash.series + "."})
+        : vclash ? el("div", {class: "small st-failed", text: "This folder says " + vclash.folder + "; ComicVine's " + c.chosen.name +
+        " started in " + vclash.volume + "."}) : null;
+      const note = c.note ? el("div", {class: "muted small", text: c.note}) : null;
+      const picker = p.action === "add" && c.cv ? cvPicker(c) : null;
+      n.replaceChildren(...[head, suggestion(c), warn, note, pinned, cvErr, previewTable(c), picker, acts, c.open ? seriesPanel(c) : null,
                             c.msg ? el("div", {class: "small", text: c.msg}) : null].filter(Boolean));
       if (focused != null && c.box) { c.box.value = focused; c.box.focus(); }
+      if (cvFocused && c.cvBox) c.cvBox.focus();
     }
 
     for (const c of cards) {

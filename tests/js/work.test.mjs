@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {groupByFolder, groupBySeries, folderOf, baseName, isVariantFolder, collectSummary,
-  actionLabel, progressText, skipToEnd, previewRows, keyAction, filesMatched, numberRange, yearClash} from "../../static/js/work.js";
+  actionLabel, progressText, skipToEnd, previewRows, keyAction, filesMatched, numberRange, yearClash, volumeYearClash} from "../../static/js/work.js";
 
 test("folders and names from Windows and / paths", () => {
   assert.equal(folderOf("q:\\Comics\\Other\\x 001.cbz"), "q:\\Comics\\Other");
@@ -114,4 +114,18 @@ test("yearClash only when both years are known and differ", () => {
   assert.equal(yearClash({year: null, suggestion: {year: 1992}}), null);
   assert.equal(yearClash({year: 1990, suggestion: {year: null}}), null);
   assert.equal(yearClash({year: 1990, suggestion: null}), null);
+});
+
+test("keyAction: a held Enter applies once", () => {
+  assert.equal(keyAction({key: "Enter", repeat: false, target: {tagName: "DIV"}}), "apply");
+  assert.equal(keyAction({key: "Enter", repeat: true, target: {tagName: "DIV"}}), null);
+  assert.equal(keyAction({key: "j", repeat: true, target: {tagName: "DIV"}}), "next");
+});
+
+test("volumeYearClash compares the folder's year with the volume's start", () => {
+  assert.deepEqual(volumeYearClash({year: "1990"}, {start_year: "1992"}), {folder: 1990, volume: 1992});
+  assert.equal(volumeYearClash({year: "1990"}, {start_year: "1990"}), null);
+  assert.equal(volumeYearClash({year: null}, {start_year: "1992"}), null);
+  assert.equal(volumeYearClash({year: "1990"}, {start_year: null}), null);
+  assert.equal(volumeYearClash({year: "1990"}, null), null);
 });
