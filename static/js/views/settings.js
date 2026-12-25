@@ -242,11 +242,15 @@ export function render(root) {
     };
     const budget = el("div", {});
     const passBtn = el("button", {type: "button", text: "Start series credits", hidden: true});
+    const firstsBtn = el("button", {type: "button", text: "Look up first appearances", hidden: true,
+      title: "Asks ComicVine where each character, team and story arc in the library first appeared, 100 per request"});
+    const firstsLine = el("span", {class: "small muted"});
     let running = false;
     const show = (s) => {
       budget.replaceChildren(...statusLines(s).map((t) => el("div", {class: "small", text: t})));
       if (s && s.volume_pass) { running = !!s.volume_pass.running; passBtn.textContent = running ? "Pause series credits" : "Start series credits"; passBtn.disabled = false; passBtn.hidden = false; }
       else { passBtn.hidden = true; budget.append(el("div", {class: "small muted", text: "Series credits aren't available in this setup."})); }
+      firstsBtn.hidden = !(s && s.firsts && s.firsts.todo > 0);
     };
     const refreshStatus = () => {  // a newer call (or a redraw) retires this one: only the latest chain updates and re-arms
       clearTimeout(statusTimer);
@@ -260,11 +264,31 @@ export function render(root) {
       catch (e) { say(e.message); }
       refreshStatus();
     };
+    firstsBtn.onclick = async () => {
+      firstsBtn.disabled = true; firstsLine.textContent = "Starting…";
+      let job;
+      try { job = (await api("/api/explore/firsts/fill", {})).job; }
+      catch (e) { firstsLine.textContent = e.message; firstsBtn.disabled = false; return; }
+      const tick = async () => {
+        let j;
+        try { j = await api("/api/jobs/" + encodeURIComponent(job)); }
+        catch (e) { firstsLine.textContent = e.message; firstsBtn.disabled = false; return; }
+        if (gone) return;
+        if (j.state === "done") {
+          firstsLine.textContent = `Looked up ${j.result.checked}; ${j.result.found} first appearances found`;
+          firstsBtn.disabled = false; return refreshStatus();
+        }
+        if (j.state === "failed") { firstsLine.textContent = j.message || "That didn't work."; firstsBtn.disabled = false; return; }
+        firstsLine.textContent = j.state === "waiting" && j.message ? j.message : "Looking up first appearances…";
+        setTimeout(tick, 3000);
+      };
+      tick();
+    };
     refreshStatus();
     return el("div", {class: "setting"}, el("h3", {text: "ComicVine details"}),
       el("div", {class: "muted small", text: "Writers, artists, characters, teams, story arcs and summaries for every issue, kept in the app's own database. Comic files are never changed: on the DC++ hubs an altered file is a repack."}),
       el("label", {class: "small"}, c, el("span", {text: " Fetch them for queued downloads and, in the background, for the library"})),
-      state, budget, el("div", {class: "acts-inline"}, passBtn));
+      state, budget, el("div", {class: "acts-inline"}, passBtn, firstsBtn, firstsLine));
   }
 
   /* ---------- where Collect variants looks ---------- */

@@ -1246,7 +1246,18 @@ class TestExploreRoutes(unittest.TestCase):
     def test_series_strip_route(self):
         self.start()
         out = self.call("/api/explore/series/A")[1]
-        self.assertEqual(set(out), {"people", "characters"})
+        self.assertEqual(set(out), {"people", "characters", "teams", "arcs", "firsts"})
+
+    def test_firsts_fill_route(self):
+        self.start()
+        self.assertEqual(self.call("/api/explore/firsts/fill")[0], 404)
+        jid = self.call("/api/explore/firsts/fill", {})[1]["job"]
+        self.assertEqual(self.call("/api/jobs/" + jid)[1]["result"], {"checked": 0, "found": 0})
+        self.assertEqual(self.call("/api/explore/status")[1]["firsts"], {"todo": 0})
+
+    def test_firsts_fill_needs_key(self):
+        self.start(key=False)
+        self.assertEqual(self.call("/api/explore/firsts/fill", {})[0], 503)
 
     def test_status_and_volume_pass_switch(self):
         self.start(details=FakeDetails())
@@ -1255,7 +1266,7 @@ class TestExploreRoutes(unittest.TestCase):
         self.assertEqual(self.call("/api/explore/volume-pass", {"run": "yes"})[0], 400)
         self.assertEqual(self.call("/api/explore/volume-pass", [True])[0], 400)
         st = self.call("/api/explore/status")[1]
-        self.assertEqual(set(st), {"budgets", "volume_pass", "details"})
+        self.assertEqual(set(st), {"budgets", "volume_pass", "details", "firsts"})
         self.assertEqual(st["details"]["fetched"], 10)
         self.assertIsNotNone(st["budgets"])
 

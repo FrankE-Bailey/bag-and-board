@@ -6,7 +6,7 @@ import {FIELD_NAMES, fieldValue, rawValue, badges, visible, isHad, searchable} f
 import {placeholder, initials} from "./home.js";
 import {issueKey, pickRange} from "../editing.js";
 import {FORMATS, badge, tradesSummary} from "../trades.js";
-import {creditLabel} from "../explore.js";
+import {tagRows} from "../explore.js";
 
 const DEFAULT_DISPLAY = {cards: ["number", "year", "group", "height"], list: ["number", "year", "cover_date", "group", "height", "size", "tags"]};
 
@@ -191,20 +191,28 @@ export function render(root, params) {
     drawHead(); draw(); drawPicks(); loadTrades(); loadCredits();
   }
 
-  /* ---------- the creators and characters strip (from ComicVine's data kept in the app) ---------- */
+  /* ---------- the tag bar: creators, characters, teams, arcs and first appearances (ComicVine's data kept in the app) ---------- */
+  const TAG_TOP = 8;
+  const tagsOpen = new Set();  // rows showing all their tags
   async function loadCredits() {
-    let c;
-    try { c = await api("/api/explore/series/" + encodeURIComponent(id)); }
+    let t;
+    try { t = await api("/api/explore/series/" + encodeURIComponent(id)); }
     catch (e) { credits.hidden = true; return; }
     if (V.gone) return;
-    const people = (c && c.people) || [], chars = (c && c.characters) || [];
-    if (!people.length && !chars.length) { credits.hidden = true; return; }
-    const row = (title, list, kind) => list.length ? el("div", {class: "credit-row"},
-      el("span", {class: "muted small", text: title}),
-      ...list.map((x) => el("a", {class: "badge", href: href("explore", {kind, id: x.entity_id}),
-                                  text: creditLabel({name: x.name || "ComicVine " + x.entity_id, count: x.count})}))) : null;
-    credits.replaceChildren(...[row("Creators", people, "person"), row("Characters", chars, "character")].filter((r) => r != null));
-    credits.hidden = false;
+    V.tags = tagRows(t);
+    drawTags();
+  }
+  function drawTags() {
+    const rows = V.tags || [];
+    credits.hidden = !rows.length;
+    credits.replaceChildren(...rows.map((r) => {
+      const all = tagsOpen.has(r.title), shown = all ? r.items : r.items.slice(0, TAG_TOP), more = r.items.length - TAG_TOP;
+      const toggle = more > 0 ? el("button", {type: "button", class: "link small", text: all ? "fewer" : "+" + more + " more",
+        onclick: () => { all ? tagsOpen.delete(r.title) : tagsOpen.add(r.title); drawTags(); }}) : null;
+      return el("div", {class: "credit-row"}, el("span", {class: "muted small tag-head", text: r.title}),
+        ...shown.map((x) => el("a", {class: "badge", href: href("explore", {kind: x.kind, id: x.id}), title: x.title, text: x.text})),
+        toggle);
+    }));
   }
 
   /* ---------- the Trades strip ---------- */
@@ -234,7 +242,7 @@ export function render(root, params) {
       onclick: () => { V.showHidden = !V.showHidden; drawTrades(); }}) : null;
     strip.replaceChildren(el("div", {class: "bar"}, el("strong", {text: "Trades"}),
       el("span", {class: "muted small", text: tradesSummary(t)}), more),
-      items.length ? el("div", {class: "trades"}, ...items) : null);
+      ...(items.length ? [el("div", {class: "trades"}, ...items)] : []));
     strip.hidden = false;
   }
   function cvTrade(v, hidden) {
@@ -355,7 +363,7 @@ export function render(root, params) {
     if (V.gone) return;
     V.series = g.series; V.issues = g.issues; V.library = g.library; V.detail = g.detail;
     document.title = g.series.name + " — Bag & Board";
-    drawHead(); draw(); loadTrades();
+    drawHead(); draw(); loadTrades(); loadCredits();
   })();
   return () => { V.gone = true; document.title = "Bag & Board"; document.querySelectorAll("dialog.lightbox, dialog.popover").forEach(d => d.close()); };
 }

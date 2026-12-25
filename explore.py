@@ -215,6 +215,30 @@ class Explore:
         v["stale"] = fetched is None or self.clock() - fetched > self.ARC_STALE
         return v
 
+    FIRSTS_BATCH = 100
+
+    def fill_firsts(self) -> str:
+        """Ask ComicVine where every character, team and story arc credited in the library first appeared, 100
+        per request at "bulk" priority (so a person's own lookups keep their share). Each batch is saved as it
+        arrives, so a wait for budget never asks twice and a later press carries on. A press while it runs gets the
+        running job. A job; its result is {"checked": n, "found": n}."""
+        done = {"checked": 0, "found": 0}
+
+        def work():
+            for kind in self.cvdb.FIRST_KINDS:
+                todo = self.cvdb.firsts_todo(kind)
+                for i in range(0, len(todo), self.FIRSTS_BATCH):
+                    batch = todo[i:i + self.FIRSTS_BATCH]
+                    rows = self.cv.first_appearances(kind, batch, priority="bulk")
+                    self.cvdb.save_firsts(kind, batch, rows, self.clock())
+                    done["checked"] += len(batch)
+                    done["found"] += sum(1 for r in rows if r.get("first_issue_id"))
+            return dict(done)
+        return self.jobs.submit("first appearances", self._guard(work), reuse=True)
+
+    def firsts_status(self) -> dict:
+        return {"todo": self.cvdb.firsts_todo_count()}
+
     def search_cv(self, q: str, kind: "str | None" = None) -> list:
         """Search ComicVine (1 request), keeping the names found: story arcs by name when kind is "arc" (ComicVine's
         /search never finds arcs), else people, characters and teams."""

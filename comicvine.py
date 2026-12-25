@@ -405,6 +405,30 @@ class ComicVine:
                 raise ComicVineError("ComicVine sent an unexpected reply (%s)" % type(e).__name__) from None
         return out
 
+    FIRSTS_PATHS = {"character": "characters", "team": "teams", "arc": "story_arcs"}
+
+    def first_appearances(self, kind: str, ids: list, priority: str = "user") -> list:
+        """Where each character, team or story arc first appeared: [{kind, entity_id, name, first_issue_id}],
+        asked 100 at a time (an issue's own first-appearance fields are always empty on ComicVine, so this comes
+        from the entities). An id ComicVine doesn't answer for is left out; repeated or non-numeric ids are not
+        asked for."""
+        if kind not in self.FIRSTS_PATHS:
+            raise ValueError("no first appearances for kind %r" % (kind,))
+        ids = [x for x in dict.fromkeys(str(i) for i in ids) if _ID.fullmatch(x)]
+        out = []
+        for i in range(0, len(ids), PAGE):
+            data = self._get(self.FIRSTS_PATHS[kind], {"filter": "id:" + "|".join(ids[i:i + PAGE]),
+                                                       "field_list": "id,name,first_appeared_in_issue", "limit": PAGE},
+                             priority)
+            try:
+                for r in data.get("results") or []:
+                    first = r.get("first_appeared_in_issue") or {}
+                    out.append({"kind": kind, "entity_id": str(r["id"]), "name": r.get("name"),
+                                "first_issue_id": str(first["id"]) if first.get("id") is not None else None})
+            except (KeyError, TypeError, AttributeError, ValueError) as e:
+                raise ComicVineError("ComicVine sent an unexpected reply (%s)" % type(e).__name__) from None
+        return out
+
     def volume_issues(self, volume_id: str, priority: str = "user") -> list:
         """Every issue ComicVine lists for a volume (a series), oldest id first."""
         out, offset = [], 0

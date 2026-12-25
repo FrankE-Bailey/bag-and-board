@@ -110,6 +110,11 @@ MIGRATIONS = [
       source text not null, primary key (kind, entity_id));
     create index cv_first_appearance_by_issue on cv_first_appearance(issue_id);
     """,
+    # 12: which characters, teams and arcs have been asked where they first appeared (the series tag bar)
+    """
+    create table cv_first_checked (kind text not null, entity_id text not null, checked_at real not null,
+      primary key (kind, entity_id));
+    """,
 ]
 
 

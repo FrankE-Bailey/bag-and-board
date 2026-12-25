@@ -591,11 +591,16 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
             return {"firsts": explore.cvdb.firsts(kind)}
         m = re.fullmatch(r"/api/explore/series/([^/]+)", path)
         if method == "GET" and m:
-            return explore.cvdb.series_credits(m.group(1))
+            return explore.cvdb.series_tags(m.group(1))
+        if method == "POST" and path == "/api/explore/firsts/fill":
+            post_dict()
+            need_key()
+            return {"job": explore.fill_firsts()}
         if method == "GET" and path == "/api/explore/status":
             return {"budgets": cv.budgets() if hasattr(cv, "budgets") else None,
                     "volume_pass": vpass.status() if vpass is not None else None,
-                    "details": details.status() if details is not None else None}
+                    "details": details.status() if details is not None else None,
+                    "firsts": explore.firsts_status()}
         if method == "POST" and path == "/api/explore/volume-pass":
             run = post_dict().get("run")
             if vpass is None:

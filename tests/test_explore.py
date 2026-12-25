@@ -51,6 +51,17 @@ class FakeCV:
         self.search_calls.append(("arcs", query, priority))
         return list(self.results)
 
+    firsts_calls = None
+    firsts_busy = 0  # raise ComicVineBusy on this many first_appearances() calls first
+
+    def first_appearances(self, kind, ids, priority="user"):
+        self.firsts_calls = (self.firsts_calls or []) + [(kind, list(ids), priority)]
+        if self.firsts_busy:
+            self.firsts_busy -= 1
+            raise comicvine.ComicVineBusy("budget", resume_at=None)
+        return [{"kind": kind, "entity_id": i, "name": "N" + i, "first_issue_id": "f" + i}
+                for i in ids if not i.endswith("x")]
+
 
 class FakeFetcher:
     def __init__(self):
@@ -558,6 +569,33 @@ class TestExplore(ExploreCase):
 def arc_detail(ids, name="Invincible War", count=None):
     return {"name": name, "deck": "A war.", "publisher": "Image", "issue_count": len(ids) if count is None else count,
             "issue_ids": list(ids)}
+
+
+class TestFillFirsts(ExploreCase):
+    def credit(self, *rows):
+        for r in rows:
+            self.exec("insert into cv_issue_credit (issue_id, kind, entity_id, role) values (?, ?, ?, '')", *r)
+
+    def test_fill_looks_up_each_kind_once(self):
+        self.credit(("i1", "character", "1"), ("i1", "character", "2x"), ("i1", "team", "7"), ("i1", "arc", "9"),
+                    ("i1", "person", "40"))
+        job = self.ex.fill_firsts()
+        self.assertEqual(self.jobs.get(job)["result"], {"checked": 4, "found": 3})
+        self.assertEqual(self.cv.firsts_calls, [("character", ["1", "2x"], "bulk"), ("team", ["7"], "bulk"),
+                                                ("arc", ["9"], "bulk")])
+        self.assertEqual(sorted(self.sql("select kind, entity_id, issue_id from cv_first_appearance")),
+                         [("arc", "9", "f9"), ("character", "1", "f1"), ("team", "7", "f7")])
+        self.cv.firsts_calls = None
+        self.assertEqual(self.jobs.get(self.ex.fill_firsts())["result"], {"checked": 0, "found": 0})
+        self.assertIsNone(self.cv.firsts_calls)
+        self.assertEqual(self.ex.firsts_status(), {"todo": 0})
+
+    def test_fill_in_batches_survives_busy(self):
+        self.credit(*[("i1", "character", str(i)) for i in range(250)])
+        self.cv.firsts_busy = 1
+        job = self.ex.fill_firsts()
+        self.assertEqual(self.jobs.get(job)["result"], {"checked": 250, "found": 250})
+        self.assertEqual([len(ids) for _, ids, _ in self.cv.firsts_calls], [100, 100, 100, 50])
 
 
 class TestArcs(ExploreCase):
