@@ -430,6 +430,46 @@ class ComicVine:
                 raise ComicVineError("ComicVine sent an unexpected reply (%s)" % type(e).__name__) from None
         return out
 
+    WEEK_FIELDS = "id,issue_number,name,cover_date,store_date,image,volume"
+
+    def week_issues(self, mon: str, sun: str, priority: str = "releases", max_pages: int = 5) -> tuple:
+        """Issues whose store date falls in [mon, sun], as (issues, truncated): at most max_pages pages; truncated
+        says ComicVine had more. An issue with no volume is left out."""
+        out, offset, total = [], 0, 0
+        for _ in range(max_pages):
+            data = self._get("issues", {"filter": "store_date:%s|%s" % (mon, sun), "field_list": self.WEEK_FIELDS,
+                                        "sort": "store_date:asc", "limit": PAGE, "offset": offset}, priority)
+            try:
+                results = data.get("results") or []
+                for r in results:
+                    vol = r.get("volume") or {}
+                    if vol.get("id") is None:
+                        continue
+                    img = r.get("image") or {}
+                    out.append({"issue_id": str(r["id"]), "number": r.get("issue_number"), "name": r.get("name"),
+                                "cover_date": r.get("cover_date"), "store_date": r.get("store_date"),
+                                "cover_url": img.get("original_url"), "volume_id": str(vol["id"]),
+                                "volume_name": vol.get("name")})
+                total = int(data.get("number_of_total_results") or 0)
+            except (KeyError, TypeError, AttributeError, ValueError) as e:
+                raise ComicVineError("ComicVine sent an unexpected reply (%s)" % type(e).__name__) from None
+            offset += len(results)
+            if not results or offset >= total:
+                return out, False
+        return out, offset < total
+
+    def volumes_by_ids(self, ids: list, priority: str = "releases") -> list:
+        """Volumes by id, PAGE ids a request, each in search_volumes' shape."""
+        out = []
+        for i in range(0, len(ids), PAGE):
+            data = self._get("volumes", {"filter": "id:" + "|".join(ids[i:i + PAGE]), "field_list": self.VOLUME_FIELDS,
+                                         "limit": PAGE}, priority)
+            try:
+                out.extend(self._volume(r) for r in data.get("results") or [])
+            except (KeyError, TypeError, AttributeError, ValueError) as e:
+                raise ComicVineError("ComicVine sent an unexpected reply (%s)" % type(e).__name__) from None
+        return out
+
     def volume_issues(self, volume_id: str, priority: str = "user") -> list:
         """Every issue ComicVine lists for a volume (a series), oldest id first."""
         out, offset = [], 0

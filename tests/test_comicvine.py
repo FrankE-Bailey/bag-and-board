@@ -1,6 +1,7 @@
 import io
 import unittest
 import urllib.error
+import urllib.parse
 
 import comicvine
 
@@ -797,3 +798,63 @@ class TestFetchOutsideLock(unittest.TestCase):
         self.assertTrue(both_in_flight, "the second request waited for the first fetch")
         self.assertEqual(len(errors), 2)
         self.assertEqual(cv.budgets()["backoff_step"], 1)  # one pause, not 10 then 30 minutes
+
+
+def week_issue(i, vol=4050, store="2026-12-23"):
+    return {"id": i, "issue_number": str(i), "name": None, "cover_date": "2027-02-01", "store_date": store,
+            "image": {"original_url": "https://cv/%d.jpg" % i}, "volume": {"id": vol, "name": "Vol %d" % vol}}
+
+
+class TestReleases(unittest.TestCase):
+    def make(self, pages, **kw):
+        self.urls = []
+        it = iter(pages)
+
+        def fetch(url):
+            self.urls.append(urllib.parse.unquote(url))
+            return next(it)
+
+        return comicvine.ComicVine("KEY123", fetch=fetch, sleep=lambda s: None, **kw)
+
+    def test_week_issues_pages_and_params(self):
+        cv = self.make([page([week_issue(i) for i in range(100)], 250),
+                        page([week_issue(i) for i in range(100, 200)], 250, 100),
+                        page([week_issue(i) for i in range(200, 250)], 250, 200)])
+        issues, truncated = cv.week_issues("2026-12-21", "2026-12-27")
+        self.assertEqual(len(issues), 250)
+        self.assertFalse(truncated)
+        self.assertIn("/issues/", self.urls[0])
+        self.assertIn("filter=store_date:2026-12-21|2026-12-27", self.urls[0])
+        self.assertIn("field_list=id,issue_number,name,cover_date,store_date,image,volume", self.urls[0])
+        self.assertEqual(issues[0], {"issue_id": "0", "number": "0", "name": None, "cover_date": "2027-02-01",
+                                     "store_date": "2026-12-23", "cover_url": "https://cv/0.jpg",
+                                     "volume_id": "4050", "volume_name": "Vol 4050"})
+
+    def test_week_issues_cap(self):
+        cv = self.make([page([week_issue(i) for i in range(n * 100, n * 100 + 100)], 900, n * 100) for n in range(9)])
+        issues, truncated = cv.week_issues("2026-12-21", "2026-12-27")
+        self.assertEqual((len(issues), truncated, len(self.urls)), (500, True, 5))
+
+    def test_week_issues_tolerates_missing_dates(self):
+        no_vol = dict(week_issue(2), volume=None)
+        cv = self.make([page([week_issue(1, store=None), no_vol], 2)])
+        issues, _ = cv.week_issues("2026-12-21", "2026-12-27")
+        self.assertEqual([(i["issue_id"], i["store_date"]) for i in issues], [("1", None)])
+
+    def test_volumes_by_ids_batches(self):
+        vol = {"id": 1, "name": "A", "start_year": "2020", "publisher": {"name": "Image"}, "count_of_issues": 3,
+               "image": {}, "deck": None}
+        cv = self.make([page([vol], 1), page([], 0)])
+        got = cv.volumes_by_ids([str(i) for i in range(150)])
+        self.assertEqual(len(self.urls), 2)
+        self.assertIn("/volumes/", self.urls[0])
+        self.assertIn("filter=id:0|1|2|", self.urls[0])
+        self.assertIn("filter=id:100|", self.urls[1])
+        self.assertEqual(got[0]["publisher"], "Image")
+
+    def test_releases_priority_floor(self):
+        cv = self.make([], per_hour=30)
+        with self.assertRaises(comicvine.ComicVineBusy):
+            cv.week_issues("2026-12-21", "2026-12-27")
+        with self.assertRaises(comicvine.ComicVineBusy):
+            cv.volumes_by_ids(["1"])
