@@ -26,3 +26,11 @@ test("fetchedNote", () => {
   assert.equal(fetchedNote(t, false, false, now), "Checked 3 hours ago");
   assert.equal(fetchedNote(t, false, true, now), "Checked 3 hours ago · ComicVine's list was cut short at 500 issues");
 });
+
+test("fetchedNote says a failed fetch", () => {
+  const now = new Date(2026, 11, 25, 15, 0, 0);
+  const t = now.getTime() / 1000 - 3 * 3600;
+  assert.equal(fetchedNote(null, false, false, now, "ComicVine: key rejected"), "Couldn't fetch from ComicVine: ComicVine: key rejected");
+  assert.equal(fetchedNote(t, false, false, now, "busy"), "Couldn't fetch from ComicVine: busy · last checked 3 hours ago");
+  assert.equal(fetchedNote(null, true, false, now, "busy"), "Fetching from ComicVine…");
+});

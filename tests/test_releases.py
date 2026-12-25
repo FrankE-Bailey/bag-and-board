@@ -205,5 +205,67 @@ class TestScheduling(ReleasesCase):
         self.assertEqual(len(self.feed.lines), 1)  # the same error is said once
 
 
+class TestReviewFixes(ReleasesCase):
+    def test_tick_and_page_fetch_never_overlap(self):
+        self.now[0] += 600
+        self.cv.gate = threading.Event()
+        t = threading.Thread(target=self.r.tick)
+        t.start()
+        try:
+            for _ in range(100):
+                if self.cv.week_calls:
+                    break
+                threading.Event().wait(0.02)
+            self.assertTrue(self.r.fetching(MON))
+            self.assertFalse(self.r.start_fetch(MON, "user"))
+        finally:
+            self.cv.gate.set()
+            t.join(5)
+        self.assertFalse(self.r.fetching(MON))
+
+    def test_publisher_lookup_failure_still_adds_pull_list(self):
+        self.cv.weeks[MON] = [wi("n1", "A", "50"), wi("x1", "900")]
+
+        def boom(ids, priority="releases"):
+            raise comicvine.ComicVineBusy("budget")
+        self.cv.volumes_by_ids = boom
+        self.r._run(MON, "releases")
+        self.assertEqual(self.sql("select count(*) from issues where issue_id = 'n1'"), [(1,)])
+        self.assertIsNone(self.cat.week_cached(MON))  # not marked fresh: fetched again later
+
+    def test_busy_tick_retried_soon(self):
+        self.now[0] += 600
+        self.cv.fail = comicvine.ComicVineBusy("budget")
+        self.r.tick()
+        self.assertEqual(len(self.cv.week_calls), 1)
+        self.cv.fail = None
+        self.now[0] += releases.RETRY - 1
+        self.r.tick()
+        self.assertEqual(len(self.cv.week_calls), 1)
+        self.now[0] += 1
+        self.r.tick()
+        self.assertEqual([c[0] for c in self.cv.week_calls[1:]], [MON, NEXT])
+
+    def test_failure_shown_and_not_restarted_at_once(self):
+        self.cv.fail = comicvine.ComicVineError("ComicVine: key rejected")
+        self.r._run(MON, "releases")
+        v = self.r.view(MON)
+        self.assertEqual((v["error"], v["fetching"]), ("ComicVine: key rejected", False))
+        self.assertFalse(self.r.stale(MON))  # the page doesn't start it again straight away
+        self.now[0] += releases.FAIL_WAIT
+        self.assertTrue(self.r.stale(MON))
+        self.cv.fail = None
+        self.r._run(MON, "releases")
+        self.assertIsNone(self.r.view(MON)["error"])
+
+    def test_pull_list_only_this_and_next_week(self):
+        self.cv.weeks["2026-11-30"] = [wi("old", "A", "40", store="2026-12-02")]
+        self.r.fetch("2026-11-30")
+        self.assertEqual(self.sql("select count(*) from issues where issue_id = 'old'"), [(0,)])
+        self.cv.weeks[NEXT] = [wi("nx", "A", "52", store="2026-12-30")]
+        self.r.fetch(NEXT)
+        self.assertEqual(self.sql("select count(*) from issues where issue_id = 'nx'"), [(1,)])
+
+
 if __name__ == "__main__":
     unittest.main()

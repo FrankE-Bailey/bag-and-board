@@ -17,6 +17,8 @@ log = logging.getLogger(__name__)
 DAILY = 86400.0  # how often this week and next are fetched
 STALE = 86400.0  # a cached week older than this is fetched again when the page opens it
 FIRST_AFTER = 600.0  # the first scheduled fetch waits this long after start
+RETRY = 1800.0  # a scheduled fetch that was busy or failed is tried again this soon, not a day later
+FAIL_WAIT = 600.0  # after a failed fetch, opening the page doesn't start another one for this long
 UNKNOWN = "Unknown publisher"
 
 
@@ -34,6 +36,10 @@ def week_end(mon: str) -> str:
     return (_day(mon) + datetime.timedelta(days=6)).isoformat()
 
 
+def _next(mon: str) -> str:
+    return (_day(mon) + datetime.timedelta(days=7)).isoformat()
+
+
 def _groups(items, key):
     """[{"publisher", "items"}], publishers A-Z, the unknown ones last."""
     by = {}
@@ -48,10 +54,10 @@ class Releases:
                  today=lambda: datetime.date.today().isoformat()):
         self.cat, self.cv, self.feed, self.annuals_on = cat, cv, feed, annuals_on
         self.clock, self.today = clock, today
-        self._started = clock()
-        self._last_tick = None  # when the last scheduled fetch ran; in memory, so a restart fetches again
+        self._next_tick = clock() + FIRST_AFTER  # in memory, so a restart fetches again
         self._said = None  # the last error said in the feed, so each is said once
-        self._threads = {}  # week -> its running fetch
+        self._failed = {}  # week -> (message, when) of its last failed fetch, until one succeeds
+        self._threads = {}  # week -> the thread fetching it (a page fetch's own, or the tick thread)
         self._lock = threading.Lock()
 
     # ---------- fetching ----------
@@ -61,13 +67,18 @@ class Releases:
         series' issues in it (the pull list). Raises ComicVine errors to the caller."""
         now = self.clock()
         issues, truncated = self.cv.week_issues(mon, week_end(mon), priority)
-        self.cat.save_week(mon, issues, truncated, now)
         mine = self.cat.catalogue_volume_ids()
+        this = week_of(self.today())
+        if mon in (this, _next(this)):  # the pull list first: a failed publisher lookup never holds it up
+            self._pull(issues, mine, now)
         others = sorted({i["volume_id"] for i in issues if i["volume_id"] not in mine})
         known = self.cat.volumes_cached(others)
         ask = [v for v in others if v not in known]
         if ask:
             self.cat.save_volumes(self.cv.volumes_by_ids(ask, priority), now)
+        self.cat.save_week(mon, issues, truncated, now)  # last: a week is fresh only when all of it worked
+
+    def _pull(self, issues, mine, now):
         by_volume = {}
         for i in issues:
             if i["volume_id"] in mine:
@@ -79,34 +90,61 @@ class Releases:
                               % (added, "" if added == 1 else "s", self.cat.series_label(cid)))
 
     def _say(self, msg: str):
-        if msg != self._said:
+        with self._lock:
+            if msg == self._said:
+                return
             self._said = msg
-            self.feed.add("catalogue", "Releases: %s" % msg, level="error")
+        self.feed.add("catalogue", "Releases: %s" % msg, level="error")
 
     def _run(self, mon: str, priority: str) -> bool:
-        """fetch(), with errors said once. False when ComicVine was busy or failed."""
+        """fetch(), with errors said once and kept for the page. False when ComicVine was busy or failed."""
+        msg = None
         try:
             self.fetch(mon, priority)
-        except comicvine.ComicVineBusy:
-            return False
+        except comicvine.ComicVineBusy as e:
+            msg = str(e)
         except (comicvine.ComicVineError, CatalogueError) as e:
-            self._say(str(e))
-            return False
+            msg = str(e)
+            self._say(msg)
         except Exception as e:  # noqa: BLE001 - one bad week never stops the thread
             log.exception("releases fetch failed")
-            self._say("%s: %s" % (type(e).__name__, e))
+            msg = "%s: %s" % (type(e).__name__, e)
+            self._say(msg)
+        with self._lock:
+            if msg is None:
+                self._failed.pop(mon, None)
+                self._said = None
+            else:
+                self._failed[mon] = (msg, self.clock())
+        return msg is None
+
+    def _claim(self, mon: str, thread) -> bool:
+        """Under the lock: make thread the one fetching mon, unless another is already at it."""
+        t = self._threads.get(mon)
+        if t is not None and t is not thread and t.is_alive():
             return False
-        self._said = None
+        self._threads[mon] = thread
         return True
+
+    def _owned_run(self, mon: str, priority: str) -> bool:
+        """_run on this thread, as the week's one fetch; False straight away when another has it."""
+        me = threading.current_thread()
+        with self._lock:
+            if not self._claim(mon, me):
+                return False
+        try:
+            return self._run(mon, priority)
+        finally:
+            with self._lock:
+                if self._threads.get(mon) is me:
+                    del self._threads[mon]
 
     def start_fetch(self, mon: str, priority: str) -> bool:
         """Fetch a week on a thread. False when that week is already being fetched."""
         with self._lock:
-            t = self._threads.get(mon)
-            if t is not None and t.is_alive():
+            t = threading.Thread(target=self._owned_run, args=(mon, priority), daemon=True, name="releases-" + mon)
+            if not self._claim(mon, t):
                 return False
-            t = threading.Thread(target=self._run, args=(mon, priority), daemon=True, name="releases-" + mon)
-            self._threads[mon] = t
             t.start()
             return True
 
@@ -116,22 +154,20 @@ class Releases:
             return t is not None and t.is_alive()
 
     def tick(self) -> None:
-        """Once a day (the first time FIRST_AFTER after start), fetch this week and next."""
+        """Once a day (the first time FIRST_AFTER after start), fetch this week and next; when either is busy or
+        fails, try again RETRY later rather than a day later."""
         now = self.clock()
-        if not comicvine.ready(self.cv):
+        if not comicvine.ready(self.cv) or now < self._next_tick:
             return
-        if self._last_tick is None:
-            if now - self._started < FIRST_AFTER:
-                return
-        elif now - self._last_tick < DAILY:
-            return
-        self._last_tick = now
         mon = week_of(self.today())
-        for week in (mon, (_day(mon) + datetime.timedelta(days=7)).isoformat()):
+        ok = True
+        for week in (mon, _next(mon)):
             if self.fetching(week):
-                continue
-            if not self._run(week, "releases"):
-                return
+                continue  # a page fetch has it
+            if not self._owned_run(week, "releases"):
+                ok = False
+                break
+        self._next_tick = now + (DAILY if ok else RETRY)
 
     def start(self) -> None:
         def loop():
@@ -146,6 +182,11 @@ class Releases:
     # ---------- the page ----------
 
     def stale(self, mon: str) -> bool:
+        """Due a fetch when the page opens: never fetched or a day old, and not just failed."""
+        with self._lock:
+            failed = self._failed.get(mon)
+        if failed is not None and self.clock() - failed[1] < FAIL_WAIT:
+            return False
         w = self.cat.week_cached(mon)
         return w is None or self.clock() - w["fetched_at"] >= STALE
 
@@ -179,4 +220,9 @@ class Releases:
                 "yours": _groups(yours, lambda i: i.get("publisher")),
                 "new": _groups(new, lambda i: i["volume"]["publisher"]),
                 "truncated": bool(w and w["truncated"]), "fetched_at": w["fetched_at"] if w else None,
-                "fetching": self.fetching(mon), "hidden": hidden}
+                "fetching": self.fetching(mon), "hidden": hidden, "error": self._error(mon)}
+
+    def _error(self, mon: str):
+        with self._lock:
+            f = self._failed.get(mon)
+        return f[0] if f else None

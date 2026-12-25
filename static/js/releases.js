@@ -23,8 +23,9 @@ export function weekLabel(mon, sun, thisWeek) {
   return (name ? name + " · " : "") + dates(mon, sun);
 }
 
-export function fetchedNote(fetchedAt, fetching, truncated, now = new Date()) {
+export function fetchedNote(fetchedAt, fetching, truncated, now = new Date(), error = null) {
   if (fetching) return "Fetching from ComicVine…";
+  if (error) return "Couldn't fetch from ComicVine: " + error + (fetchedAt == null ? "" : " · last checked " + ago(fetchedAt, now));
   if (fetchedAt == null) return "Nothing listed yet";
   return "Checked " + ago(fetchedAt, now) + (truncated ? " · ComicVine's list was cut short at 500 issues" : "");
 }

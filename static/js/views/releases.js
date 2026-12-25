@@ -28,17 +28,19 @@ export function render(root, params) {
     catch (e) { note.textContent = e.message; return; }
     if (gone) return;
     week = v.week;
+    const gaveUp = v.fetching && polls >= POLL_MAX;  // stop waiting: say so and let Refresh be pressed
     head.replaceChildren(
       el("button", {type: "button", text: "‹ Previous", onclick: () => go(shiftWeek(v.week, -1))}),
       el("button", {type: "button", text: "This week", disabled: v.week === v.this_week, onclick: () => go(null)}),
       el("button", {type: "button", text: "Next ›", onclick: () => go(shiftWeek(v.week, 1))}),
       el("strong", {text: weekLabel(v.week, v.end, v.this_week)}),
-      el("button", {type: "button", class: "right", text: "Refresh", disabled: v.fetching, onclick: refresh}));
-    note.textContent = fetchedNote(v.fetched_at, v.fetching, v.truncated) +
+      el("button", {type: "button", class: "right", text: "Refresh", disabled: v.fetching && !gaveUp, onclick: refresh}));
+    note.textContent = (gaveUp ? "Still fetching from ComicVine — press Refresh to check again"
+      : fetchedNote(v.fetched_at, v.fetching, v.truncated, new Date(), v.error)) +
       (v.hidden.length ? " · hiding " + v.hidden.join(", ") : "");
     drawYours(v.yours);
     drawNew(v.new, v);
-    if (v.fetching && polls < POLL_MAX) { polls++; timer = setTimeout(load, POLL_MS); }
+    if (v.fetching && !gaveUp) { polls++; timer = setTimeout(load, POLL_MS); }
   }
 
   async function refresh() {
