@@ -76,7 +76,8 @@ class ApiError(Exception):
 
 def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed=None, library=None,
                 catalogue=None, refresh=None, covers=None, cv=None, open_file=None, sources=None,
-                filer=None, journal=None, editor=None, backup=None, details=None, explore=None, vpass=None):
+                filer=None, journal=None, editor=None, backup=None, details=None, explore=None, vpass=None,
+                releases=None):
     feed = feed or activity.FEED
     run_id = secrets.token_hex(4)  # changes on every start, so an open page can tell the finder restarted
     health_cache = {"t": 0.0, "v": None}
@@ -268,7 +269,8 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                     "naming_default": naming.DEFAULT_TEMPLATE,
                     "backup_dir": backup.folder_fn() if backup else None,
                     "fetch_details": bool(cat_call("settings_get", "fetch_details", True)),
-                    "variant_sources": variant_sources()}
+                    "variant_sources": variant_sources(),
+                    "releases_hidden_publishers": cat_call("settings_get", "releases_hidden_publishers", [])}
         if method == "POST" and path == "/api/naming/preview":
             return naming_preview(body.get("template") if isinstance(body, dict) else None)
         if method == "POST" and path == "/api/settings/comicvine":
@@ -294,6 +296,18 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                     raise ApiError(400, "The backup folder must be a full path, like D:\\Backups\\Bag & Board")
                 cat_call("settings_set", "backup_dir", d.strip())
                 out["backup_dir"] = d.strip()
+            if isinstance(body, dict) and "releases_hidden_publishers" in body:
+                v = body["releases_hidden_publishers"]
+                if not (isinstance(v, list) and len(v) <= 200 and all(
+                        isinstance(p, str) and p.strip() and len(p.strip()) <= 80 for p in v)):
+                    raise ApiError(400, "Hidden publishers are a list of up to 200 names, each up to 80 letters")
+                kept, seen = [], set()
+                for p in v:
+                    if p.strip().lower() not in seen:
+                        seen.add(p.strip().lower())
+                        kept.append(p.strip())
+                cat_call("settings_set", "releases_hidden_publishers", kept)
+                out["releases_hidden_publishers"] = kept
             if isinstance(body, dict) and "variant_sources" in body:
                 v = body["variant_sources"]
                 if not (isinstance(v, list) and 0 < len(v) <= 20 and all(
@@ -647,7 +661,31 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
             return sources.test(m.group(1))
         return None
 
+    def route_releases(method, path, q, body):
+        """The Releases page: one week of the catalogue's issues and ComicVine's new ones."""
+        if path not in ("/api/releases", "/api/releases/refresh"):
+            return None
+        if releases is None:
+            raise ApiError(503, "Releases aren't set up")
+        import releases as releases_mod
+        try:
+            mon = releases_mod.week_of(q.get("week") or today())
+        except (TypeError, ValueError):
+            raise ApiError(400, "week must be a date like 2026-12-21")
+        if method == "GET" and path == "/api/releases":
+            if comicvine.ready(cv) and releases.stale(mon):
+                releases.start_fetch(mon, "releases")
+            return releases.view(mon)
+        if method == "POST" and path == "/api/releases/refresh":
+            if not comicvine.ready(cv):
+                raise ApiError(409, "Add a ComicVine key in Settings first")
+            return {"started": releases.start_fetch(mon, "user")}
+        return None
+
     def route(method, path, q, body):
+        out = route_releases(method, path, q, body)
+        if out is not None:
+            return out
         out = route_interface(method, path, q, body)
         if out is not None:
             return out
@@ -971,9 +1009,12 @@ def main():
     backup.start()
     details.start_background()
     exp, vpass = build_explore(cat, cv, details, cfg.app_db)
+    import releases as releases_mod
+    rel = releases_mod.Releases(cat, cv, activity.FEED, cfg.annuals_on)
+    rel.start()
     srv = make_server(cfg, airdc, runner, dl, library=lib, catalogue=cat, refresh=refresh, covers=cov, cv=cv,
                       sources=srcs, filer=filer, journal=journal, editor=editor, backup=backup,
-                      details=details, explore=exp, vpass=vpass)
+                      details=details, explore=exp, vpass=vpass, releases=rel)
     log.info("Serving on http://localhost:%d", cfg.port)
     try:
         srv.serve_forever()

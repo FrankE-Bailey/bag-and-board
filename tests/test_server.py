@@ -1,3 +1,4 @@
+import datetime
 import json
 import os
 import sqlite3
@@ -247,7 +248,7 @@ SOURCES = {"easynews": {"enabled": True, "user": "frank", "password": "PW-easy-1
 
 class TestServer(unittest.TestCase):
     def start(self, airdc_status="ok", library=None, refresh=None, cv=None, covers=False, sources=False, filer=None,
-              journal=None, editing=False, backup=None, details=None, explore=None, vpass=None):
+              journal=None, editing=False, backup=None, details=None, explore=None, vpass=None, releases=None):
         self.tmp = tempfile.TemporaryDirectory()
         db = os.path.join(self.tmp.name, "fixture.db")
         make_fixture_db(db)
@@ -273,7 +274,8 @@ class TestServer(unittest.TestCase):
                                       filer=filer, journal=journal, editor=editor,
                                       backup=backup(self) if backup else None, details=details,
                                       explore=explore(self) if explore else None,
-                                      vpass=vpass(self) if vpass else None)
+                                      vpass=vpass(self) if vpass else None,
+                                      releases=releases(self) if releases else None)
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
         self.base = "http://127.0.0.1:%d" % self.srv.server_address[1]
         self.bodies = []
@@ -1407,3 +1409,75 @@ class TestVariantCollectRoutes(unittest.TestCase):
         for bad in ([""], ["relative\\x"], "Q:\\x", [r"Q:\x"] * 21, [5]):
             self.assertEqual(self.call("/api/settings", {"variant_sources": bad})[0], 400, bad)
         self.assertEqual(self.call("/api/settings")[1]["variant_sources"], new)
+
+
+class FakeReleases:
+    def __init__(self, stale=False):
+        self.views, self.fetches, self.is_stale, self.busy = [], [], stale, False
+
+    def view(self, mon):
+        self.views.append(mon)
+        return {"week": mon, "fetching": bool(self.fetches)}
+
+    def stale(self, mon):
+        return self.is_stale
+
+    def start_fetch(self, mon, priority):
+        if self.busy:
+            return False
+        self.fetches.append((mon, priority))
+        return True
+
+
+class TestReleasesRoutes(unittest.TestCase):
+    start_server, call, tearDown = TestServer.start, TestServer.call, TestServer.tearDown
+
+    def start(self, key=True, stale=False):
+        self.rel = FakeReleases(stale)
+        self.start_server(cv=FakeExploreCV() if key else None, releases=lambda t: self.rel)
+
+    def test_default_and_given_week(self):
+        import releases as releases_mod
+        self.start()
+        st, b = self.call("/api/releases")
+        self.assertEqual((st, b["week"]), (200, releases_mod.week_of(datetime.date.today().isoformat())))
+        st, b = self.call("/api/releases?week=2026-12-25")
+        self.assertEqual((st, b["week"]), (200, "2026-12-21"))
+        self.assertEqual(self.rel.fetches, [])
+        st, b = self.call("/api/releases?week=last-tuesday")
+        self.assertEqual((st, b["error"]), (400, "week must be a date like 2026-12-21"))
+
+    def test_stale_week_fetches_first(self):
+        self.start(stale=True)
+        st, b = self.call("/api/releases?week=2026-12-21")
+        self.assertEqual((st, b["fetching"], self.rel.fetches), (200, True, [("2026-12-21", "releases")]))
+
+    def test_stale_without_key_does_not_fetch(self):
+        self.start(key=False, stale=True)
+        self.assertEqual(self.call("/api/releases?week=2026-12-21")[0], 200)
+        self.assertEqual(self.rel.fetches, [])
+
+    def test_refresh(self):
+        self.start()
+        st, b = self.call("/api/releases/refresh?week=2026-12-23", {})
+        self.assertEqual((st, b, self.rel.fetches), (200, {"started": True}, [("2026-12-21", "user")]))
+        self.rel.busy = True
+        self.assertEqual(self.call("/api/releases/refresh?week=2026-12-23", {})[1], {"started": False})
+        self.tearDown()
+        self.start(key=False)
+        st, b = self.call("/api/releases/refresh?week=2026-12-23", {})
+        self.assertEqual((st, b["error"]), (409, "Add a ComicVine key in Settings first"))
+
+    def test_not_set_up(self):
+        TestServer.start(self)
+        self.assertEqual(self.call("/api/releases")[0], 503)
+
+    def test_hidden_publishers_setting(self):
+        self.start()
+        self.assertEqual(self.call("/api/settings")[1]["releases_hidden_publishers"], [])
+        st, b = self.call("/api/settings", {"releases_hidden_publishers": [" Image ", "image", "Boom! Studios"]})
+        self.assertEqual((st, b["releases_hidden_publishers"]), (200, ["Image", "Boom! Studios"]))
+        self.assertEqual(self.call("/api/settings")[1]["releases_hidden_publishers"], ["Image", "Boom! Studios"])
+        self.assertEqual(self.call("/api/settings", {"releases_hidden_publishers": "Image"})[0], 400)
+        self.assertEqual(self.call("/api/settings", {"releases_hidden_publishers": [""]})[0], 400)
+        self.assertEqual(self.call("/api/settings", {"releases_hidden_publishers": ["x" * 81]})[0], 400)
