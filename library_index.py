@@ -443,6 +443,20 @@ class LibraryIndex:
                 if replaced:
                     self._edits.append(("gone", (row["comic_id"], row["issue_id"], row["key"])))
 
+    def forget(self, keys):
+        """Files just sent away on purpose (a series removed with its files): their rows go now, not at the next pass."""
+        keys = list(keys)
+        if not keys:
+            return
+        with self.edit_lock:
+            self.cat.delete_files(keys)
+            with self.lock:
+                for k in keys:
+                    self.rows.pop(k, None)
+                self._stats = None
+                if self._edits is not None:
+                    self._edits.extend(("drop", k) for k in keys)
+
     def note(self, issue_id: str, path: str, height, comic_id=None, annual=None):
         """An upgrade just replaced an issue's file: record the new one, and forget its copies that are gone.
         comic_id/annual say which copy of the issue it was (one IssueID can be in two series)."""

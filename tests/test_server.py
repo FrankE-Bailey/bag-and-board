@@ -249,7 +249,7 @@ SOURCES = {"easynews": {"enabled": True, "user": "frank", "password": "PW-easy-1
 class TestServer(unittest.TestCase):
     def start(self, airdc_status="ok", library=None, refresh=None, cv=None, covers=False, sources=False, filer=None,
               journal=None, editing=False, backup=None, details=None, explore=None, vpass=None, releases=None,
-              importer=None):
+              importer=None, remover=None):
         self.tmp = tempfile.TemporaryDirectory()
         db = os.path.join(self.tmp.name, "fixture.db")
         make_fixture_db(db)
@@ -277,7 +277,8 @@ class TestServer(unittest.TestCase):
                                       explore=explore(self) if explore else None,
                                       vpass=vpass(self) if vpass else None,
                                       releases=releases(self) if releases else None,
-                                      importer=importer(self) if importer else None)
+                                      importer=importer(self) if importer else None,
+                                      remover=remover(self) if remover else None)
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
         self.base = "http://127.0.0.1:%d" % self.srv.server_address[1]
         self.bodies = []
@@ -1562,3 +1563,44 @@ class TestReleasesRoutes(unittest.TestCase):
         self.assertEqual(self.call("/api/settings", {"releases_hidden_publishers": "Image"})[0], 400)
         self.assertEqual(self.call("/api/settings", {"releases_hidden_publishers": [""]})[0], 400)
         self.assertEqual(self.call("/api/settings", {"releases_hidden_publishers": ["x" * 81]})[0], 400)
+
+
+class FakeRemover:
+    def __init__(self):
+        self.calls = []
+
+    def preview(self, cid):
+        if cid == "Z":
+            raise KeyError(cid)
+        return {"comic_id": cid, "name": "Series A", "files": 3, "bytes": 3000, "kept": [], "busy": False}
+
+    def remove(self, cid, delete_files):
+        import remover
+        if cid == "busy":
+            raise remover.RemoveRefused("A download for this series hasn't been filed yet")
+        if cid == "Z":
+            raise KeyError(cid)
+        self.calls.append((cid, delete_files))
+        return {"removed": True, "recycled": 3 if delete_files else 0, "problems": [], "kept": []}
+
+
+class TestRemoveRoutes(unittest.TestCase):
+    start_server, call, tearDown = TestServer.start, TestServer.call, TestServer.tearDown
+
+    def setUp(self):
+        self.rm = FakeRemover()
+        self.start_server(remover=lambda t: self.rm)
+
+    def test_preview(self):
+        st, b = self.call("/api/series/A/remove")
+        self.assertEqual((st, b["files"]), (200, 3))
+        self.assertEqual(self.call("/api/series/Z/remove")[0], 404)
+
+    def test_remove(self):
+        st, b = self.call("/api/series/A/remove", {"delete_files": True})
+        self.assertEqual((st, b["recycled"], self.rm.calls), (200, 3, [("A", True)]))
+        self.call("/api/series/A/remove", {})
+        self.assertEqual(self.rm.calls[-1], ("A", False))  # files stay unless asked
+        st, b = self.call("/api/series/busy/remove", {"delete_files": True})
+        self.assertEqual((st, b["error"]), (409, "A download for this series hasn't been filed yet"))
+        self.assertEqual(self.call("/api/series/Z/remove", {})[0], 404)

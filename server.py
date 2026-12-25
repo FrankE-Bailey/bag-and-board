@@ -78,7 +78,7 @@ class ApiError(Exception):
 def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed=None, library=None,
                 catalogue=None, refresh=None, covers=None, cv=None, open_file=None, sources=None,
                 filer=None, journal=None, editor=None, backup=None, details=None, explore=None, vpass=None,
-                releases=None, importer=None):
+                releases=None, importer=None, remover=None):
     feed = feed or activity.FEED
     run_id = secrets.token_hex(4)  # changes on every start, so an open page can tell the finder restarted
     health_cache = {"t": 0.0, "v": None}
@@ -476,6 +476,21 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                 raise ApiError(404, str(e))
             except OSError as e:
                 raise ApiError(500, str(e))
+        m = re.fullmatch(r"/api/series/([^/]+)/remove", path)
+        if m and method in ("GET", "POST"):
+            if remover is None:
+                raise ApiError(503, "Removing series isn't set up")
+            import remover as remover_mod
+            try:
+                if method == "GET":
+                    return remover.preview(m.group(1))
+                return remover.remove(m.group(1), isinstance(body, dict) and body.get("delete_files") is True)
+            except KeyError:
+                raise ApiError(404, "No such series")
+            except remover_mod.RemoveRefused as e:
+                raise ApiError(409, str(e))
+            except CatalogueError as e:
+                raise ApiError(503, "Catalogue unreadable: %s" % e)
         m = re.fullmatch(r"/api/series/([^/]+)/(issues/status|edit)", path)
         if method == "POST" and m:
             if editor is None:
@@ -1071,9 +1086,11 @@ def main():
     journal.unimport, journal.check_undo = imp.unimport, imp.check_undo
     lib.on_pass(imp.after_pass)
     imp.start()
+    from remover import SeriesRemover
     srv = make_server(cfg, airdc, runner, dl, library=lib, catalogue=cat, refresh=refresh, covers=cov, cv=cv,
                       sources=srcs, filer=filer, journal=journal, editor=editor, backup=backup,
-                      details=details, explore=exp, vpass=vpass, releases=rel, importer=imp)
+                      details=details, explore=exp, vpass=vpass, releases=rel, importer=imp,
+                      remover=SeriesRemover(cat, lib, journal, lib.roots_now, downloading, activity.FEED))
     log.info("Serving on http://localhost:%d", cfg.port)
     try:
         srv.serve_forever()

@@ -231,6 +231,16 @@ class TestLibraryIndex(IndexCase):
         self.assertEqual(len(ix.rows_for()), 4)
         self.assertIsNone(ix.row("nope"))
 
+    def test_forget_drops_rows_now(self):
+        self.standard()
+        ix = self.index()
+        ix.run_once()
+        gone = [r["key"] for r in ix.rows_for("A")]
+        ix.forget(gone)
+        self.assertEqual(ix.rows_for("A"), [])
+        self.assertEqual({r["comic_id"] for r in self.cat.files()}, {"B", None})
+        self.assertEqual(ix.status()["files"], 2)
+
     def test_duplicate_and_variant_rows_carry_keys(self):
         self.standard()
         self.put(self.a, "Series A 002 (2020).cbr", 1400)
