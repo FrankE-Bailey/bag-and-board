@@ -21,6 +21,7 @@ import naming
 import scoring
 import source_set
 import catalogue as catalogue_mod
+import journal as journal_mod
 import trades
 import variant_collect
 import variants
@@ -77,7 +78,7 @@ class ApiError(Exception):
 def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed=None, library=None,
                 catalogue=None, refresh=None, covers=None, cv=None, open_file=None, sources=None,
                 filer=None, journal=None, editor=None, backup=None, details=None, explore=None, vpass=None,
-                releases=None):
+                releases=None, importer=None):
     feed = feed or activity.FEED
     run_id = secrets.token_hex(4)  # changes on every start, so an open page can tell the finder restarted
     health_cache = {"t": 0.0, "v": None}
@@ -269,6 +270,7 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                     "naming_default": naming.DEFAULT_TEMPLATE,
                     "backup_dir": backup.folder_fn() if backup else None,
                     "fetch_details": bool(cat_call("settings_get", "fetch_details", True)),
+                    "import_auto": bool(cat_call("settings_get", "import_auto", True)),
                     "variant_sources": variant_sources(),
                     "releases_hidden_publishers": cat_call("settings_get", "releases_hidden_publishers", [])}
         if method == "POST" and path == "/api/naming/preview":
@@ -284,7 +286,7 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                     raise ApiError(400, str(e))
                 cat_call("settings_set", "naming", body["naming"])
                 out["naming"] = body["naming"]
-            for key in ("fetch_details",):
+            for key in ("fetch_details", "import_auto"):
                 if isinstance(body, dict) and key in body:
                     if not isinstance(body[key], bool):
                         raise ApiError(400, "%s must be true or false" % key)
@@ -345,6 +347,8 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
 
     folders = UnmatchedFolders(library, catalogue, editor, cv, roots, feed) \
         if library is not None and catalogue is not None else None
+    if folders is not None and importer is not None:
+        folders.importer = importer
 
     def route_folders(method, path, q, body):
         """The Unmatched files page's folders: plans, ComicVine's volumes, and applying one plan."""
@@ -499,6 +503,8 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                 return {"problems": filer.undo(m.group(1))}
             except KeyError:
                 raise ApiError(404, "No such entry in the history")
+            except journal_mod.UndoRefused as e:
+                raise ApiError(409, str(e))
             except ValueError as e:
                 raise ApiError(409, "That was %s" % e)
         if path == "/api/metadata" and method == "GET":
@@ -682,7 +688,43 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
             return {"started": releases.start_fetch(mon, "user")}
         return None
 
+    def route_import(method, path, q, body):
+        """Import: the background guesser's state, Import all sure, and Import from... another folder."""
+        if path != "/api/import" and not path.startswith("/api/import/"):
+            return None
+        if importer is None:
+            raise ApiError(503, "Import isn't set up")
+        from importer import ImportError_
+        b = body if isinstance(body, dict) else {}
+        try:
+            if method == "GET" and path == "/api/import":
+                return importer.status()
+            if method == "POST" and path == "/api/import/sure":
+                return importer.import_sure()
+            if path == "/api/import/scan":
+                where = b.get("path") if method == "POST" else q.get("path")
+                if not isinstance(where, str) or not where.strip():
+                    raise ApiError(400, "Expected a folder path")
+                return importer.scan(where) if method == "POST" else importer.scan_result(where)
+            if method == "POST" and path == "/api/import/copy":
+                folder, vid, fmt = b.get("folder"), b.get("volume_id"), b.get("format")
+                if not isinstance(folder, str) or not folder or not isinstance(vid, str) or not vid:
+                    raise ApiError(400, "Expected {folder, volume_id}")
+                if fmt is not None and fmt not in catalogue_mod.FORMATS:
+                    raise ApiError(400, "format is one of %s" % ", ".join(catalogue_mod.FORMATS))
+                return importer.copy_in(folder, vid, fmt, bool(b.get("want_missing")))
+            if method == "POST" and path == "/api/import/originals":
+                if not isinstance(b.get("batch"), str) or not b["batch"]:
+                    raise ApiError(400, "Expected {batch}")
+                return importer.originals(b["batch"])
+        except ImportError_ as e:
+            raise ApiError(e.status, e.message)
+        return None
+
     def route(method, path, q, body):
+        out = route_import(method, path, q, body)
+        if out is not None:
+            return out
         out = route_releases(method, path, q, body)
         if out is not None:
             return out
@@ -1012,9 +1054,26 @@ def main():
     import releases as releases_mod
     rel = releases_mod.Releases(cat, cv, activity.FEED, cfg.annuals_on)
     rel.start()
+    # import: every new library folder no series explains is guessed after each pass, the sure ones added
+    import importer as importer_mod
+    from unmatched import UnmatchedFolders as _Folders
+
+    def auto_import():
+        try:
+            return bool(cat.settings_get("import_auto", True))
+        except CatalogueError:
+            return False
+
+    def downloading(cid):
+        return any(i.get("comic_id") == cid and i.get("state") not in ("finished", "failed") for i in dl.items())
+    imp = importer_mod.Importer(cat, cv, lib, journal, _Folders(lib, cat, editor, cv, lib.roots_now, activity.FEED),
+                                lib.roots_now, activity.FEED, busy_fn=downloading, auto_fn=auto_import)
+    journal.unimport, journal.check_undo = imp.unimport, imp.check_undo
+    lib.on_pass(imp.after_pass)
+    imp.start()
     srv = make_server(cfg, airdc, runner, dl, library=lib, catalogue=cat, refresh=refresh, covers=cov, cv=cv,
                       sources=srcs, filer=filer, journal=journal, editor=editor, backup=backup,
-                      details=details, explore=exp, vpass=vpass, releases=rel)
+                      details=details, explore=exp, vpass=vpass, releases=rel, importer=imp)
     log.info("Serving on http://localhost:%d", cfg.port)
     try:
         srv.serve_forever()

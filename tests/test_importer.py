@@ -266,6 +266,40 @@ class TestImportFrom(ImporterCase):
         self.assertEqual(done["recycled"], 2)
         self.assertEqual(sorted(self.recycled), sorted([self.a, self.b]))
 
+class TestFoldersPage(ImporterCase):
+    """The Unmatched folders page, with the importer behind it."""
+    def setUp(self):
+        super().setUp()
+        self.auto[0] = False
+        self.svc.importer = self.imp
+
+    def test_plans_carry_the_guess(self):
+        plans = {li._key(p["folder"]): p for p in self.svc.folders()["folders"]}
+        self.assertIsNone(plans[li._key(self.groo)]["guess"])
+        self.imp.after_pass()
+        self.run_queue()
+        g = {li._key(p["folder"]): p for p in self.svc.folders()["folders"]}[li._key(self.groo)]["guess"]
+        self.assertEqual((g["state"], g["confidence"], g["matched"], g["count"], g["best"]["volume_id"]),
+                         ("done", "sure", 2, 2, "2"))
+        self.assertNotIn("candidates", g)
+
+    def test_cv_answers_from_the_guess(self):
+        self.imp.after_pass()
+        self.run_queue()
+        searches = self.stub.searches
+        r = self.svc.cv(self.groo)
+        self.assertEqual((r["best"], [v["volume_id"] for v in r["results"]]), ("2", ["2", "9"]))
+        self.assertEqual(self.stub.searches, searches)
+        self.svc.cv(self.groo, "Groo the Wanderer")  # a name typed by hand still asks ComicVine
+        self.assertEqual(self.stub.searches, searches + 1)
+
+    def test_add_goes_through_the_importer(self):
+        r = self.svc.apply({"path": self.groo, "action": "add", "volume_id": "2", "want_missing": True})
+        self.assertTrue(r["batch"])
+        self.assertEqual(self.journal.kind_of(r["batch"]), "import")
+        statuses = {i["issue_id"]: i["status"] for i in self.cat.gallery("2", "2026-12-25", True)}
+        self.assertEqual(statuses, {"g1": "Have", "g2": "Wanted"})
+
 
 if __name__ == "__main__":
     unittest.main()

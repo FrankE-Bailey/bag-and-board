@@ -165,6 +165,17 @@ def best_volume(results: list, name: str, year, publisher):
     return max(found, key=rank)["volume_id"]
 
 
+def _guess_summary(g):
+    """What the page shows of a folder's import guess: no candidate list (the cv answer has that)."""
+    if g is None:
+        return None
+    guess = g["guess"] or {}
+    best = next((c for c in guess.get("candidates") or () if c["volume_id"] == guess.get("best")), None)
+    return {"state": g["state"], "error": g["error"], "confidence": guess.get("confidence"),
+            "score": guess.get("score"), "matched": guess.get("matched"), "count": guess.get("count"),
+            "best": best}
+
+
 ACTIONS = ("rematch", "link", "add", "files")
 NO_KEY = "Searching ComicVine needs a ComicVine key (Settings \u2192 Library)"
 
@@ -197,6 +208,7 @@ class UnmatchedFolders:
         self.library, self.cat, self.editor, self._cv, self.roots_fn, self.feed = \
             library, cat, editor, cv, roots_fn, feed
         self._cv_cache = {}
+        self.importer = None  # set by the server: adds go through it (journalled, undoable), and its guesses
         self._locks = collections.defaultdict(threading.Lock)
         self._locks_lock = threading.Lock()
 
@@ -220,10 +232,15 @@ class UnmatchedFolders:
         return SeriesIndex.build(*rows), series
 
     def folders(self) -> dict:
-        """One plan for every folder with unmatched files, surest first."""
+        """One plan for every folder with unmatched files, surest first; each with its import guess, if any."""
         idx, series = self._series()
-        return {"folders": order_plans([folder_plan(folder, files, idx, series)
-                                        for folder, files in self._grouped().values()])}
+        guesses = self.cat.import_guesses()
+        plans = []
+        for key, (folder, files) in self._grouped().items():
+            p = folder_plan(folder, files, idx, series)
+            p["guess"] = _guess_summary(guesses.get(key))
+            plans.append(p)
+        return {"folders": order_plans(plans)}
 
     def plan(self, folder: str, comic_id: str) -> dict:
         """The plan for a folder with a series picked by hand."""
@@ -244,6 +261,12 @@ class UnmatchedFolders:
         if not comicvine.ready(self._cv):
             raise RuntimeError(NO_KEY)
         own, year, publisher = folder_identity(folder)
+        if name is None:
+            g = self.cat.import_guess(_key(folder))
+            if g and g["state"] in ("done", "undone") and g["guess"] and g["guess"].get("candidates") is not None:
+                have = self.cat.comics_info()
+                results = [dict(c, in_catalogue=c["volume_id"] in have) for c in g["guess"]["candidates"]]
+                return {"results": results, "best": g["guess"].get("best")}
         name = name or own
         k = (_key(folder), name.casefold())
         if k in self._cv_cache:
@@ -311,6 +334,14 @@ class UnmatchedFolders:
         if not isinstance(vid, str) or not vid:
             raise ApplyError(400, "Expected a volume_id")
         self._refuse_used(folder)
+        if self.importer is not None:
+            from importer import ImportError_
+            try:
+                out = self.importer.import_folder(folder, vid, fmt, want_missing=bool(body.get("want_missing")))
+            except ImportError_ as e:
+                raise ApplyError(e.status, e.message)
+            return {"ok": True, "matched": out["matched"], "left": out["left"], "batch": out["batch"],
+                    "message": out["message"]}
         try:
             message = trades.add_from_cv(self._cv, self.cat, tuple(self.roots_fn() or ()), vid, fmt, self.feed,
                                          folder=folder)

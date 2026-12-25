@@ -248,7 +248,8 @@ SOURCES = {"easynews": {"enabled": True, "user": "frank", "password": "PW-easy-1
 
 class TestServer(unittest.TestCase):
     def start(self, airdc_status="ok", library=None, refresh=None, cv=None, covers=False, sources=False, filer=None,
-              journal=None, editing=False, backup=None, details=None, explore=None, vpass=None, releases=None):
+              journal=None, editing=False, backup=None, details=None, explore=None, vpass=None, releases=None,
+              importer=None):
         self.tmp = tempfile.TemporaryDirectory()
         db = os.path.join(self.tmp.name, "fixture.db")
         make_fixture_db(db)
@@ -275,7 +276,8 @@ class TestServer(unittest.TestCase):
                                       backup=backup(self) if backup else None, details=details,
                                       explore=explore(self) if explore else None,
                                       vpass=vpass(self) if vpass else None,
-                                      releases=releases(self) if releases else None)
+                                      releases=releases(self) if releases else None,
+                                      importer=importer(self) if importer else None)
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
         self.base = "http://127.0.0.1:%d" % self.srv.server_address[1]
         self.bodies = []
@@ -858,6 +860,85 @@ class TestServer(unittest.TestCase):
     def test_binds_localhost(self):
         self.start()
         self.assertEqual(self.srv.server_address[0], "127.0.0.1")
+
+
+class FakeImporter:
+    def __init__(self):
+        self.calls = []
+
+    def status(self):
+        return {"auto": True, "queue": 2, "checking": None, "no_key": False, "busy": False, "recent": []}
+
+    def import_sure(self):
+        self.calls.append("sure")
+        return {"imported": 1, "messages": ["Imported X"], "errors": []}
+
+    def scan(self, path):
+        import importer
+        if path == "nope":
+            raise importer.ImportError_(400, "That isn't a folder this computer can open")
+        self.calls.append(("scan", path))
+        return {"root": path, "folders": [], "queue": 0}
+
+    def scan_result(self, path):
+        return {"root": path, "folders": [], "queue": 0}
+
+    def copy_in(self, folder, vid, fmt, want_missing):
+        self.calls.append(("copy", folder, vid, fmt, want_missing))
+        return {"message": "Copied", "batch": "b1", "copied": 2, "skipped": [], "target": "t"}
+
+    def originals(self, batch):
+        import importer
+        if batch != "b1":
+            raise importer.ImportError_(404, "No copies in that import")
+        return {"recycled": 2}
+
+
+class TestImportRoutes(unittest.TestCase):
+    start_server, call, tearDown = TestServer.start, TestServer.call, TestServer.tearDown
+
+    def setUp(self):
+        self.imp = FakeImporter()
+        self.start_server(importer=lambda t: self.imp)
+
+    def test_status_and_sure(self):
+        self.assertEqual(self.call("/api/import")[1]["queue"], 2)
+        st, b = self.call("/api/import/sure", {})
+        self.assertEqual((st, b["imported"], self.imp.calls), (200, 1, ["sure"]))
+
+    def test_scan(self):
+        st, b = self.call("/api/import/scan", {"path": "D:\\Old comics"})
+        self.assertEqual((st, b["root"]), (200, "D:\\Old comics"))
+        st, b = self.call("/api/import/scan", {"path": "nope"})
+        self.assertEqual((st, b["error"]), (400, "That isn't a folder this computer can open"))
+        st, b = self.call("/api/import/scan", {})
+        self.assertEqual(st, 400)
+        self.assertEqual(self.call("/api/import/scan?path=D%3A%5COld")[1]["root"], "D:\\Old")
+
+    def test_copy_and_originals(self):
+        st, b = self.call("/api/import/copy", {"folder": "D:\\Old\\Saga", "volume_id": "7", "format": "issues",
+                                               "want_missing": True})
+        self.assertEqual((st, b["copied"]), (200, 2))
+        self.assertEqual(self.imp.calls[-1], ("copy", "D:\\Old\\Saga", "7", "issues", True))
+        self.assertEqual(self.call("/api/import/copy", {"folder": "x"})[0], 400)
+        self.assertEqual(self.call("/api/import/originals", {"batch": "b1"})[1], {"recycled": 2})
+        st, b = self.call("/api/import/originals", {"batch": "zz"})
+        self.assertEqual((st, b["error"]), (404, "No copies in that import"))
+
+    def test_auto_setting(self):
+        self.assertIs(self.call("/api/settings")[1]["import_auto"], True)
+        self.assertEqual(self.call("/api/settings", {"import_auto": False})[1]["import_auto"], False)
+        self.assertIs(self.call("/api/settings")[1]["import_auto"], False)
+        self.assertEqual(self.call("/api/settings", {"import_auto": "yes"})[0], 400)
+
+
+class TestImportRoutesNotSetUp(unittest.TestCase):
+    start_server, call, tearDown = TestServer.start, TestServer.call, TestServer.tearDown
+
+    def test_503(self):
+        self.start_server()
+        st, b = self.call("/api/import")
+        self.assertEqual((st, b["error"]), (503, "Import isn't set up"))
 
 
 if __name__ == "__main__":
