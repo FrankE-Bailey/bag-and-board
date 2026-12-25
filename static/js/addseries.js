@@ -1,4 +1,5 @@
 // Add series: search ComicVine by name and add the chosen volume, with its format (added from ComicVine).
+import {pictureUrl} from "./images.js";
 import {FORMATS} from "./trades.js";
 import {el, api} from "./core.js";
 
@@ -30,7 +31,8 @@ export function openAddSeries(prefill = "", volume = null) {
     const fmt = el("select", {"aria-label": "Format of " + (v.name || "this series"), class: "small"},
       ...Object.entries(FORMATS).map(([k, t]) => el("option", {value: k, text: t})));
     fmt.value = v.format || "issues";
-    const img = v.cover_url && /^https:\/\//.test(v.cover_url) ? el("img", {src: v.cover_url, alt: "", loading: "lazy"}) : el("div", {class: "noimg"});
+    const pic = pictureUrl(v.cover_url);
+    const img = pic ? el("img", {src: pic, alt: "", loading: "lazy", decoding: "async"}) : el("div", {class: "noimg"});
     return el("div", {class: "cv-row"}, img,
       el("div", {}, el("div", {}, el("strong", {text: v.name || "?"}), " ", el("span", {class: "muted", text: v.start_year ? "(" + v.start_year + ")" : ""})),
         el("div", {class: "muted small", text: [v.publisher, v.issues != null ? v.issues + " issue" + (v.issues === 1 ? "" : "s") : "", "CV " + v.volume_id].filter(Boolean).join(" · ")})),

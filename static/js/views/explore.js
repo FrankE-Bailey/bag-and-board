@@ -1,5 +1,6 @@
 // Explore: look up comics by creator, character, team, story arc or first appearance, from the ComicVine data the app keeps,
 // sorted into what the library has, wants, skips, and doesn't have in the catalogue.
+import {pictureUrl} from "../images.js";
 import {el, api, agoEl} from "../core.js";
 import {href} from "../route.js";
 import {TABS, ROLE_CHIPS, statusLines, roleText, newViewState, setOpen, roleMatches, rolesNote, truncatedNote, countText, bySeries, missingBySeries, pressText, MORE_TEXT, stubLabel}
@@ -59,7 +60,7 @@ export function render(root, params) {
         const r = await api("/api/explore/search-cv", {q: box.value.trim(), kind: k});
         status.textContent = r.results.length ? plural(r.results.length, "result") + " from ComicVine" : "ComicVine found nothing by that name.";
         out.replaceChildren(...r.results.map((x) => el("div", {class: "ex-row"},
-          https(x.image_url) ? el("img", {class: "ex-thumb", src: x.image_url, alt: "", loading: "lazy"}) : null,
+          pictureUrl(x.image_url) ? el("img", {class: "ex-thumb", src: pictureUrl(x.image_url), alt: "", loading: "lazy", decoding: "async"}) : null,
           el("div", {}, entityLink(x), " ", el("span", {class: "badge", text: KIND_NAMES[x.kind] || x.kind}),
             el("div", {class: "muted small", text: [countText(x.issue_count), x.deck].filter(Boolean).join(" · ")})))));
       } catch (e) { status.textContent = e.message; }
@@ -129,7 +130,7 @@ export function render(root, params) {
 
   function header(e, fallback) {
     return el("div", {class: "ex-head"},
-      https(e.image_url) ? el("img", {class: "ex-img", src: e.image_url, alt: "", loading: "lazy"}) : null,
+      pictureUrl(e.image_url) ? el("img", {class: "ex-img", src: pictureUrl(e.image_url), alt: "", loading: "lazy", decoding: "async"}) : null,
       el("div", {},
         el("h2", {text: e.name || fallback}),
         https(e.site_url) ? el("a", {href: e.site_url, target: "_blank", rel: "noopener noreferrer", text: "On ComicVine"}) : null));

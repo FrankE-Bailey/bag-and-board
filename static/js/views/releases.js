@@ -1,5 +1,6 @@
 // Releases: one week at a time — this week's issues of your series, and everything else new on ComicVine,
 // as a shelf of covers (the default) or a list.
+import {pictureUrl} from "../images.js";
 import {el, api, notice, store} from "../core.js";
 import {href} from "../route.js";
 import {isHad, searchable, badges} from "../fields.js";
@@ -12,7 +13,7 @@ const MODE_KEY = "mad.releases.view", SIZE_KEY = "mad.releases.size";
 
 function yourCover(i) {
   return "/api/cover/issue/" + encodeURIComponent(i.comic_id) + "/" + encodeURIComponent(i.issue_id) +
-    "?annual=" + (i.annual ? 1 : 0) + "&size=small";
+    "?annual=" + (i.annual ? 1 : 0) + "&size=thumb";
 }
 
 export function render(root, params) {
@@ -29,7 +30,7 @@ export function render(root, params) {
   root.append(el("div", {class: "panel"}, head, el("div", {class: "pad"}, note)), body);
 
   // a cover from ComicVine only over https; the list's small thumbnail falls back to "?"
-  const thumb = (url) => url && /^https:\/\//.test(url) ? el("img", {src: url, alt: "", loading: "lazy"}) : el("div", {class: "noimg", text: "?"});
+  const thumb = (url) => pictureUrl(url) ? el("img", {src: pictureUrl(url), alt: "", loading: "lazy", decoding: "async"}) : el("div", {class: "noimg", text: "?"});
   const noCover = (i) => placeholder("#" + (i.number || "?"));
 
   function go(w) { location.hash = href("releases", w ? {week: w} : {}); }
@@ -126,7 +127,7 @@ export function render(root, params) {
   }
 
   function yourCard(i) {
-    const img = el("img", {src: yourCover(i), alt: "", loading: "lazy"});
+    const img = el("img", {src: yourCover(i), alt: "", loading: "lazy", decoding: "async"});
     img.addEventListener("error", () => img.replaceWith(noCover(i)));
     const open = () => { location.hash = href("series", {id: i.comic_id}); };
     return el("div", {class: "icard" + (isHad(i) ? "" : " faded"), tabindex: 0, role: "link", "aria-label": issueLabel(i) + " — " + i.status,
@@ -161,8 +162,8 @@ export function render(root, params) {
 
   function newCard(i) {
     let pic = noCover(i);
-    if (i.cover_url && /^https:\/\//.test(i.cover_url)) {
-      pic = el("img", {src: i.cover_url, alt: "", loading: "lazy"});
+    if (pictureUrl(i.cover_url)) {
+      pic = el("img", {src: pictureUrl(i.cover_url), alt: "", loading: "lazy", decoding: "async"});
       pic.addEventListener("error", () => pic.replaceWith(noCover(i)));
     }
     return el("div", {class: "icard"},

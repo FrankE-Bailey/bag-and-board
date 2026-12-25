@@ -38,7 +38,7 @@ export function render(root, params) {
     body.replaceChildren(...cards.map(card));
 
     function card(c, n) {
-      const img = el("img", {src: c.src("small"), alt: c.title, loading: "lazy"});
+      const img = el("img", {src: c.src("thumb"), alt: c.title, loading: "lazy", decoding: "async"});
       img.addEventListener("error", () => img.replaceWith(el("div", {class: "vnocover", text: "No cover"})));
       return el("div", {class: "vcard"},
         el("button", {type: "button", class: "vcover", "aria-label": "Zoom " + c.title, onclick: () => zoom(n)}, img),

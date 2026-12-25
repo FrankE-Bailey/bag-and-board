@@ -55,6 +55,22 @@ class FakeCovers:
         self.asked.append(("file", key, path, size))
         return self.path if key == "k1" else None
 
+    def thumb(self, path):
+        self.asked.append(("thumb", path))
+        return self.thumb_path if path else None
+
+    def cv_image(self, url):
+        self.asked.append(("cv", url))
+        return self.thumb_path if url == "https://comicvine.gamespot.com/a/uploads/scale_small/1/a.jpg" else None
+
+    @property
+    def thumb_path(self):
+        p = self.path[:-4] + ".webp"
+        if not os.path.exists(p):
+            with open(p, "wb") as f:
+                f.write(b"RIFF\0\0\0\0WEBPVP8 ")
+        return p
+
 
 class FakeCV:
     def volume(self, vid, priority="user"):
@@ -622,6 +638,32 @@ class TestServer(unittest.TestCase):
         self.assertEqual(self.raw("/api/cover/file?key=k2")[0], 404)  # indexed, but no readable cover
         self.assertEqual(self.raw("/api/cover/file?key=k1&size=huge")[0], 400)
         self.assertEqual(self.raw("/api/cover/file")[0], 404)
+
+    def test_thumbnails(self):
+        self.start(covers=True, library=FakeLibrary())
+        st, data, h = self.raw("/api/cover/issue/A/a1?annual=0&size=thumb")
+        self.assertEqual((st, h["Content-Type"], h["Cache-Control"]), (200, "image/webp", "max-age=604800"))
+        self.assertEqual(self.covers.asked[-2:], [("A", "a1", 0, "small"), ("thumb", self.covers.path)])
+        st, data, h = self.raw("/api/cover/series/A?size=thumb")
+        self.assertEqual((st, h["Content-Type"], h["Cache-Control"]), (200, "image/webp", "max-age=604800"))
+        st, data, h = self.raw("/api/cover/file?key=k1&size=thumb")
+        self.assertEqual((st, h["Content-Type"]), (200, "image/webp"))
+        self.assertEqual(self.covers.asked[-2][3], "small")
+        self.assertEqual(self.raw("/api/cover/series/A?size=huge")[0], 400)
+        self.assertEqual(self.raw("/api/cover/issue/A/a2?annual=0&size=thumb")[0], 404)
+
+    def test_series_cover_kept_a_week(self):
+        self.start(covers=True)
+        self.assertEqual(self.raw("/api/cover/series/A")[2]["Cache-Control"], "max-age=604800")
+
+    def test_cv_image(self):
+        self.start(covers=True)
+        url = "https://comicvine.gamespot.com/a/uploads/scale_small/1/a.jpg"
+        st, data, h = self.raw("/api/cv-image?url=" + urllib.parse.quote(url, safe=""))
+        self.assertEqual((st, h["Content-Type"], h["Cache-Control"]), (200, "image/webp", "max-age=604800"))
+        self.assertEqual(self.covers.asked[-1], ("cv", url))
+        self.assertEqual(self.raw("/api/cv-image?url=" + urllib.parse.quote("https://example.com/x.jpg"))[0], 404)
+        self.assertEqual(self.raw("/api/cv-image")[0], 404)
 
     def test_cover_404(self):
         self.start(covers=True)

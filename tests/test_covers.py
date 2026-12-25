@@ -246,3 +246,107 @@ class TestFileCovers(CoversCase):
         self.assertIsNone(c.file("k", r"Q:\x.cbz", "small"))
         self.assertIsNone(c.file("k", r"Q:\x.cbz", "huge"))
         self.assertEqual(self.fetched, [])
+
+
+def picture(w, h, fmt="JPEG"):
+    import io
+    from PIL import Image
+    out = io.BytesIO()
+    Image.new("RGB", (w, h), (200, 40, 40)).save(out, fmt)
+    return out.getvalue()
+
+
+def size_of(data):
+    import io
+    from PIL import Image
+    with Image.open(io.BytesIO(data)) as im:
+        return im.format, im.size
+
+
+class TestMakeThumb(unittest.TestCase):
+    def test_big_cover_becomes_small_webp(self):
+        fmt, size = size_of(covers.make_thumb(picture(830, 1280)))
+        self.assertEqual((fmt, size), ("WEBP", (covers.THUMB_WIDTH, round(1280 * covers.THUMB_WIDTH / 830))))
+
+    def test_small_cover_is_not_enlarged(self):
+        self.assertEqual(size_of(covers.make_thumb(picture(300, 450, "PNG"))), ("WEBP", (300, 450)))
+
+    def test_not_a_picture(self):
+        self.assertIsNone(covers.make_thumb(JPEG))
+        self.assertIsNone(covers.make_thumb(b""))
+
+    def test_without_pillow(self):
+        saved, covers._Image = covers._Image, None
+        try:
+            self.assertIsNone(covers.make_thumb(picture(830, 1280)))
+        finally:
+            covers._Image = saved
+
+
+class TestThumbs(CoversCase):
+    def write(self, data, name="c.jpg"):
+        p = os.path.join(self.tmp.name, name)
+        with open(p, "wb") as f:
+            f.write(data)
+        return p
+
+    def test_thumb_made_once_and_kept(self):
+        src = self.write(picture(830, 1280))
+        c = self.make(FakeCat())
+        got = c.thumb(src)
+        self.assertTrue(got.startswith(os.path.join(self.dir, "thumb")) and got.endswith(".webp"))
+        made = []
+        saved, covers.make_thumb = covers.make_thumb, lambda d: made.append(1)
+        try:
+            self.assertEqual(self.make(FakeCat()).thumb(src), got)  # a new Covers finds it on disk
+        finally:
+            covers.make_thumb = saved
+        self.assertEqual(made, [])
+
+    def test_changed_cover_gets_a_new_thumb(self):
+        src = self.write(picture(830, 1280))
+        c = self.make(FakeCat())
+        first = c.thumb(src)
+        self.write(picture(830, 1300))
+        os.utime(src, ns=(os.stat(src).st_atime_ns, os.stat(src).st_mtime_ns + 10 ** 9))
+        self.assertNotEqual(c.thumb(src), first)
+
+    def test_full_cover_when_no_thumb_can_be_made(self):
+        src = self.write(JPEG)  # looks like a JPEG, isn't one
+        self.assertEqual(self.make(FakeCat()).thumb(src), src)
+
+    def test_missing_cover(self):
+        c = self.make(FakeCat())
+        self.assertIsNone(c.thumb(None))
+        self.assertIsNone(c.thumb(os.path.join(self.tmp.name, "gone.jpg")))
+
+
+class TestCvImages(CoversCase):
+    URL = "https://comicvine.gamespot.com/a/uploads/scale_avatar/6/67663/123-abc.jpg"
+
+    def test_fetched_once_as_a_thumb(self):
+        self.reply = picture(416, 640)
+        c = self.make(FakeCat())
+        got = c.cv_image(self.URL)
+        self.assertTrue(got.startswith(os.path.join(self.dir, "cv")) and got.endswith(".webp"))
+        self.assertEqual(self.fetched, ["https://comicvine.gamespot.com/a/uploads/scale_small/6/67663/123-abc.jpg"])
+        self.assertEqual(self.make(FakeCat()).cv_image(self.URL.replace("scale_avatar", "square_tiny")), got)
+        self.assertEqual(len(self.fetched), 1)
+
+    def test_kept_as_is_when_no_thumb_can_be_made(self):
+        got = self.make(FakeCat()).cv_image(self.URL)  # JPEG bytes Pillow can't read
+        with open(got, "rb") as f:
+            self.assertEqual(f.read(), JPEG)
+
+    def test_only_comicvine_pictures(self):
+        c = self.make(FakeCat())
+        for url in ("https://example.com/uploads/scale_small/1/a.jpg", "file:///c:/x.jpg", "", None):
+            self.assertIsNone(c.cv_image(url))
+        self.assertEqual(self.fetched, [])
+
+    def test_failure_remembered(self):
+        self.reply = OSError("down")
+        c = self.make(FakeCat())
+        self.assertIsNone(c.cv_image(self.URL))
+        self.assertIsNone(c.cv_image(self.URL))
+        self.assertEqual(len(self.fetched), 1)

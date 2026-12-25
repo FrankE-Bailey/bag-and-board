@@ -51,7 +51,7 @@ export function render(root) {
     grid));
 
   function card(r) {
-    const img = el("img", {src: "/api/cover/series/" + encodeURIComponent(r.comic_id), alt: "", loading: "lazy"});
+    const img = el("img", {src: "/api/cover/series/" + encodeURIComponent(r.comic_id) + "?size=thumb", alt: "", loading: "lazy", decoding: "async"});
     img.addEventListener("error", () => img.replaceWith(placeholder(initials(r.name))));
     const badges = el("div", {class: "badges"});
     if (badge(r.format)) badges.append(el("span", {class: "badge fmt", text: badge(r.format)}));

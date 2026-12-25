@@ -62,6 +62,16 @@ def content_type(path):
     return CONTENT_TYPES.get(ext) or mimetypes.guess_type(path)[0] or "application/octet-stream"
 
 
+COVER_CACHE = "max-age=604800"  # a week: cached pictures don't change under their names
+
+
+def cover_size(q):
+    size = q.get("size", "small")
+    if size not in ("small", "large", "thumb"):
+        raise ApiError(400, "size must be 'thumb', 'small' or 'large'")
+    return size
+
+
 class FileOut:
     """A route's answer that is a file on disk rather than JSON."""
 
@@ -192,30 +202,35 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                     "detail": cat_call("series_detail", m.group(1)), "library": index_state()}
         if method == "GET" and path == "/api/dead-ends":
             return {"issues": cat_call("dead_ends", today(), cfg.annuals_on)}
+        def cover_out(p, size):
+            """A cover file as the answer, its thumbnail for size "thumb"; 404 without one."""
+            if p and size == "thumb":
+                p = covers.thumb(p)
+            if not p:
+                raise ApiError(404, "No cover")
+            return FileOut(p, cache=COVER_CACHE)
+
         m = re.fullmatch(r"/api/cover/issue/([^/]+)/([^/]+)", path)
         if method == "GET" and m:
-            size = q.get("size", "small")
-            if size not in ("small", "large"):
-                raise ApiError(400, "size must be 'small' or 'large'")
-            p = covers.issue(m.group(1), m.group(2), 1 if q.get("annual") in ("1", "true") else 0, size) \
-                if covers is not None else None
-            if not p:
-                raise ApiError(404, "No cover")
-            return FileOut(p, cache="max-age=604800")
+            size = cover_size(q)
+            p = covers.issue(m.group(1), m.group(2), 1 if q.get("annual") in ("1", "true") else 0,
+                             "small" if size == "thumb" else size) if covers is not None else None
+            return cover_out(p, size)
         if method == "GET" and path == "/api/cover/file":
-            if q.get("size", "small") not in ("small", "large"):
-                raise ApiError(400, "size must be 'small' or 'large'")
+            size = cover_size(q)
             row = library.row(q.get("key") or "") if library is not None and q.get("key") else None
-            p = covers.file(row["key"], row["path"], q.get("size", "small")) if row and covers is not None else None
-            if not p:
-                raise ApiError(404, "No cover")
-            return FileOut(p, cache="max-age=604800")
+            p = covers.file(row["key"], row["path"], "small" if size == "thumb" else size) \
+                if row and covers is not None else None
+            return cover_out(p, size)
         m = re.fullmatch(r"/api/cover/series/([^/]+)", path)
         if method == "GET" and m:
-            p = covers.series(m.group(1)) if covers is not None else None
+            size = cover_size(q)
+            return cover_out(covers.series(m.group(1)) if covers is not None else None, size)
+        if method == "GET" and path == "/api/cv-image":
+            p = covers.cv_image(q.get("url")) if covers is not None and q.get("url") else None
             if not p:
-                raise ApiError(404, "No cover")
-            return FileOut(p, cache="max-age=86400")
+                raise ApiError(404, "No image")
+            return FileOut(p, cache=COVER_CACHE)
         if method == "GET" and path == "/api/file":
             return FileOut(indexed(q.get("path")), download=True)
         if method == "POST" and path == "/api/open":
@@ -949,12 +964,12 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                 # the open page polls these every few seconds, and a gallery asks for hundreds of covers:
                 # logging them would rotate real history out of the log
                 if not (method == "GET" and (path in ("/api/activity", "/api/queue", "/api/health", "/api/explore/status")
-                                             or path.startswith(("/api/jobs/", "/api/cover/")))):
+                                             or path.startswith(("/api/jobs/", "/api/cover/", "/api/cv-image")))):
                     log.info("%s %s 200", method, path)
             except ConnectionError:  # the browser went away (a cancelled download, a page left): nothing to answer
                 self.close_connection = True
             except ApiError as e:
-                if not (e.status == 404 and path.startswith("/api/cover/")):
+                if not (e.status == 404 and path.startswith(("/api/cover/", "/api/cv-image"))):
                     log.info("%s %s %d %s", method, path, e.status, e)
                 self._send(e.status, {"error": str(e)})
             except Exception:

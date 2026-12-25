@@ -6,9 +6,14 @@ series' cover is its ComicVine URL, then the cover of its first issue. Failures 
 remembered for RETRY_AFTER seconds so a scrolling gallery doesn't refetch them, and two requests for one cover make
 one fetch. When a few fetches in a row fail on the network, fetching stops for DOWN_FOR seconds, so a ComicVine
 outage can't tie up every server thread. A cover fetched from a URL is cached under a hash of that image's path, so
-a new URL (ComicVine's real cover replacing its placeholder) is fetched afresh."""
+a new URL (ComicVine's real cover replacing its placeholder) is fetched afresh.
+
+Grids and cards show a thumbnail: a THUMB_WIDTH-wide WebP made from the cached cover the first time it's asked for
+and kept in thumb/. ComicVine pictures shown elsewhere (Add series, Explore, Releases) are fetched once into cv/ as
+thumbnails too, so the browser never asks ComicVine itself. Without Pillow, the full pictures are served."""
 import datetime
 import hashlib
+import io
 import logging
 import os
 import re
@@ -18,6 +23,11 @@ import time
 import urllib.request
 
 import library
+
+try:
+    from PIL import Image as _Image
+except ImportError:  # thumbnails are an extra: the full covers still work
+    _Image = None
 
 log = logging.getLogger("covers")
 
@@ -39,6 +49,36 @@ def cv_url(url: str, size: str) -> str:
     """A ComicVine image URL at another size (scale_small, scale_large, original...); other URLs unchanged."""
     m = _CV.match(url or "")
     return "https://comicvine.gamespot.com/a/uploads/%s/%s" % (size, m.group(1)) if m else url
+
+
+THUMB_WIDTH = 360  # sharper than the widest card (320 px); about 37 KB as WebP
+THUMB_QUALITY = 75
+
+
+def make_thumb(data):
+    """A cover's bytes as a WebP at most THUMB_WIDTH wide, or None if Pillow is missing or can't read them."""
+    if _Image is None or not data:
+        return None
+    try:
+        with _Image.open(io.BytesIO(data)) as im:
+            im.draft("RGB", (THUMB_WIDTH, THUMB_WIDTH * 4))  # a JPEG decodes at a smaller scale: much faster
+            pic = im.convert("RGB")
+        if pic.width > THUMB_WIDTH:
+            pic = pic.resize((THUMB_WIDTH, round(pic.height * THUMB_WIDTH / pic.width)), _Image.LANCZOS)
+        out = io.BytesIO()
+        pic.save(out, "WEBP", quality=THUMB_QUALITY, method=6)  # slowest, smallest: made once
+        return out.getvalue()
+    except Exception as e:  # damaged, huge or unknown pictures: the full cover is served instead
+        log.info("no thumbnail: %s", e)
+        return None
+
+
+def _read(path):
+    try:
+        with open(path, "rb") as f:
+            return f.read()
+    except OSError:
+        return None
 
 
 def image_ext(data):
@@ -120,6 +160,32 @@ class Covers:
         folder = os.path.join(self.dir, "file-key")
         return self._once(("file-key", name), lambda: self._cached(folder, name) or
                           self._store(folder, name, self.read_file(path)))
+
+    def thumb(self, path):
+        """The thumbnail of a cached cover, made once; the cover itself if none can be made; None without a cover."""
+        if not path:
+            return None
+        try:
+            st = os.stat(path)
+        except OSError:
+            return None
+        name = hashlib.sha1(("%s|%d|%d" % (os.path.normcase(path), st.st_mtime_ns, st.st_size))
+                            .encode("utf-8")).hexdigest()[:20]
+        folder = os.path.join(self.dir, "thumb")
+        return self._once(("thumb", name), lambda: self._cached(folder, name) or
+                          self._store(folder, name, make_thumb(_read(path)))) or path
+
+    def cv_image(self, url):
+        """A ComicVine picture as a cached thumbnail, fetched once; None for other URLs or when it can't be had."""
+        if not isinstance(url, str) or not _CV.match(url):
+            return None
+        key = _image_key(url)
+        folder = os.path.join(self.dir, "cv")
+
+        def fetch():
+            data = self._get(cv_url(url, SIZES["small"]))
+            return self._store(folder, key, make_thumb(data) or data)
+        return self._once(("cv", key), lambda: self._cached(folder, key) or fetch())
 
     # ---------- the work ----------
 

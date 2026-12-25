@@ -366,7 +366,7 @@ export function render(root, params) {
 
   /* ---------- grid ---------- */
   function card(i, n) {
-    const img = el("img", {src: coverUrl(i, "small"), alt: "", loading: "lazy"});
+    const img = el("img", {src: coverUrl(i, "thumb"), alt: "", loading: "lazy", decoding: "async"});
     img.addEventListener("error", () => img.replaceWith(placeholder(fieldValue(i, "number"))));
     const fields = V.display.cards.map(f => fieldValue(i, f)).filter(Boolean);
     return el("div", {class: "icard" + (isHad(i) ? "" : " faded"), tabindex: 0, role: "button",
