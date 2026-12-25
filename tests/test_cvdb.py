@@ -129,7 +129,8 @@ class TestQueries(CvdbCase):
                     ("i1", "team", "t1", ""), ("i1", "arc", "a1", ""), ("i2", "arc", "a1", ""),
                     ("j1", "person", "p9", "writer"))
         got = self.db.series_tags("1")
-        self.assertEqual(set(got), {"people", "characters", "teams", "arcs", "firsts"})
+        self.assertEqual(set(got), {"people", "characters", "teams", "arcs", "firsts", "fetched"})
+        self.assertFalse(got["fetched"])
         # writers and artists first, by issues; cover artists and editors after
         self.assertEqual(got["people"], [
             {"entity_id": "p1", "name": "Gerard Way", "count": 3, "roles": ["writer"]},
@@ -139,7 +140,7 @@ class TestQueries(CvdbCase):
         self.assertEqual(got["teams"], [{"entity_id": "t1", "name": "Umbrella Academy", "count": 1}])
         self.assertEqual(got["arcs"], [{"entity_id": "a1", "name": "Dallas", "count": 2}])
         self.assertEqual(self.db.series_tags("none"),
-                         {"people": [], "characters": [], "teams": [], "arcs": [], "firsts": []})
+                         {"people": [], "characters": [], "teams": [], "arcs": [], "firsts": [], "fetched": False})
 
     def test_series_tags_rank_by_issues_written_or_drawn(self):
         self.series(("1", "S", "2000"))

@@ -215,6 +215,25 @@ class Explore:
         v["stale"] = fetched is None or self.clock() - fetched > self.ARC_STALE
         return v
 
+    def fetch_series(self, comic_id: str) -> str:
+        """Fetch one series' credits now (1 request, the volume pass's lookup at "user" priority) so its tag bar
+        fills without waiting for the pass. A job; its result is {"people": n, "characters": n}."""
+        if not _ID.fullmatch(str(comic_id)):
+            raise ValueError("not a ComicVine id: %r" % (comic_id,))
+        comic_id = str(comic_id)
+
+        def work():
+            try:
+                credits = self.cv.volume_credits(comic_id, priority="user")
+                self.cvdb.save_volume_credits(comic_id, credits, self.clock())
+            except comicvine.ComicVineBusy:
+                raise
+            except Exception as e:
+                self.cvdb.volume_failed(comic_id, self.clock(), self._redacted(e))
+                raise
+            return {"people": len(credits.get("person") or []), "characters": len(credits.get("character") or [])}
+        return self.jobs.submit("series %s" % comic_id, self._guard(work), reuse=True)
+
     FIRSTS_BATCH = 100
 
     def fill_firsts(self) -> str:

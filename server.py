@@ -592,6 +592,13 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
         m = re.fullmatch(r"/api/explore/series/([^/]+)", path)
         if method == "GET" and m:
             return explore.cvdb.series_tags(m.group(1))
+        m = re.fullmatch(r"/api/explore/series/([^/]+)/fetch", path)
+        if method == "POST" and m:
+            if not re.fullmatch(r"[0-9]{1,12}", m.group(1)):
+                raise ApiError(400, "Not a ComicVine id")
+            post_dict()
+            need_key()
+            return {"job": explore.fetch_series(m.group(1))}
         if method == "POST" and path == "/api/explore/firsts/fill":
             post_dict()
             need_key()

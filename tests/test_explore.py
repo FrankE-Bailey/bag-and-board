@@ -51,6 +51,14 @@ class FakeCV:
         self.search_calls.append(("arcs", query, priority))
         return list(self.results)
 
+    volume, volume_calls, volume_fail = None, None, None
+
+    def volume_credits(self, volume_id, priority="bulk"):
+        self.volume_calls = (self.volume_calls or []) + [(volume_id, priority)]
+        if self.volume_fail is not None:
+            raise self.volume_fail
+        return dict(self.volume)
+
     firsts_calls = None
     firsts_busy = 0  # raise ComicVineBusy on this many first_appearances() calls first
 
@@ -596,6 +604,26 @@ class TestFillFirsts(ExploreCase):
         job = self.ex.fill_firsts()
         self.assertEqual(self.jobs.get(job)["result"], {"checked": 250, "found": 250})
         self.assertEqual([len(ids) for _, ids, _ in self.cv.firsts_calls], [100, 100, 100, 50])
+
+
+class TestFetchSeries(ExploreCase):
+    def test_fetch_series_saves_volume_credits(self):
+        self.cv.volume = {"person": [{"entity_id": "1", "name": "Christopher Hastings", "count": 25}],
+                          "character": [{"entity_id": "2", "name": "Gwenpool", "count": 26}]}
+        job = self.ex.fetch_series("89627")
+        self.assertEqual(self.jobs.get(job)["result"], {"people": 1, "characters": 1})
+        self.assertEqual(self.cv.volume_calls, [("89627", "user")])
+        self.assertEqual(self.sql("select kind, entity_id, count from cv_volume_credit order by kind"),
+                         [("character", "2", 26), ("person", "1", 25)])
+        self.assertTrue(self.db.series_tags("89627")["fetched"])
+
+    def test_fetch_series_failure_is_noted(self):
+        self.cv.volume_fail = comicvine.ComicVineError("Object Not Found")
+        job = self.ex.fetch_series("89627")
+        self.assertEqual(self.jobs.get(job)["state"], "failed")
+        self.assertEqual(self.db.volume_fetches()["89627"], (self.now, "Object Not Found"))
+        with self.assertRaises(ValueError):
+            self.ex.fetch_series("abc")
 
 
 class TestArcs(ExploreCase):

@@ -1246,7 +1246,8 @@ class TestExploreRoutes(unittest.TestCase):
     def test_series_strip_route(self):
         self.start()
         out = self.call("/api/explore/series/A")[1]
-        self.assertEqual(set(out), {"people", "characters", "teams", "arcs", "firsts"})
+        self.assertEqual(set(out), {"people", "characters", "teams", "arcs", "firsts", "fetched"})
+        self.assertEqual(self.call("/api/explore/series/abc/fetch", {})[0], 400)
 
     def test_firsts_fill_route(self):
         self.start()
@@ -1257,6 +1258,7 @@ class TestExploreRoutes(unittest.TestCase):
 
     def test_firsts_fill_needs_key(self):
         self.start(key=False)
+        self.assertEqual(self.call("/api/explore/series/123/fetch", {})[0], 503)
         self.assertEqual(self.call("/api/explore/firsts/fill", {})[0], 503)
 
     def test_status_and_volume_pass_switch(self):

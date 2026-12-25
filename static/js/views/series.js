@@ -199,12 +199,42 @@ export function render(root, params) {
     try { t = await api("/api/explore/series/" + encodeURIComponent(id)); }
     catch (e) { credits.hidden = true; return; }
     if (V.gone) return;
-    V.tags = tagRows(t);
+    V.tags = tagRows(t); V.tagsFetched = !!(t && t.fetched);
     drawTags();
+  }
+  // no tags yet and ComicVine not asked for this series: one request fetches its credits now
+  function fetchTagsRow() {
+    const line = el("span", {class: "muted small", text: "No ComicVine credits kept for this series yet."});
+    const btn = el("button", {type: "button", text: "Get tags from ComicVine", title: "One ComicVine request: who wrote, drew and appears in this series"});
+    btn.onclick = async () => {
+      btn.disabled = true; line.textContent = "Asking ComicVine…";
+      let job;
+      try { job = (await api("/api/explore/series/" + encodeURIComponent(id) + "/fetch", {})).job; }
+      catch (e) { line.textContent = e.message; btn.disabled = false; return; }
+      const tick = async () => {
+        let j;
+        try { j = await api("/api/jobs/" + encodeURIComponent(job)); }
+        catch (e) { line.textContent = e.message; btn.disabled = false; return; }
+        if (V.gone) return;
+        if (j.state === "done") return loadCredits();
+        if (j.state === "failed") { line.textContent = j.message || "That didn't work."; btn.disabled = false; return; }
+        line.textContent = j.state === "waiting" && j.message ? j.message : "Asking ComicVine…";
+        setTimeout(tick, 2000);
+      };
+      tick();
+    };
+    return el("div", {class: "credit-row"}, el("span", {class: "muted small tag-head", text: "Tags"}), btn, line);
   }
   function drawTags() {
     const rows = V.tags || [];
-    credits.hidden = !rows.length;
+    if (!rows.length) {
+      credits.hidden = false;
+      credits.replaceChildren(V.tagsFetched
+        ? el("div", {class: "credit-row muted small", text: "ComicVine lists no credits for this series."})
+        : fetchTagsRow());
+      return;
+    }
+    credits.hidden = false;
     credits.replaceChildren(...rows.map((r) => {
       const all = tagsOpen.has(r.title), shown = all ? r.items : r.items.slice(0, TAG_TOP), more = r.items.length - TAG_TOP;
       const toggle = more > 0 ? el("button", {type: "button", class: "link small", text: all ? "fewer" : "+" + more + " more",

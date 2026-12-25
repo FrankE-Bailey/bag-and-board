@@ -388,6 +388,9 @@ class CvStore:
                 firsts.setdefault((k, eid), {"kind": k, "entity_id": eid, "name": name or "", "issue_id": iid,
                                              "number": number, "annual": bool(annual)})
             out["firsts"] = list(firsts.values())
+            # the volume's credits came back from ComicVine (an empty list then means it lists none)
+            out["fetched"] = c.execute("select 1 from cv_volume_fetch where volume_id = ? and fetched_at is not null "
+                                       "and cv_error is null", (comic_id,)).fetchone() is not None
             return out
         return self._read(q)
 
