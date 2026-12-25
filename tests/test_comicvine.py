@@ -639,6 +639,32 @@ class TestEntities(unittest.TestCase):
             self.assertNotIn("x%3D1", u)
             self.assertNotIn("7%26x", u)
 
+    def test_first_appearances_batches_by_kind(self):
+        rows = [{"id": 1699, "name": "Batman", "first_appeared_in_issue": {"id": 120, "name": "x", "issue_number": "27"}},
+                {"id": 1700, "name": "Nobody", "first_appeared_in_issue": None}]
+        cv = self.make([page(rows, 2), page([], 0), page([], 0), page([], 0)])
+        got = cv.first_appearances("character", [str(i) for i in range(150)] + ["1|2", "abc", "5"])
+        self.assertEqual(got, [{"kind": "character", "entity_id": "1699", "name": "Batman", "first_issue_id": "120"},
+                               {"kind": "character", "entity_id": "1700", "name": "Nobody", "first_issue_id": None}])
+        self.assertEqual(len(self.urls), 2)
+        path, q = self.query(0)
+        self.assertEqual(path, "/api/characters/")
+        self.assertEqual(q["filter"], ["id:" + "|".join(map(str, range(100)))])
+        self.assertEqual(q["field_list"], ["id,name,first_appeared_in_issue"])
+        self.assertEqual(q["limit"], ["100"])
+        self.assertEqual(self.query(1)[1]["filter"], ["id:" + "|".join(map(str, range(100, 150)))])
+        cv.first_appearances("team", ["7"])
+        cv.first_appearances("arc", ["8"])
+        self.assertEqual([self.query(i)[0] for i in (2, 3)], ["/api/teams/", "/api/story_arcs/"])
+        with self.assertRaises(ValueError):
+            cv.first_appearances("person", ["1"])
+        self.assertEqual(cv.first_appearances("team", []), [])
+
+    def test_first_appearances_malformed(self):
+        cv = self.make([page([{"name": "no id"}], 1)])
+        with self.assertRaises(comicvine.ComicVineError):
+            cv.first_appearances("character", ["1"])
+
     def test_issues_by_ids_empty(self):
         cv = self.make([])
         self.assertEqual((cv.issues_by_ids([]), self.urls), ([], []))

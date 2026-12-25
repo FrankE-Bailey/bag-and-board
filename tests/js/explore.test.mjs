@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import {creditLabel, roleText, newViewState, setOpen, TABS, ROLE_CHIPS, roleMatches, rolesNote, truncatedNote, bySeries, missingBySeries, stubRequests, pressText, MORE_TEXT, statusLines}
+import {creditLabel, tagRows, roleText, newViewState, setOpen, TABS, ROLE_CHIPS, roleMatches, rolesNote, truncatedNote, bySeries, missingBySeries, stubRequests, pressText, MORE_TEXT, statusLines}
   from "../../static/js/explore.js";
 
 test("tabs and chips", () => {
@@ -58,6 +58,30 @@ test("grouping", () => {
   assert.equal(m.series[0].volume_id, "5");
   assert.equal(m.unknown, 2);     // no stub, and a stub with nothing in it: both "no details"
   assert.equal(m.unfetched, 1);   // only the first needs a request
+});
+
+test("tag bar rows", () => {
+  const rows = tagRows({
+    people: [{entity_id: "1", name: "Gerard Way", count: 6, roles: ["writer"]},
+             {entity_id: "2", name: "", count: 3, roles: ["artist", "cover", "inker"]},
+             {entity_id: "3", name: "Dave Stewart", count: 6, roles: []}],
+    characters: [], teams: [{entity_id: "7", name: "Umbrella Academy", count: 6}],
+    arcs: [{entity_id: "9", name: "Dallas", count: 6}],
+    firsts: [{kind: "character", entity_id: "5", name: "Hazel", issue_id: "i1", number: "1", annual: false},
+             {kind: "team", entity_id: "8", name: "", issue_id: "i2", number: "1", annual: true}]});
+  assert.deepEqual(rows.map((r) => r.title), ["Creators", "Teams", "Story arcs", "First appearances"]);
+  assert.deepEqual(rows[0].items.map((t) => t.text), ["Gerard Way · writer (6)", "ComicVine 2 · artist, cover (3)", "Dave Stewart (6)"]);
+  assert.deepEqual(rows[0].items[0], {kind: "person", id: "1", text: "Gerard Way · writer (6)", title: "In 6 issues of this series"});
+  assert.deepEqual(rows[2].items[0].kind, "arc");
+  assert.deepEqual(rows[3].items.map((t) => [t.kind, t.text]), [["character", "Hazel · #1"], ["team", "ComicVine 8 · Annual #1"]]);
+  assert.equal(rows[3].items[0].title, "Character, first appeared in #1");
+  assert.deepEqual(tagRows(null), []);
+  assert.deepEqual(tagRows({people: [], characters: [], teams: [], arcs: [], firsts: []}), []);
+});
+
+test("first appearances status line", () => {
+  assert.deepEqual(statusLines({firsts: {todo: 4426}}), ["First appearances: 4426 characters, teams and arcs to look up"]);
+  assert.deepEqual(statusLines({firsts: {todo: 0}}), ["First appearances: all looked up"]);
 });
 
 test("credit labels", () => {

@@ -334,6 +334,90 @@ class CvStore:
             return out
         return self._read(q)
 
+    # people credited with these roles come first in a series' tags; covers, editors and the rest after
+    LEAD_ROLES = ("writer", "artist", "penciler", "penciller", "plotter", "script")
+    MAIN_ROLES = LEAD_ROLES + ("inker", "colorist")
+    FIRST_KINDS = ("character", "team", "arc")
+
+    def series_tags(self, comic_id: str, top: int = 60) -> dict:
+        """What the series page's tag bar shows: the series' people (with their roles), characters, teams and
+        story arcs, most issues first, and what first appeared in its issues. Counts are the volume pass's when it
+        has this series' credits of that kind, else the issues whose details are kept here."""
+        comic_id = str(comic_id)
+
+        def q(c):
+            issues = ("select distinct issues.issue_id from issues where issues.comic_id = ? and " + _COUNTS)
+            out = {}
+            for key, kind in (("people", "person"), ("characters", "character"), ("teams", "team"), ("arcs", "arc")):
+                rows = c.execute(
+                    "select v.entity_id, e.name, v.count from cv_volume_credit v "
+                    "left join cv_entity e on e.kind = v.kind and e.entity_id = v.entity_id "
+                    "where v.volume_id = ? and v.kind = ?", (comic_id, kind)).fetchall()
+                if not rows:
+                    rows = c.execute(
+                        "select cr.entity_id, e.name, count(distinct cr.issue_id) from cv_issue_credit cr "
+                        "left join cv_entity e on e.kind = cr.kind and e.entity_id = cr.entity_id "
+                        "where cr.kind = ? and cr.issue_id in (" + issues + ") group by cr.entity_id",
+                        (kind, comic_id)).fetchall()
+                items = [{"entity_id": i, "name": n or "", "count": cnt or 0} for i, n, cnt in rows]
+                if kind == "person":
+                    # roles, and how many issues each person wrote or drew (a stray cover or art credit on an
+                    # editor shouldn't put them ahead of the series' writer)
+                    roles, rank = {}, {}
+                    for i, r, n in c.execute("select entity_id, role, count(distinct issue_id) from cv_issue_credit "
+                                             "where kind = 'person' and role <> '' and issue_id in (" + issues + ") "
+                                             "group by entity_id, role", (comic_id,)):
+                        roles.setdefault(i, {})[r] = n
+                    for it in items:
+                        rs = roles.get(it["entity_id"], {})
+                        rank[it["entity_id"]] = (max([n for r, n in rs.items() if r in self.LEAD_ROLES] or [0]),
+                                                 max([n for r, n in rs.items() if r in self.MAIN_ROLES] or [0]))
+                        it["roles"] = sorted(rs, key=lambda r: (r not in self.MAIN_ROLES, -rs[r], r))
+                    items.sort(key=lambda it: (-rank[it["entity_id"]][0], -rank[it["entity_id"]][1], -it["count"],
+                                               it["name"].casefold(),
+                                               it["entity_id"]))
+                else:
+                    items.sort(key=lambda it: (-it["count"], it["name"].casefold(), it["entity_id"]))
+                out[key] = items[:top]
+            firsts = {}
+            for k, eid, name, iid, number, annual in c.execute(
+                    "select fa.kind, fa.entity_id, e.name, fa.issue_id, i.number, i.annual from cv_first_appearance fa "
+                    "join issues i on i.issue_id = fa.issue_id and i.comic_id = ? "
+                    "left join cv_entity e on e.kind = fa.kind and e.entity_id = fa.entity_id "
+                    "where not (i.annual = 1 and i.deleted = 1) order by i.annual, i.int_number", (comic_id,)):
+                firsts.setdefault((k, eid), {"kind": k, "entity_id": eid, "name": name or "", "issue_id": iid,
+                                             "number": number, "annual": bool(annual)})
+            out["firsts"] = list(firsts.values())
+            return out
+        return self._read(q)
+
+    _FIRSTS_TODO = ("select distinct entity_id from (select entity_id from cv_issue_credit where kind = :k "
+                    "union select entity_id from cv_volume_credit where kind = :k) "
+                    "where entity_id not in (select entity_id from cv_first_checked where kind = :k) "
+                    "and entity_id not in (select entity_id from cv_first_appearance where kind = :k "
+                    "and source = 'entity')")
+
+    def firsts_todo(self, kind: str) -> list:
+        """The characters, teams or arcs credited in the library whose first appearance hasn't been asked yet."""
+        return self._read(lambda c: sorted(r[0] for r in c.execute(self._FIRSTS_TODO, {"k": kind})))
+
+    def firsts_todo_count(self) -> int:
+        return self._read(lambda c: sum(c.execute("select count(*) from (" + self._FIRSTS_TODO + ")", {"k": k})
+                                        .fetchone()[0] for k in self.FIRST_KINDS))
+
+    def save_firsts(self, kind: str, asked: list, rows: list, now: float) -> None:
+        """Keep where these entities first appeared ({entity_id, name, first_issue_id}) and mark every id asked
+        as looked up, answered or not, so none is asked twice."""
+        def w(c):
+            self.touch_entities(c, [(kind, r["entity_id"], r.get("name")) for r in rows])
+            c.executemany("insert into cv_first_appearance (kind, entity_id, issue_id, source) values (?, ?, ?, 'entity') "
+                          "on conflict (kind, entity_id) do update set issue_id = excluded.issue_id, source = 'entity'",
+                          [(kind, str(r["entity_id"]), str(r["first_issue_id"])) for r in rows if r.get("first_issue_id")])
+            c.executemany("insert into cv_first_checked (kind, entity_id, checked_at) values (?, ?, ?) "
+                          "on conflict (kind, entity_id) do update set checked_at = excluded.checked_at",
+                          [(kind, str(i), now) for i in asked])
+        self._write(w)
+
     def search_names(self, q: str, kind: str, limit: int = 20) -> list:
         """Entities of this kind whose name contains q (any case, wildcards taken literally): names starting with
         q first, then the most issues in the library, then by name."""

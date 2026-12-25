@@ -96,6 +96,25 @@ export function stubLabel(stub) {
 
 export function creditLabel(c) { return `${c.name} (${c.count})`; }
 
+// the series page's tag bar: one row per kind with something in it, each tag linking to Explore
+const KIND_WORD = {person: "Person", character: "Character", team: "Team", arc: "Story arc"};
+export function tagRows(t) {
+  if (!t) return [];
+  const nm = (x) => x.name || "ComicVine " + x.entity_id;
+  const counted = (x, kind) => ({kind, id: x.entity_id, title: `In ${x.count} ${x.count === 1 ? "issue" : "issues"} of this series`});
+  const person = (x) => ({...counted(x, "person"),
+    text: (x.roles || []).length ? `${nm(x)} · ${x.roles.slice(0, 2).join(", ")} (${x.count})` : creditLabel({name: nm(x), count: x.count})});
+  const plain = (kind) => (x) => ({...counted(x, kind), text: creditLabel({name: nm(x), count: x.count})});
+  const first = (x) => {
+    const where = (x.annual ? "Annual #" : "#") + x.number;
+    return {kind: x.kind, id: x.entity_id, text: `${nm(x)} · ${where}`, title: `${KIND_WORD[x.kind] || "Entity"}, first appeared in ${where}`};
+  };
+  return [["Creators", t.people, person], ["Characters", t.characters, plain("character")], ["Teams", t.teams, plain("team")],
+          ["Story arcs", t.arcs, plain("arc")], ["First appearances", t.firsts, first]]
+    .filter(([, list]) => (list || []).length)
+    .map(([title, list, make]) => ({title, items: list.map(make)}));
+}
+
 export function statusLines(s) {
   const out = [];
   if (!s) return out;
@@ -116,5 +135,7 @@ export function statusLines(s) {
     if (n) parts.push(n === 1 ? "1 series has no ComicVine id" : `${n} series have no ComicVine id`);
     out.push("Series credits: " + parts.join(" · "));
   }
+  const f = s.firsts;
+  if (f) out.push(f.todo > 0 ? `First appearances: ${f.todo} characters, teams and arcs to look up` : "First appearances: all looked up");
   return out;
 }

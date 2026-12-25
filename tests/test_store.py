@@ -64,11 +64,11 @@ class TestStore(unittest.TestCase):
         c.close()
         c = store.open_db(p)
         try:
-            self.assertEqual(c.execute("pragma user_version").fetchone()[0], 11)
+            self.assertEqual(c.execute("pragma user_version").fetchone()[0], len(store.MIGRATIONS))
             self.assertEqual(c.execute("select fields_version from cv_issue_details").fetchone()[0], 1)
             names = {r[0] for r in c.execute("select name from sqlite_master where type='table'")}
             self.assertTrue({"cv_entity", "cv_entity_issue", "cv_issue_credit", "cv_volume_credit", "cv_volume_fetch",
-                             "cv_issue_stub", "cv_arc_issue", "cv_first_appearance"} <= names)
+                             "cv_issue_stub", "cv_arc_issue", "cv_first_appearance", "cv_first_checked"} <= names)
         finally:
             c.close()
 
