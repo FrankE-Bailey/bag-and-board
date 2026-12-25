@@ -125,6 +125,16 @@ class TestStore(unittest.TestCase):
         finally:
             c.close()
 
+    def test_migration_15_release_tables(self):
+        c = store.open_db(os.path.join(self.tmp.name, "app.db"))
+        try:
+            cols = {t: [r[1] for r in c.execute("pragma table_info(%s)" % t)] for t in ("cv_week", "cv_volume_publisher")}
+            self.assertEqual(cols["cv_week"], ["week", "json", "truncated", "fetched_at"])
+            self.assertEqual(cols["cv_volume_publisher"], ["volume_id", "publisher", "name", "start_year", "issues",
+                                                           "deck", "cover_url", "fetched_at"])
+        finally:
+            c.close()
+
     def test_reopen_is_idempotent(self):
         p = os.path.join(self.tmp.name, "app.db")
         store.open_db(p).close()

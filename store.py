@@ -136,6 +136,14 @@ MIGRATIONS = [
                       and f.annual = issues.annual and f.variant is null
                       and lower(replace(f.path, rtrim(f.path, replace(f.path, '\\', '')), '')) = lower(issues.location));
     """,
+    # 15: releases — ComicVine's week lists (past weeks kept) and the volumes they name, with their publisher.
+    """
+    create table cv_week (week text primary key, json text not null, truncated integer not null,
+                          fetched_at real not null);
+    create table cv_volume_publisher (volume_id text primary key, publisher text not null, name text,
+                                      start_year text, issues integer, deck text, cover_url text,
+                                      fetched_at real not null);
+    """,
 ]
 
 

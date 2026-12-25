@@ -311,6 +311,68 @@ class TestComicVineTopUp(CatalogueCase):
         self.assertEqual(self.cat.due_for_refresh(now=8 * 86400.0, today=TODAY, limit=10), ["A"])
 
 
+class TestReleaseCaches(CatalogueCase):
+    def test_week_cache_round_trip(self):
+        self.cat.save_week("2026-12-21", [{"issue_id": "1"}], True, 5.0)
+        self.assertEqual(self.cat.week_cached("2026-12-21"),
+                         {"issues": [{"issue_id": "1"}], "truncated": True, "fetched_at": 5.0})
+        self.assertIsNone(self.cat.week_cached("2026-12-28"))
+        self.cat.save_week("2026-12-21", [], False, 6.0)
+        self.assertEqual(self.cat.week_cached("2026-12-21")["fetched_at"], 6.0)
+
+    def test_publisher_none_not_cached(self):
+        v = dict(name="X", start_year="2020", issues=4, deck=None, cover_url=None)
+        self.cat.save_volumes([dict(v, volume_id="7", publisher=None), dict(v, volume_id="8", publisher="Image")], 1.0)
+        got = self.cat.volumes_cached(["7", "8", "9"])
+        self.assertEqual(list(got), ["8"])
+        self.assertEqual(got["8"], {"publisher": "Image", "name": "X", "start_year": "2020", "issues": 4,
+                                    "deck": None, "cover_url": None})
+
+    def test_add_cv_issues_without_marking_refreshed(self):
+        c = sqlite3.connect(self.cat.path)
+        c.execute("update series set cv_refreshed_at = 100 where comic_id = 'A'")
+        c.commit()
+        c.close()
+        self.assertEqual(self.cat.add_cv_issues("A", [cvi("n1", "50")], 999.0, mark_refreshed=False), 1)
+        c = sqlite3.connect(self.cat.path)
+        self.assertEqual(c.execute("select cv_refreshed_at from series where comic_id = 'A'").fetchone(), (100.0,))
+        c.close()
+
+    def test_catalogue_volume_ids(self):
+        self.assertEqual(self.cat.catalogue_volume_ids(), {"A", "B"})
+
+
+class TestWeekIssues(CatalogueCase):
+    def setUp(self):
+        super().setUp()
+        c = sqlite3.connect(self.cat.path)
+        rows = [("w0", "A", "10", "Wanted", "2026-12-20", "2026-12-20", 0),
+                ("w1", "A", "11", "Wanted", "2027-02-01", "2026-12-23", 0),
+                ("w2", "A", "12", "Wanted", "2027-03-01", "2026-12-28", 0),
+                ("w3", "A", "13", "Skipped", "2026-12-22", "0000-00-00", 0),
+                ("wb", "B", "3", "Wanted", "2026-12-24", "", 0),
+                ("wa", "A", "2", "Wanted", "2026-12-24", "", 1)]
+        c.executemany("insert into issues (issue_id, comic_id, series_name, number, int_number, status, issue_date, "
+                      "release_date, annual, deleted, cover_url, source) values (?, ?, 'S', ?, 0, ?, ?, ?, ?, 0, "
+                      "'https://cv/x.jpg', 'comicvine')", rows)
+        c.commit()
+        c.close()
+        self.cat.replace_files([dict(key="k1", path="q:\\x\\w1.cbz", comic_id="A", issue_id="w1", annual=0,
+                                     how="number", kind="digital", height=3000, size=1, grp=None, tags=[],
+                                     variant=None)], 1000.0)
+
+    def test_week_issues(self):
+        got = self.cat.week_issues("2026-12-21", "2026-12-27", "2026-12-22", True)
+        self.assertEqual([(i["publisher"], i["issue_id"], i["annual"], i["status"]) for i in got],
+                         [("Pub A", "w1", 0, "Have digital"), ("Pub A", "w3", 0, "Skipped"),
+                          ("Pub A", "wa", 1, "Not out yet"), ("Pub B", "wb", 0, "Not out yet")])
+        w1 = got[0]
+        self.assertEqual((w1["comic_id"], w1["number"], w1["date"], w1["cover_url"]),
+                         ("A", "11", "2026-12-23", "https://cv/x.jpg"))
+        self.assertEqual([i["issue_id"] for i in self.cat.week_issues("2026-12-21", "2026-12-27", "2026-12-22", False)],
+                         ["w1", "w3", "wb"])
+
+
 class TestRefresh(CatalogueCase):
     def setUp(self):
         super().setUp()

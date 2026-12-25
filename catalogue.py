@@ -177,9 +177,11 @@ class Catalogue:
 
     # ---------- ComicVine top-up ----------
 
-    def add_cv_issues(self, comic_id: str, issues: list, now: float) -> int:
+    def add_cv_issues(self, comic_id: str, issues: list, now: float, mark_refreshed: bool = True) -> int:
         """Add ComicVine's issues that the catalogue doesn't have yet (as Wanted), fill empty cover URLs, and
-        mark the series refreshed. Rows that are already there keep everything else. Returns how many were added."""
+        mark the series refreshed (unless mark_refreshed is False: the pull list adds a few issues without
+        putting off the series' own full check). Rows that are already there keep everything else. Returns how
+        many were added."""
         c = self._conn()
         try:
             c.execute("begin immediate")
@@ -203,7 +205,8 @@ class Catalogue:
                     # ComicVine's word wins: it lists an upcoming issue with a placeholder, then the real cover
                     c.execute("update issues set cover_url = ? where issue_id = ? and comic_id = ? and annual = 0",
                               (i["cover_url"], i["issue_id"], comic_id))
-            c.execute("update series set cv_refreshed_at = ?, cv_error = null where comic_id = ?", (now, comic_id))
+            if mark_refreshed:
+                c.execute("update series set cv_refreshed_at = ?, cv_error = null where comic_id = ?", (now, comic_id))
             c.execute("commit")
             return added
         except sqlite3.Error as e:
@@ -251,6 +254,49 @@ class Catalogue:
                         break
             return due
         return self._read(q)
+
+    # ---------- releases ----------
+
+    def save_week(self, week: str, issues: list, truncated: bool, now: float):
+        """ComicVine's issue list for the week starting `week` (a Monday), replacing any earlier copy."""
+        self._read(lambda c: c.execute(
+            "insert into cv_week (week, json, truncated, fetched_at) values (?, ?, ?, ?) on conflict(week) do update "
+            "set json = excluded.json, truncated = excluded.truncated, fetched_at = excluded.fetched_at",
+            (week, json.dumps(issues), 1 if truncated else 0, now)))
+
+    def week_cached(self, week: str):
+        """{"issues", "truncated", "fetched_at"} for a fetched week, or None."""
+        def q(c):
+            r = c.execute("select json, truncated, fetched_at from cv_week where week = ?", (week,)).fetchone()
+            return None if r is None else {"issues": json.loads(r[0]), "truncated": bool(r[1]), "fetched_at": r[2]}
+        return self._read(q)
+
+    VOLUME_KEEP = ("publisher", "name", "start_year", "issues", "deck", "cover_url")
+
+    def volumes_cached(self, ids: list) -> dict:
+        """volume_id -> its cached publisher and details, for the ids held."""
+        def q(c):
+            out = {}
+            ids_ = list(ids)
+            for i in range(0, len(ids_), 500):
+                chunk = ids_[i:i + 500]
+                for r in c.execute("select volume_id, %s from cv_volume_publisher where volume_id in (%s)"
+                                   % (", ".join(self.VOLUME_KEEP), ", ".join("?" * len(chunk))), chunk):
+                    out[r[0]] = dict(zip(self.VOLUME_KEEP, r[1:]))
+            return out
+        return self._read(q)
+
+    def save_volumes(self, rows: list, now: float):
+        """Volumes as ComicVine.volumes_by_ids gives them; one with no publisher is not kept, so it is asked again."""
+        keep = [r for r in rows if r.get("publisher")]
+        self._read(lambda c: c.executemany(
+            "insert or replace into cv_volume_publisher (volume_id, %s, fetched_at) values (?, ?, ?, ?, ?, ?, ?, ?)"
+            % ", ".join(self.VOLUME_KEEP),
+            [(str(r["volume_id"]),) + tuple(r.get(k) for k in self.VOLUME_KEEP) + (now,) for r in keep]))
+
+    def catalogue_volume_ids(self) -> set:
+        """Every series' ComicVine volume id (its comic_id)."""
+        return self._read(lambda c: {r[0] for r in c.execute("select comic_id from series")})
 
     def counts(self) -> dict:
         return self._read(lambda c: {"series": c.execute("select count(*) from series").fetchone()[0],
@@ -669,6 +715,34 @@ class Catalogue:
                 out.append(dict(comic_id=cid, name=name, year=year, publisher=pub, status=status,
                                 paused=status == PAUSED, skip_annuals=bool(skip), format=fmt, trades=trades,
                                 wanted=wanted.get(cid, 0), **n))
+            return out
+        return self._read(q)
+
+    def week_issues(self, mon: str, sun: str, today: str, annuals_on: bool) -> list:
+        """The catalogue's issues whose effective date (store date, else cover date) falls in [mon, sun], with the
+        series page's status words, sorted by publisher, series and number (issues before annuals)."""
+        def q(c):
+            from_disk = _indexed(c)
+            files = _files_by_issue(c, None)
+            out = []
+            for cid, iid, a, num, inum, status, loc, idate, rdate, cover, sname, pub in c.execute("""
+                    select i.comic_id, i.issue_id, i.annual, i.number, i.int_number, i.status, i.location,
+                           i.issue_date, i.release_date, i.cover_url, s.name, s.publisher
+                    from issues i join series s on s.comic_id = i.comic_id
+                    where i.deleted = 0 or i.annual = 0"""):
+                if a and not annuals_on:
+                    continue
+                d = _effective_date(rdate, idate)
+                if d is None or not mon <= d <= sun:
+                    continue
+                mine = files.get((cid, iid, a), ([], 0))[0]
+                out.append(dict(comic_id=cid, series=sname, publisher=pub, issue_id=iid, annual=a, number=num,
+                                date=d, cover_url=cover,
+                                status=_issue_status(status, loc, mine, d, today, from_disk), _n=inum or 0))
+            out.sort(key=lambda i: ((i["publisher"] or "").lower(), (i["series"] or "").lower(), i["annual"],
+                                    i["_n"], str(i["number"])))
+            for i in out:
+                del i["_n"]
             return out
         return self._read(q)
 
