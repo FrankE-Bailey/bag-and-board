@@ -114,8 +114,9 @@ class EasynewsSource:
 
     def _hits(self, reply):
         farm, port = str(reply.get("dlFarm") or ""), str(reply.get("dlPort") or "")
+        sid = str(reply.get("sid") or "")
         out = []
-        for d in reply.get("data") or []:
+        for n, d in enumerate(reply.get("data") or []):
             if not isinstance(d, dict) or d.get("passwd") or d.get("virus"):
                 continue
             h, ext, name = str(d.get("0") or ""), str(d.get("2") or "").lower(), str(d.get("10") or "")
@@ -126,8 +127,11 @@ class EasynewsSource:
             except (TypeError, ValueError):
                 size = 0
             fname = safe_name(name + ext)
-            link = "%s/%s/%s/%s%s/%s" % (DOWNLOAD_BASE, urllib.parse.quote(farm, safe=""), urllib.parse.quote(port, safe=""),
-                                         h, ext, urllib.parse.quote(fname))
+            # the site's own link shape: /dl/farm/port/hash.ext/name, signed with the search's sid and the item's sig
+            link = "%s/dl/%s/%s/%s%s/%s" % (DOWNLOAD_BASE, urllib.parse.quote(farm, safe=""),
+                                            urllib.parse.quote(port, safe=""), h, ext, urllib.parse.quote(fname))
+            if sid and d.get("sig"):
+                link += "?" + urllib.parse.urlencode({"sid": "%s:%d" % (sid, n), "sig": str(d["sig"])})
             out.append(Hit("easynews", h, fname, size, key=h, link=link))
         return out
 

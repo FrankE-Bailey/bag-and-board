@@ -17,8 +17,11 @@ def item(h, name, ext=".cbz", size=1000, **kw):
     return d
 
 
-def reply(items, farm="dl-farm", port="443"):
-    return json.dumps({"dlFarm": farm, "dlPort": port, "data": items}).encode()
+def reply(items, farm="dl-farm", port="443", sid=None):
+    d = {"dlFarm": farm, "dlPort": port, "data": items}
+    if sid is not None:
+        d["sid"] = sid
+    return json.dumps(d).encode()
 
 
 class FakeHttp:
@@ -67,8 +70,16 @@ class TestEasynewsSearch(unittest.TestCase):
         h = b.hits[0]
         self.assertEqual((h.source, h.id, h.name, h.size, h.key, h.rid),
                          ("easynews", "abc123", "Batman 402 (1986) (digital).cbz", 31000000, "abc123", "easynews:abc123"))
-        self.assertEqual(h.link, "https://members.easynews.com/farm7/8080/abc123.cbz/"
+        self.assertEqual(h.link, "https://members.easynews.com/dl/farm7/8080/abc123.cbz/"
                                  + urllib.parse.quote("Batman 402 (1986) (digital).cbz"))
+
+    def test_links_are_signed_like_the_site(self):
+        # the site's own links (checked 2026-12-25): /dl/farm/port/hash.ext/name?sid=<reply sid>:<n>&sig=<item sig>
+        src, _, _, _ = make([(200, {}, reply([item("aa1", "One", sig="s|1"), item("bb2", "Two", sig="s+2")],
+                                             farm="fra", port="448", sid="f00d"))])
+        one, two = src.search("x", 200, lambda: False).hits
+        self.assertEqual(one.link, "https://members.easynews.com/dl/fra/448/aa1.cbz/One.cbz?sid=f00d%3A0&sig=s%7C1")
+        self.assertEqual(two.link, "https://members.easynews.com/dl/fra/448/bb2.cbz/Two.cbz?sid=f00d%3A1&sig=s%2B2")
 
     def test_hostile_names_are_made_safe(self):
         src, _, _, _ = make([(200, {}, reply([item("h1", "..\\..\\evil: a*b?\"<x>|/y")]))])
