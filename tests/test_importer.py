@@ -46,6 +46,19 @@ class TestGuess(unittest.TestCase):
         g = importer.guess("Q:\\Comics\\DC\\Batman\\V2016", files("001.cbz", folder="Q:\\Comics\\DC\\Batman\\V2016"))
         self.assertEqual((g["name"], g["year"]), ("Batman", "2016"))
 
+    def test_trade_files_agree_once_vol_and_tpb_come_off(self):
+        f = "Q:\\Comics\\Wildstorm\\Planetary\\Trade Paperbacks"
+        fs = files(*["Planetary Vol %d TPB (%d) (Digital) (DR & Quinch-Empire).cbr" % (n, y)
+                     for n, y in ((1, 2000), (2, 2001), (3, 2004), (4, 2010))], folder=f)
+        g = importer.guess(f, fs)
+        self.assertEqual((g["name"], g["year"], g["collected"]), ("Planetary", "2000", True))
+
+    def test_generic_folder_names_use_the_parent(self):
+        for leaf in ("Trade Paperbacks", "TPB", "Annuals", "new", "Misc"):
+            f = "Q:\\Comics\\Wildstorm\\Planetary\\" + leaf
+            g = importer.guess(f, files("a.cbz", "b.cbz", folder=f))
+            self.assertEqual(g["name"], "Planetary", leaf)
+
     def test_fingerprint_changes_with_files(self):
         a = files("Saga 001.cbz", "Saga 002.cbz")
         self.assertEqual(importer.fingerprint(a), importer.fingerprint(list(reversed(a))))

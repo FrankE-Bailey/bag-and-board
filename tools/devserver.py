@@ -263,12 +263,52 @@ def main():
     rel = releases_mod.Releases(cat, DevWeekCV(mine[0] if mine else None), activity.FEED, cfg.annuals_on)
     for week in (releases_mod.week_of(datetime.date.today().isoformat()),):
         rel.fetch(week)  # the made-up week, cached in the copy; no thread, so ComicVine is never asked
+    # import over the copy: a made-up ComicVine, never automatic, and Import from... copies into a scratch library
+    import importer as importer_mod
+    from unmatched import UnmatchedFolders
+    import_root = os.path.join(scratch, "import-lib")
+    os.makedirs(import_root, exist_ok=True)
+    dev_cv = DevImportCV()
+    imp = importer_mod.Importer(cat, dev_cv, lib, journal, UnmatchedFolders(lib, cat, editor, dev_cv, lambda: (import_root,)),
+                                lambda: (import_root,), activity.FEED, auto_fn=lambda: False)
+    if journal is not None:
+        journal.unimport, journal.check_undo = imp.unimport, imp.check_undo
+    imp.after_pass()
+    imp.start()
     srv = server.make_server(cfg, Air(), runner, dl, port=port, library=lib, catalogue=cat, covers=cov,
                              cv=cv, open_file=lambda p: activity.FEED.add("library", "dev server: would open %s" % p),
                              sources=srcs, filer=filer, journal=journal, editor=editor, backup=backup, details=details,
-                             explore=exp, vpass=vpass, releases=rel)
+                             explore=exp, vpass=vpass, releases=rel, importer=imp)
     print("dev server on http://127.0.0.1:%d (catalogue copy %s)" % (port, copy), flush=True)
     srv.serve_forever()
+
+
+class DevImportCV:
+    """A made-up ComicVine for Import: any name is a 60-issue volume from 2000 and a 6-issue one from 1990."""
+    api_key = "dev"
+
+    def _vols(self, name):
+        import hashlib
+        h = hashlib.sha1(name.lower().encode("utf-8")).hexdigest()[:8]
+        return [{"volume_id": "dev-imp-%s-a" % h, "name": name, "start_year": "2000", "publisher": "Dev Comics",
+                 "issues": 60, "cover_url": None, "deck": None},
+                {"volume_id": "dev-imp-%s-b" % h, "name": name, "start_year": "1990", "publisher": "Other Press",
+                 "issues": 6, "cover_url": None, "deck": None}]
+
+    def search_volumes(self, name, limit=20, priority="user"):
+        self._names = getattr(self, "_names", {})
+        vols = self._vols(name)
+        for v in vols:
+            self._names[v["volume_id"]] = v
+        return vols
+
+    def volume(self, vid, priority="user"):
+        return dict(self._names[vid])
+
+    def volume_issues(self, vid, priority="user"):
+        n = self._names[vid]["issues"]
+        return [{"issue_id": "%s-%d" % (vid, i), "number": str(i), "cover_date": "2000-01-01", "store_date": None,
+                 "cover_url": None, "name": None} for i in range(1, n + 1)]
 
 
 class DevWeekCV:

@@ -25,8 +25,8 @@ Builds out section 5 of `2026-12-24-mylar-parity-core-design.md` on top of the U
   explains (`link`, `files`, `rematch`) need no ComicVine lookup.
 - One worker thread, one folder at a time, ComicVine priority `import`. Busy: the folder stays queued and the
   worker waits 10 minutes. An error is kept with the guess and tried again after 24 h or when the folder changes.
-- **Guess:** name = the most common series name parsed from the file names when at least half the files agree,
-  else the folder's own name (`folder_identity`, so "V2016" folders use the parent) with "(Digital)",
+- **Guess:** name = the most common series name parsed from the file names (with "Vol 2", "TPB", "HC" taken off) when more than half the files agree,
+  else the folder's own name (`folder_identity`, so "V2016" folders, and generic ones like "Trade Paperbacks", "Annuals" or "new", use the parent) with "(Digital)",
   "[...]", "Vol 2", "V2016", "(2016)" removed; year = the earliest parsed year, else the folder's year; highest
   issue number; whether the files look like collected books (marked trade volumes).
 - **Score** each ComicVine result: exact normalised name +40; start year exact +35, within 1 +30; ComicVine issue
@@ -54,7 +54,7 @@ Builds out section 5 of `2026-12-24-mylar-parity-core-design.md` on top of the U
 ## 3. Undo
 
 - Undoing an `import` entry removes the series: `Catalogue.remove_series(comic_id)` deletes the series, its issues,
-  hand matches, search history, trades rows and tag-later rows in one transaction; the folder is re-matched so
+  hand matches, search history and trades rows in one transaction; the folder is re-matched so
   its files show as unmatched again. Files are never touched.
 - Refused, with the reason, before anything changes: when a file has been filed into the series since (a later
   `file` batch moved something into its folder), or when any of its issues is in the download pipeline.

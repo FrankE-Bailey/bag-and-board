@@ -27,6 +27,12 @@ log = logging.getLogger(__name__)
 _SCENE = re.compile(r"\[[^\]]*\]|\((?:digital|webrip|c2c|f|ctc|\d{4}|[^)]*-empire|[^)]*scans?)\)", re.I)
 _VOL = re.compile(r"\b(?:vol(?:ume)?\.?\s*\d+|v\d{1,4})\s*$", re.I)
 _COLLECTED = ("trade", "gn", "hc")
+# a file's series name with its book number or edition taken off, so "Planetary Vol 2 TPB" counts as Planetary
+_BOOK_TAIL = re.compile(r"\s+(?:vol(?:ume)?\.?\s*\d+|v\d{1,3}|book\s*\d+|tpb|hc|gn|omnibus)\b.*$", re.I)
+# folder names that say what's in them, not which series: the folder above names the series
+_GENERIC = {"trade paperbacks", "trades", "tpb", "tpbs", "collected", "collections", "collected editions",
+            "hardcovers", "hc", "graphic novels", "gn", "omnibus", "annuals", "specials", "one-shots", "one shots",
+            "oneshots", "extras", "misc", "other", "others", "new", "unsorted", "various", "issues", "singles"}
 
 SURE_SCORE, SURE_LEAD, SURE_SHARE, LIKELY_SCORE = 80, 15, 0.8, 60
 BUSY_WAIT = 600.0  # ComicVine over budget: the queue waits this long
@@ -51,16 +57,20 @@ def fingerprint(files: list) -> str:
 def guess(folder: str, files: list) -> dict:
     """What a folder probably is: {"name", "year", "highest", "count", "collected", "above"}.
 
-    name: the series name most files carry, when at least half agree; else the folder's own name, cleaned.
+    name: the series name most files carry, when more than half agree; else the folder's own name, cleaned.
     year: the earliest year in the file names, else the folder's. above: the folder names over it, lowercased, for
     matching a publisher."""
     own, folder_year, _ = folder_identity(folder)
+    parts = [p for p in re.split(r"[\\/]+", folder) if p and not re.fullmatch(r"[A-Za-z]:", p)]
+    if clean_name(own).lower() in _GENERIC and len(parts) > 1:
+        own, folder_year2, _ = folder_identity(os.path.dirname(folder.rstrip("\\/")))
+        folder_year = folder_year or folder_year2
     raw, years, numbers, trade_marks = collections.Counter(), [], [], 0
     for f in files:
         base = os.path.basename(f["path"])
         p = _parse(base)
         if p and p.series:
-            raw[p.series.strip()] += 1
+            raw[_BOOK_TAIL.sub("", p.series.strip()).strip() or p.series.strip()] += 1
         if p and p.year:
             years.append(int(p.year))
         if p and p.issue:
@@ -77,9 +87,8 @@ def guess(folder: str, files: list) -> dict:
     name = clean_name(own)
     if by_norm:
         top, n = by_norm.most_common(1)[0]
-        if files and n * 2 >= len(files):
+        if files and n * 2 > len(files):
             name = max((r for r in raw if _norm(r) == top), key=lambda r: raw[r])
-    parts = [p for p in re.split(r"[\\/]+", folder) if p and not re.fullmatch(r"[A-Za-z]:", p)]
     year = str(min(years)) if years else folder_year
     return {"name": name, "year": year, "highest": max(numbers) if numbers else 0, "count": len(files),
             "collected": bool(files) and trade_marks * 2 > len(files), "above": {p.lower() for p in parts[:-1]}}
@@ -529,8 +538,14 @@ class Importer:
         if left:
             raise ImportError_(409, "%d file%s in %s weren't copied; its originals stay" % (
                 len(left), "" if len(left) == 1 else "s", folder))
+        done = 0
         for src, _ in copies:
-            self.journal.recycle(batch, src)
+            try:
+                self.journal.recycle(batch, src)
+            except Exception as e:  # noqa: BLE001 - the Recycle Bin's own failures: say which, keep the rest
+                raise ImportError_(502, "Sent %d to the Recycle Bin, then %s failed: %s" % (
+                    done, os.path.basename(src), e))
+            done += 1
         self.feed.add("catalogue", "Sent %d original%s from %s to the Recycle Bin" % (
-            len(copies), "" if len(copies) == 1 else "s", folder))
-        return {"recycled": len(copies)}
+            done, "" if done == 1 else "s", folder))
+        return {"recycled": done}

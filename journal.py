@@ -287,7 +287,7 @@ class Journal:
                     continue
                 try:
                     self._bin(dst)
-                except OSError as e:
+                except Exception as e:  # noqa: BLE001 - the Recycle Bin's own failures too; the rest still undo
                     problems.append("Couldn't remove the copy %s: %s" % (dst, e))
             elif op == "import":
                 if self.unimport is None:
