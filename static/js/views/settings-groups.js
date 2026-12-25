@@ -1,0 +1,342 @@
+// The Settings page's six groups. Each builder edits ctx.D (the draft) and calls ctx.changed(); the page's one Save bar
+// sends what changed. Buttons that do something rather than change a setting (Test, Back up now, series credits) act at once.
+import {el, api} from "../core.js";
+import {FIELD_NAMES} from "../fields.js";
+import {TYPE_NAMES, SOURCE_NAMES, describe, checkRule} from "../rules.js";
+import {estimateText} from "../filing.js";
+import {statusLines} from "../explore.js";
+import {href} from "../route.js";
+import {lines} from "../settings-model.js";
+
+const clone = (x) => JSON.parse(JSON.stringify(x));
+
+/* ---------- small parts ---------- */
+const field = (label, input) => el("label", {class: "field"}, el("span", {class: "small", text: label}), input);
+const card = (title, hint, ...kids) => el("div", {class: "setting card-box"},
+  title ? el("h3", {}, ...[].concat(title)) : null, hint ? el("div", {class: "muted small", text: hint}) : null, ...kids);
+const pill = (v) => el("span", {class: "pill " + (v === "ok" ? "ok" : v === "off" || v === "not set" ? "" : "bad"), text: v});
+
+// a secret input: blank keeps what the server has; "clear" sends "" to remove it
+function secret(ctx, label, state) {
+  const input = el("input", {type: "password", autocomplete: "new-password", "aria-label": label, value: state.typed || null,
+    placeholder: state.set && !state.clear ? "set — leave blank to keep" : state.clear ? "will be cleared" : "not set"});
+  input.addEventListener("input", () => { state.typed = input.value; ctx.changed(); });
+  const clear = state.set ? el("button", {type: "button", class: "linkish small", text: state.clear ? "undo clear" : "clear",
+    onclick: () => { state.clear = !state.clear; state.typed = ""; ctx.draw(); }}) : null;
+  return el("span", {class: "secret"}, input, clear);
+}
+const secretOut = (st) => (st.typed ? st.typed : st.clear ? "" : undefined);
+
+function textInput(ctx, label, value, set, type = "text", cls) {
+  const i = el("input", {type, value: value || "", "aria-label": label, class: cls || "", spellcheck: "false"});
+  i.addEventListener("input", () => { set(i.value); ctx.changed(); });
+  return field(label, i);
+}
+function checkbox(ctx, checked, set, text) {
+  const c = el("input", {type: "checkbox"});
+  c.checked = !!checked;
+  c.addEventListener("change", () => { set(c.checked); ctx.changed(); });
+  return el("label", {class: "small check"}, c, el("span", {text: " " + text}));
+}
+
+/* ---------- sources (kept by /api/settings/sources) ---------- */
+export function takeSources(ctx, r) {
+  const d = clone(r);
+  const st = (s) => ({set: !!(s && s.set), clear: false, typed: ""});
+  d.easynews.pwState = st(r.easynews.password); delete d.easynews.password;
+  d.usenet.sab.keyState = st(r.usenet.sab.key); delete d.usenet.sab.key;
+  d.usenet.indexers = r.usenet.indexers.map(i => ({name: i.name, was: i.name, url: i.url, enabled: i.enabled, keyState: st(i.key)}));
+  for (const n of Object.keys(SOURCE_NAMES)) d[n].name = n;
+  ctx.SRC = {raw: r, draft: d, statuses: r.statuses, indexers: r.indexers || {}};
+  ctx.SRC.saved = JSON.stringify(sourcesBody(ctx));
+}
+export function sourcesBody(ctx) {
+  const d = ctx.SRC.draft;
+  return {
+    dc: {enabled: d.dc.enabled},
+    easynews: {enabled: d.easynews.enabled, user: d.easynews.user, password: secretOut(d.easynews.pwState)},
+    usenet: {enabled: d.usenet.enabled,
+      indexers: d.usenet.indexers.map(i => ({name: i.name, was: i.was, url: i.url, enabled: i.enabled, key: secretOut(i.keyState)})),
+      sab: {url: d.usenet.sab.url, category: d.usenet.sab.category, key: secretOut(d.usenet.sab.keyState)}},
+    getcomics: {enabled: d.getcomics.enabled},
+  };
+}
+
+function tester(name) {
+  const out = el("span", {class: "small muted"});
+  const btn = el("button", {type: "button", text: "Test", title: "Searches the saved settings once for “Batman”", onclick: async () => {
+    btn.disabled = true; out.textContent = "testing…"; out.className = "small muted";
+    try { const t = await api("/api/sources/" + name + "/test", {}); out.textContent = (t.ok ? "✓ " : "✗ ") + t.message; out.className = "small " + (t.ok ? "ok" : "bad"); }
+    catch (e) { out.textContent = "✗ " + e.message; out.className = "small bad"; }
+    btn.disabled = false;
+  }});
+  return el("div", {class: "test"}, btn, " ", out);
+}
+
+function sourceCard(ctx, name, title, hint, ...rows) {
+  const src = ctx.SRC.draft[name];
+  return card([el("span", {text: title + " "}), pill(ctx.SRC.statuses[name])], hint,
+    checkbox(ctx, src.enabled, (v) => { src.enabled = v; }, "Search it"), ...rows, tester(name));
+}
+
+function indexerRows(ctx) {
+  const us = ctx.SRC.draft.usenet;
+  const list = el("div", {class: "indexers"});
+  us.indexers.forEach((ix, n) => {
+    const st = ctx.SRC.indexers[ix.was || ix.name];
+    list.append(el("div", {class: "indexer"},
+      textInput(ctx, "Name", ix.name, v => { ix.name = v; }), textInput(ctx, "Address", ix.url, v => { ix.url = v; }, "url"),
+      field("API key", secret(ctx, "API key for " + (ix.name || "this indexer"), ix.keyState)),
+      el("div", {class: "acts-inline"},
+        checkbox(ctx, ix.enabled, (v) => { ix.enabled = v; }, "Use it"),
+        st ? pill(st) : null,
+        el("button", {type: "button", text: "Remove", "aria-label": "Remove " + (ix.name || "this indexer"),
+          onclick: () => { us.indexers.splice(n, 1); ctx.draw(); }}))));
+  });
+  if (!us.indexers.length) list.append(el("div", {class: "muted small", text: "No indexers yet."}));
+  return el("div", {}, list, el("div", {class: "acts-inline"},
+    el("button", {type: "button", text: "Add indexer", onclick: () => {
+      us.indexers.push({name: "", url: "", enabled: true, keyState: {set: false, clear: false, typed: ""}}); ctx.draw();
+    }})));
+}
+
+/* ---------- 1. Connections ---------- */
+const CV_FROM = {settings: "saved here", app: "from this app's config.ini"};
+function cvKeyCard(ctx) {
+  const S = ctx.S, CV = ctx.CV;
+  CV.set = !!S.comicvine;
+  return card([el("span", {text: "ComicVine "}), pill(S.comicvine ? "ok" : "not set")],
+    S.comicvine ? "Key in use: " + (CV_FROM[S.comicvine_from] || "set") + "."
+      : "Searching ComicVine, adding series and Releases need a key.",
+    field("API key", secret(ctx, "ComicVine API key", CV)),
+    el("div", {class: "muted small", text: "Your key is on comicvine.gamespot.com/api while signed in."}));
+}
+
+export function connections(ctx) {
+  if (!ctx.SRC) return [cvKeyCard(ctx), el("div", {class: "muted small", text: "Sources aren't available."})];
+  const d = ctx.SRC.draft;
+  return [
+    el("div", {class: "cards"},
+      cvKeyCard(ctx),
+      sourceCard(ctx, "dc", "DC hubs", "Through AirDC++ (its address and login are in config.ini)."),
+      sourceCard(ctx, "easynews", "Easynews", "Searches Easynews and downloads over HTTPS, two at a time, resuming if cut off.",
+        textInput(ctx, "Username", d.easynews.user, v => { d.easynews.user = v; }),
+        field("Password", secret(ctx, "Easynews password", d.easynews.pwState))),
+      sourceCard(ctx, "usenet", "Usenet indexers", "Newznab indexers to search; SABnzbd (next) downloads what they find.",
+        indexerRows(ctx)),
+      card("SABnzbd", "Downloads usenet results. Give the app a SABnzbd category of its own.",
+        textInput(ctx, "Address", d.usenet.sab.url, v => { d.usenet.sab.url = v; }, "url"),
+        field("API key", secret(ctx, "SABnzbd API key", d.usenet.sab.keyState)),
+        textInput(ctx, "Category", d.usenet.sab.category, v => { d.usenet.sab.category = v; })),
+      sourceCard(ctx, "getcomics", "GetComics", "Searches getcomics.org and downloads directly from its servers (Pixeldrain as the last mirror). A pack fills every wanted issue of the search it covers. No login.")),
+  ];
+}
+
+/* ---------- 2. Searching ---------- */
+export function searching(ctx) {
+  const rules = ctx.D.rules;
+  const list = el("div", {class: "rules"});
+  rules.forEach((r, n) => {
+    const preview = el("span", {class: "muted small", text: describe(r)});
+    const redo = () => { preview.textContent = checkRule(r) || describe(r); preview.className = "small " + (checkRule(r) ? "bad" : "muted"); ctx.changed(); };
+    const label = el("input", {type: "text", value: r.label, "aria-label": "Rule label"});
+    label.addEventListener("input", () => { r.label = label.value; redo(); });
+    const type = el("select", {"aria-label": "Rule type"}, ...ctx.S.rule_types.map(t => el("option", {value: t, text: TYPE_NAMES[t] || t, selected: t === r.type})));
+    const value = r.type === "source"
+      ? el("select", {"aria-label": "Source"}, ...Object.entries(SOURCE_NAMES).map(([k, v]) => el("option", {value: k, text: v, selected: k === r.value})))
+      : el("input", {type: "text", value: r.value, "aria-label": "Rule value", placeholder: r.type === "size" ? "e.g. 20-200, 20- or -5" : ""});
+    value.addEventListener(value.tagName === "SELECT" ? "change" : "input", () => { r.value = value.value; redo(); });
+    type.addEventListener("change", () => { r.type = type.value; if (r.type === "source") r.value = "dc"; ctx.draw(); });
+    const score = el("input", {type: "number", step: "1", min: "-100", max: "100", value: String(r.score), "aria-label": "Points", class: "score"});
+    score.addEventListener("input", () => { r.score = score.value === "" ? NaN : Number(score.value); redo(); });
+    list.append(el("div", {class: "rule"}, label, type, value, score,
+      el("button", {type: "button", text: "Remove", "aria-label": "Remove rule " + r.label, onclick: () => { rules.splice(n, 1); ctx.draw(); }}), preview));
+  });
+  if (!rules.length) list.append(el("div", {class: "muted small", text: "No rules: the largest file wins."}));
+  const on = ctx.SRC ? Object.keys(SOURCE_NAMES).filter((n) => ctx.SRC.draft[n] && ctx.SRC.draft[n].enabled).map((n) => SOURCE_NAMES[n]) : [];
+  return [
+    el("div", {class: "muted small"}, "Every search asks all the sources that are on, at once: ",
+      el("strong", {text: on.length ? on.join(", ") : "none"}), " (",
+      el("a", {href: href("settings", {group: "connections"}), text: "change in Connections"}), ")."),
+    card("Picking the best result",
+      "Every matching result scores the points of each rule it meets. The highest total is the pick (★); ties go to the larger file, then the better match. Trades are never the pick.",
+      list,
+      el("div", {class: "acts"},
+        el("button", {type: "button", text: "Add rule", onclick: () => { rules.push({label: "", type: "contains", value: "", score: 5}); ctx.draw(); }}))),
+  ];
+}
+export const searchingProblem = (ctx) => ctx.D.rules.map(checkRule).find(Boolean) || null;
+
+/* ---------- 3. Library ---------- */
+function namingCard(ctx) {
+  const D = ctx.D;
+  const input = el("input", {type: "text", value: D.naming, "aria-label": "Naming template", class: "wide", spellcheck: "false"});
+  const preview = el("div", {class: "small muted"});
+  let timer = null, asked = 0;
+  async function show() {
+    const mine = ++asked;
+    try {
+      const r = await api("/api/naming/preview", {template: input.value});
+      if (mine !== asked) return;
+      preview.className = "small";
+      preview.textContent = r.old ? r.old + "  →  " + r.new : "No file in the library to preview with yet.";
+    } catch (e) { if (mine === asked) { preview.className = "small bad"; preview.textContent = e.message; } }
+  }
+  input.addEventListener("input", () => { D.naming = input.value; ctx.changed(); clearTimeout(timer); timer = setTimeout(show, 400); });
+  show();
+  return card("File names",
+    "How the app names the files it files, and what Rename files offers. Fields: {series} {number} {year} {cover_date} {tags} {group} {height} {source} {size}. An empty field drops out with its brackets.",
+    input, preview,
+    el("div", {class: "acts"}, el("button", {type: "button", text: "Reset to default", onclick: () => {
+      input.value = D.naming = ctx.S.naming_default; ctx.changed(); show();
+    }})));
+}
+
+function variantFolders(ctx) {
+  const D = ctx.D;
+  D.variant_sources = D.variant_sources || [];
+  const rows = D.variant_sources;
+  return card("Collect variants from",
+    "Folders outside your series where the Variants page looks for variant covers.",
+    ...rows.map((v, n) => el("div", {class: "vsrc"},
+      el("input", {type: "text", value: v, class: "wide", spellcheck: "false", "aria-label": "Folder " + (n + 1),
+        oninput: (e) => { rows[n] = e.target.value; ctx.changed(); }}),
+      el("button", {type: "button", text: "Remove", onclick: () => { rows.splice(n, 1); ctx.draw(); }}))),
+    rows.length ? null : el("div", {class: "muted small", text: "None."}),
+    el("div", {class: "acts"}, el("button", {type: "button", text: "Add folder", onclick: () => { rows.push(""); ctx.draw(); }})));
+}
+
+export function library(ctx) {
+  const S = ctx.S, D = ctx.D;
+  return [
+    card("Library folders", "Where your comics are. Set in config.ini (library_roots); restart the app after changing them.",
+      ...(S.library_roots.length ? S.library_roots.map((r) => el("div", {class: "path", text: r})) : [el("div", {class: "muted small", text: "None yet."})])),
+    namingCard(ctx),
+    card("Import", null,
+      checkbox(ctx, D.import_auto !== false, (v) => { D.import_auto = v; },
+        "Add a new library folder by itself when ComicVine's match is sure (its missing issues Skipped; undo in Filing history)")),
+    variantFolders(ctx),
+  ];
+}
+
+/* ---------- 4. ComicVine ---------- */
+function detailsCard(ctx) {
+  const D = ctx.D;
+  const state = el("div", {class: "small muted", text: "…"});
+  api("/api/metadata").then(d => {
+    state.textContent = !d.comicvine ? "Needs a ComicVine key (in Connections)."
+      : d.total === d.fetched ? `All ${d.total} issues in your library have their details.`
+      : `${d.fetched} of ${d.total} issues in your library have their details; the rest take ${estimateText(d.estimate_hours)} in the background.`;
+  }).catch(e => { state.textContent = e.message; });
+  const budget = el("div", {});
+  const passBtn = el("button", {type: "button", text: "Start series credits", hidden: true});
+  const firstsBtn = el("button", {type: "button", text: "Look up first appearances", hidden: true,
+    title: "Asks ComicVine where each character, team and story arc in the library first appeared, 100 per request"});
+  const firstsLine = el("span", {class: "small muted"});
+  let running = false;
+  const show = (s) => {
+    budget.replaceChildren(...statusLines(s).map((t) => el("div", {class: "small", text: t})));
+    if (s && s.volume_pass) { running = !!s.volume_pass.running; passBtn.textContent = running ? "Pause series credits" : "Start series credits"; passBtn.disabled = false; passBtn.hidden = false; }
+    else { passBtn.hidden = true; budget.append(el("div", {class: "small muted", text: "Series credits aren't available in this setup."})); }
+    firstsBtn.hidden = !(s && s.firsts && s.firsts.todo > 0);
+  };
+  const refreshStatus = () => {  // a newer call (or a redraw) retires this one: only the latest chain updates and re-arms
+    clearTimeout(ctx.statusTimer);
+    const mine = ++ctx.statusGen, live = () => !ctx.gone && mine === ctx.statusGen;
+    api("/api/explore/status").then((s) => { if (live()) show(s); }).catch((e) => { if (live()) budget.replaceChildren(el("div", {class: "small muted", text: e.message})); })
+      .finally(() => { if (live()) ctx.statusTimer = setTimeout(refreshStatus, 30000); });
+  };
+  passBtn.onclick = async () => {
+    passBtn.disabled = true;
+    try { await api("/api/explore/volume-pass", {run: !running}); ctx.say("series credits " + (running ? "paused" : "started")); }
+    catch (e) { ctx.say(e.message); }
+    refreshStatus();
+  };
+  firstsBtn.onclick = async () => {
+    firstsBtn.disabled = true; firstsLine.textContent = "Starting…";
+    let job;
+    try { job = (await api("/api/explore/firsts/fill", {})).job; }
+    catch (e) { firstsLine.textContent = e.message; firstsBtn.disabled = false; return; }
+    const tick = async () => {
+      let j;
+      try { j = await api("/api/jobs/" + encodeURIComponent(job)); }
+      catch (e) { firstsLine.textContent = e.message; firstsBtn.disabled = false; return; }
+      if (ctx.gone) return;
+      if (j.state === "done") {
+        firstsLine.textContent = `Looked up ${j.result.checked}; ${j.result.found} first appearances found`;
+        firstsBtn.disabled = false; return refreshStatus();
+      }
+      if (j.state === "failed") { firstsLine.textContent = j.message || "That didn't work."; firstsBtn.disabled = false; return; }
+      firstsLine.textContent = j.state === "waiting" && j.message ? j.message : "Looking up first appearances…";
+      setTimeout(tick, 3000);
+    };
+    tick();
+  };
+  refreshStatus();
+  return card("Issue details",
+    "Writers, artists, characters, teams, story arcs and summaries for every issue, kept in the app's own database. Comic files are never changed: on the DC++ hubs an altered file is a repack.",
+    checkbox(ctx, D.fetch_details, (v) => { D.fetch_details = v; }, "Fetch them for queued downloads and, in the background, for the library"),
+    state, budget, el("div", {class: "acts-inline"}, passBtn, firstsBtn, firstsLine));
+}
+
+export function comicvine(ctx) {
+  const D = ctx.D;
+  const box = el("textarea", {rows: "5", class: "wide", spellcheck: "false", "aria-label": "Hidden publishers, one per line"});
+  box.value = (D.releases_hidden_publishers || []).join("\n");
+  box.addEventListener("input", () => { D.releases_hidden_publishers = lines(box.value); ctx.changed(); });
+  return [
+    detailsCard(ctx),
+    card("Releases: publishers left out", "Left out of New on ComicVine, one per line. Your own series always show.", box),
+  ];
+}
+
+/* ---------- 5. Display ---------- */
+function picker(ctx, key, title, hint) {
+  const chosen = ctx.D.display[key];
+  const list = el("ol", {class: "picks"});
+  chosen.forEach((f, n) => {
+    const move = (d) => { const k = n + d; [chosen[n], chosen[k]] = [chosen[k], chosen[n]]; ctx.draw(); };
+    list.append(el("li", {},
+      el("span", {text: FIELD_NAMES[f] || f}),
+      el("span", {class: "right"},
+        el("button", {type: "button", "aria-label": "Move " + FIELD_NAMES[f] + " up", text: "↑", disabled: n === 0, onclick: () => move(-1)}),
+        el("button", {type: "button", "aria-label": "Move " + FIELD_NAMES[f] + " down", text: "↓", disabled: n === chosen.length - 1, onclick: () => move(1)}),
+        el("button", {type: "button", "aria-label": "Remove " + FIELD_NAMES[f], text: "Remove", onclick: () => { chosen.splice(n, 1); ctx.draw(); }}))));
+  });
+  if (!chosen.length) list.append(el("li", {class: "muted", text: "Nothing: only the badges and buttons show."}));
+  const unused = ctx.S.fields.filter(f => !chosen.includes(f));
+  const add = el("select", {"aria-label": "Add a field to " + title},
+    el("option", {value: "", text: unused.length ? "Add a field…" : "All fields are shown"}),
+    ...unused.map(f => el("option", {value: f, text: FIELD_NAMES[f] || f})));
+  add.disabled = !unused.length;
+  add.addEventListener("change", () => { if (add.value) { chosen.push(add.value); ctx.draw(); } });
+  return card(title, hint, list, add);
+}
+
+export function display(ctx) {
+  return [el("div", {class: "cards two"},
+    picker(ctx, "cards", "On cover cards", "Shown under each cover in a series' gallery, in this order."),
+    picker(ctx, "list", "List columns", "The columns of a series' list view, in this order."))];
+}
+
+/* ---------- 6. Backups ---------- */
+export function backups(ctx) {
+  const D = ctx.D;
+  const state = el("div", {class: "small muted", text: "…"});
+  const shown = (b) => {
+    state.textContent = b.newest
+      ? `Newest backup: ${new Date(b.newest.at).toLocaleString()} (${(b.newest.size / 1048576).toFixed(1)} MB) · ${b.kept} kept`
+      : "No backup yet.";
+  };
+  api("/api/backups").then(shown).catch(e => { state.textContent = e.message; });
+  const now = el("button", {type: "button", text: "Back up now"});
+  now.onclick = async () => {
+    now.disabled = true;
+    try { shown(await api("/api/backups", {})); ctx.say("backed up"); } catch (e) { ctx.say(e.message); }
+    now.disabled = false;
+  };
+  return [card("App database",
+    "The catalogue, filing history and settings are copied every day after 03:00; 7 days and 4 weeks are kept. Backups hold your saved keys and logins: keep the folder private.",
+    textInput(ctx, "Backup folder", D.backup_dir, v => { D.backup_dir = v; }, "text", "wide"), state,
+    el("div", {class: "acts"}, now))];
+}

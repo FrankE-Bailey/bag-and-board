@@ -17,6 +17,7 @@ export function parse(hash) {
   if (parts.length === 3 && parts[0] === "series" && parts[2] === "variants") {
     return {view: "variants-of", params: {...params, id: parts[1]}};
   }
+  if (parts.length === 2 && parts[0] === "settings") return {view: "settings", params: {...params, group: parts[1]}};
   if (parts.length === 1 && VIEWS.includes(parts[0]) && parts[0] !== "home" && parts[0] !== "series") {
     return {view: parts[0], params};
   }
@@ -28,6 +29,7 @@ export function href(view, params = {}) {
   let path = "/" + view;
   if (view === "home") path = "/";
   else if (view === "series") { path = "/series/" + encodeURIComponent(p.id); delete p.id; }
+  else if (view === "settings" && p.group) { path = "/settings/" + encodeURIComponent(p.group); delete p.group; }
   else if (view === "variants-of") { path = "/series/" + encodeURIComponent(p.id) + "/variants"; delete p.id; }
   const qs = new URLSearchParams(Object.entries(p).filter(([, v]) => v != null && v !== "")).toString();
   return "#" + path + (qs ? "?" + qs : "");

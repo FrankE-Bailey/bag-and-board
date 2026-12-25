@@ -1,5 +1,5 @@
 // The shell: nav, the router that swaps views, health, the queue panel and the activity pane.
-import {$, el, api, store, app, emit, on, agoEl} from "./core.js";
+import {$, el, api, store, app, emit, on, agoEl, leave} from "./core.js";
 import {ago} from "./format.js";
 import {parse, href} from "./route.js";
 
@@ -20,8 +20,13 @@ const NAV = [["home", "Library"], ["releases", "Releases"], ["explore", "Explore
              ["rename", "Rename files"], ["history", "Filing history"], ["settings", "Settings"]];
 
 /* ---------- router ---------- */
-let cleanup = null, seq = 0;
+let cleanup = null, seq = 0, shownHash = null;
 async function show() {
+  if (leave.guard && shownHash !== null && location.hash !== shownHash) {
+    const ask = leave.guard();
+    if (ask && !confirm(ask)) { history.replaceState(null, "", shownHash || "#/"); return; }  // no hashchange: stay put
+  }
+  shownHash = location.hash;
   const {view, params} = parse(location.hash);
   const mine = ++seq;
   if (cleanup) { try { cleanup(); } catch (e) { console.error(e); } cleanup = null; }

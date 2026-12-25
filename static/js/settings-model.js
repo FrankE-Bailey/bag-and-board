@@ -1,0 +1,26 @@
+// Pure: the Settings page's groups, and which of a group's settings have changed since they were saved.
+
+export const GROUPS = [
+  {id: "connections", title: "Connections", hint: "ComicVine and the places comics come from", keys: [], sources: true, cvKey: true},
+  {id: "searching", title: "Searching", hint: "How the best result is picked", keys: ["rules"]},
+  {id: "library", title: "Library", hint: "Folders, file names and import", keys: ["naming", "import_auto", "variant_sources"]},
+  {id: "comicvine", title: "ComicVine", hint: "Details, credits and Releases", keys: ["fetch_details", "releases_hidden_publishers"]},
+  {id: "display", title: "Display", hint: "What cards and lists show", keys: ["display"]},
+  {id: "backups", title: "Backups", hint: "Copies of the app database", keys: ["backup_dir"]},
+];
+
+export function groupOf(id) {
+  return GROUPS.find((g) => g.id === id) || GROUPS[0];
+}
+
+export const sameJson = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+// the settings of `keys` whose draft differs from what's saved: the body of one POST /api/settings
+export function settingsPatch(saved, draft, keys) {
+  const out = {};
+  for (const k of keys) if (!sameJson(saved[k], draft[k])) out[k] = draft[k];
+  return out;
+}
+
+export const lines = (text) => String(text || "").split("\n").map((s) => s.trim()).filter(Boolean);
+export const folders = (rows) => (rows || []).filter((r) => String(r).trim());

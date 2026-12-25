@@ -30,6 +30,8 @@ export const store = {
 
 // what the shell knows that views need: AirDC++'s health, and events ("health", "restart", "filed", "queue")
 export const app = {airdcOk: false, run: null, bus: new EventTarget()};
+// a page with unsaved changes sets guard: () => a question to ask before leaving it, or null when there's nothing to lose
+export const leave = {guard: null};
 export function emit(name, detail) { app.bus.dispatchEvent(new CustomEvent(name, {detail})); }
 export function on(name, fn) {
   const h = (e) => fn(e.detail);

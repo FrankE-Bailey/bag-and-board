@@ -49,3 +49,10 @@ test("variant view route", () => {
   assert.deepEqual(parse(href("variants-of", {id: "A b", issue: "x/1", annual: "1"})),
                    {view: "variants-of", params: {id: "A b", issue: "x/1", annual: "1"}});
 });
+
+test("settings groups have their own addresses", () => {
+  assert.equal(href("settings", {group: "connections"}), "#/settings/connections");
+  assert.deepEqual(parse("#/settings/backups"), {view: "settings", params: {group: "backups"}});
+  assert.deepEqual(parse(href("settings", {group: "library"})), {view: "settings", params: {group: "library"}});
+  assert.equal(href("settings"), "#/settings");
+});
