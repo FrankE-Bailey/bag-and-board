@@ -82,6 +82,24 @@ class TestScore(unittest.TestCase):
         fs = files("Saga 001 (2012).cbz", "Saga 002 (2012).cbz", "Saga 099 (2012).cbz", "notes.cbz")
         self.assertEqual(importer.preview(vol("1", "Saga", "2012"), [cvi("a", "1"), cvi("b", "2"), cvi("c", "3")], fs), 2)
 
+    def test_preview_ignores_files_of_another_series_in_the_folder(self):
+        names = ["Marvel Zombies %03d (2006).cbz" % n for n in range(1, 6)]
+        for other, y in (("Marvel Zombies 2", 2007), ("Marvel Zombies 3", 2008), ("Marvel Zombies Return", 2009)):
+            names += ["%s %03d (%d).cbz" % (other, n, y) for n in range(1, 6)]
+        fs = files(*names, folder="Q:\\Comics\\Marvel\\Marvel Zombies")
+        issues = [cvi("mz%d" % n, str(n)) for n in range(1, 6)]
+        n = importer.preview(vol("1", "Marvel Zombies", "2006", 5, publisher="Marvel"), issues, fs)
+        self.assertEqual(n, 5)
+        self.assertNotEqual(importer.confidence([(105, n)], len(fs)), "sure")
+
+    def test_preview_one_issue_trade_does_not_claim_every_file(self):
+        fs = files("Saga 001 (2012).cbz", "Paper Girls 001 (2015).cbz", "Monstress 001 (2015).cbz")
+        self.assertEqual(importer.preview(vol("9", "Saga", "2012", 1), [cvi("t", "1")], fs), 1)
+
+    def test_preview_takes_vol_and_tpb_off_file_names(self):
+        fs = files("Planetary Vol 1 TPB (2000).cbr", "Planetary Vol 2 TPB (2001).cbr", folder="Q:\\Planetary\\Trade Paperbacks")
+        self.assertEqual(importer.preview(vol("5", "Planetary", "2000", 4, deck="Collects issues"), [cvi("p1", "1"), cvi("p2", "2")], fs), 2)
+
     def test_confidence(self):
         c = importer.confidence
         self.assertEqual(c([(105, 38), (40, 0)], 40), "sure")
@@ -213,6 +231,56 @@ class TestImporter(ImporterCase):
         self.assertIn("filed into", str(e.exception))
         self.assertIn("2", self.cat.comics_info())
 
+    def test_undo_sticks_without_a_saved_guess(self):
+        self.auto[0] = False
+        out = self.imp.import_folder(self.groo, "2", None)  # by hand, before any guess was saved
+        self.assertEqual(self.journal.undo(out["batch"]), [])
+        self.auto[0] = True
+        self.imp.after_pass()
+        self.run_queue()
+        self.assertNotIn("2", self.cat.comics_info())
+
+    def test_undo_sticks_when_the_folder_was_already_queued(self):
+        self.imp.after_pass()
+        self.run_queue()
+        [b] = [b for b in self.journal.batches() if b["kind"] == "import"]
+        self.assertEqual(self.journal.undo(b["id"]), [])
+        key = li._key(self.groo)
+        folder, files = self.imp._add_folders()[key]
+        self.imp._queue[key] = (folder, files, False)  # queued before the undo landed
+        self.run_queue()
+        self.assertNotIn("2", self.cat.comics_info())
+        self.assertEqual(self.cat.import_guess(key)["state"], "undone")
+
+    def test_undo_refused_after_filing_into_the_series_new_folder(self):
+        self.imp.after_pass()
+        self.run_queue()
+        [b] = [b for b in self.journal.batches() if b["kind"] == "import"]
+        moved = os.path.join(self.lib, "Epic", "Groo Moved")
+        self.cat._write(lambda c: c.execute("update series set location = ? where comic_id = '2'", (moved,)))
+        self.now[0] += 10
+        f = self.journal.batch("file", "Filed Groo #3")
+        staged = self.put(os.path.join(self.tmp.name, "stage"), "Groo 003.cbz")
+        self.journal.move(f, staged, os.path.join(moved, "Groo 003.cbz"))
+        with self.assertRaises(journal_mod.UndoRefused):
+            self.journal.undo(b["id"])
+
+    def test_a_library_root_is_never_a_series_folder(self):
+        self.assertFalse(self.imp._auto_ok(self.lib, {"confidence": "sure", "best": "77"}))
+        with self.assertRaises(importer.ImportError_) as e:
+            self.imp.import_folder(self.lib, "2", None)
+        self.assertEqual(e.exception.status, 400)
+
+    def test_unreachable_comicvine_waits_instead_of_failing(self):
+        def down(*a, **k):
+            raise comicvine.ComicVineUnreachable("ComicVine didn't answer")
+        self.stub.search_volumes = down
+        self.imp.after_pass()
+        self.assertFalse(self.imp.step())
+        self.assertEqual(self.imp.status()["queue"], 1)
+        g = self.cat.import_guess(li._key(self.groo))
+        self.assertTrue(g is None or g["state"] != "error")
+
     def test_import_by_hand_with_wanted_missing(self):
         self.auto[0] = False
         self.imp.after_pass()
@@ -279,6 +347,49 @@ class TestImportFrom(ImporterCase):
         self.assertEqual(done["recycled"], 2)
         self.assertEqual(sorted(self.recycled), sorted([self.a, self.b]))
 
+    def test_scan_refuses_a_folder_holding_the_library(self):
+        with self.assertRaises(importer.ImportError_) as e:
+            self.imp.scan(self.tmp.name)  # the library is inside it
+        self.assertEqual(e.exception.status, 400)
+
+    def test_undone_copy_in_with_kept_copies_isnt_imported_again(self):
+        self.imp.scan(self.outside)
+        self.run_queue()
+        out = self.imp.copy_in(self.src_folder, "2", None, False)
+        os.remove(self.a)
+        os.remove(self.b)  # originals gone: the undo keeps the copies
+        self.journal.undo(out["batch"])
+        self.ix.run_once()
+        self.auto[0] = True
+        self.imp.after_pass()
+        self.run_queue()
+        self.assertNotIn("2", self.cat.comics_info())
+
+    def test_originals_compare_bytes_not_sizes(self):
+        self.imp.scan(self.outside)
+        self.run_queue()
+        out = self.imp.copy_in(self.src_folder, "2", None, False)
+        with open(os.path.join(out["target"], "Groo 002 (1985).cbz"), "wb") as f:
+            f.write(b"TWO" * 100)  # same size, other bytes
+        with self.assertRaises(importer.ImportError_):
+            self.imp.originals(out["batch"])
+        self.assertEqual(self.recycled, [])
+
+    def test_originals_on_a_network_share_stay(self):
+        self.imp.scan(self.outside)
+        self.run_queue()
+        out = self.imp.copy_in(self.src_folder, "2", None, False)
+        was = importer._on_network
+        importer._on_network = lambda p: True
+        try:
+            with self.assertRaises(importer.ImportError_) as e:
+                self.imp.originals(out["batch"])
+        finally:
+            importer._on_network = was
+        self.assertIn("network", e.exception.message)
+        self.assertEqual(self.recycled, [])
+
+
 class TestFoldersPage(ImporterCase):
     """The Unmatched folders page, with the importer behind it."""
     def setUp(self):
@@ -316,3 +427,13 @@ class TestFoldersPage(ImporterCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestDownloading(unittest.TestCase):
+    def test_a_download_counts_until_it_is_filed(self):
+        d = importer.downloading
+        self.assertTrue(d([{"comic_id": "2", "state": "downloading", "filed": False}], "2"))
+        self.assertTrue(d([{"comic_id": "2", "state": "finished", "filed": False}], "2"))  # done, not filed yet
+        self.assertFalse(d([{"comic_id": "2", "state": "finished", "filed": True}], "2"))
+        self.assertFalse(d([{"comic_id": "2", "state": "failed", "filed": False}], "2"))
+        self.assertFalse(d([{"comic_id": "3", "state": "downloading", "filed": False}], "2"))

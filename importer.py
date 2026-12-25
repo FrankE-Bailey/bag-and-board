@@ -19,6 +19,7 @@ import matcher
 import naming
 import trades
 from catalogue import CatalogueError
+from journal import _same_bytes
 from library_index import SeriesIndex, _as_comic, _folder_of, _key, _parse, is_comic, match_in_series, skip_dir
 from unmatched import ApplyError, _norm, folder_identity, folder_plan
 
@@ -124,13 +125,24 @@ def score(vol: dict, g: dict) -> int:
 
 
 def preview(vol: dict, issues: list, files: list) -> int:
-    """How many of the folder's files match one of the volume's issues, as the library index would match them."""
+    """How many of the folder's files match one of the volume's issues, as the library index would match them, and
+    carry the volume's name: a folder of several series never matches all its files to one of them."""
     cid = "cv:%s" % vol["volume_id"]
     fmt = trades.guess_format(vol.get("name"), vol.get("deck"), vol.get("issues") or len(issues))
     rows = [(cid, i["issue_id"], 0, i.get("number"), i.get("cover_date"), i.get("store_date"), None) for i in issues]
     idx = SeriesIndex.build([(cid, vol.get("name"), None, fmt)], rows, {})
-    return sum(1 for f in files if is_comic(os.path.basename(f["path"]))
-               and match_in_series(os.path.basename(f["path"]), cid, idx)[1] is not None)
+    want = _norm(vol.get("name") or "")
+    n = 0
+    for f in files:
+        base = os.path.basename(f["path"])
+        if not is_comic(base) or match_in_series(base, cid, idx)[1] is None:
+            continue
+        # the number alone isn't enough: Marvel Zombies 2 #3 is not Marvel Zombies #3
+        p = _parse(base)
+        named = (p.series or "").strip() if p else ""
+        if named and want in (_norm(named), _norm(_BOOK_TAIL.sub("", named).strip())):
+            n += 1
+    return n
 
 
 def confidence(ranked: list, count: int) -> str:
@@ -162,6 +174,37 @@ def _inside(path: str, roots) -> bool:
         except ValueError:  # another drive
             continue
     return False
+
+
+def _is_root(path: str, roots) -> bool:
+    k = _key(path)
+    return any(k == _key(r) for r in roots or ())
+
+
+def downloading(items, comic_id) -> bool:
+    """Whether a download of the series is still on its way into the library: until it is filed, not just finished."""
+    return any(i.get("comic_id") == comic_id and not i.get("filed") and i.get("state") != "failed" for i in items)
+
+
+def _on_network(path: str) -> bool:
+    """A network share (or a drive letter mapped to one): Windows has no Recycle Bin there and deletes for good."""
+    p = os.path.abspath(path)
+    if p.startswith("\\\\") or p.startswith("//"):
+        return True
+    if os.name != "nt":
+        return False
+    try:
+        import ctypes
+        return ctypes.windll.kernel32.GetDriveTypeW(os.path.splitdrive(p)[0] + "\\") == 4  # DRIVE_REMOTE
+    except (AttributeError, OSError):
+        return True  # can't tell: treat it as a share, so nothing is deleted for good
+
+
+def _same_dir(a: str, b: str) -> bool:
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return False
 
 
 class Importer:
@@ -206,6 +249,16 @@ class Importer:
             self._consider(key, folder, files, cached.get(key), external=False)
         self._wake.set()
 
+    def _save_guess(self, key, folder, fp, state, g, now, error):
+        """Save a guess; a folder whose import was undone stays undone (never imported by itself again)."""
+        with self._import_lock:
+            was = self.cat.import_guess(key)
+            if was is not None and was["state"] == "undone":
+                state, error = "undone", None
+                g = g if g is not None else was["guess"]
+            self.cat.save_import_guess(key, folder, fp, state, g, now, error)
+        return state
+
     def _consider(self, key, folder, files, cached, external):
         if cached and cached["fingerprint"] == fingerprint(files):
             st = cached["state"]
@@ -223,7 +276,8 @@ class Importer:
     def _auto_ok(self, folder, g) -> bool:
         if not g or g.get("confidence") != "sure" or not g.get("best") or not self.auto_fn():
             return False
-        if not _inside(folder, self.roots_fn()):
+        roots = self.roots_fn()
+        if not _inside(folder, roots) or _is_root(folder, roots):
             return False
         return g["best"] not in self.cat.comics_info()
 
@@ -265,20 +319,21 @@ class Importer:
             g = cached["guess"]
         else:
             if not comicvine.ready(self.cv):
-                self.cat.save_import_guess(key, folder, fp, "waiting", None, now, None)
+                self._save_guess(key, folder, fp, "waiting", None, now, None)
                 return True
             try:
                 g = self._guess(folder, files)
-            except comicvine.ComicVineBusy:
+            except (comicvine.ComicVineBusy, comicvine.ComicVineUnreachable):  # try again later, not a failure
                 with self._lock:
                     self._queue[key] = (folder, files, external)
                     self._queue.move_to_end(key, last=False)
                 self._busy_until = now + BUSY_WAIT
                 return False
             except comicvine.ComicVineError as e:
-                self.cat.save_import_guess(key, folder, fp, "error", None, now, str(e))
+                self._save_guess(key, folder, fp, "error", None, now, str(e))
                 return True
-            self.cat.save_import_guess(key, folder, fp, "done", g, now, None)
+            if self._save_guess(key, folder, fp, "done", g, now, None) == "undone":
+                return True
         if not external and self._auto_ok(folder, g):
             try:
                 self.import_folder(folder, g["best"], None, want_missing=False, auto=True, guess=g)
@@ -338,8 +393,14 @@ class Importer:
     # --- importing -----------------------------------------------------------
     def import_folder(self, folder, volume_id, fmt=None, want_missing=False, auto=False, guess=None) -> dict:
         """Add a ComicVine volume as the series of a library folder, where it is; journalled, so it can be undone.
-        {"message", "batch", "matched", "left"}."""
+        {"message", "batch", "matched", "left"}; None when an automatic import finds the folder's import undone."""
+        if _is_root(folder, self.roots_fn()):
+            raise ImportError_(400, "That's a library folder itself; a series needs a folder of its own")
         with self._import_lock:
+            if auto:
+                was = self.cat.import_guess(_key(folder))
+                if was is not None and was["state"] == "undone":
+                    return None
             if volume_id in self.cat.comics_info():
                 raise ImportError_(409, "That series is already in the catalogue")
             try:
@@ -364,7 +425,7 @@ class Importer:
         self.feed.add("catalogue", msg + (" (undo in Filing history)" if auto else ""))
         return {"message": msg, "batch": batch, "matched": done["matched"], "left": done["left"]}
 
-    def import_sure(self) -> dict:
+    def import_sure(self, want_missing=False) -> dict:
         """Import every sure library folder whose volume isn't in the catalogue yet."""
         out = {"imported": 0, "messages": [], "errors": []}
         cached = self.cat.import_guesses()
@@ -373,12 +434,13 @@ class Importer:
             if not c or c["state"] != "done" or c["fingerprint"] != fingerprint(files):
                 continue
             g = c["guess"] or {}
-            if g.get("confidence") != "sure" or not g.get("best") or not _inside(folder, self.roots_fn()):
+            if (g.get("confidence") != "sure" or not g.get("best") or not _inside(folder, self.roots_fn())
+                    or _is_root(folder, self.roots_fn())):
                 continue
             if g["best"] in self.cat.comics_info():
                 continue
             try:
-                r = self.import_folder(folder, g["best"], None)
+                r = self.import_folder(folder, g["best"], None, want_missing=bool(want_missing))
             except ImportError_ as e:
                 out["errors"].append("%s: %s" % (folder, e.message))
                 continue
@@ -400,7 +462,11 @@ class Importer:
                 label = d["comic_id"]
             if self.busy_fn(d["comic_id"]):
                 return "An issue of %s is being downloaded; undo the import once it's done" % label
-            if self.journal.filed_into(d["folder"], at):
+            try:
+                now_in = self.cat.comic_location(d["comic_id"])
+            except CatalogueError:
+                now_in = None
+            if any(self.journal.filed_into(f, at) for f in {d["folder"], now_in} if f):
                 return ("Files have been filed into %s since it was imported; undo those filings first "
                         "(Filing history)" % label)
         return None
@@ -417,9 +483,9 @@ class Importer:
             self.library.wake()
             key = _key(folder)
             g = self.cat.import_guess(key)
-            if g is not None:  # not imported by itself again, until its files change
-                self.cat.save_import_guess(key, g["folder"], g["fingerprint"], "undone", g["guess"], self.clock(),
-                                           None)
+            # never imported by itself again (Frank can still import it by hand)
+            self.cat.save_import_guess(key, g["folder"] if g else folder, g["fingerprint"] if g else "", "undone",
+                                       g["guess"] if g else None, self.clock(), None)
         return []
 
     # --- Import from... ------------------------------------------------------
@@ -428,11 +494,22 @@ class Importer:
         if not isinstance(path, str) or not path.strip() or not os.path.isdir(path.strip()):
             raise ImportError_(400, "That isn't a folder this computer can open")
         root = os.path.normpath(path.strip())
-        if _inside(root, self.roots_fn()):
+        roots = tuple(self.roots_fn() or ())
+        if _inside(root, roots) or any(_inside(r, [root]) for r in roots):
             raise ImportError_(400, "That folder is in the library already: its folders are on this page")
+        up = root  # the same folder by another name (a share's network path for a mapped drive)
+        while True:
+            if any(_same_dir(up, r) for r in roots):
+                raise ImportError_(400, "That folder is in the library already: its folders are on this page")
+            nxt = os.path.dirname(up)
+            if nxt == up:
+                break
+            up = nxt
         found = {}
         for folder, dirs, names in os.walk(root):
             dirs[:] = [d for d in dirs if not skip_dir(d)]
+            if any(_same_dir(folder, r) for r in roots):
+                raise ImportError_(400, "%s holds the library; pick a folder outside it" % root)
             for n in names:
                 if is_comic(n):
                     p = os.path.join(folder, n)
@@ -529,8 +606,11 @@ class Importer:
             raise ImportError_(409, "Its originals were sent to the Recycle Bin already")
         if any(b["id"] == batch and b["undone_at"] for b in self.journal.batches(500)):
             raise ImportError_(409, "That import was undone")
+        if any(_on_network(src) for src, _ in copies):
+            raise ImportError_(409, "The originals are on a network share, where Windows has no Recycle Bin and "
+                                    "would delete them for good; delete them yourself once you've checked the copies")
         for src, dst in copies:
-            if not os.path.isfile(src) or not os.path.isfile(dst) or os.path.getsize(src) != os.path.getsize(dst):
+            if not os.path.isfile(src) or not os.path.isfile(dst) or not _same_bytes(src, dst):
                 raise ImportError_(409, "%s isn't fully copied; its originals stay" % os.path.basename(src))
         folder = os.path.dirname(copies[0][0])
         srcs = {_key(s) for s, _ in copies}

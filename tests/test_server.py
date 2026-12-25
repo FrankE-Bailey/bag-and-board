@@ -869,7 +869,7 @@ class FakeImporter:
     def status(self):
         return {"auto": True, "queue": 2, "checking": None, "no_key": False, "busy": False, "recent": []}
 
-    def import_sure(self):
+    def import_sure(self, want_missing=False):
         self.calls.append("sure")
         return {"imported": 1, "messages": ["Imported X"], "errors": []}
 

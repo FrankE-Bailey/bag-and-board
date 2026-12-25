@@ -45,7 +45,9 @@ Builds out section 5 of `2026-12-24-mylar-parity-core-design.md` on top of the U
   woken; files that still don't match stay on the page as the folder's leftovers.
 - Every import — automatic, from a card, or Import all sure — is a journal batch of kind `import` with one
   `import` entry (`{"comic_id", "folder"}`), so it shows in Filing history with Undo.
-- **Automatic:** a sure guess, folder inside a library root, best volume not already in the catalogue, and the
+- A guess counts a file as matching only when its issue matches the volume **and** the series name in the file
+  name is the volume's (with "Vol 2", "TPB" and the like taken off), so a folder of several series is never sure.
+- **Automatic:** a sure guess, folder inside a library root (never a root itself), best volume not already in the catalogue, and the
   setting **Add sure matches automatically** (Settings → Library, on by default). Activity says
   "Imported X (2016) from <folder>: 38 of 40 files matched". The page lists recent automatic imports with Undo.
 - **Import all sure** imports every sure card on the page (inside the library) in one go.
@@ -57,11 +59,15 @@ Builds out section 5 of `2026-12-24-mylar-parity-core-design.md` on top of the U
   hand matches, search history and trades rows in one transaction; the folder is re-matched so
   its files show as unmatched again. Files are never touched.
 - Refused, with the reason, before anything changes: when a file has been filed into the series since (a later
-  `file` batch moved something into its folder), or when any of its issues is in the download pipeline.
+  `file` batch moved something into the folder it was imported into, or into the series' folder now), or when any of
+  its issues is in the download pipeline (downloading, or downloaded and not filed yet).
+- Once undone, a folder is never imported automatically again (its guess is kept, marked undone); it can still be
+  imported by hand. That holds for a folder an Import from… undo left copies in, too.
 
 ## 4. Import from…
 
-- The page takes a folder path (any drive). It is walked like a library root (same comic-file rules); every
+- The page takes a folder path (any drive), refused when it is in the library or holds the library (by name, or as
+  the same folder under another name such as a share's network path). It is walked like a library root (same comic-file rules); every
   folder holding comic files gets a guess through the same engine (never automatic).
 - Importing one copies each file to the folder the naming rules give the series
   (`naming.series_folder(first root, publisher, name, year)`), keeping its file name, via `<name>.partial` then a
@@ -70,7 +76,9 @@ Builds out section 5 of `2026-12-24-mylar-parity-core-design.md` on top of the U
 - Undo of a `copy` entry sends the copy to the Recycle Bin only while its original is still there; otherwise the
   copy stays and the undo says so.
 - When every file of an imported folder copied cleanly, **Send originals to Recycle Bin** appears; it recycles them
-  (journalled as `recycle`).
+  (journalled as `recycle`) after comparing each copy with its original byte for byte. Originals on a network share
+  stay: Windows has no Recycle Bin there and would delete them for good, so the page says to delete them by hand.
+- ComicVine over budget or unreachable: the folder stays queued and is tried again later, never marked failed.
 
 ## Data
 

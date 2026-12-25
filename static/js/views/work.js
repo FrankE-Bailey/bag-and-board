@@ -420,7 +420,7 @@ export function render(root, params) {
       onclick: async () => {
         sureBtn.disabled = true;
         try {
-          const r = await api("/api/import/sure", {});
+          const r = await api("/api/import/sure", {want_missing: wantMissing()});
           notice(r.imported ? "Imported " + r.imported + " folder" + (r.imported === 1 ? "" : "s") + (r.errors.length ? "; " + r.errors.length + " failed" : "")
                             : (r.errors[0] || "Nothing to import"));
           reload();

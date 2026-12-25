@@ -700,7 +700,7 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
             if method == "GET" and path == "/api/import":
                 return importer.status()
             if method == "POST" and path == "/api/import/sure":
-                return importer.import_sure()
+                return importer.import_sure(bool(b.get("want_missing")))
             if path == "/api/import/scan":
                 where = b.get("path") if method == "POST" else q.get("path")
                 if not isinstance(where, str) or not where.strip():
@@ -1065,7 +1065,7 @@ def main():
             return False
 
     def downloading(cid):
-        return any(i.get("comic_id") == cid and i.get("state") not in ("finished", "failed") for i in dl.items())
+        return importer_mod.downloading(dl.items(), cid)
     imp = importer_mod.Importer(cat, cv, lib, journal, _Folders(lib, cat, editor, cv, lib.roots_now, activity.FEED),
                                 lib.roots_now, activity.FEED, busy_fn=downloading, auto_fn=auto_import)
     journal.unimport, journal.check_undo = imp.unimport, imp.check_undo
