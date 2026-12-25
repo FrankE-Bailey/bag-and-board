@@ -223,7 +223,7 @@ export function render(root) {
       detailsSection(),
       el("div", {class: "setting"}, el("h3", {text: "Library"}),
         el("div", {class: "small", text: "Library folders indexed: " + (S.library_roots.length ? S.library_roots.join(" ; ") : "none yet")}),
-        variantSources(), comicvineKey(), backupsBlock()));
+        variantSources(), hiddenPublishers(), comicvineKey(), backupsBlock()));
   }
 
   /* ---------- ComicVine's details, kept in the app (never written into the comic files) ---------- */
@@ -309,6 +309,23 @@ export function render(root) {
     }
     draw();
     return el("div", {}, el("div", {class: "small", text: "Collect variants from (the Variants page looks here for variant covers outside their series):"}), box);
+  }
+
+  /* ---------- publishers the Releases page leaves out of New on ComicVine ---------- */
+  function hiddenPublishers() {
+    const box = el("textarea", {rows: "4", class: "wide", spellcheck: "false", "aria-label": "Hidden publishers, one per line"});
+    box.value = (S.releases_hidden_publishers || []).join("\n");
+    return el("div", {},
+      el("div", {class: "small", text: "Releases: publishers left out of New on ComicVine (one per line; your own series always show):"}),
+      box,
+      el("div", {class: "acts"}, el("button", {type: "button", class: "primary", text: "Save publishers", onclick: async () => {
+        const list = box.value.split("\n").map(s => s.trim()).filter(Boolean);
+        try {
+          S.releases_hidden_publishers = (await api("/api/settings", {releases_hidden_publishers: list})).releases_hidden_publishers;
+          box.value = S.releases_hidden_publishers.join("\n");
+          say("hidden publishers saved");
+        } catch (e) { say(e.message); }
+      }})));
   }
 
   /* ---------- backups of the app database ---------- */

@@ -1,0 +1,30 @@
+// Pure helpers for the Releases page: no DOM, so node --test can run them.
+import {ago} from "./format.js";
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const parts = (s) => s.split("-").map(Number);
+
+// A week's Monday moved by `by` weeks, as YYYY-MM-DD (UTC arithmetic, so clock changes never shift the day)
+export function shiftWeek(mon, by) {
+  const [y, m, d] = parts(mon);
+  return new Date(Date.UTC(y, m - 1, d + 7 * by)).toISOString().slice(0, 10);
+}
+
+function dates(mon, sun) {
+  const [y1, m1, d1] = parts(mon), [y2, m2, d2] = parts(sun);
+  if (y1 === y2 && m1 === m2) return `${d1}–${d2} ${MONTHS[m2 - 1]} ${y2}`;
+  if (y1 === y2) return `${d1} ${MONTHS[m1 - 1]} – ${d2} ${MONTHS[m2 - 1]} ${y2}`;
+  return `${d1} ${MONTHS[m1 - 1]} ${y1} – ${d2} ${MONTHS[m2 - 1]} ${y2}`;
+}
+
+export function weekLabel(mon, sun, thisWeek) {
+  const name = mon === thisWeek ? "This week" : mon === shiftWeek(thisWeek, 1) ? "Next week"
+    : mon === shiftWeek(thisWeek, -1) ? "Last week" : "";
+  return (name ? name + " · " : "") + dates(mon, sun);
+}
+
+export function fetchedNote(fetchedAt, fetching, truncated, now = new Date()) {
+  if (fetching) return "Fetching from ComicVine…";
+  if (fetchedAt == null) return "Nothing listed yet";
+  return "Checked " + ago(fetchedAt, now) + (truncated ? " · ComicVine's list was cut short at 500 issues" : "");
+}

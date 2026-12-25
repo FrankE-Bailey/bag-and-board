@@ -1,0 +1,28 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {shiftWeek, weekLabel, fetchedNote} from "../../static/js/releases.js";
+
+test("shiftWeek moves whole weeks across months, years and clock changes", () => {
+  assert.equal(shiftWeek("2026-12-21", 1), "2026-12-28");
+  assert.equal(shiftWeek("2026-12-28", 1), "2027-01-04");
+  assert.equal(shiftWeek("2027-03-29", -1), "2027-03-22");
+  assert.equal(shiftWeek("2027-11-01", -1), "2027-10-25");
+  assert.equal(shiftWeek("2026-12-21", 0), "2026-12-21");
+});
+
+test("weekLabel names this, next and last week", () => {
+  assert.equal(weekLabel("2026-12-21", "2026-12-27", "2026-12-21"), "This week · 21–27 Dec 2026");
+  assert.equal(weekLabel("2026-12-28", "2027-01-03", "2026-12-21"), "Next week · 28 Dec 2026 – 3 Jan 2027");
+  assert.equal(weekLabel("2026-12-14", "2026-12-20", "2026-12-21"), "Last week · 14–20 Dec 2026");
+  assert.equal(weekLabel("2026-11-30", "2026-12-06", "2026-12-21"), "30 Nov – 6 Dec 2026");
+});
+
+test("fetchedNote", () => {
+  const now = new Date(2026, 11, 25, 15, 0, 0);
+  const t = now.getTime() / 1000 - 3 * 3600;
+  assert.equal(fetchedNote(null, true, false, now), "Fetching from ComicVine…");
+  assert.equal(fetchedNote(t, true, false, now), "Fetching from ComicVine…");
+  assert.equal(fetchedNote(null, false, false, now), "Nothing listed yet");
+  assert.equal(fetchedNote(t, false, false, now), "Checked 3 hours ago");
+  assert.equal(fetchedNote(t, false, true, now), "Checked 3 hours ago · ComicVine's list was cut short at 500 issues");
+});

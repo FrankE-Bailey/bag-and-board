@@ -1,7 +1,7 @@
 // Pure: the page's routes, as URL hashes. #/ is the library home.
 
 export const VIEWS = ["home", "series", "wanted", "all", "upgrade", "dead-ends", "unmatched", "duplicates",
-                      "variants", "rename", "history", "settings", "explore"];
+                      "variants", "rename", "history", "settings", "explore", "releases"];
 const HOME = () => ({view: "home", params: {}});
 
 export function parse(hash) {

@@ -257,12 +257,43 @@ def main():
         dl.recycle = to_bin  # a split pack's leftovers go to the scratch Recycle Bin
         dl.start()
     exp, vpass = server.build_explore(cat, cv, details, copy)  # over the scratch copy; the pass is off until Start
+    import datetime
+    import releases as releases_mod
+    mine = sorted(cat.catalogue_volume_ids())
+    rel = releases_mod.Releases(cat, DevWeekCV(mine[0] if mine else None), activity.FEED, cfg.annuals_on)
+    for week in (releases_mod.week_of(datetime.date.today().isoformat()),):
+        rel.fetch(week)  # the made-up week, cached in the copy; no thread, so ComicVine is never asked
     srv = server.make_server(cfg, Air(), runner, dl, port=port, library=lib, catalogue=cat, covers=cov,
                              cv=cv, open_file=lambda p: activity.FEED.add("library", "dev server: would open %s" % p),
                              sources=srcs, filer=filer, journal=journal, editor=editor, backup=backup, details=details,
-                             explore=exp, vpass=vpass)
+                             explore=exp, vpass=vpass, releases=rel)
     print("dev server on http://127.0.0.1:%d (catalogue copy %s)" % (port, copy), flush=True)
     srv.serve_forever()
+
+
+class DevWeekCV:
+    """A made-up ComicVine week for the Releases page: three new series and a new issue of one catalogue series,
+    so New on ComicVine and the pull list show without asking ComicVine."""
+    api_key = "dev"
+
+    def __init__(self, mine):
+        self.mine = mine
+
+    def week_issues(self, mon, sun, priority="releases", max_pages=5):
+        import datetime
+        day = (datetime.date.fromisoformat(mon) + datetime.timedelta(days=2)).isoformat()
+        rows = [("dev-%s-%d" % (mon, n), str(n), vid, name) for n, (vid, name) in enumerate(
+            [("dev-901", "Made Up Heroes"), ("dev-902", "Pretend Comics Presents"), ("dev-903", "No Such Book")], 1)]
+        if self.mine:
+            rows.append(("dev-%s-pull" % mon, "999", self.mine, "pull list"))
+        return [{"issue_id": i, "number": n, "name": None, "cover_date": None, "store_date": day, "cover_url": None,
+                 "volume_id": v, "volume_name": name} for i, n, v, name in rows], False
+
+    def volumes_by_ids(self, ids, priority="releases"):
+        pubs = {"dev-901": "Image", "dev-902": "Boom! Studios"}  # dev-903 has none: Unknown publisher
+        return [{"volume_id": i, "name": {"dev-901": "Made Up Heroes", "dev-902": "Pretend Comics Presents"}.get(i),
+                 "start_year": "2026", "publisher": pubs.get(i), "issues": 4, "cover_url": None, "deck": None}
+                for i in ids]
 
 
 if __name__ == "__main__":

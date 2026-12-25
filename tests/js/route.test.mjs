@@ -7,6 +7,7 @@ test("every route round-trips", () => {
     ["home", {}], ["series", {id: "796"}], ["wanted", {}], ["all", {}], ["upgrade", {}], ["dead-ends", {}],
     ["unmatched", {}], ["duplicates", {}], ["variants", {}], ["rename", {}], ["rename", {comic_id: "796"}],
     ["history", {}], ["settings", {}],
+    ["releases", {}], ["releases", {week: "2026-12-21"}],
     ["explore", {}], ["explore", {tab: "arcs"}], ["explore", {kind: "person", id: "1234"}],
     ["wanted", {series: "796", issues: "1,2"}], ["series", {id: "a b/c"}],
   ];
