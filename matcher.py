@@ -1,6 +1,6 @@
 """Parse comic filenames and score them against a wanted issue. Pure functions."""
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 EXTENSIONS = ("cbr", "cbz", "cb7", "pdf")
 # Big enough that a digital release beats a far better-seeded scan (sources add at most +20),
@@ -122,7 +122,11 @@ def parse_filename(filename: str):
                   volume=_volume(series))
 
 
-def score(parsed, want_series: str, want_issue: str, want_year, sources: int, free_slots: int, want_volume=None):
+def score(parsed, want_series: str, want_issue: str, want_year, sources: int, free_slots: int, want_volume=None,
+          volumes=False):
+    """volumes: the series' issues are volumes (manga, months apart), so "Frieren - Beyond Journey's End v13" is #13."""
+    if parsed is not None and parsed.issue is None and volumes and parsed.volume is not None:
+        parsed = replace(parsed, issue=str(parsed.volume), volume=None)
     if parsed is None or parsed.issue is None:
         return None
     # both spellings: "Gwenpool, The Unbelievable" is "The Unbelievable Gwenpool", but "Sabrina, the Teenage
@@ -227,8 +231,13 @@ def judge(name: str, issue: dict, sources: int, free_slots: int):
     their volume marker and name. The trade volume is a one-book trade's own number ("Vol. 05 - Lost In The Plot")."""
     fmt = issue.get("format") or "issues"
     if fmt == "issues":
-        return score(parse_filename(name), issue["series"], issue["number"], issue.get("year"), sources, free_slots,
-                     issue.get("volume")), None
+        pts = score(parse_filename(name), issue["series"], issue["number"], issue.get("year"), sources, free_slots,
+                    issue.get("volume"), bool(issue.get("volumes")))
+        if pts is None and one_issue_book(issue):
+            # a one-issue volume is usually a collected book, released under its book name ("Supergirl v09 -
+            # Bizarrogirl"): read it as one, and still name it as the #1 it is in the catalogue
+            pts = judge(name, dict(issue, format="trade"), sources, free_slots)[0]
+        return pts, None
     p = parse_trade(name)
     if p is None:
         return None, None
@@ -261,6 +270,12 @@ def judge(name: str, issue: dict, sources: int, free_slots: int):
     if len(parts) == 2 and not p.tail and off is not None and _key(p.head) == _key(parts[1]) and p.number in (None, "1"):
         return _points(p.tags, off, sources, free_slots), vol  # the subtitle alone, dated with the trade
     return None, None
+
+
+def one_issue_book(issue: dict) -> bool:
+    """A single-issue series' only issue, #1: often a collected book ComicVine lists as a one-issue volume."""
+    return ((issue.get("format") or "issues") == "issues" and int(issue.get("count") or 2) == 1
+            and not issue.get("annual") and normalise_issue(str(issue["number"])) == "1")
 
 
 def _digital(tags) -> bool:

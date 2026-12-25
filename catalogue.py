@@ -1142,10 +1142,40 @@ def _mark_dead_ends(c, comic_id, items, now):
         if retry is not None:
             i["status"], i["retry_after"] = DEAD_END, retry
 
+# manga publishers: ComicVine lists a manga's volumes as its issues, and releases name them "v13"
+MANGA_PUBLISHERS = ("viz", "kodansha", "yen press", "seven seas", "vertical", "tokyopop", "square enix", "ghost ship",
+                    "udon", "denpa", "j-novel", "one peace", "digital manga", "del rey manga", "shueisha", "shogakukan",
+                    "kadokawa", "hakusensha", "futabasha", "airship", "dark horse manga", "cmx")
+VOLUME_GAP_DAYS = 75  # monthly comics come out about 30 days apart; manga volumes, months apart
+
+
+def by_volume(dates) -> bool:
+    """Whether a series' issues are volumes (manga: "v13" is #13), by how far apart they come out: the middle gap
+    between issue dates is VOLUME_GAP_DAYS or more. Needs three dated issues to tell."""
+    import datetime
+    days = []
+    for d in dates:
+        try:
+            days.append(datetime.date.fromisoformat(d[:10]).toordinal())
+        except (TypeError, ValueError):
+            pass  # undated, "0000-00-00", or a month alone
+    days.sort()
+    gaps = sorted(b - a for a, b in zip(days, days[1:]))
+    return len(gaps) >= 2 and gaps[len(gaps) // 2] >= VOLUME_GAP_DAYS
+
+
+def manga_publisher(publisher) -> bool:
+    p = (publisher or "").lower()
+    return any(p == m or p.startswith(m + " ") for m in MANGA_PUBLISHERS)
+
+
 def _shape(c, comic_id) -> dict:
-    r = c.execute("select format, name from series where comic_id = ?", (comic_id,)).fetchone()
-    n = c.execute("select count(*) from issues where comic_id = ? and annual = 0", (comic_id,)).fetchone()[0]
-    return dict(format=r[0] if r else "issues", count=n, name=r[1] if r else None)
+    r = c.execute("select format, name, publisher from series where comic_id = ?", (comic_id,)).fetchone()
+    dates = [rd if _valid(rd) else idate for rd, idate in c.execute(
+        "select release_date, issue_date from issues where comic_id = ? and annual = 0", (comic_id,))]
+    fmt = r[0] if r else "issues"
+    return dict(format=fmt, count=len(dates), name=r[1] if r else None,
+                volumes=fmt == "issues" and manga_publisher(r[2] if r else None) and by_volume(dates))
 
 
 def _with_shape(i: dict, shape: dict) -> dict:
@@ -1154,6 +1184,7 @@ def _with_shape(i: dict, shape: dict) -> dict:
     annual = i.get("annual")
     i["format"] = "issues" if annual else shape["format"]
     i["count"] = shape["count"]
+    i["volumes"] = not annual and shape.get("volumes", False)
     if not annual and shape["format"] != "issues" and shape["name"]:
         i["series"] = shape["name"]
     return i

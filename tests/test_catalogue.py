@@ -16,8 +16,8 @@ TODAY = "2026-11-30"
 
 
 def plain(issues):
-    """Issue dicts without the series format and count, which Mylar's own reader doesn't give: for parity tests."""
-    return [{k: v for k, v in i.items() if k not in ("format", "count")} for i in issues]
+    """Issue dicts without the series format, count and volumes flag, which Mylar's own reader doesn't give: for parity tests."""
+    return [{k: v for k, v in i.items() if k not in ("format", "count", "volumes")} for i in issues]
 
 
 class CatalogueCase(unittest.TestCase):

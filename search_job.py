@@ -42,6 +42,10 @@ def patterns(issue: dict) -> list:
     if re.fullmatch(r"\d+", number):
         out.append("%s %03d" % (q, int(number)))
     out += ["%s %s" % (q, number), "%s #%s" % (q, number)]
+    if issue.get("volumes") and re.fullmatch(r"\d+", number):
+        out.append("%s v%02d" % (q, int(number)))  # manga volumes are released as "v13"
+    if matcher.one_issue_book(issue):
+        out.append(q)  # a one-issue volume's book, released by name alone ("Supergirl v09 - Bizarrogirl")
     return list(dict.fromkeys(out))
 
 
@@ -328,7 +332,8 @@ class JobRunner:
             rows[key] = dict(rid=h.rid, name=h.name, size=h.size, sources=h.sources, free_slots=h.free_slots,
                              score=s, source=src.name, label=label, pick=pick, why=why, trade_volume=tvol, how=how,
                              # a trade is never a single issue's pick; for a trade series it's what's wanted
-                             trade=matcher.is_trade(h.name) and (iss.get("format") or "issues") == "issues",
+                             trade=matcher.is_trade(h.name) and (iss.get("format") or "issues") == "issues"
+                             and not matcher.one_issue_book(iss),  # a one-issue volume's #1 is the book itself
                              # a small "cover only" / "variant cover" file: fetched beside the issue, filed in Variants
                              variant=None if pack else
                              (variants.label(name) or "variant") if variants.is_variant(name, h.size) else None,

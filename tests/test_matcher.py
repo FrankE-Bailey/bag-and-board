@@ -340,3 +340,67 @@ class TestPacks(unittest.TestCase):
         import matcher
         self.assertEqual(matcher.as_comic("X 001 (2020).zip"), "X 001 (2020).cbz")
         self.assertEqual(matcher.as_comic("X 001 (2020).cbr"), "X 001 (2020).cbr")
+
+
+class TestOneIssueVolumeIsABook(unittest.TestCase):
+    """A one-issue ComicVine volume kept as single issues ("Supergirl: Bizarrogirl" #1) is usually a collected
+    book: its release is named like one ("Supergirl v09 - Bizarrogirl"), with no issue number to match."""
+    def j(self, name, **kw):
+        import matcher
+        return matcher.judge(name, dict(dict(series="Supergirl: Bizarrogirl", number="1", year=2011, format="issues",
+                                              count=1, annual=False), **kw), 1, 0)
+
+    def test_the_book_matches(self):
+        self.assertIsNotNone(self.j("Supergirl v09 - Bizarrogirl (2011) (Digital) (Zone-Empire).cbr")[0])
+        self.assertIsNotNone(self.j("Supergirl - Bizarrogirl (2011).cbz")[0])
+        self.assertIsNone(self.j("Supergirl v09 - Bizarrogirl (2011) (Digital) (Zone-Empire).cbr")[1])  # named as #1
+
+    def test_still_single_issues_first(self):
+        self.assertIsNotNone(self.j("Supergirl - Bizarrogirl 001 (2011).cbr")[0])
+
+    def test_not_for_runs_other_numbers_years_or_names(self):
+        book = "Supergirl v09 - Bizarrogirl (2011) (Digital) (Zone-Empire).cbr"
+        self.assertIsNone(self.j(book, count=6)[0])
+        self.assertIsNone(self.j(book, number="2")[0])
+        self.assertIsNone(self.j(book, year=2019)[0])
+        self.assertIsNone(self.j(book, annual=True)[0])
+        self.assertIsNone(self.j("Supergirl v09 - Who Is Superwoman (2009).cbr")[0])
+        self.assertIsNone(self.j("Supergirl - Bizarrogirl 002 (2011).cbr")[0])
+
+
+class TestVolumeNumberedSeries(unittest.TestCase):
+    """A series whose issues are volumes (manga: months apart) is released as "v13": that's its #13."""
+    def j(self, name, **kw):
+        import matcher
+        return matcher.judge(name, dict(dict(series="Frieren: Beyond Journey's End", number="13", year=2025,
+                                              format="issues", count=14, annual=False, volumes=True), **kw), 1, 0)
+
+    def test_vnn_is_the_issue(self):
+        name = "Frieren - Beyond Journey's End v13 (2025) (Digital) (LuCaZ).cbz"
+        self.assertIsNotNone(self.j(name)[0])
+        self.assertIsNone(self.j(name, number="12")[0])
+        self.assertIsNone(self.j(name, year=2019)[0])
+        self.assertIsNotNone(self.j("Frieren - Beyond Journey's End 013 (2025).cbz")[0])
+
+    def test_only_for_volume_series(self):
+        self.assertIsNone(self.j("Frieren - Beyond Journey's End v13 (2025) (Digital) (LuCaZ).cbz", volumes=False)[0])
+        self.assertIsNone(self.j("Saga v01 (2012).cbz", series="Saga", number="1", year=2012, volumes=False)[0])
+        self.assertIsNone(self.j("Frieren - Beyond Journey's End v2 013 (2025).cbz", number="2")[0])
+
+
+class TestByVolume(unittest.TestCase):
+    def test_months_apart(self):
+        from catalogue import by_volume
+        self.assertTrue(by_volume(["2024-05-01", "2024-09-09", "2025-02-10", "2025-05-13"]))
+        self.assertFalse(by_volume(["2020-01-01", "2020-02-01", "2020-03-04", "2020-04-01", "2020-12-01"]))
+        self.assertFalse(by_volume(["2024-01-01", "2024-09-01"]))  # too few to tell
+        self.assertFalse(by_volume([None, "0000-00-00", "2024-01-01", "2025-01-01"]))
+
+
+class TestMangaPublisher(unittest.TestCase):
+    def test_names(self):
+        from catalogue import manga_publisher
+        for p in ("Viz", "VIZ Media", "Kodansha Comics USA", "Yen Press", "Seven Seas Entertainment", "Vertical"):
+            self.assertTrue(manga_publisher(p), p)
+        for p in ("DC Comics", "Dark Horse Comics", "Image", None, "Vertigo", "Vertical Horizon Press X"[:0]):
+            self.assertFalse(manga_publisher(p), p)

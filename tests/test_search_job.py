@@ -530,6 +530,15 @@ class TestTradeSearch(unittest.TestCase):
         one = dict(series="Dark Nights: The Batman Who Laughs", number="1", year=2019, format="oneshot", count=1)
         self.assertEqual(patterns(one), ["Dark Nights The Batman Who Laughs", "Dark Nights The Batman Who Laughs 001"])
         self.assertEqual(patterns(issue(3)), ["Terra Obscura 003", "Terra Obscura 3", "Terra Obscura #3"])
+        book = dict(series="Supergirl: Bizarrogirl", number="1", year=2011, format="issues", count=1, annual=False)
+        self.assertEqual(patterns(book), ["Supergirl Bizarrogirl 001", "Supergirl Bizarrogirl 1", "Supergirl Bizarrogirl #1",
+                                          "Supergirl Bizarrogirl"])
+        manga = dict(series="Frieren: Beyond Journey's End", number="13", year=2025, format="issues", count=14,
+                     annual=False, volumes=True)
+        self.assertEqual(patterns(manga)[-1], "Frieren Beyond Journey s End v13")
+        self.assertNotIn("Frieren Beyond Journey s End v13", patterns(dict(manga, volumes=False)))
+        self.assertEqual(patterns(dict(book, count=6)), ["Supergirl Bizarrogirl 001", "Supergirl Bizarrogirl 1",
+                                                         "Supergirl Bizarrogirl #1"])
 
     def test_smart_trade_run_seeds_with_tpb(self):
         r = self.make(answers={"Walking Dead TPB": [R("a", "The Walking Dead Vol. 05 (2006).cbz"),
@@ -548,6 +557,15 @@ class TestTradeSearch(unittest.TestCase):
         row = r.get(jid)["issues"][0]["results"][0]
         self.assertTrue(row["best"])
         self.assertEqual((row["trade_volume"], row["how"]), (5, "matched as Vol. 5"))
+
+    def test_one_issue_book_can_pick_its_trade(self):
+        book = dict(issue_id="b1", series="Supergirl: Bizarrogirl", number="1", year=2011, status="Wanted", annual=False,
+                    format="issues", count=1)
+        r = self.make(answers={"Supergirl Bizarrogirl": [
+            R("a", "Supergirl Vol. 09 - Bizarrogirl (2011) (Digital) (Zone-Empire).cbr")]})
+        jid = r.submit("SB", "Supergirl: Bizarrogirl", [book])
+        r.run_pending()
+        self.assertTrue(r.get(jid)["issues"][0]["results"][0]["best"])
 
     def test_issues_series_still_never_picks_a_trade(self):
         r = self.make(answers={"Terra Obscura 003": [R("a", "Terra Obscura 003 (2003) (TPB).cbr")]})
