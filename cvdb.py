@@ -17,6 +17,12 @@ _HAVE_RECORDED = "(issues.status = 'Downloaded' or issues.status = 'Archived') a
 _COUNTS = "not (issues.annual = 1 and issues.deleted = 1)"
 
 
+def comicvine_fields() -> int:
+    """The issue fields version a complete detail row has (comicvine imports nothing from here)."""
+    import comicvine
+    return comicvine.FIELDS_VERSION
+
+
 class CvStore:
     def __init__(self, db_path: str):
         self.db_path = db_path
@@ -389,10 +395,19 @@ class CvStore:
                                              "number": number, "annual": bool(annual)})
             out["firsts"] = list(firsts.values())
             # the volume's credits came back from ComicVine (an empty list then means it lists none)
+            ids = [r[0] for r in c.execute(issues, (comic_id,))]
+            have = {r[0] for r in c.execute("select issue_id from cv_issue_details where fields_version >= ?",
+                                            (comicvine_fields(),))}
+            out["details"] = {"have": sum(1 for i in ids if i in have), "total": len(ids)}
             out["fetched"] = c.execute("select 1 from cv_volume_fetch where volume_id = ? and fetched_at is not null "
                                        "and cv_error is null", (comic_id,)).fetchone() is not None
             return out
         return self._read(q)
+
+    def series_issue_ids(self, comic_id: str) -> list:
+        """The series' issue ids (each once; an annual removed from it doesn't count)."""
+        return self._read(lambda c: sorted(r[0] for r in c.execute(
+            "select distinct issues.issue_id from issues where issues.comic_id = ? and " + _COUNTS, (str(comic_id),))))
 
     _FIRSTS_TODO = ("select distinct entity_id from (select entity_id from cv_issue_credit where kind = :k "
                     "union select entity_id from cv_volume_credit where kind = :k) "

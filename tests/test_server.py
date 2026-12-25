@@ -1246,7 +1246,7 @@ class TestExploreRoutes(unittest.TestCase):
     def test_series_strip_route(self):
         self.start()
         out = self.call("/api/explore/series/A")[1]
-        self.assertEqual(set(out), {"people", "characters", "teams", "arcs", "firsts", "fetched"})
+        self.assertEqual(set(out), {"people", "characters", "teams", "arcs", "firsts", "fetched", "details"})
         self.assertEqual(self.call("/api/explore/series/abc/fetch", {})[0], 400)
 
     def test_firsts_fill_route(self):

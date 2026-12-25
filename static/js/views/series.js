@@ -199,30 +199,51 @@ export function render(root, params) {
     try { t = await api("/api/explore/series/" + encodeURIComponent(id)); }
     catch (e) { credits.hidden = true; return; }
     if (V.gone) return;
-    V.tags = tagRows(t); V.tagsFetched = !!(t && t.fetched);
+    V.tags = tagRows(t); V.tagsFetched = !!(t && t.fetched); V.details = (t && t.details) || null;
     drawTags();
+    // while its issues' details come in (a minute or two), refresh so roles and arcs appear
+    if (V.rolesWatch && V.details && V.details.have < V.details.total) {
+      const was = V.rolesWatch.have, now = V.details.have;
+      V.rolesWatch = {have: now, idle: now > was ? 0 : V.rolesWatch.idle + 1};
+      if (V.rolesWatch.idle < 24) setTimeout(() => { if (!V.gone) loadCredits(); }, 5000);
+      else V.rolesWatch = null;
+    } else V.rolesWatch = null;
+  }
+  // one request for the series' credits, and its issues queued for details (roles, arcs); then watch them arrive
+  async function fetchTags(btn, line) {
+    btn.disabled = true; line.textContent = "Asking ComicVine…";
+    let job;
+    try { job = (await api("/api/explore/series/" + encodeURIComponent(id) + "/fetch", {})).job; }
+    catch (e) { line.textContent = e.message; btn.disabled = false; return; }
+    const tick = async () => {
+      let j;
+      try { j = await api("/api/jobs/" + encodeURIComponent(job)); }
+      catch (e) { line.textContent = e.message; btn.disabled = false; return; }
+      if (V.gone) return;
+      if (j.state === "done") { V.rolesWatch = {have: -1, idle: 0}; return loadCredits(); }
+      if (j.state === "failed") { line.textContent = j.message || "That didn't work."; btn.disabled = false; return; }
+      line.textContent = j.state === "waiting" && j.message ? j.message : "Asking ComicVine…";
+      setTimeout(tick, 2000);
+    };
+    tick();
+  }
+  function rolesRow() {
+    const d = V.details;
+    if (!d || !d.total || d.have >= d.total) return null;
+    const line = el("span", {class: "muted small", text: V.rolesWatch
+      ? `Fetching roles and arcs: ${d.have} of ${d.total} issues so far…`
+      : `Roles and arcs from ${d.have} of ${d.total} issues.`});
+    if (V.rolesWatch) return el("div", {class: "credit-row"}, el("span", {class: "muted small tag-head", text: ""}), line);
+    const btn = el("button", {type: "button", class: "link small", text: "Fetch the rest",
+      title: "One ComicVine request per issue, in the background: who did what on each, and its story arcs"});
+    btn.onclick = () => fetchTags(btn, line);
+    return el("div", {class: "credit-row"}, el("span", {class: "muted small tag-head", text: ""}), line, btn);
   }
   // no tags yet and ComicVine not asked for this series: one request fetches its credits now
   function fetchTagsRow() {
     const line = el("span", {class: "muted small", text: "No ComicVine credits kept for this series yet."});
     const btn = el("button", {type: "button", text: "Get tags from ComicVine", title: "One ComicVine request: who wrote, drew and appears in this series"});
-    btn.onclick = async () => {
-      btn.disabled = true; line.textContent = "Asking ComicVine…";
-      let job;
-      try { job = (await api("/api/explore/series/" + encodeURIComponent(id) + "/fetch", {})).job; }
-      catch (e) { line.textContent = e.message; btn.disabled = false; return; }
-      const tick = async () => {
-        let j;
-        try { j = await api("/api/jobs/" + encodeURIComponent(job)); }
-        catch (e) { line.textContent = e.message; btn.disabled = false; return; }
-        if (V.gone) return;
-        if (j.state === "done") return loadCredits();
-        if (j.state === "failed") { line.textContent = j.message || "That didn't work."; btn.disabled = false; return; }
-        line.textContent = j.state === "waiting" && j.message ? j.message : "Asking ComicVine…";
-        setTimeout(tick, 2000);
-      };
-      tick();
-    };
+    btn.onclick = () => fetchTags(btn, line);
     return el("div", {class: "credit-row"}, el("span", {class: "muted small tag-head", text: "Tags"}), btn, line);
   }
   function drawTags() {
@@ -242,7 +263,7 @@ export function render(root, params) {
       return el("div", {class: "credit-row"}, el("span", {class: "muted small tag-head", text: r.title}),
         ...shown.map((x) => el("a", {class: "badge", href: href("explore", {kind: x.kind, id: x.id}), title: x.title, text: x.text})),
         toggle);
-    }));
+    }), ...[rolesRow()].filter(Boolean));
   }
 
   /* ---------- the Trades strip ---------- */

@@ -231,7 +231,11 @@ class Explore:
             except Exception as e:
                 self.cvdb.volume_failed(comic_id, self.clock(), self._redacted(e))
                 raise
-            return {"people": len(credits.get("person") or []), "characters": len(credits.get("character") or [])}
+            # a volume's credits carry no roles: its issues' details do, so queue those it lacks
+            ids = self.cvdb.series_issue_ids(comic_id)
+            queued = self.fetcher.queue(ids, "explore") if ids and self.fetcher is not None else 0
+            return {"people": len(credits.get("person") or []), "characters": len(credits.get("character") or []),
+                    "queued": queued}
         return self.jobs.submit("series %s" % comic_id, self._guard(work), reuse=True)
 
     FIRSTS_BATCH = 100

@@ -610,8 +610,13 @@ class TestFetchSeries(ExploreCase):
     def test_fetch_series_saves_volume_credits(self):
         self.cv.volume = {"person": [{"entity_id": "1", "name": "Christopher Hastings", "count": 25}],
                           "character": [{"entity_id": "2", "name": "Gwenpool", "count": 26}]}
+        self.issue("i1", "89627", "Downloaded", "x.cbz")
+        self.issue("i2", "89627", "Wanted", number="2")
+        self.issue("i3", "89627", "Skipped", number="3")
         job = self.ex.fetch_series("89627")
-        self.assertEqual(self.jobs.get(job)["result"], {"people": 1, "characters": 1})
+        # its issues go to the details queue (which skips any already fetched), so its creators get their roles
+        self.assertEqual(self.jobs.get(job)["result"], {"people": 1, "characters": 1, "queued": 3})
+        self.assertEqual(self.fetcher.calls, [(["i1", "i2", "i3"], "explore")])
         self.assertEqual(self.cv.volume_calls, [("89627", "user")])
         self.assertEqual(self.sql("select kind, entity_id, count from cv_volume_credit order by kind"),
                          [("character", "2", 26), ("person", "1", 25)])
