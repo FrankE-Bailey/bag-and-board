@@ -134,6 +134,86 @@ class TestJournal(unittest.TestCase):
             self.j.undo(b)
 
 
+
+class TestImportEntries(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        t = self.tmp.name
+        os.makedirs(os.path.join(t, "bin"))
+        self.bin = Bin(os.path.join(t, "bin"))
+        self.now = [1000.0]
+        self.j = Journal(os.path.join(t, "app.db"), recycle=self.bin, clock=lambda: self.now[0])
+        self.src = write(os.path.join(t, "elsewhere", "Saga", "Saga 001.cbz"), b"page" * 1000)
+        self.dst = os.path.join(t, "lib", "Image", "Saga", "V2012", "Saga 001.cbz")
+        self.removed = []
+        self.j.unimport = lambda data: self.removed.append(data) or []
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_copy_is_checked_and_keeps_the_original(self):
+        b = self.j.batch("import", "Imported Saga")
+        self.j.copy(b, self.src, self.dst)
+        with open(self.dst, "rb") as f:
+            self.assertEqual(f.read(), b"page" * 1000)
+        self.assertTrue(os.path.isfile(self.src))
+        self.assertFalse(os.path.exists(self.dst + journal.PARTIAL))
+        self.assertEqual([e["op"] for e in self.j.entries(b)], ["mkdir"] * 4 + ["copy"])
+
+    def test_copy_never_overwrites(self):
+        write(self.dst, b"other")
+        b = self.j.batch("import", "x")
+        with self.assertRaises(FileExistsError):
+            self.j.copy(b, self.src, self.dst)
+        with open(self.dst, "rb") as f:
+            self.assertEqual(f.read(), b"other")
+
+    def test_copy_that_differs_is_thrown_away(self):
+        b = self.j.batch("import", "x")
+        with mock.patch.object(journal, "_same_bytes", return_value=False):
+            with self.assertRaises(OSError):
+                self.j.copy(b, self.src, self.dst)
+        self.assertFalse(os.path.exists(self.dst))
+        self.assertFalse(os.path.exists(self.dst + journal.PARTIAL))
+
+    def test_undo_import_and_copies(self):
+        b = self.j.batch("import", "Imported Saga")
+        self.j.copy(b, self.src, self.dst)
+        self.j.imported(b, "123", os.path.dirname(self.dst))
+        self.assertEqual(self.j.undo(b), [])
+        self.assertEqual(self.removed, [{"comic_id": "123", "folder": os.path.dirname(self.dst)}])
+        self.assertEqual(self.bin.got, [self.dst])  # the copy goes; the original stays
+        self.assertTrue(os.path.isfile(self.src))
+
+    def test_undo_keeps_a_copy_whose_original_is_gone(self):
+        b = self.j.batch("import", "x")
+        self.j.copy(b, self.src, self.dst)
+        self.j.recycle(b, self.src)
+        problems = self.j.undo(b)
+        self.assertTrue(os.path.isfile(self.dst))
+        self.assertTrue(any("original" in p for p in problems), problems)
+
+    def test_refused_undo_changes_nothing(self):
+        b = self.j.batch("import", "x")
+        self.j.imported(b, "123", "Q:\\lib\\Saga")
+        self.j.check_undo = lambda batch_id, entries: "Saga has files filed into it since"
+        with self.assertRaises(journal.UndoRefused) as e:
+            self.j.undo(b)
+        self.assertEqual(str(e.exception), "Saga has files filed into it since")
+        self.assertEqual(self.removed, [])
+        self.assertIsNone(self.j.batches()[0]["undone_at"])
+
+    def test_filed_into(self):
+        folder = os.path.dirname(self.dst)
+        self.now[0] = 2000.0
+        f = self.j.batch("file", "Filed Saga #2")
+        self.j.move(f, write(os.path.join(self.tmp.name, "stage", "Saga 002.cbz")), os.path.join(folder, "Saga 002.cbz"))
+        self.assertTrue(self.j.filed_into(folder, 1500.0))
+        self.assertFalse(self.j.filed_into(folder, 2500.0))
+        self.assertFalse(self.j.filed_into(os.path.join(self.tmp.name, "lib", "Other"), 1500.0))
+        self.j.undo(f)
+        self.assertFalse(self.j.filed_into(folder, 1500.0))
+
 if __name__ == "__main__":
     unittest.main()
 

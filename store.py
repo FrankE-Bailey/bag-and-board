@@ -144,6 +144,12 @@ MIGRATIONS = [
                                       start_year text, issues integer, deck text, cover_url text,
                                       fetched_at real not null);
     """,
+    # 16: import — each unmatched folder's ComicVine guess (name, candidates, match preview, confidence), kept until
+    # its files change.
+    """
+    create table import_guesses (key text primary key, folder text not null, fingerprint text not null,
+                                 state text not null, json text, checked_at real not null, error text);
+    """,
 ]
 
 

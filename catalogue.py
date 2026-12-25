@@ -177,11 +177,13 @@ class Catalogue:
 
     # ---------- ComicVine top-up ----------
 
-    def add_cv_issues(self, comic_id: str, issues: list, now: float, mark_refreshed: bool = True) -> int:
+    def add_cv_issues(self, comic_id: str, issues: list, now: float, mark_refreshed: bool = True,
+                      status=None) -> int:
         """Add ComicVine's issues that the catalogue doesn't have yet (as Wanted), fill empty cover URLs, and
         mark the series refreshed (unless mark_refreshed is False: the pull list adds a few issues without
         putting off the series' own full check). Rows that are already there keep everything else. Returns how
-        many were added."""
+        many were added. status ("Wanted" or "Skipped") overrides the default for the rows added: an import
+        adds the issues it has no file for as Skipped."""
         c = self._conn()
         try:
             c.execute("begin immediate")
@@ -189,7 +191,8 @@ class Catalogue:
             if r is None:
                 c.execute("rollback")
                 return 0
-            status = "Skipped" if r[1] == PAUSED else "Wanted"  # a refresh racing a pause adds nothing wanted
+            if status is None:
+                status = "Skipped" if r[1] == PAUSED else "Wanted"  # a refresh racing a pause adds nothing wanted
             added = 0
             for i in issues:
                 cur = c.execute("""
@@ -256,6 +259,49 @@ class Catalogue:
         return self._read(q)
 
     # ---------- releases ----------
+
+    # ---------- import ----------
+
+    def import_guess(self, key: str):
+        """{"folder", "fingerprint", "state", "guess", "checked_at", "error"} for a folder's import guess, or None."""
+        def q(c):
+            r = c.execute("select folder, fingerprint, state, json, checked_at, error from import_guesses "
+                          "where key = ?", (key,)).fetchone()
+            return None if r is None else {"folder": r[0], "fingerprint": r[1], "state": r[2],
+                                           "guess": json.loads(r[3]) if r[3] else None, "checked_at": r[4],
+                                           "error": r[5]}
+        return self._read(q)
+
+    def import_guesses(self) -> dict:
+        """Every folder's import guess, by key (as import_guess gives one)."""
+        def q(c):
+            return {k: {"folder": f, "fingerprint": fp, "state": st, "guess": json.loads(j) if j else None,
+                        "checked_at": t, "error": e}
+                    for k, f, fp, st, j, t, e in c.execute(
+                        "select key, folder, fingerprint, state, json, checked_at, error from import_guesses")}
+        return self._read(q)
+
+    def save_import_guess(self, key: str, folder: str, fingerprint: str, state: str, guess, now: float, error):
+        self._read(lambda c: c.execute(
+            "insert into import_guesses (key, folder, fingerprint, state, json, checked_at, error) "
+            "values (?, ?, ?, ?, ?, ?, ?) on conflict(key) do update set folder = excluded.folder, "
+            "fingerprint = excluded.fingerprint, state = excluded.state, json = excluded.json, "
+            "checked_at = excluded.checked_at, error = excluded.error",
+            (key, folder, fingerprint, state, json.dumps(guess) if guess is not None else None, now, error)))
+
+    def remove_series(self, comic_id: str) -> None:
+        """Take a series out of the catalogue (an import undone): it, its issues, hand matches, search history,
+        and trades rows, in one transaction. Its files stay where they are; the library index's rows
+        are re-matched by the caller."""
+        def q(c):
+            if c.execute("select 1 from series where comic_id = ?", (comic_id,)).fetchone() is None:
+                raise CatalogueError("No such series")
+            for t in ("issues", "assignments", "searches", "series_trades", "hidden_trades"):
+                c.execute("delete from %s where comic_id = ?" % t, (comic_id,))
+            c.execute("update files set comic_id = null, issue_id = null, annual = null where comic_id = ?",
+                      (comic_id,))
+            c.execute("delete from series where comic_id = ?", (comic_id,))
+        self._write(q)
 
     def save_week(self, week: str, issues: list, truncated: bool, now: float):
         """ComicVine's issue list for the week starting `week` (a Monday), replacing any earlier copy."""

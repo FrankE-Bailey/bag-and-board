@@ -342,6 +342,45 @@ class TestReleaseCaches(CatalogueCase):
         self.assertEqual(self.cat.catalogue_volume_ids(), {"A", "B"})
 
 
+class TestImportData(CatalogueCase):
+    def sql(self, q, *a):
+        c = sqlite3.connect(self.cat.path)
+        try:
+            return c.execute(q, a).fetchall()
+        finally:
+            c.close()
+
+    def test_add_cv_issues_with_status(self):
+        self.assertEqual(self.cat.add_cv_issues("A", [cvi("s1", "60"), cvi("s2", "61")], 1.0, status="Skipped"), 2)
+        self.assertEqual(self.sql("select status from issues where issue_id in ('s1', 's2')"), [("Skipped",), ("Skipped",)])
+        self.cat.add_cv_issues("A", [cvi("w1", "62")], 1.0)
+        self.assertEqual(self.sql("select status from issues where issue_id = 'w1'"), [("Wanted",)])
+
+    def test_guess_round_trip(self):
+        self.assertIsNone(self.cat.import_guess("k"))
+        self.cat.save_import_guess("k", "Q:\\X", "fp1", "done", {"confidence": "sure"}, 5.0, None)
+        self.assertEqual(self.cat.import_guess("k"), {"folder": "Q:\\X", "fingerprint": "fp1", "state": "done",
+                                                      "guess": {"confidence": "sure"}, "checked_at": 5.0, "error": None})
+        self.cat.save_import_guess("k", "Q:\\X", "fp2", "error", None, 6.0, "busy")
+        self.assertEqual(self.cat.import_guess("k")["error"], "busy")
+        self.assertEqual(list(self.cat.import_guesses()), ["k"])
+
+    def test_remove_series(self):
+        c = sqlite3.connect(self.cat.path)
+        c.execute("insert into assignments (key, comic_id, issue_id, annual) values ('x', 'A', '1', 0)")
+        c.execute("insert into searches (comic_id, issue_id, annual, searched_at, found) values ('A', '1', 0, 1, 0)")
+        c.commit()
+        c.close()
+        before = self.sql("select count(*) from issues where comic_id = 'B'")
+        self.cat.remove_series("A")
+        self.assertEqual(self.sql("select count(*) from series where comic_id = 'A'"), [(0,)])
+        self.assertEqual(self.sql("select count(*) from issues where comic_id = 'A'"), [(0,)])
+        self.assertEqual(self.sql("select count(*) from assignments where comic_id = 'A'"), [(0,)])
+        self.assertEqual(self.sql("select count(*) from searches where comic_id = 'A'"), [(0,)])
+        self.assertEqual(self.sql("select count(*) from issues where comic_id = 'B'"), before)
+        with self.assertRaises(catalogue.CatalogueError):
+            self.cat.remove_series("A")
+
 class TestWeekIssues(CatalogueCase):
     def setUp(self):
         super().setUp()

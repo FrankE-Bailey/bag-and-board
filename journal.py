@@ -17,6 +17,10 @@ KINDS = ("file", "rename", "duplicate", "variant", "edit", "import")
 _NOT_SAME_DEVICE = 17  # Windows' ERROR_NOT_SAME_DEVICE
 
 
+class UndoRefused(ValueError):
+    """A batch that can't be undone yet (said for Frank); nothing was changed."""
+
+
 class SourceKept(OSError):
     """The file is in place, but its original couldn't be removed afterwards (a cross-drive move)."""
 
@@ -55,7 +59,44 @@ def safe_move(src: str, dst: str) -> None:
         raise SourceKept(e.errno, "moved, but the original couldn't be removed: %s" % e, src) from None
 
 
+def _same_bytes(a: str, b: str) -> bool:
+    with open(a, "rb") as fa, open(b, "rb") as fb:
+        while True:
+            x, y = fa.read(1 << 20), fb.read(1 << 20)
+            if x != y:
+                return False
+            if not x:
+                return True
+
+
+def safe_copy(src: str, dst: str) -> None:
+    """Copy a file without ever overwriting dst: to "<dst>.partial", checked byte for byte, then renamed."""
+    if os.path.exists(dst):
+        raise FileExistsError(errno.EEXIST, "%s already exists" % dst, dst)
+    part = dst + PARTIAL
+    try:
+        with open(src, "rb") as fsrc, open(part, "xb") as fdst:
+            shutil.copyfileobj(fsrc, fdst, 1 << 20)
+        shutil.copystat(src, part)
+        if not _same_bytes(src, part):
+            raise OSError(errno.EIO, "the copy of %s didn't match it" % src, src)
+        if os.path.exists(dst):
+            raise FileExistsError(errno.EEXIST, "%s already exists" % dst, dst)
+        os.rename(part, dst)
+    except BaseException:
+        try:
+            os.remove(part)
+        except OSError:
+            pass
+        raise
+
+
 class Journal:
+    # set by the importer: unimport({"comic_id", "folder"}) takes an imported series out and returns problems;
+    # check_undo(batch_id, entries) returns why a batch can't be undone yet, or None
+    unimport = None
+    check_undo = None
+
     def __init__(self, db_path: str, recycle=None, clock=time.time, revert=None):
         """revert(changes) puts a batch's catalogue edits back in one go and returns a message for each one it
         couldn't (Catalogue.revert_edits, through the editor)."""
@@ -95,10 +136,7 @@ class Journal:
             c.close()
         return bid
 
-    def move(self, batch: str, src: str, dst: str) -> None:
-        """Move src to dst (FileExistsError if dst exists), making and journalling any missing folders."""
-        if os.path.exists(dst):
-            raise FileExistsError(errno.EEXIST, "%s already exists" % dst, dst)
+    def _make_folders(self, batch: str, dst: str) -> None:
         missing, d = [], os.path.dirname(os.path.abspath(dst))
         while d and not os.path.isdir(d):
             missing.append(d)
@@ -109,6 +147,12 @@ class Journal:
         for folder in reversed(missing):
             os.mkdir(folder)
             self._add(batch, "mkdir", folder)
+
+    def move(self, batch: str, src: str, dst: str) -> None:
+        """Move src to dst (FileExistsError if dst exists), making and journalling any missing folders."""
+        if os.path.exists(dst):
+            raise FileExistsError(errno.EEXIST, "%s already exists" % dst, dst)
+        self._make_folders(batch, dst)
         try:
             safe_move(src, dst)
         except SourceKept:
@@ -116,11 +160,46 @@ class Journal:
             raise
         self._add(batch, "move", src, dst)
 
-    def recycle(self, batch: str, path: str) -> None:
+    def copy(self, batch: str, src: str, dst: str) -> None:
+        """Copy src to dst, checked byte for byte (FileExistsError if dst exists), making any missing folders."""
+        if os.path.exists(dst):
+            raise FileExistsError(errno.EEXIST, "%s already exists" % dst, dst)
+        self._make_folders(batch, dst)
+        safe_copy(src, dst)
+        self._add(batch, "copy", src, dst)
+
+    def imported(self, batch: str, comic_id: str, folder: str) -> None:
+        """A series added by an import: undoing the batch takes it out again (through unimport)."""
+        self._add(batch, "import", json.dumps({"comic_id": comic_id, "folder": folder}))
+
+    def filed_into(self, folder: str, after: float) -> bool:
+        """Whether a filing not undone, later than `after`, moved a file into folder (or below it)."""
+        want = os.path.normcase(os.path.abspath(folder)).rstrip("\\/") + os.sep
+        c = self._conn()
+        try:
+            rows = c.execute("select j.dst from journal j join journal_batches b on b.id = j.batch "
+                             "where b.kind = 'file' and b.undone_at is null and b.at > ? and j.op = 'move'",
+                             (after,)).fetchall()
+        finally:
+            c.close()
+        return any(d and os.path.normcase(os.path.abspath(d)).startswith(want) for (d,) in rows)
+
+    def at(self, batch_id: str):
+        c = self._conn()
+        try:
+            r = c.execute("select at from journal_batches where id = ?", (batch_id,)).fetchone()
+            return r[0] if r else None
+        finally:
+            c.close()
+
+    def _bin(self, path: str) -> None:
         rec = self._recycle
         if rec is None:
             from downloads import recycle as rec  # imported late: downloads imports filing, which imports this
         rec(path)
+
+    def recycle(self, batch: str, path: str) -> None:
+        self._bin(path)
         self._add(batch, "recycle", path)
 
     def edits(self, batch: str, changes: list) -> None:
@@ -177,6 +256,10 @@ class Journal:
                                 (batch_id,)).fetchall()
         finally:
             c.close()
+        if self.check_undo is not None:
+            why = self.check_undo(batch_id, [dict(op=op, src=src, dst=dst) for op, src, dst in entries])
+            if why:
+                raise UndoRefused(why)
         problems, edits = [], []
         for op, src, dst in entries:
             if op == "move":
@@ -195,6 +278,22 @@ class Journal:
                     pass
             elif op == "recycle":
                 problems.append("Restore %s from the Recycle Bin" % src)
+            elif op == "copy":
+                # the copy goes only while its original is still there to fall back on
+                if not os.path.isfile(dst):
+                    continue
+                if not os.path.isfile(src):
+                    problems.append("Kept %s: its original is gone" % dst)
+                    continue
+                try:
+                    self._bin(dst)
+                except OSError as e:
+                    problems.append("Couldn't remove the copy %s: %s" % (dst, e))
+            elif op == "import":
+                if self.unimport is None:
+                    problems.append("Can't undo an import here")
+                else:
+                    problems += [m for m in self.unimport(json.loads(src)) if m]
             elif op == "edit":
                 edits.append(json.loads(src))  # newest first; put back together, in one transaction
         if edits:
