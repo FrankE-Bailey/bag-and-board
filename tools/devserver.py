@@ -275,10 +275,15 @@ def main():
         journal.unimport, journal.check_undo = imp.unimport, imp.check_undo
     imp.after_pass()
     imp.start()
+    from remover import SeriesRemover
     srv = server.make_server(cfg, Air(), runner, dl, port=port, library=lib, catalogue=cat, covers=cov,
                              cv=cv, open_file=lambda p: activity.FEED.add("library", "dev server: would open %s" % p),
                              sources=srcs, filer=filer, journal=journal, editor=editor, backup=backup, details=details,
-                             explore=exp, vpass=vpass, releases=rel, importer=imp)
+                             explore=exp, vpass=vpass, releases=rel, importer=imp,
+                             # removing: in --filing mode its files go to the scratch Recycle Bin; otherwise the
+                             # journal's recycle refuses, so only the catalogue copy changes
+                             remover=SeriesRemover(cat, lib, journal, (lambda: (lib_root,)) if filing_mode else lib.roots_now,
+                                                   lambda cid: False, activity.FEED) if journal is not None else None)
     print("dev server on http://127.0.0.1:%d (catalogue copy %s)" % (port, copy), flush=True)
     srv.serve_forever()
 

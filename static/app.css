@@ -233,3 +233,5 @@ dialog.popover .field input{width:100%;box-sizing:border-box}
 .badge.norole{border-style:dashed}
 .import-panel .acts{flex-wrap:wrap;align-items:center} .import-from{margin-top:8px} .import-from summary{cursor:pointer}
 .import-from input[type=text]{min-width:320px;flex:1}
+button.danger{color:#e5534b;border-color:#e5534b}
+button.danger:hover:not(:disabled){background:#e5534b;color:#fff}

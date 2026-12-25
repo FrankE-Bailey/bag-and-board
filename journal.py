@@ -13,7 +13,7 @@ import uuid
 import store
 
 PARTIAL = ".partial"
-KINDS = ("file", "rename", "duplicate", "variant", "edit", "import")
+KINDS = ("file", "rename", "duplicate", "variant", "edit", "import", "remove")
 _NOT_SAME_DEVICE = 17  # Windows' ERROR_NOT_SAME_DEVICE
 
 
@@ -172,6 +172,10 @@ class Journal:
         """A series added by an import: undoing the batch takes it out again (through unimport)."""
         self._add(batch, "import", json.dumps({"comic_id": comic_id, "folder": folder}))
 
+    def removed(self, batch: str, comic_id: str, label: str) -> None:
+        """A series taken out of the catalogue: undo can only say how to add it again."""
+        self._add(batch, "remove", json.dumps({"comic_id": comic_id, "label": label}))
+
     def filed_into(self, folder: str, after: float) -> bool:
         """Whether a filing not undone, later than `after`, moved a file into folder (or below it)."""
         want = os.path.normcase(os.path.abspath(folder)).rstrip("\\/") + os.sep
@@ -294,6 +298,8 @@ class Journal:
                     problems.append("Can't undo an import here")
                 else:
                     problems += [m for m in self.unimport(json.loads(src)) if m]
+            elif op == "remove":
+                problems.append("Add %s again with Add series" % json.loads(src)["label"])
             elif op == "edit":
                 edits.append(json.loads(src))  # newest first; put back together, in one transaction
         if edits:

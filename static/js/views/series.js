@@ -7,6 +7,7 @@ import {placeholder, initials} from "./home.js";
 import {issueKey, pickRange} from "../editing.js";
 import {FORMATS, badge, tradesSummary} from "../trades.js";
 import {tagRows} from "../explore.js";
+import {filesLine, keptLine, doneText} from "../removing.js";
 
 const DEFAULT_DISPLAY = {cards: ["number", "year", "group", "height"], list: ["number", "year", "cover_date", "group", "height", "size", "tags"]};
 
@@ -72,7 +73,9 @@ export function render(root, params) {
             "Trades ", tradesSel) : null,
           editBtn({text: "Edit details", title: "Name, start year, publisher, folder and format", onclick: editDetails}),
           editBtn({text: "Skip all missing", disabled: !missing.some(searchable), onclick: () => setIssues(missing, "Skipped")}),
-          editBtn({text: "Want all missing", disabled: !missing.some(i => !searchable(i)), onclick: () => setIssues(missing, "Wanted")}))),
+          editBtn({text: "Want all missing", disabled: !missing.some(i => !searchable(i)), onclick: () => setIssues(missing, "Wanted")}),
+          editBtn({text: "Remove series…", class: "danger", title: "Take this series out of Bag & Board, and its files to the Recycle Bin if you like",
+                   onclick: removeSeries}))),
       el("div", {class: "right head-tools"},
         el("div", {class: "toggle", role: "group", "aria-label": "Grid or list"}, viewBtn("grid", "Covers"), viewBtn("list", "List")),
         el("label", {class: "small"}, miss, " Show missing"),
@@ -175,6 +178,40 @@ export function render(root, params) {
       dlg.close();
       notice("Saved." + (body.location ? " The library is re-checked for the new folder." : "") + " Undo it in Filing history.");
       reload();
+    }
+    dlg.addEventListener("close", () => dlg.remove());
+    document.body.append(dlg);
+    dlg.showModal();
+  }
+  async function removeSeries() {
+    let p;
+    try { p = await api("/api/series/" + encodeURIComponent(id) + "/remove"); }
+    catch (e) { return notice(e.message); }
+    const del = el("input", {type: "checkbox"});
+    del.checked = !!p.files;
+    const err = el("div", {class: "small warn"});
+    const go = el("button", {type: "button", class: "danger", text: "Remove series", disabled: p.busy, onclick: run});
+    const label = p.name + (p.year ? " (" + p.year + ")" : "");
+    const dlg = el("dialog", {class: "panel popover", "aria-label": "Remove series"},
+      el("div", {class: "bar"}, el("strong", {text: "Remove " + label + "?"}),
+        el("button", {type: "button", class: "right", text: "Cancel", onclick: () => dlg.close()})),
+      el("div", {class: "pad form"},
+        el("div", {class: "small muted", text: "It leaves the Library, Wanted and Releases. Add it again with Add series if you change your mind."}),
+        p.folder ? el("div", {class: "small"}, "Folder: ", el("span", {class: "path", text: p.folder})) : null,
+        filesLine(p) ? el("label", {}, del, " " + filesLine(p)) : el("div", {class: "small muted", text: "The library has no files for it."}),
+        keptLine(p) ? el("div", {class: "small muted", text: keptLine(p)}) : null,
+        p.busy ? el("div", {class: "small warn", text: "A download for this series hasn't been filed yet; cancel it or let it finish first."}) : null,
+        err, el("div", {class: "acts-inline"}, go)));
+    async function run() {
+      const deleting = del.checked && !!p.files;
+      go.disabled = true;
+      let r;
+      try { r = await api("/api/series/" + encodeURIComponent(id) + "/remove", {delete_files: deleting}); }
+      catch (e) { err.textContent = e.message; go.disabled = false; return; }
+      if (!r.removed) { err.textContent = doneText(r, deleting); go.disabled = false; return; }
+      dlg.close();
+      notice(doneText(r, deleting));
+      location.hash = href("home");
     }
     dlg.addEventListener("close", () => dlg.remove());
     document.body.append(dlg);
