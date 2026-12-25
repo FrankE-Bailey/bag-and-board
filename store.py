@@ -121,6 +121,21 @@ MIGRATIONS = [
     delete from cv_volume_fetch where cv_error is null
       and volume_id not in (select volume_id from cv_volume_credit);
     """,
+    # 14: an upgrade replaced an issue's file but left its old recorded name: take the newest file's name.
+    # The basename is what follows the last backslash: rtrim strips the name's characters back to that slash.
+    """
+    update issues set location = (
+        select replace(f.path, rtrim(f.path, replace(f.path, '\\', '')), '') from files f
+        where f.comic_id = issues.comic_id and f.issue_id = issues.issue_id and f.annual = issues.annual
+          and f.variant is null
+        order by f.mtime desc limit 1)
+    where location is not null and location <> ''
+      and exists (select 1 from files f where f.comic_id = issues.comic_id and f.issue_id = issues.issue_id
+                  and f.annual = issues.annual and f.variant is null)
+      and not exists (select 1 from files f where f.comic_id = issues.comic_id and f.issue_id = issues.issue_id
+                      and f.annual = issues.annual and f.variant is null
+                      and lower(replace(f.path, rtrim(f.path, replace(f.path, '\\', '')), '')) = lower(issues.location));
+    """,
 ]
 
 

@@ -354,6 +354,10 @@ class TestLibraryIndex(IndexCase):
         ix.note("a1", new, 2600)
         self.assertEqual(ix.scans(), [])
         self.assertEqual({r["path"] for r in self.cat.files() if r["issue_id"] == "a1"}, {new})
+        c = sqlite3.connect(self.cat.path)  # the issue's recorded file name follows the upgrade
+        self.assertEqual(c.execute("select location from issues where issue_id = 'a1' and comic_id = 'A'").fetchone(),
+                         (os.path.basename(new),))
+        c.close()
         ix.run_once()
         self.assertEqual({r["path"] for r in self.cat.files() if r["issue_id"] == "a1"}, {new})
 

@@ -91,6 +91,40 @@ class TestStore(unittest.TestCase):
         finally:
             c.close()
 
+    def test_migration_14_renames_stale_issue_files(self):
+        import sqlite3
+        p = os.path.join(self.tmp.name, "v13.db")
+        c = sqlite3.connect(p)
+        for i, m in enumerate(store.MIGRATIONS[:13]):
+            c.executescript("begin;" + m + "pragma user_version = %d; commit;" % (i + 1))
+        c.execute("insert into series (comic_id, name) values ('A', 'A')")
+        c.executemany("insert into issues (issue_id, comic_id, number, status, location, source) "
+                      "values (?, 'A', ?, 'Downloaded', ?, 'mylar')",
+                      [("1", "1", "A 001 (1997).cbz"), ("2", "2", "A 002.cbz"), ("3", "3", "A 003.cbz"),
+                       ("4", "4", "")])
+        f = "insert into files (key, path, size, mtime, comic_id, issue_id, annual, how, kind, variant) " \
+            "values (?, ?, 1, ?, 'A', ?, 0, 'assigned', 'digital', ?)"
+        c.executemany(f, [
+            # 1 was upgraded: its recorded name is gone, the newer file wins
+            ("k1", "q:\\Comics\\A\\A 001 (1997) (Digital) (X-Empire).cbz", 9, "1", None),
+            ("k1o", "q:\\Comics\\A\\A 001 (1997) (c2c).cbz", 5, "1", None),
+            # 2's recorded name is still one of its files (any case): left alone
+            ("k2", "q:\\Comics\\A\\a 002.CBZ", 5, "2", None),
+            ("k2b", "q:\\Comics\\A\\A 002 (Digital).cbz", 9, "2", None),
+            # 3 has only a variant cover: left alone
+            ("k3", "q:\\Comics\\A\\Variants\\A 003 variant.jpg", 5, "3", "v"),
+            # 4 never had a recorded name: left alone
+            ("k4", "q:\\Comics\\A\\A 004.cbz", 5, "4", None)])
+        c.commit()
+        c.close()
+        c = store.open_db(p)
+        try:
+            self.assertEqual(c.execute("select issue_id, location from issues order by issue_id").fetchall(),
+                             [("1", "A 001 (1997) (Digital) (X-Empire).cbz"), ("2", "A 002.cbz"),
+                              ("3", "A 003.cbz"), ("4", "")])
+        finally:
+            c.close()
+
     def test_reopen_is_idempotent(self):
         p = os.path.join(self.tmp.name, "app.db")
         store.open_db(p).close()

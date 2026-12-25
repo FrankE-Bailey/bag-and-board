@@ -569,6 +569,13 @@ class Catalogue:
                       _file_values(row))
         self._read(q)
 
+    def set_issue_file_name(self, comic_id: str, issue_id: str, annual, name: str):
+        """The file name the catalogue records for an issue (what the library index matches by name), after a
+        download is filed for it."""
+        self._read(lambda c: c.execute(
+            "update issues set location = ? where comic_id = ? and issue_id = ? and annual = ?",
+            (name, comic_id, issue_id, 1 if annual else 0)))
+
     def delete_files(self, keys):
         def q(c):
             c.executemany("delete from files where key = ?", [(k,) for k in keys])

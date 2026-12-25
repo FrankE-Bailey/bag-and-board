@@ -451,6 +451,7 @@ class LibraryIndex:
                 row = self._row(path, key, st.st_size, int(st.st_mtime), height,
                                 (cid, issue_id, annual, "assigned", None), self.clock())
                 self._put(row, drop, replaced=True)
+                self.cat.set_issue_file_name(cid, issue_id, annual, os.path.basename(path))
         except (OSError, CatalogueError) as e:
             log.warning("upgraded file not recorded in the library index: %s", e)
 
