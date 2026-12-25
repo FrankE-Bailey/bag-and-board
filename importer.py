@@ -7,19 +7,32 @@ and Import from... copies files byte for byte.
 """
 import collections
 import hashlib
+import json
+import logging
 import os
 import re
+import threading
+import time
 
+import comicvine
 import matcher
+import naming
 import trades
-from library_index import SeriesIndex, _as_comic, _parse, is_comic, match_in_series
-from unmatched import _norm, folder_identity
+from catalogue import CatalogueError
+from library_index import SeriesIndex, _as_comic, _folder_of, _key, _parse, is_comic, match_in_series, skip_dir
+from unmatched import ApplyError, _norm, folder_identity, folder_plan
+
+log = logging.getLogger(__name__)
 
 _SCENE = re.compile(r"\[[^\]]*\]|\((?:digital|webrip|c2c|f|ctc|\d{4}|[^)]*-empire|[^)]*scans?)\)", re.I)
 _VOL = re.compile(r"\b(?:vol(?:ume)?\.?\s*\d+|v\d{1,4})\s*$", re.I)
 _COLLECTED = ("trade", "gn", "hc")
 
 SURE_SCORE, SURE_LEAD, SURE_SHARE, LIKELY_SCORE = 80, 15, 0.8, 60
+BUSY_WAIT = 600.0  # ComicVine over budget: the queue waits this long
+RETRY_AFTER = 86400.0  # a failed guess is tried again after a day (or at once when the folder changes)
+CANDIDATES = 8
+_ISSUE_CACHE = 200
 
 
 def clean_name(name: str) -> str:
@@ -121,3 +134,403 @@ def confidence(ranked: list, count: int) -> str:
     if top >= SURE_SCORE and lead >= SURE_LEAD and count and matched >= SURE_SHARE * count:
         return "sure"
     return "likely" if top >= LIKELY_SCORE else "unsure"
+
+
+class ImportError_(Exception):
+    """An import refused, with the HTTP status to answer and a message for Frank."""
+
+    def __init__(self, status: int, message: str):
+        super().__init__(message)
+        self.status, self.message = status, message
+
+
+def _inside(path: str, roots) -> bool:
+    k = _key(path)
+    for r in roots or ():
+        try:
+            if os.path.commonpath([k, _key(r)]) == _key(r):
+                return True
+        except ValueError:  # another drive
+            continue
+    return False
+
+
+class Importer:
+    """Guesses each new unmatched folder's ComicVine volume in the background and imports the sure ones."""
+
+    def __init__(self, cat, cv, library, journal, folders, roots_fn, feed, busy_fn=None, auto_fn=None,
+                 clock=time.time):
+        self.cat, self.cv, self.library, self.journal, self.folders = cat, cv, library, journal, folders
+        self.roots_fn, self.feed, self.clock = roots_fn, feed, clock
+        self.busy_fn = busy_fn or (lambda cid: False)
+        self.auto_fn = auto_fn or (lambda: True)
+        self._queue = collections.OrderedDict()  # key -> (folder, files, external)
+        self._lock = threading.Lock()
+        self._import_lock = threading.RLock()
+        self._wake = threading.Event()
+        self._busy_until = 0.0
+        self._checking = None
+        self._issues = collections.OrderedDict()  # volume_id -> its issues, for previews
+        self._scans = {}  # _key(root) -> {"root", "folders": {key: (folder, files)}}
+        self._copied = {}  # key of a folder copied in -> {"batch", "complete"}
+        self._said = None
+
+    # --- finding folders -----------------------------------------------------
+    def _add_folders(self):
+        """The library's unmatched folders that no catalogue series explains: key -> (folder, files)."""
+        idx, series = self.folders._series()
+        out = {}
+        for key, (folder, files) in self.folders._grouped().items():
+            if folder_plan(folder, files, idx, series)["action"] == "add":
+                out[key] = (folder, files)
+        return out
+
+    def after_pass(self):
+        """Queue every library folder that's new, changed, failed a day ago or still waiting to be imported."""
+        try:
+            found = self._add_folders()
+            cached = self.cat.import_guesses()
+        except CatalogueError as e:
+            log.warning("import: couldn't read the catalogue: %s", e)
+            return
+        for key, (folder, files) in found.items():
+            self._consider(key, folder, files, cached.get(key), external=False)
+        self._wake.set()
+
+    def _consider(self, key, folder, files, cached, external):
+        if cached and cached["fingerprint"] == fingerprint(files):
+            st = cached["state"]
+            if st == "undone":
+                return
+            if st == "error" and self.clock() - cached["checked_at"] < RETRY_AFTER:
+                return
+            if st == "waiting" and not comicvine.ready(self.cv):
+                return
+            if st == "done" and (external or not self._auto_ok(folder, cached["guess"])):
+                return
+        with self._lock:
+            self._queue[key] = (folder, files, external)
+
+    def _auto_ok(self, folder, g) -> bool:
+        if not g or g.get("confidence") != "sure" or not g.get("best") or not self.auto_fn():
+            return False
+        if not _inside(folder, self.roots_fn()):
+            return False
+        return g["best"] not in self.cat.comics_info()
+
+    # --- the worker ----------------------------------------------------------
+    def start(self):
+        threading.Thread(target=self._loop, daemon=True, name="importer").start()
+
+    def wake(self):
+        self._wake.set()
+
+    def _loop(self):
+        while True:
+            self._wake.wait(BUSY_WAIT)
+            self._wake.clear()
+            try:
+                while self.step():
+                    pass
+            except Exception:
+                log.exception("import worker failed")
+
+    def step(self) -> bool:
+        """Guess (and maybe import) the next queued folder. False when there's nothing to do now."""
+        if self.clock() < self._busy_until:
+            return False
+        with self._lock:
+            if not self._queue:
+                return False
+            key, (folder, files, external) = self._queue.popitem(last=False)
+            self._checking = folder
+        try:
+            return self._one(key, folder, files, external)
+        finally:
+            self._checking = None
+
+    def _one(self, key, folder, files, external) -> bool:
+        fp, now = fingerprint(files), self.clock()
+        cached = self.cat.import_guess(key)
+        if cached and cached["fingerprint"] == fp and cached["state"] == "done" and cached["guess"]:
+            g = cached["guess"]
+        else:
+            if not comicvine.ready(self.cv):
+                self.cat.save_import_guess(key, folder, fp, "waiting", None, now, None)
+                return True
+            try:
+                g = self._guess(folder, files)
+            except comicvine.ComicVineBusy:
+                with self._lock:
+                    self._queue[key] = (folder, files, external)
+                    self._queue.move_to_end(key, last=False)
+                self._busy_until = now + BUSY_WAIT
+                return False
+            except comicvine.ComicVineError as e:
+                self.cat.save_import_guess(key, folder, fp, "error", None, now, str(e))
+                return True
+            self.cat.save_import_guess(key, folder, fp, "done", g, now, None)
+        if not external and self._auto_ok(folder, g):
+            try:
+                self.import_folder(folder, g["best"], None, want_missing=False, auto=True, guess=g)
+            except ImportError_ as e:
+                self._say("Couldn't import %s: %s" % (folder, e.message))
+        return True
+
+    def _say(self, msg):
+        if msg != self._said:
+            self._said = msg
+            self.feed.add("catalogue", msg, level="error")
+
+    def _volume_issues(self, vid):
+        if vid not in self._issues:
+            self._issues[vid] = self.cv.volume_issues(vid, priority="import")
+            while len(self._issues) > _ISSUE_CACHE:
+                self._issues.popitem(last=False)
+        return self._issues[vid]
+
+    def _guess(self, folder, files) -> dict:
+        g = guess(folder, files)
+        results = self.cv.search_volumes(g["name"], priority="import") if g["name"] else []
+        have = self.cat.comics_info()
+        ranked = sorted(enumerate(results), key=lambda t: (-score(t[1], g), t[0]))[:CANDIDATES]
+        cands = [dict(r, score=score(r, g), in_catalogue=r["volume_id"] in have, matched=None,
+                      format=trades.guess_format(r.get("name"), r.get("deck"), r.get("issues")))
+                 for _, r in ranked]
+        if cands:
+            cands[0]["matched"] = preview(cands[0], self._volume_issues(cands[0]["volume_id"]), files)
+            if len(cands) > 1 and cands[0]["score"] - cands[1]["score"] < SURE_LEAD:
+                cands[1]["matched"] = preview(cands[1], self._volume_issues(cands[1]["volume_id"]), files)
+                if cands[1]["matched"] > cands[0]["matched"]:
+                    cands[0], cands[1] = cands[1], cands[0]
+        conf = confidence([(c["score"], c["matched"] or 0) for c in cands], len(files))
+        best = cands[0] if cands else None
+        return {"name": g["name"], "year": g["year"], "count": len(files), "highest": g["highest"],
+                "candidates": cands, "best": best["volume_id"] if best else None,
+                "score": best["score"] if best else 0, "matched": (best["matched"] or 0) if best else 0,
+                "confidence": conf}
+
+    # --- answers -------------------------------------------------------------
+    def guess_for(self, folder: str):
+        """A folder's guess with its state, or None before it was looked at."""
+        g = self.cat.import_guess(_key(folder))
+        if g is None:
+            return None
+        return dict(g["guess"] or {}, state=g["state"], error=g["error"])
+
+    def status(self) -> dict:
+        recent = [{"id": b["id"], "title": b["title"], "at": b["at"], "undone_at": b["undone_at"]}
+                  for b in self.journal.batches(200) if b["kind"] == "import"][:20]
+        with self._lock:
+            queued = len(self._queue)
+        return {"auto": bool(self.auto_fn()), "queue": queued, "checking": self._checking,
+                "no_key": not comicvine.ready(self.cv), "busy": self.clock() < self._busy_until, "recent": recent}
+
+    # --- importing -----------------------------------------------------------
+    def import_folder(self, folder, volume_id, fmt=None, want_missing=False, auto=False, guess=None) -> dict:
+        """Add a ComicVine volume as the series of a library folder, where it is; journalled, so it can be undone.
+        {"message", "batch", "matched", "left"}."""
+        with self._import_lock:
+            if volume_id in self.cat.comics_info():
+                raise ImportError_(409, "That series is already in the catalogue")
+            try:
+                self.folders._refuse_used(folder)
+            except ApplyError as e:
+                raise ImportError_(e.status, e.message)
+            try:
+                trades.add_from_cv(self.cv, self.cat, tuple(self.roots_fn() or ()), volume_id, fmt, None,
+                                   priority="import" if auto else "user", folder=folder,
+                                   issue_status="Wanted" if want_missing else "Skipped")
+            except trades.AddError as e:
+                raise ImportError_(e.status, str(e))
+            done = self.library.rematch(folder)
+            self.library.wake()
+            label = self.cat.series_label(volume_id)
+            batch = self.journal.batch("import", "Imported %s from %s" % (label, folder))
+            self.journal.imported(batch, volume_id, folder)
+        left = len(done["left"])
+        msg = "Imported %s%s from %s: %d file%s matched%s" % (
+            label, " automatically" if auto else "", folder, done["matched"], "" if done["matched"] == 1 else "s",
+            ", %d left to match by hand" % left if left else "")
+        self.feed.add("catalogue", msg + (" (undo in Filing history)" if auto else ""))
+        return {"message": msg, "batch": batch, "matched": done["matched"], "left": done["left"]}
+
+    def import_sure(self) -> dict:
+        """Import every sure library folder whose volume isn't in the catalogue yet."""
+        out = {"imported": 0, "messages": [], "errors": []}
+        cached = self.cat.import_guesses()
+        for key, (folder, files) in self._add_folders().items():
+            c = cached.get(key)
+            if not c or c["state"] != "done" or c["fingerprint"] != fingerprint(files):
+                continue
+            g = c["guess"] or {}
+            if g.get("confidence") != "sure" or not g.get("best") or not _inside(folder, self.roots_fn()):
+                continue
+            if g["best"] in self.cat.comics_info():
+                continue
+            try:
+                r = self.import_folder(folder, g["best"], None)
+            except ImportError_ as e:
+                out["errors"].append("%s: %s" % (folder, e.message))
+                continue
+            out["imported"] += 1
+            out["messages"].append(r["message"])
+        return out
+
+    # --- undo ----------------------------------------------------------------
+    def check_undo(self, batch_id, entries):
+        """Why an import batch can't be undone yet, or None."""
+        imports = [json.loads(e["src"]) for e in entries if e["op"] == "import"]
+        if not imports:
+            return None
+        at = self.journal.at(batch_id) or 0.0
+        for d in imports:
+            try:
+                label = self.cat.series_label(d["comic_id"])
+            except CatalogueError:
+                label = d["comic_id"]
+            if self.busy_fn(d["comic_id"]):
+                return "An issue of %s is being downloaded; undo the import once it's done" % label
+            if self.journal.filed_into(d["folder"], at):
+                return ("Files have been filed into %s since it was imported; undo those filings first "
+                        "(Filing history)" % label)
+        return None
+
+    def unimport(self, data) -> list:
+        """Take an imported series out again; its files stay and show as unmatched. Problems, said for Frank."""
+        cid, folder = data["comic_id"], data["folder"]
+        with self._import_lock:
+            try:
+                self.cat.remove_series(cid)
+            except CatalogueError as e:
+                return ["Couldn't remove the series %s: %s" % (cid, e)]
+            self.library.rematch(folder)
+            self.library.wake()
+            key = _key(folder)
+            g = self.cat.import_guess(key)
+            if g is not None:  # not imported by itself again, until its files change
+                self.cat.save_import_guess(key, g["folder"], g["fingerprint"], "undone", g["guess"], self.clock(),
+                                           None)
+        return []
+
+    # --- Import from... ------------------------------------------------------
+    def scan(self, path) -> dict:
+        """Look through a folder tree outside the library; each folder holding comics is guessed in the background."""
+        if not isinstance(path, str) or not path.strip() or not os.path.isdir(path.strip()):
+            raise ImportError_(400, "That isn't a folder this computer can open")
+        root = os.path.normpath(path.strip())
+        if _inside(root, self.roots_fn()):
+            raise ImportError_(400, "That folder is in the library already: its folders are on this page")
+        found = {}
+        for folder, dirs, names in os.walk(root):
+            dirs[:] = [d for d in dirs if not skip_dir(d)]
+            for n in names:
+                if is_comic(n):
+                    p = os.path.join(folder, n)
+                    try:
+                        size = os.path.getsize(p)
+                    except OSError:
+                        continue
+                    home = _folder_of(p)
+                    found.setdefault(_key(home), (home, []))[1].append({"path": p, "size": size})
+        self._scans[_key(root)] = {"root": root, "folders": found}
+        cached = self.cat.import_guesses()
+        for key, (folder, files) in found.items():
+            self._consider(key, folder, files, cached.get(key), external=True)
+        self._wake.set()
+        return self.scan_result(root)
+
+    def scan_result(self, path) -> dict:
+        s = self._scans.get(_key(os.path.normpath(path)))
+        if s is None:
+            raise ImportError_(404, "Look through that folder first")
+        out = []
+        for key, (folder, files) in sorted(s["folders"].items(), key=lambda kv: kv[1][0].lower()):
+            out.append({"folder": folder, "count": len(files), "names": [os.path.basename(f["path"]) for f in files[:5]],
+                        "guess": self.guess_for(folder), "copied": self._copied.get(key)})
+        with self._lock:
+            queued = len(self._queue)
+        return {"root": s["root"], "folders": out, "queue": queued}
+
+    def _scanned_files(self, folder):
+        k = _key(folder)
+        for s in self._scans.values():
+            if k in s["folders"]:
+                return s["folders"][k][1]
+        raise ImportError_(404, "Look through that folder first")
+
+    def copy_in(self, folder, volume_id, fmt=None, want_missing=False) -> dict:
+        """Copy a scanned folder's comics into the library's folder for the volume (each checked byte for byte;
+        nothing overwritten; originals left), and add the series there. Journalled as one import."""
+        files = self._scanned_files(folder)
+        with self._import_lock:
+            if volume_id in self.cat.comics_info():
+                raise ImportError_(409, "That series is already in the catalogue")
+            roots = tuple(self.roots_fn() or ())
+            if not roots:
+                raise ImportError_(503, "There's no library folder to copy into")
+            try:
+                vol = self.cv.volume(volume_id, priority="user")
+            except comicvine.ComicVineBusy as e:
+                raise ImportError_(503, str(e))
+            except comicvine.ComicVineError as e:
+                raise ImportError_(502, str(e))
+            target = naming.series_folder(roots[0], vol.get("publisher"), vol.get("name") or volume_id,
+                                          vol.get("start_year"))
+            try:
+                self.folders._refuse_used(target)
+            except ApplyError as e:
+                raise ImportError_(e.status, e.message)
+            batch = self.journal.batch("import", "Imported %s (%s) from %s" % (
+                vol.get("name") or volume_id, vol.get("start_year") or "?", folder))
+            copied, skipped = 0, []
+            for f in files:
+                dst = os.path.join(target, os.path.basename(f["path"]))
+                try:
+                    self.journal.copy(batch, f["path"], dst)
+                    copied += 1
+                except FileExistsError:
+                    skipped.append("%s: the library already has a file of that name" % os.path.basename(f["path"]))
+                except OSError as e:
+                    skipped.append("%s: %s" % (os.path.basename(f["path"]), e))
+            if not copied:
+                self.journal.undo(batch)
+                raise ImportError_(409, "Nothing was copied: " + "; ".join(skipped[:3]))
+            try:
+                trades.add_from_cv(self.cv, self.cat, roots, volume_id, fmt, None, folder=target,
+                                   issue_status="Wanted" if want_missing else "Skipped")
+            except trades.AddError as e:
+                self.journal.undo(batch)  # the copies go again; the originals never moved
+                raise ImportError_(e.status, str(e))
+            self.journal.imported(batch, volume_id, target)
+            self._copied[_key(folder)] = {"batch": batch, "complete": not skipped}
+        self.library.wake()
+        msg = "Copied %d file%s of %s into %s%s" % (copied, "" if copied == 1 else "s", folder, target,
+                                                    "; %d not copied" % len(skipped) if skipped else "")
+        self.feed.add("catalogue", msg)
+        return {"message": msg, "batch": batch, "copied": copied, "skipped": skipped, "target": target}
+
+    def originals(self, batch) -> dict:
+        """Send an Import from... batch's originals to the Recycle Bin, once every one of them was copied."""
+        entries = self.journal.entries(batch)
+        copies = [(e["src"], e["dst"]) for e in entries if e["op"] == "copy"]
+        if not copies:
+            raise ImportError_(404, "No copies in that import")
+        if any(e["op"] == "recycle" for e in entries):
+            raise ImportError_(409, "Its originals were sent to the Recycle Bin already")
+        if any(b["id"] == batch and b["undone_at"] for b in self.journal.batches(500)):
+            raise ImportError_(409, "That import was undone")
+        for src, dst in copies:
+            if not os.path.isfile(src) or not os.path.isfile(dst) or os.path.getsize(src) != os.path.getsize(dst):
+                raise ImportError_(409, "%s isn't fully copied; its originals stay" % os.path.basename(src))
+        folder = os.path.dirname(copies[0][0])
+        srcs = {_key(s) for s, _ in copies}
+        left = [n for n in os.listdir(folder) if is_comic(n) and _key(os.path.join(folder, n)) not in srcs]
+        if left:
+            raise ImportError_(409, "%d file%s in %s weren't copied; its originals stay" % (
+                len(left), "" if len(left) == 1 else "s", folder))
+        for src, _ in copies:
+            self.journal.recycle(batch, src)
+        self.feed.add("catalogue", "Sent %d original%s from %s to the Recycle Bin" % (
+            len(copies), "" if len(copies) == 1 else "s", folder))
+        return {"recycled": len(copies)}

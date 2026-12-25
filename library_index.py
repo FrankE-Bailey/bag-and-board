@@ -216,6 +216,7 @@ class LibraryIndex:
         self._wake = threading.Event()  # wake(): the sleeping loop starts its next pass at once
         self.state, self.done, self.total, self.finished_at, self.error = "idle", 0, 0, None, None
         self._edits = None  # while a pass runs: changes made meanwhile, applied again to its result
+        self._listeners = []  # on_pass(fn): called after each finished pass
         self._stats = None
         self._cache = None
         try:
@@ -367,6 +368,11 @@ class LibraryIndex:
             with self.lock:
                 self.rows, self._stats = rows, None
                 self.state, self.finished_at = "done", now
+        for fn in list(self._listeners):
+            try:
+                fn()
+            except Exception:
+                log.exception("a library pass listener failed")
         st = self.status()
         self.feed.add("library", "Library: {:,} files — {:,} matched, {:,} unmatched, {:,} scans, {:,} duplicates".format(
             st["files"], st["matched"], st["unmatched"], st["scans"], st["duplicates"]))
@@ -400,6 +406,10 @@ class LibraryIndex:
         with self.lock:
             self.state, self.error = "error", msg
         self.feed.add("library", "Library index failed: %s" % msg, level="error")
+
+    def on_pass(self, fn):
+        """fn() is called after every pass that finished (the importer guesses new folders then)."""
+        self._listeners.append(fn)
 
     def wake(self):
         """Start the next pass now (after a series' folder or name was edited), or right after the running one."""

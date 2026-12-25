@@ -208,6 +208,17 @@ class TestLibraryIndex(IndexCase):
         self.assertIn("Library: 4 files — 3 matched, 1 unmatched, 1 scans, 0 duplicates",
                       [e["msg"] for e in self.feed.since(0)])
 
+    def test_pass_listeners_run_after_a_pass(self):
+        self.standard()
+        ix = self.index()
+        seen = []
+        ix.on_pass(lambda: seen.append(len(ix.unmatched())))
+        ix.on_pass(lambda: 1 / 0)  # one failing listener doesn't stop the pass or the others
+        ix.on_pass(lambda: seen.append("after"))
+        ix.run_once()
+        self.assertEqual(seen, [1, "after"])
+        self.assertEqual(ix.status()["state"], "done")
+
     def test_files_for(self):
         self.standard()
         ix = self.index()

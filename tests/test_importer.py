@@ -1,6 +1,14 @@
+import os
 import unittest
 
+import comicvine
 import importer
+import journal as journal_mod
+import library_index as li
+from activity import Activity
+from journal import Journal
+from tests.test_unmatched import FoldersCase
+from tests.test_unmatched import vol as uvol
 
 
 def files(*names, folder="Q:\\Comics\\Image\\Saga"):
@@ -69,6 +77,194 @@ class TestScore(unittest.TestCase):
         self.assertEqual(c([(85, 40)], 40), "sure")
         self.assertEqual(c([(55, 40)], 40), "unsure")
         self.assertEqual(c([], 40), "unsure")
+
+
+class ImporterCase(FoldersCase):
+    def setUp(self):
+        super().setUp()
+        self.now = [5000.0]
+        self.feed = Activity()
+        self.busy = set()
+        self.auto = [True]
+        self.journal = Journal(self.cat.path, recycle=self.recycled.append)
+        self.imp = importer.Importer(self.cat, self.stub, self.ix, self.journal, self.svc, lambda: (self.lib,),
+                                     self.feed, busy_fn=lambda cid: cid in self.busy, auto_fn=lambda: self.auto[0],
+                                     clock=lambda: self.now[0])
+        self.journal.unimport, self.journal.check_undo = self.imp.unimport, self.imp.check_undo
+
+    @property
+    def recycled(self):
+        if not hasattr(self, "_recycled"):
+            self._recycled = []
+        return self._recycled
+
+    def run_queue(self):
+        while self.imp.step():
+            pass
+
+
+class TestImporter(ImporterCase):
+    def test_new_folder_is_guessed_and_imported_when_sure(self):
+        self.imp.after_pass()
+        self.assertEqual(self.imp.status()["queue"], 1)  # Groo only: the others are explained by the catalogue
+        self.run_queue()
+        self.assertIn("2", self.cat.comics_info())
+        self.assertEqual(self.cat.import_guess(li._key(self.groo))["guess"]["confidence"], "sure")
+        self.assertEqual(self.unmatched_in(self.groo), [])
+        statuses = {i["issue_id"]: i["status"] for i in self.cat.gallery("2", "2026-12-25", True)}
+        self.assertEqual(statuses, {"g1": "Have", "g2": "Skipped"})  # #2's only file is a variant cover
+        [b] = [b for b in self.journal.batches() if b["kind"] == "import"]
+        self.assertEqual([e["op"] for e in b["entries"]], ["import"])
+        self.assertTrue(any("automatically" in e["msg"] for e in self.feed.since(0)))
+        self.assertEqual(self.imp.status()["recent"][0]["id"], b["id"])
+
+    def test_nothing_new_nothing_queued(self):
+        self.imp.after_pass()
+        self.run_queue()
+        searches = self.stub.searches
+        self.imp.after_pass()
+        self.run_queue()
+        self.assertEqual(self.stub.searches, searches)
+
+    def test_auto_off_only_guesses(self):
+        self.auto[0] = False
+        self.imp.after_pass()
+        self.run_queue()
+        self.assertNotIn("2", self.cat.comics_info())
+        self.assertEqual(self.imp.guess_for(self.groo)["confidence"], "sure")
+
+    def test_not_sure_waits(self):
+        self.stub.search_volumes = lambda name, limit=20, priority="user": [
+            uvol("2", "Groo", "1985", "Epic", 2), uvol("8", "Groo", "1985", "Epic", 2)]
+        self.imp.after_pass()
+        self.run_queue()
+        self.assertNotIn("2", self.cat.comics_info())
+        self.assertEqual(self.imp.guess_for(self.groo)["confidence"], "likely")  # two alike: not 15 ahead
+
+    def test_busy_keeps_it_queued_and_waits(self):
+        def busy(*a, **k):
+            raise comicvine.ComicVineBusy("budget")
+        self.stub.search_volumes = busy
+        self.imp.after_pass()
+        self.assertFalse(self.imp.step())
+        self.assertEqual(self.imp.status()["queue"], 1)
+        self.assertFalse(self.imp.step())  # waiting: not asked again at once
+        self.now[0] += importer.BUSY_WAIT
+        del self.stub.search_volumes
+        self.run_queue()
+        self.assertIn("2", self.cat.comics_info())
+
+    def test_error_is_kept_and_retried_a_day_later(self):
+        def broken(*a, **k):
+            raise comicvine.ComicVineError("ComicVine: bad reply")
+        self.stub.search_volumes = broken
+        self.imp.after_pass()
+        self.run_queue()
+        g = self.cat.import_guess(li._key(self.groo))
+        self.assertEqual((g["state"], g["error"]), ("error", "ComicVine: bad reply"))
+        del self.stub.search_volumes
+        self.imp.after_pass()
+        self.assertEqual(self.imp.status()["queue"], 0)
+        self.now[0] += importer.RETRY_AFTER
+        self.imp.after_pass()
+        self.assertEqual(self.imp.status()["queue"], 1)
+
+    def test_undo_takes_the_series_out_and_it_isnt_imported_again(self):
+        self.imp.after_pass()
+        self.run_queue()
+        [b] = [b for b in self.journal.batches() if b["kind"] == "import"]
+        self.assertEqual(self.journal.undo(b["id"]), [])
+        self.assertNotIn("2", self.cat.comics_info())
+        self.assertEqual(len(self.unmatched_in(self.groo)), 2)
+        searches = self.stub.searches
+        self.imp.after_pass()
+        self.run_queue()
+        self.assertNotIn("2", self.cat.comics_info())
+        self.assertEqual(self.stub.searches, searches)
+
+    def test_undo_refused_while_downloading_or_after_filing(self):
+        self.imp.after_pass()
+        self.run_queue()
+        [b] = [b for b in self.journal.batches() if b["kind"] == "import"]
+        self.busy.add("2")
+        with self.assertRaises(journal_mod.UndoRefused) as e:
+            self.journal.undo(b["id"])
+        self.assertIn("being downloaded", str(e.exception))
+        self.busy.clear()
+        self.now[0] += 10
+        f = self.journal.batch("file", "Filed Groo #3")
+        staged = self.put(os.path.join(self.tmp.name, "stage"), "Groo 003.cbz")
+        self.journal.move(f, staged, os.path.join(self.groo, "Groo 003.cbz"))
+        with self.assertRaises(journal_mod.UndoRefused) as e:
+            self.journal.undo(b["id"])
+        self.assertIn("filed into", str(e.exception))
+        self.assertIn("2", self.cat.comics_info())
+
+    def test_import_by_hand_with_wanted_missing(self):
+        self.auto[0] = False
+        self.imp.after_pass()
+        self.run_queue()
+        out = self.imp.import_folder(self.groo, "2", None, want_missing=True)
+        self.assertIn("Groo", out["message"])
+        self.assertEqual((out["matched"], out["left"]), (2, []))
+        self.assertTrue(out["batch"])
+        with self.assertRaises(importer.ImportError_) as e:
+            self.imp.import_folder(self.groo, "2", None)
+        self.assertEqual(e.exception.status, 409)
+
+    def test_import_sure(self):
+        self.auto[0] = False
+        self.imp.after_pass()
+        self.run_queue()
+        out = self.imp.import_sure()
+        self.assertEqual(out["imported"], 1)
+        self.assertIn("2", self.cat.comics_info())
+        self.assertEqual(self.imp.import_sure()["imported"], 0)
+
+
+class TestImportFrom(ImporterCase):
+    def setUp(self):
+        super().setUp()
+        self.outside = os.path.join(self.tmp.name, "Elsewhere")
+        self.src_folder = os.path.join(self.outside, "Groo stuff (1985)")
+        self.a = self.write(self.src_folder, "Groo 001 (1985).cbz", b"one" * 100)
+        self.b = self.write(self.src_folder, "Groo 002 (1985).cbz", b"two" * 100)
+        self.write(os.path.join(self.outside, "empty"), "readme.txt", b"x")
+        # the library's own Groo folder is out of the way, so the volume isn't already imported
+        self.auto[0] = False
+
+    def write(self, folder, name, data):
+        os.makedirs(folder, exist_ok=True)
+        p = os.path.join(folder, name)
+        with open(p, "wb") as f:
+            f.write(data)
+        return p
+
+    def test_scan_guesses_folders(self):
+        out = self.imp.scan(self.outside)
+        self.assertEqual([f["folder"] for f in out["folders"]], [self.src_folder])
+        self.run_queue()
+        self.assertEqual(self.imp.scan_result(self.outside)["folders"][0]["guess"]["confidence"], "sure")
+
+    def test_scan_needs_a_folder(self):
+        with self.assertRaises(importer.ImportError_) as e:
+            self.imp.scan(os.path.join(self.tmp.name, "nope"))
+        self.assertEqual(e.exception.status, 400)
+
+    def test_copy_in_then_originals(self):
+        self.imp.scan(self.outside)
+        self.run_queue()
+        out = self.imp.copy_in(self.src_folder, "2", None, False)
+        target = os.path.join(self.lib, "Epic", "Groo", "V1985")
+        self.assertEqual(out["copied"], 2)
+        self.assertEqual(out["skipped"], [])
+        with open(os.path.join(target, "Groo 001 (1985).cbz"), "rb") as f:
+            self.assertEqual(f.read(), b"one" * 100)
+        self.assertTrue(os.path.isfile(self.a))
+        self.assertEqual({r[0]: r[2] for r in self.cat.index_inputs()[0]}["2"], target)
+        done = self.imp.originals(out["batch"])
+        self.assertEqual(done["recycled"], 2)
+        self.assertEqual(sorted(self.recycled), sorted([self.a, self.b]))
 
 
 if __name__ == "__main__":
