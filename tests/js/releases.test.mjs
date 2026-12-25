@@ -34,3 +34,15 @@ test("fetchedNote says a failed fetch", () => {
   assert.equal(fetchedNote(t, false, false, now, "busy"), "Couldn't fetch from ComicVine: busy · last checked 3 hours ago");
   assert.equal(fetchedNote(null, true, false, now, "busy"), "Fetching from ComicVine…");
 });
+
+test("issueLabel and viewMode", async () => {
+  const {issueLabel, viewMode} = await import("../../static/js/releases.js");
+  assert.equal(issueLabel({series: "Batman", number: "12", annual: 0}), "Batman #12");
+  assert.equal(issueLabel({series: "Batman", number: "2", annual: 1}), "Batman Annual #2");
+  assert.equal(issueLabel({volume: {name: "New Thing"}, number: "1"}), "New Thing #1");
+  assert.equal(issueLabel({volume: {name: null}, number: null}), "? #?");
+  assert.equal(viewMode("list"), "list");
+  assert.equal(viewMode("shelf"), "shelf");
+  assert.equal(viewMode(""), "shelf");
+  assert.equal(viewMode("nonsense"), "shelf");
+});

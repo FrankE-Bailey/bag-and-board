@@ -1,23 +1,36 @@
-// Releases: one week at a time — this week's issues of your series, and everything else new on ComicVine.
-import {el, api, notice} from "../core.js";
+// Releases: one week at a time — this week's issues of your series, and everything else new on ComicVine,
+// as a shelf of covers (the default) or a list.
+import {el, api, notice, store} from "../core.js";
 import {href} from "../route.js";
-import {isHad, searchable} from "../fields.js";
+import {isHad, searchable, badges} from "../fields.js";
 import {openAddSeries} from "../addseries.js";
-import {shiftWeek, weekLabel, fetchedNote} from "../releases.js";
+import {placeholder} from "./home.js";
+import {shiftWeek, weekLabel, fetchedNote, issueLabel, viewMode} from "../releases.js";
 
 const POLL_MS = 5000, POLL_MAX = 24;
+const MODE_KEY = "mad.releases.view", SIZE_KEY = "mad.releases.size";
+
+function yourCover(i) {
+  return "/api/cover/issue/" + encodeURIComponent(i.comic_id) + "/" + encodeURIComponent(i.issue_id) +
+    "?annual=" + (i.annual ? 1 : 0) + "&size=small";
+}
 
 export function render(root, params) {
-  let week = params.week || null, timer = null, polls = 0, gone = false;
+  let week = params.week || null, timer = null, polls = 0, gone = false, last = null, gaveUp = false;
+  let mode = viewMode(store.get(MODE_KEY, "shelf"));
+  let size = Number(store.get(SIZE_KEY, "160")) || 160;
   const head = el("div", {class: "bar"});
   const note = el("div", {class: "muted small"});
   const yours = el("div", {});
   const fresh = el("div", {});
-  root.append(el("div", {class: "panel"}, head, el("div", {class: "pad"}, note)),
-    el("div", {class: "panel"}, el("div", {class: "bar"}, el("strong", {text: "Your series"})), yours),
+  const body = el("div", {}, el("div", {class: "panel"}, el("div", {class: "bar"}, el("strong", {text: "Your series"})), yours),
     el("div", {class: "panel"}, el("div", {class: "bar"}, el("strong", {text: "New on ComicVine"})), fresh));
+  body.style.setProperty("--cover", size + "px");
+  root.append(el("div", {class: "panel"}, head, el("div", {class: "pad"}, note)), body);
 
-  const cover = (url) => url && /^https:\/\//.test(url) ? el("img", {src: url, alt: "", loading: "lazy"}) : el("div", {class: "noimg", text: "?"});
+  // a cover from ComicVine only over https; the list's small thumbnail falls back to "?"
+  const thumb = (url) => url && /^https:\/\//.test(url) ? el("img", {src: url, alt: "", loading: "lazy"}) : el("div", {class: "noimg", text: "?"});
+  const noCover = (i) => placeholder("#" + (i.number || "?"));
 
   function go(w) { location.hash = href("releases", w ? {week: w} : {}); }
 
@@ -27,20 +40,36 @@ export function render(root, params) {
     try { v = await api("/api/releases" + (week ? "?week=" + encodeURIComponent(week) : "")); }
     catch (e) { note.textContent = e.message; return; }
     if (gone) return;
+    last = v;
     week = v.week;
-    const gaveUp = v.fetching && polls >= POLL_MAX;  // stop waiting: say so and let Refresh be pressed
+    gaveUp = v.fetching && polls >= POLL_MAX;  // stop waiting: say so and let Refresh be pressed
+    note.textContent = (gaveUp ? "Still fetching from ComicVine — press Refresh to check again"
+      : fetchedNote(v.fetched_at, v.fetching, v.truncated, new Date(), v.error)) +
+      (v.hidden.length ? " · hiding " + v.hidden.join(", ") : "");
+    draw();
+    if (v.fetching && !gaveUp) { polls++; timer = setTimeout(load, POLL_MS); }
+  }
+
+  function drawHead() {
+    const v = last;
+    const pick = (m, text) => el("button", {type: "button", text, "aria-pressed": mode === m ? "true" : "false",
+      class: mode === m ? "primary" : null, onclick: () => { mode = m; store.set(MODE_KEY, m); draw(); }});
+    const slider = mode !== "shelf" ? "" : el("input", {type: "range", min: 110, max: 300, step: 10, value: size, "aria-label": "Cover size",
+      oninput: (e) => { size = +e.target.value; store.set(SIZE_KEY, String(size)); body.style.setProperty("--cover", size + "px"); }});
     head.replaceChildren(
       el("button", {type: "button", text: "‹ Previous", onclick: () => go(shiftWeek(v.week, -1))}),
       el("button", {type: "button", text: "This week", disabled: v.week === v.this_week, onclick: () => go(null)}),
       el("button", {type: "button", text: "Next ›", onclick: () => go(shiftWeek(v.week, 1))}),
       el("strong", {text: weekLabel(v.week, v.end, v.this_week)}),
-      el("button", {type: "button", class: "right", text: "Refresh", disabled: v.fetching && !gaveUp, onclick: refresh}));
-    note.textContent = (gaveUp ? "Still fetching from ComicVine — press Refresh to check again"
-      : fetchedNote(v.fetched_at, v.fetching, v.truncated, new Date(), v.error)) +
-      (v.hidden.length ? " · hiding " + v.hidden.join(", ") : "");
-    drawYours(v.yours);
-    drawNew(v.new, v);
-    if (v.fetching && !gaveUp) { polls++; timer = setTimeout(load, POLL_MS); }
+      el("span", {class: "right acts-inline"}, slider, pick("shelf", "Shelf"), pick("list", "List"),
+        el("button", {type: "button", text: "Refresh", disabled: v.fetching && !gaveUp, onclick: refresh})));
+  }
+
+  function draw() {
+    if (!last) return;
+    drawHead();
+    drawYours(last.yours);
+    drawNew(last.new, last);
   }
 
   async function refresh() {
@@ -52,28 +81,23 @@ export function render(root, params) {
     load();
   }
 
-  function drawYours(groups) {
-    if (!groups.length) { yours.replaceChildren(el("div", {class: "empty", text: "None of your series has an issue out this week."})); return; }
-    yours.replaceChildren(...groups.map(g => el("div", {class: "group"},
-      el("div", {class: "group-head"}, el("strong", {text: g.publisher})),
-      ...g.items.map(issueRow))));
-  }
-
-  function issueRow(i) {
-    const label = i.series + " " + (i.annual ? "Annual " : "") + "#" + i.number;
+  /* ---------- an issue's actions, the same in both layouts ---------- */
+  function actions(i) {
     const acts = [];
     if (searchable(i)) {
       acts.push(el("button", {type: "button", class: "primary small", text: "Search", onclick: async (e) => {
+        e.stopPropagation();
         e.target.disabled = true;
         try {
           await api("/api/series/" + encodeURIComponent(i.comic_id) + "/search", {auto: true, smart: true, issue_ids: [i.issue_id]});
-          notice("Searching for " + label + ".");
+          notice("Searching for " + issueLabel(i) + ".");
         } catch (err) { e.target.disabled = false; notice(err.message); }
       }}));
     }
     if (!isHad(i) && i.status !== "Not out yet") {
       const to = i.status === "Skipped" ? "Wanted" : "Skipped";
-      acts.push(el("button", {type: "button", class: "small", text: to === "Wanted" ? "Want" : "Skip", onclick: async () => {
+      acts.push(el("button", {type: "button", class: "small", text: to === "Wanted" ? "Want" : "Skip", onclick: async (e) => {
+        e.stopPropagation();
         try {
           await api("/api/series/" + encodeURIComponent(i.comic_id) + "/issues/status",
             {issues: [{issue_id: i.issue_id, annual: !!i.annual}], status: to});
@@ -81,29 +105,71 @@ export function render(root, params) {
         load();
       }}));
     }
-    return el("div", {class: "cv-row"}, cover(i.cover_url),
-      el("div", {}, el("a", {href: href("series", {id: i.comic_id}), text: label}),
-        el("div", {class: "muted small", text: [i.status, i.date].filter(Boolean).join(" · ")})),
-      el("div", {class: "acts-inline"}, ...acts));
+    return acts;
   }
 
+  const groupBlock = (g, extra, items) => el("div", {class: "group"},
+    el("div", {class: "group-head"}, el("strong", {text: g.publisher}), ...extra), items);
+  const layout = (items, card, row) => mode === "shelf" ? el("div", {class: "igrid"}, ...items.map(card)) : el("div", {}, ...items.map(row));
+
+  /* ---------- Your series ---------- */
+  function drawYours(groups) {
+    if (!groups.length) { yours.replaceChildren(el("div", {class: "empty", text: "None of your series has an issue out this week."})); return; }
+    yours.replaceChildren(...groups.map(g => groupBlock(g, [], layout(g.items, yourCard, yourRow))));
+  }
+
+  function yourRow(i) {
+    return el("div", {class: "cv-row"}, thumb(i.cover_url),
+      el("div", {}, el("a", {href: href("series", {id: i.comic_id}), text: issueLabel(i)}),
+        el("div", {class: "muted small", text: [i.status, i.date].filter(Boolean).join(" · ")})),
+      el("div", {class: "acts-inline"}, ...actions(i)));
+  }
+
+  function yourCard(i) {
+    const img = el("img", {src: yourCover(i), alt: "", loading: "lazy"});
+    img.addEventListener("error", () => img.replaceWith(noCover(i)));
+    const open = () => { location.hash = href("series", {id: i.comic_id}); };
+    return el("div", {class: "icard" + (isHad(i) ? "" : " faded"), tabindex: 0, role: "link", "aria-label": issueLabel(i) + " — " + i.status,
+                      onclick: open, onkeydown: (e) => { if (e.key === "Enter" && e.target === e.currentTarget) open(); }},
+      el("div", {class: "cover"}, img),
+      el("div", {class: "cap"}, el("div", {class: "title small", text: issueLabel(i)}),
+        el("div", {class: "muted small", text: i.date || ""}),
+        el("div", {class: "badges"}, ...badges(i).map(b => el("span", {class: "badge " + b.cls, text: b.text}))),
+        el("div", {class: "acts-inline"}, ...actions(i))));
+  }
+
+  /* ---------- New on ComicVine ---------- */
   function drawNew(groups, v) {
     if (!groups.length) {
       fresh.replaceChildren(el("div", {class: "empty", text: v.fetched_at == null ? "Nothing listed yet." : "Nothing else new this week."}));
       return;
     }
-    fresh.replaceChildren(...groups.map(g => el("div", {class: "group"},
-      el("div", {class: "group-head"}, el("strong", {text: g.publisher}), el("span", {class: "muted small", text: g.items.length + " issue" + (g.items.length === 1 ? "" : "s")}),
-        g.publisher === "Unknown publisher" ? "" : el("button", {type: "button", class: "small right", text: "Hide", onclick: () => hide(g.publisher, v.hidden)})),
-      ...g.items.map(newRow))));
+    fresh.replaceChildren(...groups.map(g => groupBlock(g,
+      [el("span", {class: "muted small", text: g.items.length + " issue" + (g.items.length === 1 ? "" : "s")}),
+       g.publisher === "Unknown publisher" ? "" : el("button", {type: "button", class: "small right", text: "Hide", onclick: () => hide(g.publisher, v.hidden)})],
+      layout(g.items, newCard, newRow))));
   }
 
+  const addBtn = (i) => el("button", {type: "button", class: "small", text: "Add series", onclick: () => openAddSeries(i.volume.name || "", i.volume)});
+  const newMeta = (i) => [i.volume.start_year ? "(" + i.volume.start_year + ")" : "", i.store_date].filter(Boolean).join(" · ");
+
   function newRow(i) {
-    const vol = i.volume;
-    return el("div", {class: "cv-row"}, cover(i.cover_url),
-      el("div", {}, el("strong", {text: (vol.name || "?") + " #" + (i.number || "?")}),
-        el("div", {class: "muted small", text: [vol.start_year ? "(" + vol.start_year + ")" : "", i.store_date].filter(Boolean).join(" · ")})),
-      el("button", {type: "button", class: "small", text: "Add series", onclick: () => openAddSeries(vol.name || "", vol)}));
+    return el("div", {class: "cv-row"}, thumb(i.cover_url),
+      el("div", {}, el("strong", {text: issueLabel(i)}), el("div", {class: "muted small", text: newMeta(i)})),
+      addBtn(i));
+  }
+
+  function newCard(i) {
+    let pic = noCover(i);
+    if (i.cover_url && /^https:\/\//.test(i.cover_url)) {
+      pic = el("img", {src: i.cover_url, alt: "", loading: "lazy"});
+      pic.addEventListener("error", () => pic.replaceWith(noCover(i)));
+    }
+    return el("div", {class: "icard"},
+      el("div", {class: "cover"}, pic),
+      el("div", {class: "cap"}, el("div", {class: "title small", text: issueLabel(i)}),
+        el("div", {class: "muted small", text: newMeta(i)}),
+        el("div", {class: "acts-inline"}, addBtn(i))));
   }
 
   async function hide(publisher, hidden) {

@@ -29,3 +29,12 @@ export function fetchedNote(fetchedAt, fetching, truncated, now = new Date(), er
   if (fetchedAt == null) return "Nothing listed yet";
   return "Checked " + ago(fetchedAt, now) + (truncated ? " · ComicVine's list was cut short at 500 issues" : "");
 }
+
+// "Batman #12", "Batman Annual #2"; a new ComicVine issue goes by its volume's name
+export function issueLabel(i) {
+  const name = i.volume ? i.volume.name : i.series;
+  return (name || "?") + " " + (i.annual ? "Annual " : "") + "#" + (i.number || "?");
+}
+
+// The page's layout, as stored: "shelf" (covers) unless "list" was picked
+export function viewMode(stored) { return stored === "list" ? "list" : "shelf"; }
