@@ -231,3 +231,5 @@ dialog.popover .field input{width:100%;box-sizing:border-box}
 .credit-row .tag-head{min-width:9em}
 .credit-row button.link{background:none;border:0;padding:0 4px;color:var(--accent);cursor:pointer}
 .badge.norole{border-style:dashed}
+.import-panel .acts{flex-wrap:wrap;align-items:center} .import-from{margin-top:8px} .import-from summary{cursor:pointer}
+.import-from input[type=text]{min-width:320px;flex:1}

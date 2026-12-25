@@ -16,7 +16,7 @@ const VIEWS = {
   releases: () => import("./views/releases.js"),
 };
 const NAV = [["home", "Library"], ["releases", "Releases"], ["explore", "Explore"], ["wanted", "Wanted"], ["upgrade", "Upgrade"], ["dead-ends", "Dead ends"],
-             ["unmatched", "Unmatched"], ["duplicates", "Duplicates"], ["variants", "Variants"],
+             ["unmatched", "Import"], ["duplicates", "Duplicates"], ["variants", "Variants"],
              ["rename", "Rename files"], ["history", "Filing history"], ["settings", "Settings"]];
 
 /* ---------- router ---------- */

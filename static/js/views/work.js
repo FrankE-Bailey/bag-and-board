@@ -1,15 +1,16 @@
 // The work pages: Dead ends, Unmatched files, Duplicates, Variants, Rename files and Filing history.
-import {el, api, notice, agoEl} from "../core.js";
-import {describeBatch, undoLines, opLabel} from "../filing.js";
+import {el, api, notice, agoEl, store} from "../core.js";
+import {describeBatch, undoLines, opLabel, entryText} from "../filing.js";
 import {describeEdit} from "../editing.js";
 import {href} from "../route.js";
 import {size, day} from "../format.js";
 import {groupBySeries, baseName, folderOf, isVariantFolder, collectSummary,
         actionLabel, progressText, skipToEnd, previewRows, keyAction, filesMatched, numberRange, yearClash, volumeYearClash} from "../work.js";
 import {FORMATS} from "../trades.js";
+import {guessChip, sureCount, candidateLabel} from "../importing.js";
 
 let forms = 0;
-const TITLES = {"dead-ends": "Dead ends", unmatched: "Unmatched files", duplicates: "Duplicates", variants: "Variants",
+const TITLES = {"dead-ends": "Dead ends", unmatched: "Import", duplicates: "Duplicates", variants: "Variants",
                 rename: "Rename files", history: "Filing history"};
 const num = (i) => (i.annual ? "Annual #" : "#") + i.number;
 const open = async (path) => { try { await api("/api/open", {path}); } catch (e) { notice(e.message); } };
@@ -53,7 +54,8 @@ export function render(root, params) {
     let resolved = 0, filesLeft = plans.reduce((n, p) => n + p.count, 0);
     const tally = () => { note.textContent = "· " + progressText(total, resolved, filesLeft); };
     tally();
-    if (!plans.length) return show(el("div", {class: "empty", text: "Every file is matched."}));
+    const top = importPanel(plans);
+    if (!plans.length) return show(top, el("div", {class: "empty", text: "Every file in the library is matched."}));
     async function seriesList() {
       if (!shelf) shelf = (await api("/api/shelf")).series;
       return shelf;
@@ -203,7 +205,7 @@ export function render(root, params) {
       if (c.busy || c.done) return;
       const p = c.plan, body = {path: p.folder, action: p.action};
       if (p.action === "link") body.comic_id = p.suggestion.comic_id;
-      if (p.action === "add") { body.volume_id = c.chosen.volume_id; body.format = c.fmt; }
+      if (p.action === "add") { body.volume_id = c.chosen.volume_id; body.format = c.fmt; body.want_missing = wantMissing(); }
       if (p.action === "files") {
         body.issues = p.pairs.filter(x => x.issue_id).map(x => ({path: x.path, comic_id: p.suggestion.comic_id, issue_id: x.issue_id, annual: !!x.annual}));
       }
@@ -343,8 +345,10 @@ export function render(root, params) {
         }));
         return;
       }
+      const chip = p.action === "add" ? guessChip(p.guess) : null;
       const head = el("div", {class: "group-head"}, el("strong", {text: folderLabel(p.folder)}),
-        el("span", {class: "muted small path", text: p.folder}), el("span", {class: "muted small", text: plural(p.count, "file")}));
+        el("span", {class: "muted small path", text: p.folder}), el("span", {class: "muted small", text: plural(p.count, "file")}),
+        chip ? el("span", {class: "badge " + chip.cls, text: chip.text}) : null);
       const pinned = p.action === "link" && p.pinned_from
         ? el("div", {class: "muted small", text: "Its files in " + tail(p.pinned_from) + " stay matched"}) : null;
       const cvErr = c.cv && c.cv.error ? el("div", {class: "small st-failed", text: c.cv.error}) : null;
@@ -385,7 +389,7 @@ export function render(root, params) {
       draw(c);
     }
     list.append(...cards.map(c => c.node));
-    show(list);
+    show(top, list);
     setCurrent(cards[0]);
     const onKey = (e) => {
       const a = keyAction(e);
@@ -399,7 +403,140 @@ export function render(root, params) {
       else if (a === "search" && !cur.done) { cur.open = true; draw(cur); if (cur.box) cur.box.focus(); }
     };
     document.addEventListener("keydown", onKey);
-    off = () => document.removeEventListener("keydown", onKey);
+    const timers = off;  // the import panel's polling
+    off = () => { document.removeEventListener("keydown", onKey); if (timers) timers(); };
+  }
+
+  /* ---------- import: the background guesser, Import all sure, recent imports, Import from... ---------- */
+  function wantMissing() { return store.get("mad.import.want", "0") === "1"; }
+
+  function importPanel(plans) {
+    const status = el("div", {class: "muted small"});
+    const recent = el("div", {});
+    const n = sureCount(plans);
+    const want = el("input", {type: "checkbox", checked: wantMissing(),
+      onchange: () => store.set("mad.import.want", want.checked ? "1" : "0")});
+    const sureBtn = el("button", {type: "button", class: "primary", text: "Import all sure (" + n + ")", disabled: !n,
+      onclick: async () => {
+        sureBtn.disabled = true;
+        try {
+          const r = await api("/api/import/sure", {});
+          notice(r.imported ? "Imported " + r.imported + " folder" + (r.imported === 1 ? "" : "s") + (r.errors.length ? "; " + r.errors.length + " failed" : "")
+                            : (r.errors[0] || "Nothing to import"));
+          reload();
+        } catch (e) { notice(e.message); sureBtn.disabled = false; }
+      }});
+    let polls = 0, timer = 0;
+    async function refresh() {
+      let s;
+      try { s = await api("/api/import"); } catch (e) { status.textContent = e.message; return; }
+      if (gone) return;
+      const bits = [];
+      if (s.no_key) bits.push("Add a ComicVine key (Settings → Library) to look folders up");
+      else if (s.busy) bits.push("ComicVine is busy; looking up again in a few minutes");
+      else if (s.checking || s.queue) bits.push("Looking up " + (s.queue + (s.checking ? 1 : 0)) + " folder" + (s.queue + (s.checking ? 1 : 0) === 1 ? "" : "s") + " on ComicVine…");
+      bits.push(s.auto ? "Sure matches are added by themselves (Settings → Library)" : "Sure matches wait for you (Settings → Library)");
+      status.textContent = bits.join(" · ");
+      const live = s.recent.filter(b => !b.undone_at).slice(0, 5);
+      recent.replaceChildren(...live.map(b => {
+        const row = el("div", {class: "frow small"}, el("span", {text: b.title + " "}), agoEl(b.at, "muted small"));
+        const undo = el("button", {type: "button", text: "Undo", onclick: async () => {
+          undo.disabled = true;
+          try {
+            const r = await api("/api/journal/" + encodeURIComponent(b.id) + "/undo", {});
+            row.replaceChildren(el("span", {class: "st-finished", text: "Undone: " + b.title}),
+              ...r.problems.map(p => el("div", {class: "st-failed", text: p})));
+          } catch (e) { notice(e.message); undo.disabled = false; }
+        }});
+        row.append(undo);
+        return row;
+      }));
+      if ((s.queue || s.checking) && polls++ < 120) timer = setTimeout(refresh, 5000);
+    }
+    refresh();
+    const prev = off;
+    off = () => { clearTimeout(timer); if (prev) prev(); };
+    return el("div", {class: "pad import-panel"},
+      el("div", {class: "acts"}, sureBtn, el("label", {class: "small"}, want, " Want missing issues"), status),
+      recent, importFrom());
+  }
+
+  function reload() { if (off) off(); off = null; unmatched().catch(fail); }
+
+  function importFrom() {
+    const box = el("input", {type: "text", placeholder: "Another folder, e.g. D:\\Old comics", "aria-label": "Folder to import from",
+                             value: store.get("mad.import.from", "")});
+    const out = el("div", {});
+    let timer = 0, polls = 0;
+    const look = el("button", {type: "button", text: "Look through", onclick: async () => {
+      const path = box.value.trim();
+      if (!path) return;
+      store.set("mad.import.from", path);
+      look.disabled = true; polls = 0;
+      try { drawScan(await api("/api/import/scan", {path})); }
+      catch (e) { out.replaceChildren(el("div", {class: "small st-failed", text: e.message})); }
+      look.disabled = false;
+    }});
+    box.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); look.click(); } });
+    function drawScan(r) {
+      clearTimeout(timer);
+      if (gone) return;
+      if (!r.folders.length) { out.replaceChildren(el("div", {class: "muted small", text: "No comics in " + r.root})); return; }
+      out.replaceChildren(el("div", {class: "muted small", text: r.folders.length + " folder" + (r.folders.length === 1 ? "" : "s") + " in " + r.root +
+        (r.queue ? " · looking them up on ComicVine…" : "")}), ...r.folders.map(f => scanRow(f)));
+      const pending = r.queue || r.folders.some(f => !f.guess);
+      if (pending && polls++ < 60) timer = setTimeout(async () => {
+        try { drawScan(await api("/api/import/scan?path=" + encodeURIComponent(r.root))); } catch (e) { /* keep what's shown */ }
+      }, 4000);
+    }
+    function scanRow(f) {
+      const g = f.guess, chip = guessChip(g);
+      const row = el("div", {class: "fcard"});
+      const head = el("div", {class: "group-head"}, el("strong", {text: baseName(f.folder)}),
+        el("span", {class: "muted small path", text: f.folder}), el("span", {class: "muted small", text: f.count + " file" + (f.count === 1 ? "" : "s")}),
+        chip ? el("span", {class: "badge " + chip.cls, text: chip.text}) : el("span", {class: "muted small", text: "looking up…"}));
+      const names = el("div", {class: "muted small path", text: f.names.join(" · ")});
+      if (f.copied) {
+        row.append(head, names, copiedLine(f.copied));
+        return row;
+      }
+      const cands = (g && g.candidates) || [];
+      if (!cands.length) {
+        row.append(head, names);
+        return row;
+      }
+      const sel = el("select", {"aria-label": "ComicVine volume"},
+        ...cands.map(v => el("option", {value: v.volume_id, text: candidateLabel(v) + (v.volume_id === g.best ? " · likeliest" : "")})));
+      sel.value = g.best || cands[0].volume_id;
+      const msg = el("div", {class: "small"});
+      const go = el("button", {type: "button", class: "primary", text: "Copy into the library", onclick: async () => {
+        go.disabled = true; msg.textContent = "Copying…";
+        try {
+          const r = await api("/api/import/copy", {folder: f.folder, volume_id: sel.value, want_missing: wantMissing()});
+          msg.replaceChildren(copiedLine({batch: r.batch, complete: !r.skipped.length}, r.message),
+            ...r.skipped.map(x => el("div", {class: "st-failed", text: x})));
+          sel.disabled = true;
+        } catch (e) { msg.textContent = e.message; go.disabled = false; }
+      }});
+      row.append(head, names, el("div", {class: "acts"}, sel, go), msg);
+      return row;
+    }
+    function copiedLine(c, text) {
+      const line = el("div", {class: "small st-finished", text: (text || "Copied into the library") + " "},
+        el("a", {href: href("history"), text: "Undo in Filing history"}));
+      if (!c.complete) return line;
+      const bin = el("button", {type: "button", text: "Send originals to Recycle Bin", onclick: async () => {
+        bin.disabled = true;
+        try { const r = await api("/api/import/originals", {batch: c.batch}); bin.replaceWith(el("span", {class: "small", text: r.recycled + " originals sent to the Recycle Bin"})); }
+        catch (e) { notice(e.message); bin.disabled = false; }
+      }});
+      line.append(" ", bin);
+      return line;
+    }
+    const prev = off;
+    off = () => { clearTimeout(timer); if (prev) prev(); };
+    return el("details", {class: "import-from"}, el("summary", {text: "Import from another folder…"}),
+      el("div", {class: "acts"}, box, look), out);
   }
 
   /* ---------- duplicates ---------- */
@@ -544,7 +681,7 @@ export function render(root, params) {
       const box = el("details", {class: "group"}, el("summary", {}, head), msg,
         ...b.entries.map(e => el("div", {class: "frow small"}, el("span", {class: "muted", text: opLabel(e.op)}),
           el("span", {class: e.op === "edit" ? null : "path",
-                      text: e.op === "edit" ? describeEdit(e.change) : e.op === "move" ? e.src + "  →  " + e.dst : e.src}))));
+                      text: e.op === "edit" ? describeEdit(e.change) : entryText(e)}))));
       return box;
     }));
   }

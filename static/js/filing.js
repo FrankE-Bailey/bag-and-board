@@ -22,5 +22,15 @@ export function estimateText(hours) {
   return `about ${d} day${d === 1 ? "" : "s"}`;
 }
 
-const OPS = {mkdir: "made folder", move: "moved", recycle: "to the Recycle Bin", edit: "edited"};
+const OPS = {mkdir: "made folder", move: "moved", recycle: "to the Recycle Bin", edit: "edited", copy: "copied",
+             import: "added series"};
 export function opLabel(op) { return OPS[op] || op; }
+
+// One journal entry's subject: "a → b" for a move or copy, an import's folder, else its path
+export function entryText(e) {
+  if (e.op === "move" || e.op === "copy") return e.src + "  →  " + e.dst;
+  if (e.op === "import") {
+    try { const d = JSON.parse(e.src); return d.folder + " (ComicVine " + d.comic_id + ")"; } catch (x) { return e.src; }
+  }
+  return e.src;
+}

@@ -223,7 +223,7 @@ export function render(root) {
       detailsSection(),
       el("div", {class: "setting"}, el("h3", {text: "Library"}),
         el("div", {class: "small", text: "Library folders indexed: " + (S.library_roots.length ? S.library_roots.join(" ; ") : "none yet")}),
-        variantSources(), hiddenPublishers(), comicvineKey(), backupsBlock()));
+        variantSources(), hiddenPublishers(), importAuto(), comicvineKey(), backupsBlock()));
   }
 
   /* ---------- ComicVine's details, kept in the app (never written into the comic files) ---------- */
@@ -312,6 +312,17 @@ export function render(root) {
   }
 
   /* ---------- publishers the Releases page leaves out of New on ComicVine ---------- */
+  function importAuto() {
+    const c = el("input", {type: "checkbox"});
+    c.checked = S.import_auto !== false;
+    c.onchange = async () => {
+      try { S.import_auto = (await api("/api/settings", {import_auto: c.checked})).import_auto; say("Automatic import: " + (c.checked ? "on" : "off")); }
+      catch (e) { c.checked = !c.checked; say(e.message); }
+    };
+    return el("div", {}, el("label", {class: "small"}, c,
+      " Import: add a new library folder by itself when ComicVine's match is sure (its missing issues Skipped; undo in Filing history)"));
+  }
+
   function hiddenPublishers() {
     const box = el("textarea", {rows: "4", class: "wide", spellcheck: "false", "aria-label": "Hidden publishers, one per line"});
     box.value = (S.releases_hidden_publishers || []).join("\n");

@@ -40,3 +40,11 @@ test("filing history says what each entry did", async () => {
   assert.equal(opLabel("recycle"), "to the Recycle Bin");
   assert.equal(opLabel("odd"), "odd");
 });
+
+test("entryText for copies and imports", async () => {
+  const {entryText, opLabel} = await import("../../static/js/filing.js");
+  assert.equal(entryText({op: "copy", src: "D:\\a.cbz", dst: "Q:\\b.cbz"}), "D:\\a.cbz  →  Q:\\b.cbz");
+  assert.equal(entryText({op: "import", src: JSON.stringify({comic_id: "7", folder: "Q:\\Saga"})}), "Q:\\Saga (ComicVine 7)");
+  assert.equal(entryText({op: "recycle", src: "D:\\a.cbz"}), "D:\\a.cbz");
+  assert.equal(opLabel("import"), "added series");
+});
