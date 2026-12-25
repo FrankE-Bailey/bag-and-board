@@ -269,7 +269,7 @@ SOURCES = {"easynews": {"enabled": True, "user": "frank", "password": "PW-easy-1
 class TestServer(unittest.TestCase):
     def start(self, airdc_status="ok", library=None, refresh=None, cv=None, covers=False, sources=False, filer=None,
               journal=None, editing=False, backup=None, details=None, explore=None, vpass=None, releases=None,
-              importer=None, remover=None):
+              importer=None, remover=None, allowed_hosts=None):
         self.tmp = tempfile.TemporaryDirectory()
         db = os.path.join(self.tmp.name, "fixture.db")
         make_fixture_db(db)
@@ -298,7 +298,7 @@ class TestServer(unittest.TestCase):
                                       vpass=vpass(self) if vpass else None,
                                       releases=releases(self) if releases else None,
                                       importer=importer(self) if importer else None,
-                                      remover=remover(self) if remover else None)
+                                      remover=remover(self) if remover else None, allowed_hosts=allowed_hosts)
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
         self.base = "http://127.0.0.1:%d" % self.srv.server_address[1]
         self.bodies = []
@@ -1183,6 +1183,37 @@ class TestSourceSettings(unittest.TestCase):
         self.assertEqual(post({"Content-Type": "application/json; charset=utf-8", "Host": "localhost:%d" % port}), 200)
 
 
+    def test_network_names_when_listening_on_the_network(self):
+        import http.client
+        self.start(sources=True, allowed_hosts=("192.168.1.9", "FRANKPC"))
+        port = self.srv.server_address[1]
+
+        def ask(method, headers, path="/api/settings/sources", body=None):
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+            c.request(method, path, body=body, headers=headers)
+            r = c.getresponse()
+            r.read()
+            c.close()
+            return r.status
+        body = b'{"easynews": {"enabled": true}}'
+        self.assertEqual(ask("GET", {"Host": "192.168.1.9:%d" % port}), 200)
+        self.assertEqual(ask("GET", {"Host": "frankpc:%d" % port}), 200)
+        self.assertEqual(ask("GET", {"Host": "evil.example:%d" % port}), 403)  # DNS rebinding stays refused
+        self.assertEqual(ask("POST", {"Content-Type": "application/json", "Host": "192.168.1.9:%d" % port,
+                                      "Origin": "https://evil.example"}, body=body), 403)
+        self.assertEqual(ask("POST", {"Content-Type": "application/json", "Host": "192.168.1.9:%d" % port,
+                                      "Origin": "http://192.168.1.9:%d" % port}, body=body), 200)
+
+    def test_network_names_refused_when_local_only(self):
+        import http.client
+        self.start()
+        port = self.srv.server_address[1]
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+        c.request("GET", "/api/health", headers={"Host": "192.168.1.9:%d" % port})
+        self.assertEqual(c.getresponse().status, 403)
+        c.close()
+
+
 class TestBackupRoutes(TestServer):
     def test_back_up_now_and_folder_setting(self):
         import datetime as dt
@@ -1656,3 +1687,12 @@ class TestRemoveRoutes(unittest.TestCase):
         st, b = self.call("/api/series/busy/remove", {"delete_files": True})
         self.assertEqual((st, b["error"]), (409, "A download for this series hasn't been filed yet"))
         self.assertEqual(self.call("/api/series/Z/remove", {})[0], 404)
+
+
+class TestNetworkNames(unittest.TestCase):
+    def test_this_machines_names(self):
+        import socket
+        names = server.network_names()
+        self.assertIn(socket.gethostname().lower(), names)
+        self.assertTrue(all(n == n.lower() for n in names))
+        self.assertNotIn("0.0.0.0", names)

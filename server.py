@@ -5,6 +5,7 @@ import logging
 import mimetypes
 import os
 import re
+import socket
 import secrets
 import sys
 import threading
@@ -72,6 +73,17 @@ def cover_size(q):
     return size
 
 
+def network_names():
+    """This machine's name and IPv4 addresses: what another device on the network reaches it by."""
+    host = socket.gethostname()
+    names = {host, socket.getfqdn()}
+    try:
+        names.update(info[4][0] for info in socket.getaddrinfo(host, None, socket.AF_INET))
+    except OSError:
+        pass
+    return sorted(n.lower() for n in names if n and n != "0.0.0.0")
+
+
 class FileOut:
     """A route's answer that is a file on disk rather than JSON."""
 
@@ -88,7 +100,7 @@ class ApiError(Exception):
 def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed=None, library=None,
                 catalogue=None, refresh=None, covers=None, cv=None, open_file=None, sources=None,
                 filer=None, journal=None, editor=None, backup=None, details=None, explore=None, vpass=None,
-                releases=None, importer=None, remover=None):
+                releases=None, importer=None, remover=None, allowed_hosts=None):
     feed = feed or activity.FEED
     run_id = secrets.token_hex(4)  # changes on every start, so an open page can tell the finder restarted
     health_cache = {"t": 0.0, "v": None}
@@ -880,6 +892,8 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
             return {"entries": feed.since(after)}
         raise ApiError(404, "Not found")
 
+    names = {"127.0.0.1", "localhost", "[::1]", "::1"} | {str(h).strip().lower() for h in (allowed_hosts or ())}
+
     class Handler(BaseHTTPRequestHandler):
         def _send(self, status, data, ctype="application/json; charset=utf-8", cache="no-store"):
             if not isinstance(data, bytes):
@@ -926,16 +940,16 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
 
         def _foreign(self, method):
             """Why a request may come from another web site (cross-site POST, DNS rebinding), or None. Only this
-            machine's own addresses are served; posts must be JSON from the app's own page (or no page at all)."""
-            local = ("127.0.0.1", "localhost", "[::1]", "::1")
+            machine's own names are served (its network names too when it listens on the network); posts must be
+            JSON from the app's own page (or no page at all)."""
             host = (self.headers.get("Host") or "").strip().lower()
-            if host.rpartition(":")[0] not in local and host not in local:
+            if host.rpartition(":")[0] not in names and host not in names:
                 return "Unknown host"
             if method == "POST":
                 if not (self.headers.get("Content-Type") or "").lower().startswith("application/json"):
                     return "Posts must be JSON"
                 origin = (self.headers.get("Origin") or "").strip().lower()
-                if origin and urllib.parse.urlsplit(origin).hostname not in ("127.0.0.1", "localhost", "::1"):
+                if origin and urllib.parse.urlsplit(origin).hostname not in names:
                     return "Posts from other sites are refused"
             return None
 
@@ -1108,8 +1122,12 @@ def main():
     srv = make_server(cfg, airdc, runner, dl, library=lib, catalogue=cat, refresh=refresh, covers=cov, cv=cv,
                       sources=srcs, filer=filer, journal=journal, editor=editor, backup=backup,
                       details=details, explore=exp, vpass=vpass, releases=rel, importer=imp,
-                      remover=SeriesRemover(cat, lib, journal, lib.roots_now, downloading, activity.FEED))
+                      remover=SeriesRemover(cat, lib, journal, lib.roots_now, downloading, activity.FEED),
+                      **({"host": "0.0.0.0", "allowed_hosts": network_names()} if cfg.listen_network else {}))
     log.info("Serving on http://localhost:%d", cfg.port)
+    if cfg.listen_network:
+        log.info("Also on the network (listen = network): %s",
+                 ", ".join("http://%s:%d" % (n, cfg.port) for n in network_names()))
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

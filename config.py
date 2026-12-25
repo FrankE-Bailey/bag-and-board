@@ -23,6 +23,7 @@ class Config:
     comicvine_key: str = ""
     comicvine_from: str = ""  # "app" (this config.ini) or "" (none)
     library_roots: tuple = ()  # empty: the deepest folder holding every series folder
+    listen_network: bool = False  # [app] listen = network: other devices on the network can open the app
 
 
 def load(tool_ini: str = os.path.join(HERE, "config.ini")) -> Config:
@@ -33,6 +34,7 @@ def load(tool_ini: str = os.path.join(HERE, "config.ini")) -> Config:
     own_cv = (g("comicvine", "api_key", "") or "").strip()
     return Config(
         port=int(g("app", "port", "8095")),
+        listen_network=(g("app", "listen", "") or "").strip().lower() == "network",
         annuals_on=(g("app", "annuals_on", "") or "false").strip().lower() in ("true", "1", "yes"),
         airdc_url=g("airdcpp", "url", "http://127.0.0.1:5600").rstrip("/"),
         airdc_user=g("airdcpp", "user", ""),

@@ -37,6 +37,11 @@ class TestConfig(unittest.TestCase):
         self.assertEqual((cfg.comicvine_key, cfg.comicvine_from, cfg.annuals_on), ("", "", False))
         self.assertFalse(any("mylar" in f for f in config.Config.__dataclass_fields__))
 
+    def test_listen_setting(self):
+        self.assertFalse(self.load("").listen_network)
+        self.assertTrue(self.load("[app]\nlisten = network\n").listen_network)
+        self.assertFalse(self.load("[app]\nlisten = local\n").listen_network)
+
     def test_annuals_setting(self):
         self.assertTrue(self.load("[app]\nannuals_on = true\n").annuals_on)
         self.assertFalse(self.load("[app]\nannuals_on = false\n").annuals_on)
