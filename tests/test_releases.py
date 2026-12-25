@@ -1,0 +1,209 @@
+import os
+import sqlite3
+import tempfile
+import threading
+import unittest
+
+import catalogue
+import comicvine
+import releases
+from tests.fakes import make_fixture_db
+from tests.fixture_catalogue import seed
+
+MON, NEXT = "2026-12-21", "2026-12-28"
+
+
+def wi(iid, vol, num="1", store="2026-12-23"):
+    return {"issue_id": iid, "number": num, "name": None, "cover_date": "2027-02-01", "store_date": store,
+            "cover_url": "https://cv/%s.jpg" % iid, "volume_id": vol, "volume_name": "Vol " + vol}
+
+
+def vol(vid, publisher="Image", name="New Thing", issues=5, deck=None):
+    return {"volume_id": vid, "name": name, "start_year": "2026", "publisher": publisher, "issues": issues,
+            "cover_url": None, "deck": deck}
+
+
+class FakeCV:
+    api_key = "KEY"
+
+    def __init__(self):
+        self.weeks, self.vols, self.week_calls, self.vol_calls = {}, {}, [], []
+        self.fail, self.gate = None, None
+
+    def week_issues(self, mon, sun, priority="releases", max_pages=5):
+        self.week_calls.append((mon, sun, priority))
+        if self.gate is not None:
+            self.gate.wait(5)
+        if self.fail is not None:
+            raise self.fail
+        return self.weeks.get(mon, []), False
+
+    def volumes_by_ids(self, ids, priority="releases"):
+        self.vol_calls.append(list(ids))
+        return [self.vols[i] for i in ids if i in self.vols]
+
+
+class Feed:
+    def __init__(self):
+        self.lines = []
+
+    def add(self, src, msg, detail=None, poll=False, level="info"):
+        self.lines.append(msg)
+
+
+class ReleasesCase(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        mylar = os.path.join(self.tmp.name, "mylar.db")
+        make_fixture_db(mylar)
+        self.cat = catalogue.Catalogue(os.path.join(self.tmp.name, "app.db"))
+        seed(self.cat, mylar)
+        self.cv, self.feed = FakeCV(), Feed()
+        self.now = [1000.0]
+        self.r = releases.Releases(self.cat, self.cv, self.feed, True, clock=lambda: self.now[0],
+                                   today=lambda: "2026-12-22")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def sql(self, q, *a):
+        c = sqlite3.connect(self.cat.path)
+        try:
+            out = c.execute(q, a).fetchall()
+            c.commit()
+            return out
+        finally:
+            c.close()
+
+
+class TestWeeks(unittest.TestCase):
+    def test_week_of(self):
+        self.assertEqual(releases.week_of("2026-12-25"), MON)
+        self.assertEqual(releases.week_of(MON), MON)
+        self.assertEqual(releases.week_of("2026-12-27"), MON)
+        self.assertEqual(releases.week_end(NEXT), "2027-01-03")
+
+
+class TestFetch(ReleasesCase):
+    def test_fetch_saves_and_looks_up_only_new_volumes(self):
+        self.cv.weeks[MON] = [wi("n1", "A", "50"), wi("x1", "900")]
+        self.cv.vols["900"] = vol("900")
+        self.r.fetch(MON)
+        self.assertEqual(self.cv.vol_calls, [["900"]])
+        self.assertEqual(self.cv.week_calls, [(MON, "2026-12-27", "releases")])
+        self.assertEqual(len(self.cat.week_cached(MON)["issues"]), 2)
+        self.r.fetch(MON)
+        self.assertEqual(self.cv.vol_calls, [["900"]])  # cached: no second lookup
+
+    def test_pull_list_adds_without_marking_refreshed(self):
+        self.sql("update series set cv_refreshed_at = 100 where comic_id = 'A'")
+        self.cv.weeks[MON] = [wi("n1", "A", "50")]
+        self.r.fetch(MON)
+        self.assertEqual(self.sql("select status from issues where issue_id = 'n1'"), [("Wanted",)])
+        self.assertEqual(self.sql("select cv_refreshed_at from series where comic_id = 'A'"), [(100.0,)])
+        self.assertEqual(self.feed.lines, ["Pull list: 1 new issue for Series A (2020)"])
+        self.r.fetch(MON)
+        self.assertEqual(len(self.feed.lines), 1)  # nothing new the second time
+
+    def test_pull_list_paused_series_skipped(self):
+        self.sql("update series set status = 'Paused' where comic_id = 'A'")
+        self.cv.weeks[MON] = [wi("n1", "A", "50")]
+        self.r.fetch(MON)
+        self.assertEqual(self.sql("select status from issues where issue_id = 'n1'"), [("Skipped",)])
+
+    def test_pull_list_adds_undated(self):
+        self.cv.weeks[MON] = [wi("n2", "A", "51", store=None)]
+        self.r.fetch(MON)
+        self.assertEqual(self.sql("select count(*) from issues where issue_id = 'n2'"), [(1,)])
+
+
+class TestView(ReleasesCase):
+    def test_view_without_cache(self):
+        self.sql("insert into issues (issue_id, comic_id, series_name, number, int_number, status, issue_date, "
+                 "release_date, annual, deleted, source) values ('y1', 'A', 'Series A', '9', 9000, 'Wanted', "
+                 "'2027-02-01', '2026-12-23', 0, 0, 'comicvine')")
+        v = self.r.view(MON)
+        self.assertEqual((v["week"], v["end"], v["this_week"], v["new"], v["fetched_at"], v["truncated"]),
+                         (MON, "2026-12-27", MON, [], None, False))
+        self.assertEqual([(g["publisher"], [i["issue_id"] for i in g["items"]]) for g in v["yours"]],
+                         [("Pub A", ["y1"])])
+
+    def test_new_groups_and_format(self):
+        self.cv.weeks[MON] = [wi("x1", "900"), wi("x2", "901"), wi("x3", "902"), wi("n1", "A")]
+        self.cv.vols.update({"900": vol("900", "Image"), "901": vol("901", "Boom! Studios", "Big Book",
+                                                                    issues=1, deck="A hardcover collection")})
+        self.r.fetch(MON)
+        v = self.r.view(MON)
+        self.assertEqual([g["publisher"] for g in v["new"]], ["Boom! Studios", "Image", "Unknown publisher"])
+        boom = v["new"][0]["items"][0]
+        self.assertEqual((boom["issue_id"], boom["volume"]["volume_id"], boom["volume"]["format"]), ("x2", "901", "hc"))
+        self.assertNotIn("n1", [i["issue_id"] for g in v["new"] for i in g["items"]])  # in the catalogue
+        self.assertIsNotNone(v["fetched_at"])
+
+    def test_unknown_publisher_group(self):
+        self.cv.weeks[MON] = [wi("x3", "902")]
+        self.r.fetch(MON)
+        self.assertEqual([g["publisher"] for g in self.r.view(MON)["new"]], ["Unknown publisher"])
+        self.r.fetch(MON)
+        self.assertEqual(self.cv.vol_calls, [["902"], ["902"]])  # asked again: an empty publisher isn't cached
+
+    def test_hidden_publishers(self):
+        self.sql("update series set publisher = 'Image' where comic_id = 'A'")
+        self.sql("insert into issues (issue_id, comic_id, series_name, number, int_number, status, issue_date, "
+                 "release_date, annual, deleted, source) values ('y1', 'A', 'Series A', '9', 9000, 'Wanted', "
+                 "'2027-02-01', '2026-12-23', 0, 0, 'comicvine')")
+        self.cv.weeks[MON] = [wi("x1", "900")]
+        self.cv.vols["900"] = vol("900", "Image")
+        self.r.fetch(MON)
+        self.cat.settings_set("releases_hidden_publishers", ["image"])
+        v = self.r.view(MON)
+        self.assertEqual(v["new"], [])
+        self.assertEqual(v["hidden"], ["image"])
+        self.assertEqual([g["publisher"] for g in v["yours"]], ["Image"])
+
+    def test_stale(self):
+        self.assertTrue(self.r.stale(MON))
+        self.r.fetch(MON)
+        self.assertFalse(self.r.stale(MON))
+        self.now[0] += 86401
+        self.assertTrue(self.r.stale(MON))
+
+
+class TestScheduling(ReleasesCase):
+    def test_one_fetch_per_week(self):
+        self.cv.gate = threading.Event()
+        try:
+            self.assertTrue(self.r.start_fetch(MON, "user"))
+            self.assertFalse(self.r.start_fetch(MON, "user"))
+            self.assertTrue(self.r.view(MON)["fetching"])
+            self.assertTrue(self.r.start_fetch(NEXT, "user"))
+        finally:
+            self.cv.gate.set()
+        for t in list(self.r._threads.values()):
+            t.join(5)
+        self.assertFalse(self.r.view(MON)["fetching"])
+
+    def test_tick_daily_and_busy(self):
+        self.r.tick()
+        self.assertEqual(self.cv.week_calls, [])  # not within 10 minutes of starting
+        self.now[0] += 600
+        self.r.tick()
+        self.assertEqual([c[0] for c in self.cv.week_calls], [MON, NEXT])
+        self.now[0] += 3600
+        self.r.tick()
+        self.assertEqual(len(self.cv.week_calls), 2)
+        self.now[0] += 86400
+        self.cv.fail = comicvine.ComicVineBusy("budget")
+        self.r.tick()
+        self.assertEqual(self.feed.lines, [])
+        self.now[0] += 86400
+        self.cv.fail = comicvine.ComicVineError("ComicVine: boom")
+        self.r.tick()
+        self.assertEqual(self.feed.lines, ["Releases: ComicVine: boom"])
+        self.now[0] += 86400
+        self.r.tick()
+        self.assertEqual(len(self.feed.lines), 1)  # the same error is said once
+
+
+if __name__ == "__main__":
+    unittest.main()
