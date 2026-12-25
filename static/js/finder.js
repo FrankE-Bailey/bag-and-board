@@ -1,7 +1,7 @@
 // The finder: Wanted, All missing and Upgrade to digital. The series table, a series' search and its results.
 // Moved here from the old single page; what it does is unchanged.
 import {el, api, store, app, on, emit, notice} from "./core.js";
-import {size, day} from "./format.js";
+import {size, day, nothingFound, hiddenLine, cancelledLine} from "./format.js";
 import {href} from "./route.js";
 import {formatWhy} from "./rules.js";
 import {badge, issueLabel} from "./trades.js";
@@ -196,18 +196,26 @@ export function render(root, params) {
     const head = S.job.head;
     const p = j.progress || {};
     let status;
-    if (j.state === "queued") status = "Waiting for the previous search to finish…";
+    if ((j.state === "queued" || j.state === "running") && j.stopped) status = "Stopping…";
+    else if (j.state === "queued") status = "Waiting for the previous search to finish…";
     else if (j.state === "running") status = "Searching #" + (p.current || "") + " (" + Math.min(p.done + 1, p.total) + " of " + p.total + ")" +
       (p.held > 15 ? " — AirDC++ is holding searches back for " + (p.held >= 90 ? Math.round(p.held / 60) + " min" : p.held + " s") +
         " (its hub search queue is busy, usually while new downloads look for sources)" : "");
     else if (j.state === "done") status = "Searched " + p.total + " issue" + (p.total === 1 ? "" : "s") + ". " +
       (S.job.auto ? "The best pick (★) for each issue was sent to the queue — see Activity for details." : "Tick what you want, then Download.");
-    else if (j.state === "cancelled") status = "This search was replaced by a newer one.";
+    else if (j.state === "cancelled") status = cancelledLine(j);
     else if (j.state === "lost") status = "This search stopped because the finder was restarted. Click the series again to search.";
     else status = "Search failed: " + (j.error || "unknown error");
     const dlBtn = el("button", {type: "button", class: "primary right", "data-needs-airdc": true, "data-needs-picks": true,
       disabled: !S.picks.size || !app.airdcOk, onclick: download, text: "Download ticked (" + S.picks.size + ")"});
-    const bar = el("div", {class: "bar"}, el("span", {class: "small " + (j.state === "error" || j.state === "lost" ? "st-failed" : "muted"), text: status}), dlBtn);
+    const going = j.state === "queued" || j.state === "running";
+    const stopBtn = going && !j.stopped ? el("button", {type: "button", text: "Stop", title: "Stop this search; what it has found so far stays",
+      onclick: async () => {
+        stopBtn.disabled = true; stopBtn.textContent = "Stopping…";
+        try { await api("/api/jobs/" + encodeURIComponent(j.id) + "/stop", {}); } catch (e) { stopBtn.textContent = e.message; }
+        pollJob();
+      }}) : null;
+    const bar = el("div", {class: "bar"}, el("span", {class: "small " + (j.state === "error" || j.state === "lost" ? "st-failed" : "muted"), text: status}), stopBtn, dlBtn);
     const list = el("div", {});
     for (const iss of j.issues) {
       if (!iss.query || S.skipped.has(iss.issue_id + "|" + (iss.annual ? 1 : 0))) continue;
@@ -220,7 +228,7 @@ export function render(root, params) {
           title: "Don't want this issue (undo in Filing history). A download already sent still arrives.",
           onclick: () => skipIssue(iss)}) : null));
       if (!iss.results.length) {
-        box.append(el("div", {class: "muted small", text: "Nothing found" + (iss.hidden ? " (" + iss.hidden + " non-matching hidden)" : "")}));
+        box.append(el("div", {class: "muted small", text: nothingFound(j.upgrade, iss.hidden)}));
       } else {
         const all = S.expanded.has(iss.issue_id);
         const grid = el("div", {class: "res"});
@@ -249,7 +257,7 @@ export function render(root, params) {
             if (all) S.expanded.delete(iss.issue_id); else S.expanded.add(iss.issue_id);
             renderJob(S.lastJob || j);
           }, text: all ? "show top 5" : "show all (" + iss.results.length + ")"}), " ");
-          if (iss.hidden) more.append(el("span", {text: iss.hidden + " non-matching hidden"}));
+          if (iss.hidden) more.append(el("span", {text: hiddenLine(j.upgrade, iss.hidden)}));
           box.append(more);
         }
       }

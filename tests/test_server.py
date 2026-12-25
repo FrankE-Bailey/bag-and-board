@@ -101,6 +101,10 @@ class FakeRunner:
     def get(self, jid):
         return {"id": "j1", "state": "done", "issues": []} if jid == "j1" else None
 
+    def stop(self, jid):
+        self.stopped = jid
+        return jid == "j1"
+
 
 class FakeDownloads:
     def __init__(self):
@@ -501,6 +505,12 @@ class TestServer(unittest.TestCase):
         i = {x["issue_id"]: x for x in self.call("/api/series/A/issues?mode=wanted")[1]["issues"]}["a2"]
         self.assertEqual(i["status"], "Dead end")
         self.assertGreater(i["retry_after"], time.time())
+
+    def test_stop_a_search(self):
+        self.start()
+        self.assertEqual(self.call("/api/jobs/j1/stop", {}), (200, {"stopped": True}))
+        self.assertEqual(self.runner.stopped, "j1")
+        self.assertEqual(self.call("/api/jobs/j2/stop", {}), (200, {"stopped": False}))
 
     def test_jobs_and_download_and_queue(self):
         self.start()

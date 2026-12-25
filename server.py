@@ -852,6 +852,9 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
             main = [i for i in issues if not i["annual"]] or issues
             return {"job": runner.submit(m.group(1), main[0]["series"], issues, auto=body.get("auto") is True,
                                      smart=body.get("smart") is True, upgrade=mode == "upgrade")}
+        m = re.fullmatch(r"/api/jobs/([^/]+)/stop", path)
+        if method == "POST" and m:
+            return {"stopped": bool(runner.stop(m.group(1)))}
         m = re.fullmatch(r"/api/jobs/([^/]+)", path)
         if method == "GET" and m and m.group(1).startswith("x") and explore is not None:  # an Explore job
             j = explore.jobs.get(m.group(1))

@@ -29,3 +29,16 @@ test("day", () => {
   const e = new Date(2027, 0, 5, 12).getTime() / 1000;
   assert.equal(day(e), new Date(e * 1000).toLocaleDateString(undefined, {day: "numeric", month: "short"}));
 });
+
+test("what a search found, in plain words", async () => {
+  const {nothingFound, hiddenLine, cancelledLine} = await import("../../static/js/format.js");
+  assert.equal(nothingFound(false, 0), "Nothing found");
+  assert.equal(nothingFound(false, 3), "Nothing found (3 non-matching hidden)");
+  assert.equal(nothingFound(true, 0), "No digital release found");
+  assert.equal(nothingFound(true, 27), "No digital release found (27 scans and other results hidden)");
+  assert.equal(hiddenLine(false, 2), "2 non-matching hidden");
+  assert.equal(hiddenLine(true, 2), "2 scans and other results hidden");
+  assert.equal(cancelledLine({stopped: true, progress: {done: 8, total: 21}}), "You stopped this search after 8 of 21 issues.");
+  assert.equal(cancelledLine({stopped: true, progress: {done: 1, total: 1}}), "You stopped this search after 1 of 1 issue.");
+  assert.equal(cancelledLine({stopped: false, progress: {}}), "This search was replaced by a newer one.");
+});

@@ -97,7 +97,7 @@ class JobRunner:
         and it skips its own search. upgrade: Upgrade mode — only digital releases count as matches."""
         jid = "j%d-%s" % (next(self.ids), self.run)
         job = dict(id=jid, comic_id=comic_id, series=series, state="queued", error=None, cancel=False, auto=auto,
-                   smart=smart, upgrade=upgrade, errored=False, pooled=0,
+                   smart=smart, upgrade=upgrade, errored=False, pooled=0, stopped=False,
                    progress=dict(done=0, total=sum(1 for i in issues if not i.get("sibling")), current=None), batches=[],
                    issues=[dict(issue=i, query=None, results=[], hidden=0, rows={}, hits={}) for i in issues])
         with self.lock:
@@ -120,6 +120,19 @@ class JobRunner:
         self.q.put(jid)
         return jid
 
+    def stop(self, job_id: str) -> bool:
+        """Stop a waiting or running search, keeping what it has found so far; False if it isn't going."""
+        with self.lock:
+            job = self.jobs.get(job_id)
+            if job is None or job["state"] not in ("queued", "running"):
+                return False
+            job["cancel"] = job["stopped"] = True
+            if job["state"] == "queued":  # the worker cleans up a running job itself
+                job["state"] = "cancelled"
+                self._release_all(job)
+        self.feed.add("search", "Stopping the %s search: you stopped it" % job["series"])
+        return True
+
     def get(self, job_id: str):
         with self.lock:
             j = self.jobs.get(job_id)
@@ -133,6 +146,7 @@ class JobRunner:
             progress["held"] = max(0, round(held))
             return dict(
                 id=j["id"], comic_id=j["comic_id"], state=j["state"], error=j["error"], progress=progress,
+                upgrade=bool(j.get("upgrade")), stopped=bool(j.get("stopped")),
                 issues=[dict(issue_id=x["issue"]["issue_id"], number=x["issue"]["number"],
                              status=x["issue"]["status"], annual=x["issue"]["annual"], query=x["query"],
                              format=x["issue"].get("format") or "issues", count=x["issue"].get("count"),

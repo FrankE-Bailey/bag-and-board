@@ -23,3 +23,17 @@ export function ago(t, now = new Date()) {
 export function day(t) {
   return new Date(t * 1000).toLocaleDateString(undefined, {day: "numeric", month: "short"});
 }
+
+// A search's empty result: an Upgrade search only takes digital releases, so its "nothing" means no digital one.
+export function nothingFound(upgrade, hidden) {
+  const head = upgrade ? "No digital release found" : "Nothing found";
+  return hidden ? head + " (" + hiddenLine(upgrade, hidden) + ")" : head;
+}
+export function hiddenLine(upgrade, hidden) {
+  return hidden + (upgrade ? " scans and other results hidden" : " non-matching hidden");
+}
+export function cancelledLine(j) {
+  const p = j.progress || {};
+  return j.stopped ? "You stopped this search after " + (p.done || 0) + " of " + p.total + " issue" + (p.total === 1 ? "" : "s") + "."
+    : "This search was replaced by a newer one.";
+}

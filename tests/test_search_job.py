@@ -186,6 +186,40 @@ class TestSearchJob(unittest.TestCase):
         r.run_pending()
         self.assertEqual(got, [])
 
+    def test_stop_a_waiting_search(self):
+        r = self.make()
+        jid = r.submit("C1", "Terra Obscura", [issue(1)])
+        self.assertTrue(r.stop(jid))
+        j = r.get(jid)
+        self.assertEqual((j["state"], j["stopped"]), ("cancelled", True))
+        r.run_pending()
+        self.assertEqual(self.air.searches, [])
+        self.assertFalse(r.stop(jid))  # already stopped
+        self.assertFalse(r.stop("nope"))
+
+    def test_stop_a_running_search_keeps_what_it_found(self):
+        r = self.make(answers={"Terra Obscura 1": [R("a", "Terra Obscura 001 (2003).cbr")]})
+        jid = r.submit("C1", "Terra Obscura", [issue(1), issue(2), issue(3)])
+        orig = self.air.hub_search
+
+        def hub_search(i, pattern, ext):
+            if pattern == "Terra Obscura 002":  # #1 is done; the search in flight is dropped
+                r.stop(jid)
+            return orig(i, pattern, ext)
+        self.air.hub_search = hub_search
+        r.run_pending()
+        j = r.get(jid)
+        self.assertEqual((j["state"], j["stopped"]), ("cancelled", True))
+        self.assertEqual([p for _, _, p in self.air.searches], ["Terra Obscura 001", "Terra Obscura 1", "Terra Obscura 002"])
+        self.assertEqual(len(j["issues"][0]["results"]), 1)
+        self.assertFalse(r.stop(jid))  # finished
+
+    def test_snapshot_says_upgrade(self):
+        r = self.make()
+        self.assertFalse(r.get(r.submit("C1", "Terra Obscura", [issue(1)]))["upgrade"])
+        self.assertTrue(r.get(r.submit("C1", "Terra Obscura", [issue(1)], upgrade=True))["upgrade"])
+        self.assertFalse(r.get(r.submit("C1", "Terra Obscura", [issue(1)]))["stopped"])
+
     def test_replace_job_same_series(self):
         r = self.make()
         j1 = r.submit("C1", "Terra Obscura", [issue(1)])
