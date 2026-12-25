@@ -639,6 +639,23 @@ class TestEntities(unittest.TestCase):
             self.assertNotIn("x%3D1", u)
             self.assertNotIn("7%26x", u)
 
+    def test_volume_credits_real_field_names(self):
+        # the real reply (live check 2026-12-25, volume 89627): a volume's lists are people, characters, concepts,
+        # locations and objects (no *_credits, no teams), each entry with a count; objects repeats the characters
+        gwen = {"id": 125054, "name": "Gwenpool", "count": 26}
+        cv = self.make([{"status_code": 1, "results": {
+            "id": 89627, "people": [{"id": 56587, "name": "Alan Fine", "count": 26}], "characters": [gwen],
+            "objects": [gwen], "concepts": [{"id": 44795, "name": "Fourth Wall", "count": 3}],
+            "locations": [{"id": 41183, "name": "New York City", "count": None}]}}])
+        got = cv.volume_credits("89627")
+        path, q = self.query(0)
+        self.assertEqual(path, "/api/volume/4050-89627/")
+        self.assertEqual(q["field_list"], ["id,people,characters,concepts,locations"])
+        self.assertEqual(got, {"person": [{"entity_id": "56587", "name": "Alan Fine", "count": 26}],
+                               "character": [{"entity_id": "125054", "name": "Gwenpool", "count": 26}],
+                               "concept": [{"entity_id": "44795", "name": "Fourth Wall", "count": 3}],
+                               "location": [{"entity_id": "41183", "name": "New York City", "count": 0}]})
+
     def test_first_appearances_batches_by_kind(self):
         rows = [{"id": 1699, "name": "Batman", "first_appeared_in_issue": {"id": 120, "name": "x", "issue_number": "27"}},
                 {"id": 1700, "name": "Nobody", "first_appeared_in_issue": None}]

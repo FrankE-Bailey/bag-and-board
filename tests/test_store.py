@@ -72,6 +72,25 @@ class TestStore(unittest.TestCase):
         finally:
             c.close()
 
+    def test_migration_13_forgets_empty_volume_fetches(self):
+        import sqlite3
+        p = os.path.join(self.tmp.name, "v12.db")
+        c = sqlite3.connect(p)
+        for i, m in enumerate(store.MIGRATIONS[:12]):
+            c.executescript("begin;" + m + "pragma user_version = %d; commit;" % (i + 1))
+        c.executemany("insert into cv_volume_fetch (volume_id, fetched_at, cv_error) values (?, ?, ?)",
+                      [("1", 5.0, None), ("2", 5.0, None), ("3", 5.0, "Object Not Found")])
+        c.execute("insert into cv_volume_credit (volume_id, kind, entity_id, count) values ('2', 'person', '9', 1)")
+        c.commit()
+        c.close()
+        c = store.open_db(p)
+        try:
+            # 1 came back empty under the old field names: fetched again; 2 has credits; 3's failure is kept
+            self.assertEqual(c.execute("select volume_id from cv_volume_fetch order by volume_id").fetchall(),
+                             [("2",), ("3",)])
+        finally:
+            c.close()
+
     def test_reopen_is_idempotent(self):
         p = os.path.join(self.tmp.name, "app.db")
         store.open_db(p).close()

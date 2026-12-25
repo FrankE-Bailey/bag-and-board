@@ -115,6 +115,12 @@ MIGRATIONS = [
     create table cv_first_checked (kind text not null, entity_id text not null, checked_at real not null,
       primary key (kind, entity_id));
     """,
+    # 13: volume credits were asked for under an issue's field names (person_credits...), which a volume doesn't
+    # have, so every fetch came back empty: forget those fetches so the pass and the series button ask again
+    """
+    delete from cv_volume_fetch where cv_error is null
+      and volume_id not in (select volume_id from cv_volume_credit);
+    """,
 ]
 
 

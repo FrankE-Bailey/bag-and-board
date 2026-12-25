@@ -249,8 +249,9 @@ class ComicVine:
         except (KeyError, TypeError, AttributeError, ValueError) as e:
             raise ComicVineError("ComicVine sent an unexpected reply (%s)" % type(e).__name__) from None
 
-    CREDIT_KEYS = {"person": "person_credits", "character": "character_credits", "team": "team_credits",
-                   "location": "location_credits", "concept": "concept_credits", "object": "object_credits"}
+    # A volume's own list names (live check 2026-12-25): not the *_credits of an issue. A volume has no team list,
+    # and its objects list repeats its characters, so neither is asked for.
+    CREDIT_KEYS = {"person": "people", "character": "characters", "concept": "concepts", "location": "locations"}
 
     def volume_credits(self, volume_id: str, priority: str = "bulk") -> dict:
         """Who is credited in a volume, by kind: {"person": [{"entity_id", "name", "count"}], "character": [...],

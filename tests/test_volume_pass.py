@@ -40,7 +40,7 @@ class PassCase(unittest.TestCase):
         vid = url.split("/volume/4050-")[1].split("/")[0]
         if vid in self.errors:
             raise self.errors[vid]
-        return reply({"person_credits": [{"id": 40, "name": "Person %s" % vid, "count": "2"}]})
+        return reply({"people": [{"id": 40, "name": "Person %s" % vid, "count": "2"}]})
 
     def cv(self, **kw):
         kw.setdefault("gap", 0)
@@ -79,17 +79,16 @@ class TestVolumeCredits(unittest.TestCase):
         return comicvine.ComicVine(KEY, fetch=fetch, clock=lambda: 0.0, sleep=lambda s: None, gap=0)
 
     def test_volume_credits_request(self):
-        cv = self.make(reply({"person_credits": [{"id": 5, "name": "A", "site_detail_url": "u", "count": "12"}],
-                              "team_credits": [{"id": 6, "name": "T", "count": "1"}]}))
+        cv = self.make(reply({"people": [{"id": 5, "name": "A", "site_detail_url": "u", "count": "12"}],
+                              "concepts": [{"id": 6, "name": "T", "count": "1"}]}))
         got = cv.volume_credits("796")
         self.assertIn("/volume/4050-796/", self.urls[0])
-        self.assertIn("field_list=id,person_credits,character_credits,team_credits,location_credits,"
-                      "concept_credits,object_credits", self.urls[0])
+        self.assertIn("field_list=id,people,characters,concepts,locations", self.urls[0])
         self.assertEqual(got["person"], [{"entity_id": "5", "name": "A", "count": 12}])
-        self.assertEqual(got["team"], [{"entity_id": "6", "name": "T", "count": 1}])
-        for k in ("character", "location", "concept", "object"):
+        self.assertEqual(got["concept"], [{"entity_id": "6", "name": "T", "count": 1}])
+        for k in ("character", "location"):
             self.assertEqual(got[k], [])
-        self.assertEqual(sorted(got), ["character", "concept", "location", "object", "person", "team"])
+        self.assertEqual(sorted(got), ["character", "concept", "location", "person"])
 
     def test_volume_credits_long_timeout(self):
         # a big volume's credit lists (Detective Comics) are slow to come back, like a person's
@@ -97,14 +96,14 @@ class TestVolumeCredits(unittest.TestCase):
         self.assertEqual(self.kws, [{"timeout": comicvine.LONG_TIMEOUT}])
 
     def test_null_list_and_missing_count(self):
-        got = self.make(reply({"person_credits": None, "object_credits": [{"id": 1, "name": None}]})) \
+        got = self.make(reply({"people": None, "locations": [{"id": 1, "name": None}]})) \
             .volume_credits("1")
         self.assertEqual(got["person"], [])
-        self.assertEqual(got["object"], [{"entity_id": "1", "name": "", "count": 0}])
+        self.assertEqual(got["location"], [{"entity_id": "1", "name": "", "count": 0}])
 
     def test_malformed_reply_raises(self):
-        for bad in (reply(None) | {"results": []}, reply({"person_credits": [{"name": "no id"}]}),
-                    reply({"person_credits": "x"})):
+        for bad in (reply(None) | {"results": []}, reply({"people": [{"name": "no id"}]}),
+                    reply({"people": "x"})):
             with self.assertRaises(ComicVineError):
                 self.make(bad).volume_credits("1")
 
