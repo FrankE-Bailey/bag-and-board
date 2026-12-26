@@ -20,6 +20,7 @@ class TestStore(unittest.TestCase):
             self.assertEqual(c.execute("pragma journal_mode").fetchone()[0], "wal")
             names = {r[0] for r in c.execute("select name from sqlite_master where type='table'")}
             self.assertTrue({"series", "issues", "meta"} <= names)
+            self.assertTrue({"auto_downloads", "bad_releases", "rss_seen"} <= names)
         finally:
             c.close()
 

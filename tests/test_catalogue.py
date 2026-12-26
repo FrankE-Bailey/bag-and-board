@@ -122,7 +122,7 @@ class TestDeadEnds(CatalogueCase):
         self.cat.record_searches("A", [("a2", False, False)], 1000.0)
         self.cat.record_searches("A", [("a2", False, False), ("aa1", True, False)], 2000.0)
         i = self.status("a2", 3000.0)
-        self.assertEqual((i["status"], i["retry_after"]), ("Dead end", 2000.0 + 14 * self.DAY))
+        self.assertEqual((i["status"], i["retry_after"]), ("Dead end", 2000.0 + 7 * self.DAY))
         self.assertEqual(self.status("aa1", 3000.0)["status"], "Wanted")  # searched once
         self.assertEqual(self.status("a2", 3000.0, "wanted")["status"], "Dead end")  # still listed as wanted
         self.assertNotIn("retry_after", self.status("aa1", 3000.0))
@@ -131,10 +131,27 @@ class TestDeadEnds(CatalogueCase):
         self.cat.record_searches("A", [("a2", False, False)], 1000.0)
         self.assertEqual(self.status("a2", 2000.0)["status"], "Wanted")
 
-    def test_dead_end_expires_after_14_days(self):
+    def test_dead_end_expires_after_7_days(self):
         self.cat.record_searches("A", [("a2", False, False)], 1000.0)
         self.cat.record_searches("A", [("a2", False, False)], 2000.0)
-        self.assertEqual(self.status("a2", 2000.0 + 14 * self.DAY + 1)["status"], "Wanted")
+        self.assertEqual(self.status("a2", 2000.0 + 7 * self.DAY - 1)["status"], "Dead end")
+        self.assertEqual(self.status("a2", 2000.0 + 7 * self.DAY + 1)["status"], "Wanted")
+
+    def test_three_empty_searches_wait_30_days(self):
+        for t in (1000.0, 2000.0, 3000.0):
+            self.cat.record_searches("A", [("a2", False, False)], t)
+        i = self.status("a2", 3000.0 + 8 * self.DAY)
+        self.assertEqual((i["status"], i["retry_after"]), ("Dead end", 3000.0 + 30 * self.DAY))
+
+    def test_next_try(self):
+        from catalogue import next_try
+        D = self.DAY
+        self.assertEqual(next_try([]), None)  # never searched: now
+        self.assertEqual(next_try([(500.0, True)]), None)  # found last time
+        self.assertEqual(next_try([(500.0, False)]), 500.0 + D)
+        self.assertEqual(next_try([(500.0, False), (400.0, False)]), 500.0 + 7 * D)
+        self.assertEqual(next_try([(500.0, False), (400.0, False), (300.0, False)]), 500.0 + 30 * D)
+        self.assertEqual(next_try([(500.0, False), (400.0, True), (300.0, False)]), 500.0 + D)
 
     def test_a_find_clears_it(self):
         for t, found in ((1000.0, False), (2000.0, False), (3000.0, True)):
@@ -575,7 +592,7 @@ class TestGallery(ReadModelCase):
         got = {k[0]: i["status"] for k, i in g.items()}
         self.assertEqual(got, {"a1": "Have digital", "a2": "Dead end", "a3": "Have", "a4": "Not out yet",
                                "a5": "Skipped", "a6": "Skipped", "a7": "Skipped", "aa1": "Wanted"})
-        self.assertEqual(g[("a2", False)]["retry_after"], 2000.0 + catalogue.DEAD_END_FOR)
+        self.assertEqual(g[("a2", False)]["retry_after"], 2000.0 + 7 * catalogue.DAY)
         self.assertIsNone(g[("a1", False)]["retry_after"])
         b = {k[0]: i["status"] for k, i in self.gallery("B").items()}
         self.assertEqual(b, {"b1": "Have scan", "b2": "Missing file"})
@@ -629,7 +646,7 @@ class TestDeadEndsList(ReadModelCase):
         self.assertEqual(set(got), {("A", "a2", False), ("A", "aa1", True), ("B", "b2", False)})
         b2 = got[("B", "b2", False)]
         self.assertEqual((b2["series"], b2["number"], b2["year"], b2["searched"], b2["retry_after"]),
-                         ("Series B", "2", 2019, 3, 2500.0 + catalogue.DEAD_END_FOR))
+                         ("Series B", "2", 2019, 3, 2500.0 + 30 * catalogue.DAY))  # three empty searches: 30 days
         self.assertEqual({d["issue_id"] for d in self.cat.dead_ends(TODAY, False, now=3000.0)}, {"a2", "b2"})
 
 

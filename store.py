@@ -175,6 +175,16 @@ MIGRATIONS = [
                           primary key (key, comic_id, issue_id, annual));
     create index bundles_by_issue on bundles(comic_id, issue_id, annual);
     """,
+    # 20: automatic search — each download it (or the RSS watch) queued, for the daily cap; releases that failed
+    # through their own fault, never picked again for that issue; RSS items already looked at.
+    """
+    create table auto_downloads (at real not null, issue_id text not null, source text not null, how text not null);
+    create index auto_downloads_at on auto_downloads(at);
+    create table bad_releases (issue_id text not null, annual integer not null, name text not null,
+                               source text not null, why text not null, at real not null);
+    create index bad_releases_by_issue on bad_releases(issue_id, annual);
+    create table rss_seen (guid text primary key, at real not null);
+    """,
 ]
 
 

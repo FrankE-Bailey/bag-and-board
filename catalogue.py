@@ -45,7 +45,10 @@ TRADES_PER_PASS = 5  # series whose trades one refresh pass looks up on ComicVin
 TRADES_EVERY = 30 * 86400  # how old a trades lookup gets before it is done again
 PAUSED = "Paused"  # a series status: out of Wanted and searches until resumed
 DEAD_END = "Dead end"  # the last two searches found nothing: skipped by series searches for a while
-DEAD_END_FOR = 14 * 86400.0
+DAY = 86400.0
+# how long to wait after a run of empty searches before the next try: 1 → a day (auto search only), 2 → a week
+# (a Dead end, on the pages too), 3 or more → 30 days
+WAIT_AFTER = {1: DAY, 2: 7 * DAY, 3: 30 * DAY}
 FILE_COLS = ("key", "path", "size", "mtime", "height", "comic_id", "issue_id", "annual", "how", "reason", "tags",
              "grp", "kind", "variant", "seen_at")
 
@@ -433,7 +436,7 @@ class Catalogue:
 
     def missing_issues(self, comic_id: str, mode: str, annuals_on: bool, today: str, now=None) -> list:
         """Not-have issues; an issue searched twice in a row with nothing found shows "Dead end" with
-        retry_after (epoch seconds), until 14 days after the latest of those searches."""
+        retry_after (epoch seconds), until 7 days after the latest of those searches (30 after three or more)."""
         now = time.time() if now is None else now
 
         def q(c):
@@ -1165,15 +1168,31 @@ def _dead_end_history(c, comic_id):
             "select comic_id, issue_id, annual, searched_at, found from searches %s order by searched_at desc"
             % ("" if comic_id is None else "where comic_id = ?"), args):
         h = hist.setdefault((cid, iid, a), [])
-        if len(h) < 2:
+        if len(h) < 3:
             h.append((t, found))
     return hist
 
 
+def _empty_run(h) -> int:
+    """How many of the latest searches (newest first, up to 3) in a row found nothing."""
+    n = 0
+    for _, found in h:
+        if found:
+            break
+        n += 1
+    return n
+
+
+def next_try(h):
+    """When an issue with this search history (newest first) is next worth searching, or None for now."""
+    n = _empty_run(h)
+    return h[0][0] + WAIT_AFTER[min(n, 3)] if n else None
+
+
 def _dead_until(h, now):
-    """The retry time when the two latest searches both found nothing and are recent, else None."""
-    if len(h) == 2 and not h[0][1] and not h[1][1] and now < h[0][0] + DEAD_END_FOR:
-        return h[0][0] + DEAD_END_FOR
+    """The retry time while two or more searches in a row found nothing and the wait isn't over, else None."""
+    if _empty_run(h) >= 2 and now < next_try(h):
+        return next_try(h)
     return None
 
 
