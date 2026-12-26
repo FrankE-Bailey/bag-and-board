@@ -4,6 +4,7 @@ import {href} from "../route.js";
 import {size, fromIssue} from "../format.js";
 import {baseName} from "../work.js";
 
+const coverSize = () => Number(store.get("mad.vsize", "200")) || 200;
 const spanWide = () => store.get("mad.vwide", "1") === "1";
 const open = async (path) => { try { await api("/api/open", {path}); } catch (e) { notice(e.message); } };
 
@@ -24,11 +25,14 @@ export function render(root, params) {
     head.replaceChildren(el("a", {href: href("series", {id}), text: "← " + name}),
       el("strong", {text: " " + name + " " + num}),
       el("span", {class: "muted small", text: " · " + mine.length + " variant cover" + (mine.length === 1 ? "" : "s")}),
-      el("label", {class: "small right", title: "A cover wider than it is tall (a wraparound) takes two spaces in the grid"},
+      el("label", {class: "small right"}, "Size ", el("input", {type: "range", min: 120, max: 320, step: 10, value: coverSize(),
+        "aria-label": "Cover size", oninput: (e) => { store.set("mad.vsize", e.target.value); body.style.setProperty("--vcover", e.target.value + "px"); }})),
+      el("label", {class: "small", title: "A cover wider than it is tall (a wraparound) takes two spaces in the grid"},
         el("input", {type: "checkbox", checked: spanWide(), onchange: (e) => {
           store.set("mad.vwide", e.target.checked ? "1" : "0"); body.classList.toggle("spanwide", e.target.checked);
         }}), " Wraparounds span two"));
     body.classList.toggle("spanwide", spanWide());
+    body.style.setProperty("--vcover", coverSize() + "px");
     const cards = [];
     const short = (path) => issue ? fromIssue(baseName(path), issue.number) : baseName(path);
     const issueSrc = (sz) => "/api/cover/issue/" + encodeURIComponent(id) + "/" + encodeURIComponent(iid) +

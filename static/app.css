@@ -202,7 +202,7 @@ dialog.popover .field input{width:100%;box-sizing:border-box}
 .trades-strip .trade.cv{border-style:dashed}
 .trades-strip .tname{overflow-wrap:anywhere}
 
-.vgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:16px;padding:16px}
+.vgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(var(--vcover,200px),100%),1fr));gap:16px;padding:16px}
 .vcard{display:flex;flex-direction:column;gap:4px;min-width:0}
 .vgrid.spanwide{grid-auto-flow:dense} .vgrid.spanwide .vcard.wrap{grid-column:span 2}
 .vcover{padding:0;border:0;background:none;cursor:zoom-in}
