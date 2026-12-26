@@ -66,7 +66,9 @@ export function render(root, params) {
         indexNote(V.library) ? el("div", {class: "small warn", text: indexNote(V.library)}) : null,
         el("div", {class: "small"}, el("a", {href: href("wanted", {series: id}), text: "Open in Wanted"}),
           ...(s.scans > 0 ? [" · ", el("a", {href: href("upgrade", {series: id}), text: "Upgrade to digital",
-            title: "Search for digital releases of the " + s.scans + " " + (s.scans === 1 ? "issue" : "issues") + " you have only as scans"})] : [])),
+            title: "Search for digital releases of the " + s.scans + " " + (s.scans === 1 ? "issue" : "issues") + " you have only as scans"})] : []),
+          ...(s.have > 0 ? [" · ", el("a", {href: href("find-variants", {series: id}), text: "Find variant covers",
+            title: "Search for variant covers of the issues you have that aren't in the library yet"})] : [])),
         el("div", {class: "acts-inline small"},
           ...(() => {
             const c = continueIssue(V.issues, V.reading || {});

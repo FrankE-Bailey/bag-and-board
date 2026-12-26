@@ -92,12 +92,13 @@ class JobRunner:
         self.thread.start()
 
     def submit(self, comic_id: str, series: str, issues: list, auto: bool = False, smart: bool = False,
-               upgrade: bool = False) -> str:
+               upgrade: bool = False, variants: bool = False) -> str:
         """smart: Smart Search — results that also match a later issue of this job fill that issue in,
-        and it skips its own search. upgrade: Upgrade mode — only digital releases count as matches."""
+        and it skips its own search. upgrade: Upgrade mode — only digital releases count as matches.
+        variants: a variant search of issues already had — only variant covers not yet in the library count."""
         jid = "j%d-%s" % (next(self.ids), self.run)
         job = dict(id=jid, comic_id=comic_id, series=series, state="queued", error=None, cancel=False, auto=auto,
-                   smart=smart, upgrade=upgrade, errored=False, pooled=0, stopped=False,
+                   smart=smart, upgrade=upgrade, variants=variants, errored=False, pooled=0, stopped=False,
                    progress=dict(done=0, total=sum(1 for i in issues if not i.get("sibling")), current=None), batches=[],
                    issues=[dict(issue=i, query=None, results=[], hidden=0, rows={}, hits={}) for i in issues])
         with self.lock:
@@ -146,7 +147,7 @@ class JobRunner:
             progress["held"] = max(0, round(held))
             return dict(
                 id=j["id"], comic_id=j["comic_id"], state=j["state"], error=j["error"], progress=progress,
-                upgrade=bool(j.get("upgrade")), stopped=bool(j.get("stopped")),
+                upgrade=bool(j.get("upgrade")), variants=bool(j.get("variants")), stopped=bool(j.get("stopped")),
                 issues=[dict(issue_id=x["issue"]["issue_id"], number=x["issue"]["number"],
                              status=x["issue"]["status"], annual=x["issue"]["annual"], query=x["query"],
                              format=x["issue"].get("format") or "issues", count=x["issue"].get("count"),
@@ -228,7 +229,7 @@ class JobRunner:
             self.feed.add("search", "Search %s %s: %s — %d of %d issues have matches%s"
                           % (jid, job["state"], job["series"], found, len(asked),
                              ", and %d sibling trade%s" % (extra, "" if extra == 1 else "s") if extra else ""))
-            if job["state"] == "done" and self.on_searched and not job.get("upgrade"):
+            if job["state"] == "done" and self.on_searched and not job.get("upgrade") and not job.get("variants"):
                 self._report(job)
             if job["state"] == "done" and job["auto"]:
                 self._auto_download(job)
@@ -313,7 +314,7 @@ class JobRunner:
         for x in rows:
             del x["trade"]
 
-    def _match(self, pairs, iss, digital_only=False):
+    def _match(self, pairs, iss, digital_only=False, variants_only=False):
         """Score pooled hits against one issue: (rows best first, {rid: (source, hit)}, hidden count, lines)."""
         rows, hits, hidden, lines = {}, {}, 0, []
         rules = self.rules()
@@ -353,6 +354,11 @@ class JobRunner:
                              (variants.label(name) or "variant") if variants.is_variant(name, h.size) else None,
                              pack=("#%d-%d" % pack) if pack else None)
             hits[h.rid] = (src.name, h)
+        if variants_only:  # a variant search: only covers the library doesn't have yet
+            held = self._held(iss)
+            for key in [k for k, x in rows.items() if not x["variant"] or x["variant"].lower() in held]:
+                del hits[rows.pop(key)["rid"]]
+                hidden += 1
         self._mark_pick(rows.values())
         ordered = sorted(rows.values(), key=lambda x: -x["score"])
         return ordered, {r["rid"]: hits[r["rid"]] for r in ordered}, hidden, lines
@@ -368,7 +374,7 @@ class JobRunner:
         for other in job["issues"]:
             if other["query"] is not None or (siblings_only and not other["issue"].get("sibling")):
                 continue
-            ordered, hits, hidden, _ = self._match(pairs, other["issue"], job.get("upgrade"))
+            ordered, hits, hidden, _ = self._match(pairs, other["issue"], job.get("upgrade"), job.get("variants"))
             if not ordered:
                 continue
             self._take(other, 'from "%s"' % pat, ordered, hits, hidden)
@@ -483,7 +489,7 @@ class JobRunner:
             if batches is None:
                 return
             pairs = [(s, h) for s, b in batches for h in b.hits]
-            ordered, hits, hidden, lines = self._match(pairs, iss, job.get("upgrade"))
+            ordered, hits, hidden, lines = self._match(pairs, iss, job.get("upgrade"), job.get("variants"))
             self.feed.add("search", "#%s \"%s\" → %d results, %d match%s"
                           % (iss["number"], pat, len(pairs), len(ordered), "" if len(ordered) == 1 else "es"),
                           [text for _, text in sorted(lines, key=lambda x: (-x[0], x[1]))])  # best match first

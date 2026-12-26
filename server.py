@@ -135,9 +135,9 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
 
     def mode_of(q):
         m = q.get("mode", "wanted")
-        if m not in ("wanted", "all", "upgrade"):
-            raise ApiError(400, "mode must be 'wanted', 'all' or 'upgrade'")
-        if m == "upgrade" and library is None:
+        if m not in ("wanted", "all", "upgrade", "variants"):
+            raise ApiError(400, "mode must be 'wanted', 'all', 'upgrade' or 'variants'")
+        if m in ("upgrade", "variants") and library is None:
             raise ApiError(503, "The library check isn't running")
         return m
 
@@ -157,9 +157,27 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                          status="Scan · %d px" % i["height"], height=i["height"], upgrade_from=i["path"]), shape)
                 for i in library.scans(comic_id)]
 
+    def variant_series():
+        info = cat_call("comics_info")
+        counts = {}
+        for i in library.held():
+            counts[i["comic_id"]] = counts.get(i["comic_id"], 0) + 1
+        return [dict(info[cid], missing=n, wanted=n) for cid, n in counts.items() if cid in info]
+
+    def variant_issues(comic_id):
+        """The issues of a series in the library: a variant search looks for covers of these."""
+        vol = cat_call("series_volume", comic_id)
+        shape = cat_call("series_shape", comic_id)
+        return [catalogue_mod._with_shape(
+                    dict(issue_id=i["issue_id"], comic_id=i["comic_id"], series=i["series"], number=i["number"],
+                         year=i["year"], annual=i["annual"], volume=None if i["annual"] else vol, status="Have"), shape)
+                for i in library.held(comic_id)]
+
     def issues_for(comic_id, mode):
         if mode == "upgrade":
             return upgrade_issues(comic_id)
+        if mode == "variants":
+            return variant_issues(comic_id)
         return cat_call("missing_issues", comic_id, mode, cfg.annuals_on, today())
 
     def issue_keys(body):
@@ -1038,6 +1056,8 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
             mode = mode_of(q)
             if mode == "upgrade":
                 return {"series": upgrade_series()}
+            if mode == "variants":
+                return {"series": variant_series()}
             fmts = cat_call("series_formats")
             return {"series": [dict(r, format=fmts.get(r["comic_id"], "issues"))
                                for r in cat_call("list_series", mode, cfg.annuals_on, today())]}
@@ -1111,12 +1131,14 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                     raise ApiError(400, "All of this series' missing issues are dead ends — tick them to search anyway")
                 issues = live
             if not issues:
-                raise ApiError(400, "No scans to upgrade" if mode == "upgrade" else "No missing issues to search for")
-            if mode != "upgrade":  # one search for a one-book trade also fills its wanted sibling trades
+                raise ApiError(400, {"upgrade": "No scans to upgrade", "variants": "No issues of this series in the library"}
+                               .get(mode, "No missing issues to search for"))
+            if mode not in ("upgrade", "variants"):  # one search for a one-book trade also fills its wanted sibling trades
                 issues = issues + [dict(i, sibling=True) for i in cat_call("sibling_trades", m.group(1), today())]
             main = [i for i in issues if not i["annual"]] or issues
             return {"job": runner.submit(m.group(1), main[0]["series"], issues, auto=body.get("auto") is True,
-                                     smart=body.get("smart") is True, upgrade=mode == "upgrade")}
+                                     smart=body.get("smart") is True, upgrade=mode == "upgrade",
+                                     variants=mode == "variants")}
         m = re.fullmatch(r"/api/jobs/([^/]+)/stop", path)
         if method == "POST" and m:
             return {"stopped": bool(runner.stop(m.group(1)))}

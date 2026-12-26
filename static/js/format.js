@@ -25,12 +25,14 @@ export function day(t) {
 }
 
 // A search's empty result: an Upgrade search only takes digital releases, so its "nothing" means no digital one.
+// kind: true for an upgrade search, "variants" for a variant search, false for a search for missing issues
 export function nothingFound(upgrade, hidden) {
-  const head = upgrade ? "No digital release found" : "Nothing found";
+  const head = upgrade === "variants" ? "No new variant covers found" : upgrade ? "No digital release found" : "Nothing found";
   return hidden ? head + " (" + hiddenLine(upgrade, hidden) + ")" : head;
 }
 export function hiddenLine(upgrade, hidden) {
-  return hidden + (upgrade ? " scans and other results hidden" : " non-matching hidden");
+  return hidden + (upgrade === "variants" ? " copies of the issue, covers you have and non-matching hidden"
+    : upgrade ? " scans and other results hidden" : " non-matching hidden");
 }
 export function cancelledLine(j) {
   const p = j.progress || {};

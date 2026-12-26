@@ -22,6 +22,14 @@ from library import is_scan, page_height
 
 log = logging.getLogger(__name__)
 UPGRADE_STATUSES = ("Downloaded", "Archived")
+
+
+def _num_key(number):
+    """Issue numbers in reading order: 1, 1.5, 2, 10, then anything that isn't a number."""
+    try:
+        return (0, float(number), "")
+    except (TypeError, ValueError):
+        return (1, 0.0, str(number))
 _GONE = object()  # a file that vanished between the walk and its measuring
 
 COMIC_EXT = (".cbr", ".cbz", ".cb7", ".pdf", ".zip", ".rar")
@@ -620,6 +628,21 @@ class LibraryIndex:
             out.append(dict(issue_id=iid, comic_id=cid, series=i["series"], number=i["number"], year=i["year"],
                             annual=bool(annual), status=i["status"], path=best["path"], height=best["height"]))
         return sorted(out, key=lambda x: (x["comic_id"], x["annual"], x["path"].lower()))
+
+    def held(self, comic_id=None) -> list:
+        """Issues with at least one copy that isn't a variant: what a variant search looks for covers of.
+        Annuals only with annuals on, never a deleted issue."""
+        info = self.cat.issue_info()
+        out = []
+        for (cid, iid, annual) in self._by_issue():
+            if (comic_id is not None and cid != comic_id) or (cid, iid, annual) not in info:
+                continue
+            i = info[(cid, iid, annual)]
+            if i["deleted"] or (annual and not self.annuals_on):
+                continue
+            out.append(dict(issue_id=iid, comic_id=cid, series=i["series"], number=i["number"], year=i["year"],
+                            annual=bool(annual), status=i["status"]))
+        return sorted(out, key=lambda x: (x["comic_id"], x["annual"], _num_key(x["number"])))
 
     def duplicates(self) -> list:
         """Issues with more than one copy, and variant covers held twice (variant: the cover's label)."""

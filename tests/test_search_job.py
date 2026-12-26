@@ -366,6 +366,32 @@ class TestSearchJob(unittest.TestCase):
         rows = {x["rid"]: x for x in r.get(jid)["issues"][0]["results"]}
         self.assertEqual((rows["dc:1:ratio"]["variant"], rows["dc:1:ratio"]["best"]), ("variant", False))
 
+    def test_variant_search_keeps_only_new_variants(self):
+        r = self.make(answers=self.variant_answers())
+        r.held_variants = lambda cid, iid, annual: {"alex ross variant cover"}
+        jid = r.submit("C1", "Terra Obscura", [issue(3)], variants=True)
+        r.run_pending()
+        j = r.get(jid)
+        self.assertTrue(j["variants"])
+        self.assertEqual([x["rid"] for x in j["issues"][0]["results"]], ["dc:1:vc"])  # not the issue, not one held
+        self.assertFalse(j["issues"][0]["results"][0]["best"])
+
+    def test_variant_search_auto_downloads_the_new_variants(self):
+        r = self.make(answers=self.variant_answers())
+        calls = []
+        r.autopick = lambda job, rids: calls.append(rids) or [dict(rid=x, ok=True, error=None) for x in rids]
+        r.submit("C1", "Terra Obscura", [issue(3)], auto=True, variants=True)
+        r.run_pending()
+        self.assertEqual(sorted(calls[0]), ["dc:1:vc", "dc:1:vc2"])
+
+    def test_variant_search_reports_nothing(self):
+        r = self.make(answers=self.variant_answers())
+        seen = []
+        r.on_searched = lambda cid, out: seen.append(out)
+        r.submit("C1", "Terra Obscura", [issue(3)], variants=True)  # an owned issue's search isn't a missing one's
+        r.run_pending()
+        self.assertEqual(seen, [])
+
     def test_auto_download_skips_variants_already_held_and_repeats(self):
         a = self.variant_answers()
         a["Terra Obscura 003"].append(R("vc3", "Terra Obscura 003 (2003) (Cover Only) (ScanDog).cbr", sources=2, size=900_000))

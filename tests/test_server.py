@@ -89,11 +89,12 @@ class FakeCV:
 
 class FakeRunner:
     def __init__(self):
-        self.submitted, self.auto, self.smart, self.upgrade = [], [], [], []
+        self.submitted, self.auto, self.smart, self.upgrade, self.variants = [], [], [], [], []
 
-    def submit(self, comic_id, series, issues, auto=False, smart=False, upgrade=False):
+    def submit(self, comic_id, series, issues, auto=False, smart=False, upgrade=False, variants=False):
         self.submitted.append((comic_id, series, issues))
         self.upgrade.append(upgrade)
+        self.variants.append(variants)
         self.auto.append(auto)
         self.smart.append(smart)
         return "j1"
@@ -174,6 +175,11 @@ class FakeJournal:
 
 
 class FakeLibrary:
+    def held(self, comic_id=None):
+        out = [dict(issue_id="b1", comic_id="B", series="Series B", number="1", year=2019, annual=False, status="Downloaded"),
+               dict(issue_id="b2", comic_id="B", series="Series B", number="2", year=2019, annual=False, status="Archived")]
+        return [i for i in out if comic_id in (None, i["comic_id"])]
+
     def scans(self, comic_id=None):
         out = [dict(issue_id="b1", comic_id="B", series="Series B", number="1", year=2019, annual=False,
                     status="Downloaded", path="q:\\B\\b1.cbz", height=1400)]
@@ -357,6 +363,19 @@ class TestServer(unittest.TestCase):
         self.assertEqual(self.runner.submitted[0][2][0]["upgrade_from"], "q:\\B\\b1.cbz")
         st, b = self.call("/api/library")
         self.assertEqual((st, b["done"], b["total"]), (200, 5, 10))
+
+    def test_variants_mode(self):
+        self.start(library=FakeLibrary())
+        st, b = self.call("/api/series?mode=variants")
+        self.assertEqual((st, [(s["comic_id"], s["missing"]) for s in b["series"]]), (200, [("B", 2)]))
+        st, b = self.call("/api/series/B/issues?mode=variants")
+        self.assertEqual([(i["number"], i["status"]) for i in b["issues"]], [("1", "Have"), ("2", "Have")])
+        st, b = self.call("/api/series/B/search", {"mode": "variants", "issue_ids": ["b2"]})
+        self.assertEqual(st, 200)
+        self.assertEqual((self.runner.variants, self.runner.upgrade), ([True], [False]))
+        self.assertEqual([i["issue_id"] for i in self.runner.submitted[0][2]], ["b2"])  # no sibling trades
+        st, b = self.call("/api/series/A/search", {"mode": "variants"})
+        self.assertEqual((st, b["error"]), (400, "No issues of this series in the library"))
 
     def test_upgrade_mode_needs_the_library_check(self):
         self.start()

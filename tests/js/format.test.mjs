@@ -53,3 +53,10 @@ test("fromIssue drops the series name before the issue number", async () => {
   assert.equal(fromIssue("odd name.cbz", "3"), "odd name.cbz");
   assert.equal(fromIssue("Batman 149.cbr", "149"), "149.cbr");
 });
+
+test("a variant search's empty and hidden lines", async () => {
+  const {nothingFound, hiddenLine} = await import("../../static/js/format.js");
+  assert.equal(nothingFound("variants", 0), "No new variant covers found");
+  assert.equal(hiddenLine("variants", 4), "4 copies of the issue, covers you have and non-matching hidden");
+  assert.equal(nothingFound(false, 2), "Nothing found (2 non-matching hidden)");
+});

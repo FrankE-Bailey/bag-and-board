@@ -6,7 +6,9 @@ import {href} from "./route.js";
 import {formatWhy} from "./rules.js";
 import {badge, issueLabel} from "./trades.js";
 
-const MODES = ["wanted", "all", "upgrade"];
+const MODES = ["wanted", "all", "upgrade", "find-variants"];
+// the finder's views by the search mode the server knows them as
+const API_MODE = {wanted: "wanted", all: "all", upgrade: "upgrade", "find-variants": "variants"};
 
 export function render(root, params) {
   const S = {mode: MODES.includes(params.view) ? params.view : "wanted", series: [], sort: "name", dir: 1, filter: "",
@@ -15,6 +17,7 @@ export function render(root, params) {
              libTimer: null, libWas: null, libLoaded: 0, gone: false, timers: new Set(), skipped: new Set()};
   const later = (fn, ms) => { const t = setTimeout(() => { S.timers.delete(t); if (!S.gone) fn(); }, ms); S.timers.add(t); return t; };
   store.set("mad.mode", S.mode);
+  const V = S.mode === "find-variants", mode = API_MODE[S.mode], fromLib = S.mode === "upgrade" || V;
 
   /* ---------- the view's markup ---------- */
   const modeBtn = (m, text, title) => el("button", {type: "button", class: S.mode === m ? "on" : "", title,
@@ -34,22 +37,23 @@ export function render(root, params) {
     } : null});
   const tbody = el("tbody", {});
   const detailBox = el("section", {class: "panel detail"},
-    el("div", {class: "empty", text: "Click a series to search AirDC++ for its missing issues."}));
+    el("div", {class: "empty", text: V ? "Click a series to search for variant covers of the issues you have." : "Click a series to search AirDC++ for its missing issues."}));
   root.append(el("div", {class: "finder"},
     el("section", {class: "panel"},
       el("div", {class: "bar"},
         el("div", {class: "toggle", role: "group", "aria-label": "Which issues count as missing"},
           modeBtn("wanted", "Wanted only"), modeBtn("all", "All missing"),
-          modeBtn("upgrade", "Upgrade to digital", "Issues you have as scans (pages under 2000 px tall) that a digital release could replace. The replaced scan goes to the Recycle Bin.")),
+          modeBtn("upgrade", "Upgrade to digital", "Issues you have as scans (pages under 2000 px tall) that a digital release could replace. The replaced scan goes to the Recycle Bin."),
+          modeBtn("find-variants", "Variant covers", "Issues you have: search for their variant covers that aren't in the library yet. They're filed in the series' Variants folder.")),
         filter,
-        el("label", {class: "small", title: "When a search finishes, queue each issue's best pick (★): the highest total of the point rules in Settings, ties to the larger file. Trades are never picked."}, auto, " Auto-download best"),
+        el("label", {class: "small", title: "When a search finishes, queue each issue's best pick (★): the highest total of the point rules in Settings, ties to the larger file. Trades are never picked."}, auto, V ? " Auto-download new variants" : " Auto-download best"),
         el("label", {class: "small", title: "Smart Search: when a search's results also match other issues in this search, use them and skip those issues' own searches. Far fewer searches, but an issue filled this way only sees what came back for another issue's search."}, smart, " Smart Search"),
         countEl, libstat),
       el("div", {class: "scroll"},
         el("table", {},
           el("thead", {}, el("tr", {},
             th("name", "Series"), th("publisher", "Publisher"), th(null, "Have", "n"),
-            th("missing", S.mode === "upgrade" ? "Scans" : "Missing", "n"), th("wanted", S.mode === "upgrade" ? "" : "Wanted", "n"))),
+            th("missing", S.mode === "upgrade" ? "Scans" : V ? "Issues" : "Missing", "n"), th("wanted", fromLib ? "" : "Wanted", "n"))),
           tbody))),
     detailBox));
 
@@ -61,7 +65,7 @@ export function render(root, params) {
                 on("filed", () => later(loadSeries, 20000))];  // give the library index time to see the filed file
 
   /* ---------- series list ---------- */
-  function what() { return S.mode === "upgrade" ? "scans to upgrade" : "missing issues"; }
+  function what() { return S.mode === "upgrade" ? "scans to upgrade" : V ? "issues to find variant covers of" : "missing issues"; }
   async function libStatus() {
     let wait = 60000;
     try {
@@ -70,10 +74,10 @@ export function render(root, params) {
       if (l.state === "running") {
         libstat.textContent = "Library index: " + n(l.done) + " of " + n(l.total) + " files read";
         wait = 5000;
-        if (S.mode === "upgrade" && Date.now() - (S.libLoaded || 0) > 30000) { S.libLoaded = Date.now(); loadSeries(); }
+        if (fromLib && Date.now() - (S.libLoaded || 0) > 30000) { S.libLoaded = Date.now(); loadSeries(); }
       } else if (l.state === "done" || (l.state === "idle" && l.files)) {
         libstat.textContent = n(l.files) + " files · " + n(l.unmatched) + " unmatched · " + n(l.upgradable) + " scans could be upgraded";
-        if (S.libWas === "running" && S.mode === "upgrade") loadSeries();
+        if (S.libWas === "running" && fromLib) loadSeries();
       } else {
         libstat.textContent = l.error ? "Library index failed: " + l.error : "";
       }
@@ -82,7 +86,7 @@ export function render(root, params) {
     S.libTimer = later(libStatus, wait);
   }
   async function loadSeries() {
-    try { S.series = (await api("/api/series?mode=" + S.mode)).series; }
+    try { S.series = (await api("/api/series?mode=" + mode)).series; }
     catch (e) { S.series = []; countEl.textContent = e.message; return renderSeries(e.message); }
     if (!S.gone) renderSeries();
   }
@@ -103,7 +107,7 @@ export function render(root, params) {
         el("td", {class: "muted", text: s.publisher || ""}),
         el("td", {class: "n muted", text: s.have + "/" + s.total}),
         el("td", {class: "n", text: s.missing}),
-        el("td", {class: "n", text: S.mode === "upgrade" ? "" : s.wanted})));
+        el("td", {class: "n", text: fromLib ? "" : s.wanted})));
     }
     if (!err) countEl.textContent = rows.length + " series";
   }
@@ -116,15 +120,15 @@ export function render(root, params) {
     const head = el("div", {class: "bar"}, el("strong", {text: s.name}), el("span", {class: "muted small", text: s.year ? "(" + s.year + ")" : ""}));
     detail(head, el("div", {class: "empty", text: "Loading " + what() + "…"}));
     let issues;
-    try { issues = (await api("/api/series/" + encodeURIComponent(s.comic_id) + "/issues?mode=" + S.mode)).issues; }
+    try { issues = (await api("/api/series/" + encodeURIComponent(s.comic_id) + "/issues?mode=" + mode)).issues; }
     catch (e) { return detail(head, el("div", {class: "empty", text: e.message})); }
     if (S.current !== s || S.gone) return;
     if (only) {
       issues = issues.filter(i => only.includes(i.issue_id));
-      if (!issues.length) return detail(head, el("div", {class: "empty", text: "That issue isn't missing in this mode."}));
+      if (!issues.length) return detail(head, el("div", {class: "empty", text: V ? "That issue isn't in the library." : "That issue isn't missing in this mode."}));
       return issues.length > 40 ? askRange(head, issues) : startSearch(head, issues.map(i => i.issue_id), issues.length);
     }
-    if (!issues.length) return detail(head, el("div", {class: "empty", text: S.mode === "upgrade" ? "No scans in this series." : "Nothing missing in this mode."}));
+    if (!issues.length) return detail(head, el("div", {class: "empty", text: S.mode === "upgrade" ? "No scans in this series." : V ? "None of this series is in the library." : "Nothing missing in this mode."}));
     // dead ends (the last two searches found nothing) sit out until their retry date, unless asked for
     const dead = issues.filter(i => i.status === "Dead end");
     if (dead.length) {
@@ -165,7 +169,7 @@ export function render(root, params) {
     }
     detail(head, el("div", {class: "empty", text: "Starting search…"}));
     try {
-      const r = await api("/api/series/" + encodeURIComponent(S.current.comic_id) + "/search", {mode: S.mode, issue_ids: ids, auto: S.auto, smart: S.smart});
+      const r = await api("/api/series/" + encodeURIComponent(S.current.comic_id) + "/search", {mode, issue_ids: ids, auto: S.auto, smart: S.smart});
       S.job = {id: r.job, head, auto: S.auto};
       pollJob();
     } catch (e) { detail(head, el("div", {class: "empty", text: e.message})); }
@@ -202,7 +206,7 @@ export function render(root, params) {
       (p.held > 15 ? " — AirDC++ is holding searches back for " + (p.held >= 90 ? Math.round(p.held / 60) + " min" : p.held + " s") +
         " (its hub search queue is busy, usually while new downloads look for sources)" : "");
     else if (j.state === "done") status = "Searched " + p.total + " issue" + (p.total === 1 ? "" : "s") + ". " +
-      (S.job.auto ? "The best pick (★) for each issue was sent to the queue — see Activity for details." : "Tick what you want, then Download.");
+      (S.job.auto ? (V ? "New variant covers were sent to the queue — see Activity for details." : "The best pick (★) for each issue was sent to the queue — see Activity for details.") : "Tick what you want, then Download.");
     else if (j.state === "cancelled") status = cancelledLine(j);
     else if (j.state === "lost") status = "This search stopped because the finder was restarted. Click the series again to search.";
     else status = "Search failed: " + (j.error || "unknown error");
@@ -228,7 +232,7 @@ export function render(root, params) {
           title: "Don't want this issue (undo in Filing history). A download already sent still arrives.",
           onclick: () => skipIssue(iss)}) : null));
       if (!iss.results.length) {
-        box.append(el("div", {class: "muted small", text: nothingFound(j.upgrade, iss.hidden)}));
+        box.append(el("div", {class: "muted small", text: nothingFound(j.variants ? "variants" : j.upgrade, iss.hidden)}));
       } else {
         const all = S.expanded.has(iss.issue_id);
         const grid = el("div", {class: "res"});
@@ -257,7 +261,7 @@ export function render(root, params) {
             if (all) S.expanded.delete(iss.issue_id); else S.expanded.add(iss.issue_id);
             renderJob(S.lastJob || j);
           }, text: all ? "show top 5" : "show all (" + iss.results.length + ")"}), " ");
-          if (iss.hidden) more.append(el("span", {text: hiddenLine(j.upgrade, iss.hidden)}));
+          if (iss.hidden) more.append(el("span", {text: hiddenLine(j.variants ? "variants" : j.upgrade, iss.hidden)}));
           box.append(more);
         }
       }

@@ -314,6 +314,15 @@ class TestLibraryIndex(IndexCase):
                                            path=os.path.join(self.a, "Series A 001.cbz"), height=1400)])
         self.assertEqual(ix.scans("B"), [])
 
+    def test_held_lists_owned_issues_not_variants(self):
+        self.put(self.a, "Series A 001 (2019) (digital) (Zone-Empire).cbr", 2600)
+        self.put(self.a, "Series A 002 (2020) (Artgerm Variant) (digital).cbz", 2500, size=4 * 2**20)
+        ix = self.index()
+        ix.run_once()
+        self.assertEqual(ix.held("A"), [dict(issue_id="a1", comic_id="A", series="Series A", number="1", year=2019,
+                                             annual=False, status="Downloaded")])
+        self.assertEqual(ix.held("B"), [])
+
     def test_digital_file_is_not_a_scan(self):
         self.put(self.a, "Series A 001.cbz", 1400)
         self.put(self.a, "Series A 001 (2019) (digital) (Zone-Empire).cbr", 2600)

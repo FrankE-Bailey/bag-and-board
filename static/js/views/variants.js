@@ -25,7 +25,9 @@ export function render(root, params) {
     head.replaceChildren(el("a", {href: href("series", {id}), text: "← " + name}),
       el("strong", {text: " " + name + " " + num}),
       el("span", {class: "muted small", text: " · " + mine.length + " variant cover" + (mine.length === 1 ? "" : "s")}),
-      el("label", {class: "small right"}, "Size ", el("input", {type: "range", min: 120, max: 320, step: 10, value: coverSize(),
+      el("a", {class: "button small right", href: href("find-variants", {series: id, issues: iid}), text: "Find variant covers",
+        title: "Search for variant covers of this issue that aren't in the library yet"}),
+      el("label", {class: "small"}, "Size ", el("input", {type: "range", min: 120, max: 320, step: 10, value: coverSize(),
         "aria-label": "Cover size", oninput: (e) => { store.set("mad.vsize", e.target.value); body.style.setProperty("--vcover", e.target.value + "px"); }})),
       el("label", {class: "small", title: "A cover wider than it is tall (a wraparound) takes two spaces in the grid"},
         el("input", {type: "checkbox", checked: spanWide(), onchange: (e) => {

@@ -9,7 +9,7 @@ test("every route round-trips", () => {
     ["history", {}], ["settings", {}],
     ["releases", {}], ["releases", {week: "2026-12-21"}],
     ["explore", {}], ["explore", {tab: "arcs"}], ["explore", {kind: "person", id: "1234"}],
-    ["wanted", {series: "796", issues: "1,2"}], ["series", {id: "a b/c"}],
+    ["wanted", {series: "796", issues: "1,2"}], ["series", {id: "a b/c"}], ["find-variants", {series: "796", issues: "9"}],
     ["lists", {}], ["lists", {id: "3"}], ["read", {key: "a/b c"}],
   ];
   for (const [view, params] of cases) {
