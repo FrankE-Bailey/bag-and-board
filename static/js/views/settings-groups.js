@@ -185,7 +185,12 @@ function autoCard(ctx) {
       numberInput(ctx, "Every (hours)", "auto_every_hours"),
       numberInput(ctx, "Issues per run", "auto_batch"),
       numberInput(ctx, "Downloads per day", "auto_daily_downloads"),
-      numberInput(ctx, "Keep free on the staging drive (GB)", "min_free_gb", "0.5")));
+      numberInput(ctx, "Keep free on the staging drive (GB)", "min_free_gb", "0.5")),
+    el("h4", {text: "Usenet RSS"}),
+    el("div", {class: "muted small", text: "With Usenet on, the indexers' newest comics are checked every few minutes and a match for a Wanted issue is downloaded at once, within the same daily limit. 0 minutes turns it off."}),
+    el("div", {class: "acts"},
+      numberInput(ctx, "Check every (minutes)", "rss_every_minutes"),
+      checkbox(ctx, D.rss_digital_only !== false, (v) => { D.rss_digital_only = v; }, "Digital releases only (scans wait for the scheduled search, which compares every source)")));
 }
 export const searchingProblem = (ctx) => ctx.D.rules.map(checkRule).find(Boolean) || null;
 

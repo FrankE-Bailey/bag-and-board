@@ -754,6 +754,31 @@ class Catalogue:
         return self._read(lambda c: c.execute("select count(*) from auto_downloads where at >= ? and how = ?",
                                               (t, how)).fetchone()[0])
 
+    # ---------- the RSS watch and failed releases ----------
+
+    def rss_unseen(self, guids, now: float, keep: float = 14 * 86400.0) -> list:
+        """The guids not looked at before, in order; all of them are remembered from now (for keep seconds)."""
+        def q(c):
+            c.execute("delete from rss_seen where at < ?", (now - keep,))
+            seen = set()
+            for i in range(0, len(guids), 500):
+                part = guids[i:i + 500]
+                seen |= {g for (g,) in c.execute("select guid from rss_seen where guid in (%s)" % ",".join("?" * len(part)), part)}
+            c.executemany("insert or ignore into rss_seen (guid, at) values (?, ?)", [(g, now) for g in guids])
+            return [g for g in guids if g not in seen]
+        return self._read(q)
+
+    def record_bad_release(self, issue_id: str, annual: bool, name: str, source: str, why: str, at: float):
+        self._read(lambda c: c.execute(
+            "insert into bad_releases (issue_id, annual, name, source, why, at) values (?, ?, ?, ?, ?, ?)",
+            (issue_id, 1 if annual else 0, name, source, why, at)))
+
+    def bad_releases(self, issue_id: str, annual: bool) -> dict:
+        """{lowercased release name: why it failed} for one issue."""
+        return {n.lower(): w for n, w in self._read(lambda c: c.execute(
+            "select name, why from bad_releases where issue_id = ? and annual = ? order by at",
+            (issue_id, 1 if annual else 0)).fetchall())}
+
     def record_searches(self, comic_id: str, outcomes, now: float):
         """[(issue_id, annual, found)] from one finished search."""
         self._read(lambda c: c.executemany(

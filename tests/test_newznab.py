@@ -32,6 +32,8 @@ class FakeHttp:
     def __call__(self, url, headers):
         self.calls.append(url)
         a = self.by_host[urllib.parse.urlsplit(url).hostname]
+        if callable(a):
+            a = a(url)
         if isinstance(a, Exception):
             raise a
         return a
@@ -185,3 +187,35 @@ class TestRealHttp(unittest.TestCase):
         with mock.patch("urllib.request.urlopen", urlopen):
             newznab._urllib_http("https://api.example/api?t=caps", {})
         self.assertTrue(seen[0] and not seen[0].startswith("Python-urllib"), seen)
+
+
+class TestNewest(unittest.TestCase):
+    ONE = [Indexer("AltHub", "https://api.althub.example", KEY_A)]
+    MISSING = (200, {}, b'<?xml version="1.0"?><error code="200" description="Missing parameter (q)"/>')
+
+    def test_asks_the_comics_category_with_no_query(self):
+        s, http, _, _ = make({"api.althub.example": (200, {}, GOOD)}, self.ONE)
+        hits = s.newest(100)
+        self.assertEqual([h.id for h in hits], ["AltHub|g1", "AltHub|g2"])
+        q = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(http.calls[0]).query))
+        self.assertEqual(q, {"t": "search", "cat": "7030", "limit": "100", "extended": "1", "apikey": KEY_A})
+
+    def test_falls_back_to_an_empty_query_then_the_rss_feed_and_remembers(self):
+        def answer(url):
+            u = urllib.parse.urlsplit(url)
+            return (200, {}, GOOD) if u.path == "/rss" else self.MISSING
+        s, http, _, _ = make({"api.althub.example": answer}, self.ONE)
+        self.assertEqual(len(s.newest(100)), 2)
+        self.assertEqual([urllib.parse.urlsplit(c).path for c in http.calls], ["/api", "/api", "/rss"])
+        self.assertIn("q=&", http.calls[1] + "&")
+        rq = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(http.calls[2]).query))
+        self.assertEqual(rq, {"t": "7030", "dl": "1", "num": "100", "r": KEY_A})
+        s.newest(100)
+        self.assertEqual(urllib.parse.urlsplit(http.calls[3]).path, "/rss")  # straight to what worked
+
+    def test_a_refused_key_is_not_retried_another_way(self):
+        bad = (200, {}, b'<?xml version="1.0"?><error code="100" description="Incorrect user credentials"/>')
+        s, http, _, _ = make({"api.althub.example": bad}, self.ONE)
+        with self.assertRaises(SourceError):
+            s.newest(100)
+        self.assertEqual(len(http.calls), 1)

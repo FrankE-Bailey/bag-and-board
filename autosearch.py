@@ -11,7 +11,7 @@ from catalogue import CatalogueError
 log = logging.getLogger(__name__)
 
 DEFAULTS = {"auto_search": True, "auto_every_hours": 6, "auto_batch": 40, "auto_daily_downloads": 60,
-            "min_free_gb": 5}
+            "min_free_gb": 5, "rss_every_minutes": 15, "rss_digital_only": True}
 
 
 def setting(cat, key):

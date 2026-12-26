@@ -1030,8 +1030,12 @@ class TestImportRoutes(unittest.TestCase):
         st, b = self.call("/api/settings", {"auto_search": False, "auto_every_hours": 12, "min_free_gb": 2.5})
         self.assertEqual((st, b["auto_search"], b["auto_every_hours"], b["min_free_gb"]), (200, False, 12, 2.5))
         self.assertEqual(self.call("/api/settings")[1]["auto_every_hours"], 12)
+        self.assertEqual(self.call("/api/settings", {"rss_every_minutes": 0, "rss_digital_only": False})[0], 200)
+        got = self.call("/api/settings")[1]
+        self.assertEqual((got["rss_every_minutes"], got["rss_digital_only"]), (0, False))
         for bad in ({"auto_every_hours": 0}, {"auto_batch": 1.5}, {"auto_daily_downloads": "60"},
-                    {"auto_search": 1}, {"min_free_gb": -1}, {"auto_batch": True}):
+                    {"auto_search": 1}, {"min_free_gb": -1}, {"auto_batch": True}, {"rss_every_minutes": 2000},
+                    {"rss_digital_only": "no"}):
             self.assertEqual(self.call("/api/settings", bad)[0], 400, bad)
 
 

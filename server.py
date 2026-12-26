@@ -107,7 +107,9 @@ class ApiError(Exception):
 
 # automatic search settings: (lowest, highest); auto_search is on/off
 AUTO_LIMITS = {"auto_search": (0, 0), "auto_every_hours": (1, 168), "auto_batch": (1, 500),
-               "auto_daily_downloads": (0, 1000), "min_free_gb": (0, 100000)}
+               "auto_daily_downloads": (0, 1000), "min_free_gb": (0, 100000), "rss_every_minutes": (0, 1440),
+               "rss_digital_only": (0, 0)}
+AUTO_BOOLS = ("auto_search", "rss_digital_only")
 
 
 def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed=None, library=None,
@@ -397,9 +399,9 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
             for key, (lo, hi) in AUTO_LIMITS.items():
                 if isinstance(body, dict) and key in body:
                     v = body[key]
-                    if key == "auto_search":
+                    if key in AUTO_BOOLS:
                         if not isinstance(v, bool):
-                            raise ApiError(400, "auto_search must be true or false")
+                            raise ApiError(400, "%s must be true or false" % key)
                     elif isinstance(v, bool) or not isinstance(v, (int, float)) or not lo <= v <= hi or (
                             key != "min_free_gb" and v != int(v)):
                         raise ApiError(400, "%s must be a %s from %g to %g" % (
@@ -1434,7 +1436,8 @@ def main():
     dl = DownloadManager(airdc, runner, cfg.staging_dir, store=cat, sources=srcs, filer=filer,
                          on_queued=lambda iid: details.prefetch(iid) if fetching() else None)
     runner.autopick = dl.queue
-    runner.autogate = autosearch.Gate(cat, dl, cfg.staging_dir).queue
+    gate = autosearch.Gate(cat, dl, cfg.staging_dir)
+    runner.autogate = gate.queue
 
     def can_search():
         return any(s.status() == "ok" for s in srcs.enabled())
@@ -1490,6 +1493,8 @@ def main():
     lib.on_pass(IdenticalSweep(filer, auto_identical, activity.FEED).after_pass)
     imp.start()
     auto.start()
+    import rss as rss_mod
+    rss_mod.RssWatch(cat, srcs, gate, annuals_on=cfg.annuals_on).start()
     from remover import SeriesRemover
     from mylar_import import MylarImport
     from notify import Notifier

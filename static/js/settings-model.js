@@ -2,7 +2,7 @@
 
 export const GROUPS = [
   {id: "connections", title: "Connections", hint: "ComicVine and the places comics come from", keys: [], sources: true, cvKey: true},
-  {id: "searching", title: "Searching", hint: "How the best result is picked, and automatic search", keys: ["rules", "auto_search", "auto_every_hours", "auto_batch", "auto_daily_downloads", "min_free_gb"]},
+  {id: "searching", title: "Searching", hint: "How the best result is picked, and automatic search", keys: ["rules", "auto_search", "auto_every_hours", "auto_batch", "auto_daily_downloads", "min_free_gb", "rss_every_minutes", "rss_digital_only"]},
   {id: "library", title: "Library", hint: "Folders, file names and import", keys: ["naming", "import_auto", "dups_auto", "drop_folder", "variant_sources"]},
   {id: "comicvine", title: "ComicVine", hint: "Details, credits and Releases", keys: ["fetch_details", "releases_hidden_publishers"]},
   {id: "display", title: "Display", hint: "What cards and lists show", keys: ["start_dashboard", "display"]},
