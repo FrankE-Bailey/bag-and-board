@@ -789,3 +789,53 @@ class TestSiblings(unittest.TestCase):
         r.run_pending()
         got = [(x["format"], x["count"], x["sibling"], x["series"]) for x in r.get(jid)["issues"]]
         self.assertEqual(got, [("trade", 1, False, LOST["series"]), ("trade", 1, True, head["series"])])
+
+class TestScheduledJobs(unittest.TestCase):
+    def make(self, **kw):
+        self.clock = Clock()
+        self.air = FakeAirDC(self.clock, **kw)
+        return JobRunner(self.air, gap=10, collect_wait=5, sleep=self.clock.sleep, clock=self.clock.now)
+
+    def test_a_scheduled_job_cancels_nothing(self):
+        r = self.make()
+        m = r.submit("C1", "Terra Obscura", [issue(1)])
+        s1 = r.submit("C2", "Top 10", [issue(1, series="Top 10")], scheduled=True)
+        s2 = r.submit("C1", "Terra Obscura", [issue(2)], scheduled=True)
+        self.assertEqual([r.get(j)["state"] for j in (m, s1, s2)], ["queued"] * 3)
+
+    def test_a_manual_search_leaves_other_series_scheduled_jobs_alone(self):
+        r = self.make()
+        s1 = r.submit("C2", "Top 10", [issue(1, series="Top 10")], scheduled=True)
+        s2 = r.submit("C1", "Terra Obscura", [issue(2)], scheduled=True)
+        m = r.submit("C1", "Terra Obscura", [issue(1)])
+        self.assertEqual([r.get(j)["state"] for j in (s1, s2, m)], ["queued", "cancelled", "queued"])
+        self.assertTrue(r.get(s1)["scheduled"])
+
+    def test_manual_searches_go_before_waiting_scheduled_ones(self):
+        r = self.make()
+        r.submit("C2", "Top 10", [issue(1, series="Top 10")], scheduled=True)
+        r.submit("C1", "Terra Obscura", [issue(1)])
+        r.run_pending()
+        self.assertTrue(self.air.searches[0][2].startswith("Terra Obscura"))
+
+    def test_scheduled_auto_download_goes_through_the_gate_and_releases(self):
+        r = self.make(answers={"Terra Obscura 001": [R("a", "Terra Obscura 001 (2003).cbr")]})
+        got = []
+        r.autopick = lambda jid, rids: self.fail("a scheduled job never queues past the gate")
+        r.autogate = lambda jid, rids: got.append((jid, rids)) or [dict(rid=x, ok=True) for x in rids]
+        j = r.submit("C1", "Terra Obscura", [issue(1)], auto=True, scheduled=True)
+        r.run_pending()
+        self.assertEqual(got, [(j, ["dc:1:a"])])
+        self.assertIn(1, self.air.deleted)  # its search is let go once the picks are queued
+
+    def test_finished_jobs_dropped_after_a_day(self):
+        r = self.make()
+        j = r.submit("C1", "Terra Obscura", [issue(1)])
+        r.run_pending()
+        self.clock.t += 23 * 3600
+        r.prune()
+        self.assertIsNotNone(r.get(j))
+        self.clock.t += 2 * 3600
+        r.prune()
+        self.assertIsNone(r.get(j))
+
