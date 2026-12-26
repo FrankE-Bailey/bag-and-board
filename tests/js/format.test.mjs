@@ -60,3 +60,14 @@ test("a variant search's empty and hidden lines", async () => {
   assert.equal(hiddenLine("variants", 4), "4 copies of the issue, covers you have and non-matching hidden");
   assert.equal(nothingFound(false, 2), "Nothing found (2 non-matching hidden)");
 });
+
+test("a variant's file name without the label its card already shows", async () => {
+  const {withoutLabel} = await import("../../static/js/format.js");
+  assert.equal(withoutLabel("005 (2021) (Cover B Cloonan Variant) (Digital) (MikeNY76-Empire).cbz", "Cover B Cloonan Variant"),
+    "005 (2021) (Digital) (MikeNY76-Empire).cbz");
+  assert.equal(withoutLabel("001 [cover b cloonan variant] (2021).cbr", "Cover B Cloonan Variant"), "001 (2021).cbr");
+  assert.equal(withoutLabel("001 (2021) (Digital).cbz", "Cover B"), "001 (2021) (Digital).cbz");  // not a whole part
+  assert.equal(withoutLabel("001 (2021).cbz", ""), "001 (2021).cbz");
+  assert.equal(withoutLabel("043 (2024) Ken Lashley Black History Month Variant (Digital).cbz", "Ken Lashley Black History Month Variant"),
+    "043 (2024) (Digital).cbz");  // a label left bare
+});

@@ -1,7 +1,7 @@
 // One issue's variant covers: its own cover first, then every variant file the library has tied to it.
 import {el, api, notice, store} from "../core.js";
 import {href} from "../route.js";
-import {size, fromIssue} from "../format.js";
+import {size, fromIssue, withoutLabel} from "../format.js";
 import {baseName} from "../work.js";
 
 const coverSize = () => Number(store.get("mad.vsize", "200")) || 200;
@@ -42,7 +42,8 @@ export function render(root, params) {
     cards.push({src: issueSrc, title: "Main cover", sub: issue && issue.best ? short(issue.best.path) : "", path: issue && issue.best ? issue.best.path : null});
     for (const f of mine) {
       const src = (sz) => "/api/cover/file?key=" + encodeURIComponent(f.key) + "&size=" + sz;
-      cards.push({src, title: f.label && f.label !== "variant" ? f.label : "Variant", sub: short(f.path) + (f.size ? " · " + size(f.size) : ""), path: f.path});
+      const title = f.label && f.label !== "variant" ? f.label : "Variant";
+      cards.push({src, title, sub: withoutLabel(short(f.path), title) + (f.size ? " · " + size(f.size) : ""), path: f.path});
     }
     if (!mine.length) {
       body.replaceChildren(card(cards[0], 0), el("div", {class: "empty", text: "No variant covers of this issue in the library."}));

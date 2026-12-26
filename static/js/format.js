@@ -41,6 +41,15 @@ export function cancelledLine(j) {
 }
 
 // a file name from its issue number on ("Batman 149 (1962).cbr" → "149 (1962).cbr"), for places that already show the series
+// a variant's file name without its label in (...) or [...], which the card already shows as its title
+export function withoutLabel(name, label) {
+  const l = String(label || "").trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  if (!l) return name;
+  const tidy = (s) => s.replace(/\s{2,}/g, " ").replace(/\s+(?=\.\w+$)/, "").trim();
+  const bracketed = name.replace(new RegExp("\\s*[(\\[]\\s*" + l + "\\s*[)\\]]", "ig"), "");
+  return tidy(bracketed !== name ? bracketed : name.replace(new RegExp("(^|\\s)" + l + "(?=[\\s.(\\[]|$)", "ig"), "$1"));
+}
+
 export function fromIssue(name, number) {
   const n = String(number || "").replace(/^0+(?=\d)/, "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   if (!n) return name;
