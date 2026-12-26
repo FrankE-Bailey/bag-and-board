@@ -269,7 +269,7 @@ SOURCES = {"easynews": {"enabled": True, "user": "frank", "password": "PW-easy-1
 class TestServer(unittest.TestCase):
     def start(self, airdc_status="ok", library=None, refresh=None, cv=None, covers=False, sources=False, filer=None,
               journal=None, editing=False, backup=None, details=None, explore=None, vpass=None, releases=None,
-              importer=None, remover=None, allowed_hosts=None, mylar=None, notifier=None, lists=None):
+              importer=None, remover=None, allowed_hosts=None, mylar=None, notifier=None, lists=None, books=None):
         self.tmp = tempfile.TemporaryDirectory()
         db = os.path.join(self.tmp.name, "fixture.db")
         make_fixture_db(db)
@@ -301,7 +301,8 @@ class TestServer(unittest.TestCase):
                                       remover=remover(self) if remover else None, allowed_hosts=allowed_hosts,
                                       mylar=mylar(self) if mylar else None,
                                       notifier=notifier(self) if notifier else None,
-                                      lists=lists(self) if lists else None)
+                                      lists=lists(self) if lists else None,
+                                      books=books(self) if books else None)
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
         self.base = "http://127.0.0.1:%d" % self.srv.server_address[1]
         self.bodies = []
@@ -1266,6 +1267,76 @@ class FakeNotifier:
         if name == "pushover":
             raise notify.NotifyError("Pushover needs its app token and user key")
         return {"ok": True}
+
+
+class TestReaderRoutes(unittest.TestCase):
+    """The web reader's routes and the OPDS feed, over a real .cbz in the test's folder."""
+    start_server, call, tearDown = TestServer.start, TestServer.call, TestServer.tearDown
+
+    def start(self):
+        import zipfile
+        import reader
+        import opds
+        from tests.test_library import jpeg
+
+        def build(t):
+            self.book = os.path.join(t.tmp.name, "Series A 001.cbz")
+            with zipfile.ZipFile(self.book, "w") as z:
+                for n in (3, 1, 2):
+                    z.writestr("p%d.jpg" % n, jpeg(n, n))
+            self.book2 = os.path.join(t.tmp.name, "Series A 002.cbz")
+            with zipfile.ZipFile(self.book2, "w") as z:
+                z.writestr("p1.jpg", jpeg(9, 9))
+            c = sqlite3.connect(t.cat.path)
+            with c:
+                c.executemany("insert into files (key, path, size, mtime, height, comic_id, issue_id, annual, kind, "
+                              "seen_at) values (?, ?, 1, 1, 3000, 'A', ?, 0, 'digital', 1.0)",
+                              [("k1", self.book, "a1"), ("k2", self.book2, "a2")])
+            c.close()
+            rdr = reader.Reader(os.path.join(t.tmp.name, "cache"))
+            return reader.Books(rdr, reader.ReadState(t.cat.path), opds.Shelf(t.cat.path, count_pages=lambda p: len(rdr.pages(p))))
+        self.start_server(books=build)
+
+    def raw(self, path):
+        with urllib.request.urlopen(self.base + path, timeout=10) as r:
+            return r.status, r.headers.get("Content-Type"), r.read()
+
+    def test_read_a_book(self):
+        from tests.test_library import jpeg
+        self.start()
+        st, b = self.call("/api/read/book?key=k1")
+        self.assertEqual((st, b["label"], b["pages"], b["state"], b["next_series"]["key"]),
+                         (200, "Series A #1", 3, None, "k2"))
+        self.assertEqual(self.raw("/api/read/page?key=k1&n=1"), (200, "image/jpeg", jpeg(2, 2)))
+        self.assertEqual(self.call("/api/read/page?key=k1&n=3")[0], 404)
+        self.assertEqual(self.call("/api/read/book?key=nope")[0], 404)
+        st, b = self.call("/api/read/position", {"key": "k1", "page": 2})
+        self.assertEqual((st, b["finished"]), (200, True))
+        self.assertTrue(self.call("/api/read/series/A")[1]["reading"]["a1:0"]["finished"])
+        self.assertEqual(self.call("/api/read/mark", {"comic_id": "A", "issue_id": "a1", "annual": False, "read": False})[0], 200)
+        self.assertFalse(self.call("/api/read/series/A")[1]["reading"]["a1:0"]["finished"])
+        self.assertEqual(self.call("/api/read/position", {"key": "k1", "page": 9})[0], 400)
+
+    def test_opds(self):
+        import xml.etree.ElementTree as ET
+        from tests.test_library import jpeg
+        self.start()
+        st, ctype, body = self.raw("/opds")
+        self.assertTrue(ctype.startswith("application/atom+xml"))
+        ET.fromstring(body)
+        st, ctype, body = self.raw("/opds/series/A")
+        root = ET.fromstring(body)
+        A = "{http://www.w3.org/2005/Atom}"
+        self.assertEqual([e.find(A + "title").text for e in root.findall(A + "entry")], ["Series A #1", "Series A #2"])
+        self.assertIn(b'pse:count="3"', body)
+        self.assertEqual(self.raw("/opds/page?key=k1&n=0")[2], jpeg(1, 1))
+        st, ctype, body = self.raw("/opds/file?key=k1")
+        with open(self.book, "rb") as f:
+            self.assertEqual(body, f.read())
+        for p in ("/opds/recent", "/opds/series", "/opds/series?letter=S", "/opds/publishers",
+                  "/opds/publisher?name=Pub%20A", "/opds/lists"):
+            ET.fromstring(self.raw(p)[2])
+        self.assertEqual(self.call("/opds/file?key=nope")[0], 404)
 
 
 class TestNotificationRoutes(unittest.TestCase):

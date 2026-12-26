@@ -9,6 +9,7 @@ import {FORMATS, badge, tradesSummary} from "../trades.js";
 import {tagRows} from "../explore.js";
 import {filesLine, keptLine, doneText} from "../removing.js";
 import {addToList} from "../listpick.js";
+import {readLabel, continueIssue, readKey} from "../reader-model.js";
 
 const DEFAULT_DISPLAY = {cards: ["number", "year", "group", "height"], list: ["number", "year", "cover_date", "group", "height", "size", "tags"]};
 
@@ -67,6 +68,11 @@ export function render(root, params) {
           ...(s.scans > 0 ? [" · ", el("a", {href: href("upgrade", {series: id}), text: "Upgrade to digital",
             title: "Search for digital releases of the " + s.scans + " " + (s.scans === 1 ? "issue" : "issues") + " you have only as scans"})] : [])),
         el("div", {class: "acts-inline small"},
+          ...(() => {
+            const c = continueIssue(V.issues, V.reading || {});
+            return c ? [el("a", {class: "button primary", href: href("read", {key: c.best.key}),
+              text: "Continue reading: " + fieldValue(c, "number"), title: "Open the reader where you left off"})] : [];
+          })(),
           editBtn({text: d.paused ? "Resume" : "Pause", title: d.paused ? "Put this series back in Wanted and searches" : "Take this series out of Wanted and searches",
                    onclick: () => editSeries({paused: !d.paused})}),
           el("label", {title: "Annuals of this series aren't wanted"}, skipAnn, " Skip annuals"),
@@ -84,9 +90,15 @@ export function render(root, params) {
   }
 
   /* ---------- buttons shared by cards, rows and the lightbox ---------- */
-  function actions(i) {
+  // compact (a cover card): Read, Download and + List; rows and the big view add Open and Mark read
+  function actions(i, compact) {
     const out = [];
-    if (isHad(i) && i.best) {
+    const st = (V.reading || {})[readKey(i)];
+    if (isHad(i) && i.best && i.best.key) {
+      out.push(el("a", {class: "button primary", href: href("read", {key: i.best.key}), text: readLabel(st),
+                        onclick: (e) => e.stopPropagation()}));
+    }
+    if (isHad(i) && i.best && !compact) {
       out.push(el("button", {type: "button", text: "Open", title: "Open in its default program", onclick: (e) => { e.stopPropagation(); openFile(i.best.path); }}));
       out.push(el("a", {class: "button", href: "/api/file?path=" + encodeURIComponent(i.best.path), text: "Download",
                         onclick: (e) => e.stopPropagation()}));
@@ -94,6 +106,11 @@ export function render(root, params) {
     if (searchable(i) && !(V.detail && V.detail.paused)) {
       out.push(el("a", {class: "button primary", href: href("wanted", {series: i.comic_id, issues: i.issue_id}), text: "Search",
                         onclick: (e) => e.stopPropagation()}));
+    }
+    if (isHad(i) && i.best && !compact) {
+      const done = !!(st && st.finished);
+      out.push(el("button", {type: "button", text: done ? "Mark unread" : "Mark read",
+        onclick: (e) => { e.stopPropagation(); markRead(i, !done); }}));
     }
     out.push(el("button", {type: "button", text: "+ List", title: "Add to a reading list", "aria-label": "Add #" + (i.number ?? "?") + " to a reading list",
       onclick: (e) => { e.stopPropagation(); addToList(e.currentTarget, [i.issue_id]); }}));
@@ -221,9 +238,21 @@ export function render(root, params) {
     document.body.append(dlg);
     dlg.showModal();
   }
+  async function markRead(i, read) {
+    try {
+      await api("/api/read/mark", {comic_id: i.comic_id, issue_id: i.issue_id, annual: !!i.annual, read});
+      V.reading = (await api("/api/read/series/" + encodeURIComponent(id))).reading;
+    } catch (e) { return notice(e.message); }
+    if (V.gone) return;
+    document.querySelectorAll("dialog.lightbox").forEach(d => d.close());
+    drawHead(); draw();
+  }
   async function reload() {
     let g;
-    try { g = await api("/api/series/" + encodeURIComponent(id) + "/gallery"); }
+    try {
+      [g, V.reading] = await Promise.all([api("/api/series/" + encodeURIComponent(id) + "/gallery"),
+        api("/api/read/series/" + encodeURIComponent(id)).then((r) => r.reading).catch(() => ({}))]);
+    }
     catch (e) { return notice(e.message); }
     if (V.gone) return;
     V.series = g.series; V.issues = g.issues; V.library = g.library; V.detail = g.detail;
@@ -359,6 +388,8 @@ export function render(root, params) {
   }
   function badgeRow(i) {
     const row = el("div", {class: "badges"});
+    const st = (V.reading || {})[readKey(i)];
+    if (st && st.finished) row.append(el("span", {class: "badge read", text: "Read"}));
     for (const b of badges(i)) {
       row.append(b.variants
         ? el("a", {class: "badge " + b.cls, text: b.text, title: "See this issue's variant covers",
@@ -377,7 +408,7 @@ export function render(root, params) {
                       "aria-label": fieldValue(i, "number") + " — " + i.status,
                       onclick: () => lightbox(n), onkeydown: (e) => { if (e.key === "Enter") lightbox(n); }},
       el("div", {class: "cover"}, img),
-      el("div", {class: "cap"}, el("div", {class: "small"}, picker(i), fields.join(" · ")), badgeRow(i), actions(i)));
+      el("div", {class: "cap"}, el("div", {class: "small"}, picker(i), fields.join(" · ")), badgeRow(i), actions(i, true)));
   }
 
   /* ---------- list ---------- */
@@ -448,8 +479,9 @@ export function render(root, params) {
     let g;
     try {
       let st;
-      [g, st] = await Promise.all([api("/api/series/" + encodeURIComponent(id) + "/gallery"),
-        api("/api/settings").catch(() => ({display: DEFAULT_DISPLAY}))]);
+      [g, st, V.reading] = await Promise.all([api("/api/series/" + encodeURIComponent(id) + "/gallery"),
+        api("/api/settings").catch(() => ({display: DEFAULT_DISPLAY})),
+        api("/api/read/series/" + encodeURIComponent(id)).then((r) => r.reading).catch(() => ({}))]);
       V.display = st.display || DEFAULT_DISPLAY;
     } catch (e) { return body.replaceChildren(el("div", {class: "empty", text: e.message})); }
     if (V.gone) return;

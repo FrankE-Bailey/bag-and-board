@@ -1,0 +1,277 @@
+"""The reader: a comic's pages, one at a time, from its .cbz or .cbr, and where each issue was left.
+
+Archives are only ever read (the repack rule: a downloaded file is never changed). A zip page is read straight from
+the archive; a RAR page stored as-is is read from its place in the file; a packed RAR is unpacked once, whole, into
+a cache folder of the app's own (a solid archive can't give one page without unpacking everything before it), and
+only the newest few books are kept there."""
+import os
+import re
+import shutil
+import subprocess
+import threading
+import time
+import zipfile
+import hashlib
+
+import library
+import store
+
+IMAGE = library.IMAGE
+CTYPES = {"jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png", "webp": "image/webp", "gif": "image/gif",
+          "bmp": "image/bmp"}
+UNPACK_TIMEOUT = 300  # seconds for unrar to unpack one book
+
+
+class ReadError(Exception):
+    def __init__(self, status: int, message: str):
+        super().__init__(message)
+        self.status = status
+
+
+def _natural(name: str):
+    return [(0, int(t), "") if t.isdigit() else (1, 0, t) for t in re.split(r"(\d+)", name.lower()) if t]
+
+
+def page_names(names) -> list:
+    """The page images among an archive's names, in reading order: numbers compared as numbers, case ignored.
+    Folders, Mac resource forks (__MACOSX, ._x) and anything that isn't an image are left out."""
+    out = [n for n in names if IMAGE.search(n) and not n.endswith("/")
+           and "__MACOSX/" not in n and not n.rsplit("/", 1)[-1].startswith(".")]
+    return sorted(out, key=_natural)
+
+
+def ctype(name: str) -> str:
+    return CTYPES.get(name.rpartition(".")[2].lower(), "application/octet-stream")
+
+
+def _unrar_extract(path, dest):
+    if not library.UNRAR:
+        raise ReadError(415, "Reading a .cbr needs unrar (WinRAR), and it wasn't found")
+    try:
+        r = subprocess.run([library.UNRAR, "x", "-inul", "-p-", "-o+", "-y", path, dest + os.sep],
+                           stdin=subprocess.DEVNULL, capture_output=True, timeout=UNPACK_TIMEOUT,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (OSError, subprocess.SubprocessError) as e:
+        raise ReadError(415, "unrar couldn't unpack it: %s" % e) from None
+    if r.returncode not in (0, 1):  # 1 is a warning
+        raise ReadError(415, "unrar couldn't unpack it (code %d)" % r.returncode)
+
+
+class Reader:
+    def __init__(self, cache_dir: str, extract=None, max_books: int = 12):
+        self.cache_dir, self.extract, self.max_books = cache_dir, extract or _unrar_extract, max_books
+        self.lock = threading.Lock()
+        self._books = {}  # (path, size, mtime) -> {"kind", "pages", "where"}
+        self._unpacking = {}  # folder -> lock, so one book is unpacked once even when pages are asked for together
+
+    def _stamp(self, path):
+        try:
+            st = os.stat(path)
+        except OSError:
+            raise ReadError(404, "That file isn't there any more") from None
+        return path, st.st_size, st.st_mtime_ns
+
+    def _book(self, path) -> dict:
+        key = self._stamp(path)
+        with self.lock:
+            b = self._books.get(key)
+        if b is None:
+            b = self._open(path)
+            with self.lock:
+                self._books[key] = b
+                while len(self._books) > 200:
+                    self._books.pop(next(iter(self._books)))
+        return b
+
+    def _open(self, path) -> dict:
+        try:
+            with zipfile.ZipFile(path) as z:
+                names = page_names(z.namelist())
+                return {"kind": "zip", "pages": names}
+        except zipfile.BadZipFile:
+            pass
+        except (OSError, RuntimeError, ValueError, EOFError) as e:
+            raise ReadError(415, "Couldn't read the archive: %s" % e) from None
+        try:
+            with open(path, "rb") as f:
+                sig = f.read(8)
+                sig = library.RAR4_SIG if sig[:7] == library.RAR4_SIG else library.RAR5_SIG \
+                    if sig == library.RAR5_SIG else None
+                if sig is None:
+                    raise ReadError(415, "That isn't a comic archive (.cbz or .cbr)")
+                library._rar_main(f, sig)
+                entries = {e[0]: e for e in (library._rar4 if sig == library.RAR4_SIG else library._rar5)(f)}
+        except ReadError:
+            raise
+        except (ValueError, OSError, IndexError) as e:
+            if "encrypted" in str(e):
+                raise ReadError(415, "That archive is password-protected") from None
+            names = page_names(library._unrar_names(path))
+            if not names:
+                raise ReadError(415, "Couldn't read the archive") from None
+            return {"kind": "rar", "pages": names, "entries": {}}
+        names = page_names(entries)
+        if any(entries[n][5] for n in names):
+            raise ReadError(415, "That archive is password-protected")
+        return {"kind": "rar", "pages": names, "entries": entries}
+
+    def pages(self, path) -> list:
+        return list(self._book(path)["pages"])
+
+    def page(self, path, n):
+        """Page n (from 0) as (bytes, content type)."""
+        b = self._book(path)
+        if not isinstance(n, int) or not 0 <= n < len(b["pages"]):
+            raise ReadError(404, "There's no page %s" % n)
+        name = b["pages"][n]
+        if b["kind"] == "zip":
+            try:
+                with zipfile.ZipFile(path) as z:
+                    return z.read(name), ctype(name)
+            except (OSError, RuntimeError, ValueError, EOFError, zipfile.BadZipFile, KeyError) as e:
+                raise ReadError(415, "Couldn't read the page: %s" % e) from None
+        e = b["entries"].get(name)
+        if e is not None and e[4]:  # stored as-is: read from its place
+            with open(path, "rb") as f:
+                f.seek(e[2])
+                return f.read(e[3]), ctype(name)
+        folder = self._unpacked(path)
+        try:
+            with open(os.path.join(folder, *name.split("/")), "rb") as f:
+                return f.read(), ctype(name)
+        except OSError:
+            raise ReadError(415, "unrar didn't give page %d" % (n + 1)) from None
+
+    def _unpacked(self, path) -> str:
+        p, size, mtime = self._stamp(path)
+        folder = os.path.join(self.cache_dir, hashlib.sha1(("%s|%d|%d" % (os.path.normcase(p), size, mtime))
+                                                           .encode("utf-8")).hexdigest()[:20])
+        with self.lock:
+            lock = self._unpacking.setdefault(folder, threading.Lock())
+        with lock:
+            done = os.path.join(folder, ".done")
+            if not os.path.exists(done):
+                shutil.rmtree(folder, ignore_errors=True)  # a half-finished unpack of ours
+                os.makedirs(folder)
+                self.extract(path, folder)
+                with open(done, "w"):
+                    pass
+            os.utime(done)  # newest first when trimming
+        self._trim(keep=folder)
+        return folder
+
+    def _trim(self, keep):
+        """Keep only the newest max_books unpacked books in the app's cache folder."""
+        try:
+            dirs = [os.path.join(self.cache_dir, d) for d in os.listdir(self.cache_dir)]
+        except OSError:
+            return
+        def used(d):
+            try:
+                return os.path.getmtime(os.path.join(d, ".done"))
+            except OSError:
+                return 0
+        dirs.sort(key=used, reverse=True)
+        for d in dirs[self.max_books:]:
+            if d != keep:
+                shutil.rmtree(d, ignore_errors=True)
+
+
+class ReadState:
+    """Where each issue was left in the reader, and whether it has been read. Reading an issue to its last page
+    marks it read; it stays read when it's opened again."""
+
+    def __init__(self, db_path: str, clock=time.time):
+        self.db_path, self.clock = db_path, clock
+
+    def _q(self, fn, write=False):
+        c = store.open_db(self.db_path)
+        try:
+            if write:
+                with c:
+                    return fn(c)
+            return fn(c)
+        finally:
+            c.close()
+
+    @staticmethod
+    def _row(r):
+        return None if r is None else {"page": r[0], "pages": r[1], "finished": bool(r[2]), "updated": r[3]}
+
+    def get(self, comic_id, issue_id, annual):
+        return self._q(lambda c: self._row(c.execute(
+            "select page, pages, finished, updated from reading where comic_id = ? and issue_id = ? and annual = ?",
+            (str(comic_id), str(issue_id), 1 if annual else 0)).fetchone()))
+
+    def save(self, comic_id, issue_id, annual, page, pages) -> dict:
+        if not all(isinstance(v, int) and not isinstance(v, bool) for v in (page, pages)) or not 0 <= page < pages:
+            raise ReadError(400, "page must be from 0 to pages - 1")
+        key = (str(comic_id), str(issue_id), 1 if annual else 0)
+        done = page >= pages - 1
+
+        def w(c):
+            c.execute("insert into reading (comic_id, issue_id, annual, page, pages, finished, updated) "
+                      "values (?, ?, ?, ?, ?, ?, ?) on conflict (comic_id, issue_id, annual) do update set "
+                      "page = excluded.page, pages = excluded.pages, updated = excluded.updated, "
+                      "finished = max(reading.finished, excluded.finished)", key + (page, pages, int(done), self.clock()))
+            return self._row(c.execute("select page, pages, finished, updated from reading where comic_id = ? "
+                                       "and issue_id = ? and annual = ?", key).fetchone())
+        return self._q(w, write=True)
+
+    def mark(self, comic_id, issue_id, annual, finished: bool) -> None:
+        """Mark an issue read or unread by hand (unread also forgets where it was left)."""
+        key = (str(comic_id), str(issue_id), 1 if annual else 0)
+        if finished:
+            self._q(lambda c: c.execute(
+                "insert into reading (comic_id, issue_id, annual, page, pages, finished, updated) "
+                "values (?, ?, ?, 0, 1, 1, ?) on conflict (comic_id, issue_id, annual) do update set finished = 1, "
+                "updated = excluded.updated", key + (self.clock(),)), write=True)
+        else:
+            self._q(lambda c: c.execute("update reading set finished = 0, page = 0, updated = ? where comic_id = ? "
+                                        "and issue_id = ? and annual = ?", (self.clock(),) + key), write=True)
+
+    def series(self, comic_id) -> dict:
+        """Every issue of a series the reader knows, as "issue_id:annual" -> state."""
+        return self._q(lambda c: {"%s:%d" % (r[0], r[1]): self._row(r[2:]) for r in c.execute(
+            "select issue_id, annual, page, pages, finished, updated from reading where comic_id = ?",
+            (str(comic_id),))})
+
+
+class Books:
+    """The reader's side of the app: a matched file's pages, where it was left, and what comes next."""
+
+    def __init__(self, reader, state, shelf, lists=None):
+        self.reader, self.state, self.shelf, self.lists = reader, state, shelf, lists
+
+    def _book(self, key):
+        b = self.shelf.book(key) if isinstance(key, str) and key else None
+        if b is None:
+            raise ReadError(404, "That file isn't a matched issue in the library")
+        if not os.path.isfile(b["path"]):
+            raise ReadError(404, "That file isn't there any more")
+        return b
+
+    def book(self, key) -> dict:
+        b = self._book(key)
+        nxt = self.shelf.next_in_series(key)
+        lists = []
+        if self.lists is not None and not b["annual"]:
+            for n in self.lists.next_after(b["issue_id"]):
+                got = self.shelf.keys_issues([n["next"]["issue_id"]])
+                if got:
+                    lists.append({"name": n["name"], "list_id": n["list_id"], "key": got[0]["key"],
+                                  "label": got[0]["label"]})
+        return {"key": b["key"], "label": b["label"], "comic_id": b["comic_id"], "issue_id": b["issue_id"],
+                "annual": b["annual"], "pages": len(self.reader.pages(b["path"])),
+                "state": self.state.get(b["comic_id"], b["issue_id"], b["annual"]),
+                "next_series": {"key": nxt["key"], "label": nxt["label"]} if nxt else None, "next_lists": lists}
+
+    def page(self, key, n):
+        return self.reader.page(self._book(key)["path"], n)
+
+    def path(self, key) -> str:
+        return self._book(key)["path"]
+
+    def position(self, key, page) -> dict:
+        b = self._book(key)
+        return self.state.save(b["comic_id"], b["issue_id"], b["annual"], page, len(self.reader.pages(b["path"])))

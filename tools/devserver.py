@@ -260,6 +260,7 @@ def main():
     exp, vpass = server.build_explore(cat, cv, details, copy)  # over the scratch copy; the pass is off until Start
     from reading_lists import ReadingLists
     lists = ReadingLists(copy, exp.cvdb)
+    books = server.build_books(copy, lists)  # its unpack cache sits beside the scratch copy
     import datetime
     import releases as releases_mod
     mine = sorted(cat.catalogue_volume_ids())
@@ -290,7 +291,7 @@ def main():
                              # Import from Mylar writes only the copy (keys and sources land in the copy's settings)
                              mylar=MylarImport(cat, journal, sources=srcs, library=lib, cv=None, feed=activity.FEED)
                              if journal is not None else None,
-                             lists=lists)
+                             lists=lists, books=books)
     print("dev server on http://127.0.0.1:%d (catalogue copy %s)" % (port, copy), flush=True)
     srv.serve_forever()
 

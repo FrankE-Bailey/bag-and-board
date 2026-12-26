@@ -1,0 +1,234 @@
+"""OPDS 1.2: the library as a catalogue tablet apps (Chunky, Panels, KyBook...) can browse, download from and stream
+pages from (the Page Streaming Extension). Navigation: recently added, series A-Z, publishers, reading lists; each
+issue is an entry with its best copy to download, its cover, and a page-stream link. Open on the home network, like
+the app itself."""
+import datetime
+import re
+import time
+import urllib.parse
+from xml.sax.saxutils import escape, quoteattr
+
+import store
+
+PER_PAGE = 50
+COUNT_BUDGET = 8.0  # seconds a feed may spend counting pages it hasn't seen; the rest go without page streaming
+NAV = "application/atom+xml;profile=opds-catalog;kind=navigation"
+ACQ = "application/atom+xml;profile=opds-catalog;kind=acquisition"
+TYPES = {"cbz": "application/vnd.comicbook+zip", "zip": "application/vnd.comicbook+zip",
+         "cbr": "application/vnd.comicbook-rar", "rar": "application/vnd.comicbook-rar"}
+ROOT = [("recent", "Recently added", "The newest files in the library"),
+        ("series", "Series A–Z", "Every series you have files for"),
+        ("publishers", "Publishers", "Series by publisher"),
+        ("lists", "Reading lists", "Your lists and kept story arcs")]
+
+
+def _natural(s):
+    return [(0, int(t), "") if t.isdigit() else (1, 0, t) for t in re.split(r"(\d+)", str(s or "").lower()) if t]
+
+
+def _rank(f):
+    """The copy to offer: digital, then the tallest, then the largest (as the series page picks it)."""
+    return (f["kind"] == "digital", f["height"] or 0, f["size"] or 0)
+
+
+class Shelf:
+    """What the feeds and the reader need from the index: each issue's best copy, with a label."""
+
+    def __init__(self, db_path: str, count_pages=None):
+        self.db_path, self.count_pages = db_path, count_pages
+
+    def _q(self, sql, args=()):
+        c = store.open_db(self.db_path)
+        try:
+            return c.execute(sql, args).fetchall()
+        finally:
+            c.close()
+
+    _COLS = ("key", "path", "size", "mtime", "height", "kind", "comic_id", "issue_id", "annual", "seen_at", "number",
+             "int_number", "series", "year", "publisher")
+    _SELECT = ("select f.key, f.path, f.size, f.mtime, f.height, f.kind, f.comic_id, f.issue_id, f.annual, f.seen_at, "
+               "i.number, i.int_number, s.name, s.year, s.publisher from files f "
+               "join issues i on i.comic_id = f.comic_id and i.issue_id = f.issue_id and i.annual = f.annual "
+               "join series s on s.comic_id = f.comic_id where f.variant is null")
+
+    def _best(self, rows) -> list:
+        best = {}
+        for r in rows:
+            f = dict(zip(self._COLS, r))
+            k = (f["comic_id"], f["issue_id"], f["annual"])
+            if k not in best or _rank(f) > _rank(best[k]):
+                best[k] = f
+        for f in best.values():
+            f["label"] = "%s%s #%s" % (f["series"], " Annual" if f["annual"] else "", f["number"])
+        return list(best.values())
+
+    def series_issues(self, comic_id) -> list:
+        out = self._best(self._q(self._SELECT + " and f.comic_id = ?", (str(comic_id),)))
+        return sorted(out, key=lambda f: (f["annual"], f["int_number"] if f["int_number"] is not None else 1e12,
+                                          _natural(f["number"])))
+
+    def book(self, key):
+        """A matched file with its issue's label, or None."""
+        rows = self._q(self._SELECT + " and f.key = ?", (key,))
+        return self._best(rows)[0] if rows else None
+
+    def next_in_series(self, key):
+        """The next issue of the same series (issues, then annuals) that has a file, from any copy of this one."""
+        rows = self._q("select comic_id, issue_id, annual from files where key = ?", (key,))
+        if not rows or rows[0][0] is None:
+            return None
+        cid, iid, annual = rows[0]
+        items = self.series_issues(cid)
+        at = next((n for n, f in enumerate(items) if (f["issue_id"], f["annual"]) == (iid, annual)), None)
+        return items[at + 1] if at is not None and at + 1 < len(items) else None
+
+    def recent(self, limit: int = 200) -> list:
+        rows = self._q(self._SELECT + " order by f.seen_at desc limit ?", (limit * 3,))
+        return sorted(self._best(rows), key=lambda f: -(f["seen_at"] or 0))[:limit]
+
+    def series_with_files(self) -> list:
+        return [{"comic_id": r[0], "name": r[1], "year": r[2], "publisher": r[3], "count": r[4]} for r in self._q(
+            "select s.comic_id, s.name, s.year, s.publisher, count(distinct f.issue_id || ':' || f.annual) "
+            "from series s join files f on f.comic_id = s.comic_id where f.variant is null "
+            "group by s.comic_id order by lower(s.name), s.year")]
+
+    def keys_issues(self, issue_ids) -> list:
+        """Best copies for catalogue issue ids (a reading list's), in the order given; issues without a file are
+        left out."""
+        ids = [str(i) for i in issue_ids]
+        if not ids:
+            return []
+        got = {f["issue_id"]: f for f in self._best(self._q(
+            self._SELECT + " and f.issue_id in (%s)" % ",".join("?" * len(ids)), ids)) if not f["annual"]}
+        return [got[i] for i in ids if i in got]
+
+    def page_count(self, f, count: bool = True):
+        """The file's page count from the cache, or (count) counted now and kept; None if it isn't known."""
+        r = self._q("select pages from page_counts where key = ? and size = ? and mtime = ?",
+                    (f["key"], f["size"] or 0, f["mtime"] or 0))
+        if r:
+            return r[0][0]
+        if self.count_pages is None or not count:
+            return None
+        try:
+            n = self.count_pages(f["path"])
+        except Exception:  # noqa: BLE001 - a file that can't be read is still offered for download
+            return None
+        c = store.open_db(self.db_path)
+        try:
+            with c:
+                c.execute("insert or replace into page_counts (key, size, mtime, pages) values (?, ?, ?, ?)",
+                          (f["key"], f["size"] or 0, f["mtime"] or 0, n))
+        finally:
+            c.close()
+        return n
+
+
+# ---------- the feeds ----------
+
+def _now():
+    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _link(rel, href, typ, extra=""):
+    return "<link rel=%s href=%s type=%s%s/>" % (quoteattr(rel), quoteattr(href), quoteattr(typ), extra)
+
+
+def _feed(fid, title, self_href, kind, entries, links=()):
+    head = ['<?xml version="1.0" encoding="UTF-8"?>',
+            '<feed xmlns="http://www.w3.org/2005/Atom" xmlns:opds="http://opds-spec.org/2010/catalog" '
+            'xmlns:pse="http://vaemendis.net/opds-pse/ns">',
+            "<id>urn:bagandboard:%s</id>" % escape(fid), "<title>%s</title>" % escape(title),
+            "<updated>%s</updated>" % _now(), "<author><name>Bag &amp; Board</name></author>",
+            _link("self", self_href, kind), _link("start", "/opds", NAV), *links]
+    return ("\n".join(head + entries + ["</feed>"])).encode("utf-8")
+
+
+def _nav_entry(eid, title, href, content=None, kind=NAV):
+    return ("<entry><title>%s</title><id>urn:bagandboard:%s</id><updated>%s</updated>%s%s</entry>"
+            % (escape(title), escape(eid), _now(), "<content type=\"text\">%s</content>" % escape(content)
+               if content else "", _link("subsection", href, kind)))
+
+
+def root_feed() -> bytes:
+    return _feed("root", "Bag & Board", "/opds", NAV,
+                 [_nav_entry(k, t, "/opds/" + k, c, ACQ if k == "recent" else NAV) for k, t, c in ROOT])
+
+
+def _letter(name):
+    c = (name or "#").strip()[:1].upper()
+    return c if c.isalpha() else "#"
+
+
+def series_feed(shelf, letter) -> bytes:
+    """No letter: the letters that have series. A letter: its series."""
+    rows = shelf.series_with_files()
+    if not letter:
+        counts = {}
+        for r in rows:
+            counts[_letter(r["name"])] = counts.get(_letter(r["name"]), 0) + 1
+        return _feed("series", "Series A–Z", "/opds/series", NAV,
+                     [_nav_entry("letter:" + k, "%s (%d)" % (k, n), "/opds/series?letter=" + urllib.parse.quote(k))
+                      for k, n in sorted(counts.items())])
+    mine = [r for r in rows if _letter(r["name"]) == letter]
+    return _feed("series:" + letter, "Series: " + letter, "/opds/series?letter=" + urllib.parse.quote(letter), NAV,
+                 [_series_entry(r) for r in mine])
+
+
+def _series_entry(r):
+    title = "%s (%s)" % (r["name"], r["year"]) if r["year"] else r["name"]
+    return _nav_entry("series:" + r["comic_id"], title, "/opds/series/" + urllib.parse.quote(r["comic_id"]),
+                      "%d issue%s" % (r["count"], "" if r["count"] == 1 else "s"), ACQ)
+
+
+def publishers_feed(shelf) -> bytes:
+    counts = {}
+    for r in shelf.series_with_files():
+        p = r["publisher"] or "Unknown publisher"
+        counts[p] = counts.get(p, 0) + 1
+    return _feed("publishers", "Publishers", "/opds/publishers", NAV,
+                 [_nav_entry("publisher:" + p, "%s (%d)" % (p, n), "/opds/publisher?name=" + urllib.parse.quote(p))
+                  for p, n in sorted(counts.items(), key=lambda x: x[0].lower())])
+
+
+def publisher_feed(shelf, name) -> bytes:
+    mine = [r for r in shelf.series_with_files() if (r["publisher"] or "Unknown publisher") == name]
+    return _feed("publisher:" + name, name, "/opds/publisher?name=" + urllib.parse.quote(name), NAV,
+                 [_series_entry(r) for r in mine])
+
+
+def lists_feed(lists) -> bytes:
+    return _feed("lists", "Reading lists", "/opds/lists", NAV,
+                 [_nav_entry("list:%d" % l["list_id"], l["name"], "/opds/list/%d" % l["list_id"],
+                             "%d in the library" % l["have"], ACQ) for l in (lists.lists() if lists else [])])
+
+
+def issues_feed(shelf, title, href, items, page=1) -> bytes:
+    """An acquisition feed of issues (best copies), 50 to a page."""
+    pages = max(1, (len(items) + PER_PAGE - 1) // PER_PAGE)
+    page = min(max(1, page), pages)
+    sep = "&" if "?" in href else "?"
+    links = []
+    if page < pages:
+        links.append(_link("next", "%s%spage=%d" % (href, sep, page + 1), ACQ))
+    if page > 1:
+        links.append(_link("previous", "%s%spage=%d" % (href, sep, page - 1), ACQ))
+    deadline = time.monotonic() + COUNT_BUDGET
+    entries = [_issue_entry(shelf, f, deadline) for f in items[(page - 1) * PER_PAGE:page * PER_PAGE]]
+    return _feed("feed:" + href, title, href if page == 1 else "%s%spage=%d" % (href, sep, page), ACQ, entries, links)
+
+
+def _issue_entry(shelf, f, deadline):
+    key = urllib.parse.quote(f["key"], safe="")
+    ext = f["path"].rpartition(".")[2].lower()
+    updated = datetime.datetime.fromtimestamp(f["mtime"] or 0, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    links = [_link("http://opds-spec.org/acquisition", "/opds/file?key=" + key, TYPES.get(ext, "application/octet-stream")),
+             _link("http://opds-spec.org/image", "/api/cover/file?key=" + key, "image/jpeg"),
+             _link("http://opds-spec.org/image/thumbnail", "/api/cover/file?key=%s&size=thumb" % key, "image/jpeg")]
+    count = shelf.page_count(f, count=time.monotonic() < deadline)  # past the budget: only counts already kept
+    if count:
+        links.append(_link("http://vaemendis.net/opds-pse/stream", "/opds/page?key=%s&n={pageNumber}" % key,
+                           "image/jpeg", ' pse:count="%d"' % count))
+    return ("<entry><title>%s</title><id>urn:bagandboard:file:%s</id><updated>%s</updated>%s</entry>"
+            % (escape(f["label"]), escape(f["key"]), updated, "".join(links)))
+

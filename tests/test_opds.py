@@ -1,0 +1,132 @@
+import os
+import tempfile
+import unittest
+import xml.etree.ElementTree as ET
+
+import catalogue
+import opds
+import store
+
+A = "{http://www.w3.org/2005/Atom}"
+PSE = "{http://vaemendis.net/opds-pse/ns}"
+
+
+class OpdsCase(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.path = os.path.join(self.tmp.name, "app.db")
+        catalogue.Catalogue(self.path)
+        self.counted = []
+        c = store.open_db(self.path)
+        with c:
+            c.executemany("insert into series (comic_id, name, year, publisher) values (?, ?, ?, ?)",
+                          [("10", "Saga", "2012", "Image"), ("20", "Paper Girls", "2015", "Image"),
+                           ("30", "Batman", "1940", "DC Comics"), ("40", "Empty", "2000", "Image")])
+            c.executemany(
+                "insert into issues (issue_id, comic_id, series_name, number, int_number, status, annual, deleted, "
+                "source, issue_date) values (?, ?, ?, ?, ?, 'Downloaded', ?, 0, 'app', ?)",
+                [("101", "10", "Saga", "1", 1, 0, "2012-03-01"), ("102", "10", "Saga", "2", 2, 0, "2012-04-01"),
+                 ("110", "10", "Saga", "10", 10, 0, "2013-01-01"), ("199", "10", "Saga", "1", 1, 1, "2014-01-01"),
+                 ("201", "20", "Paper Girls", "1", 1, 0, "2015-10-01"), ("301", "30", "Batman", "1", 1, 0, None)])
+            rows = [("k101", "S/Saga 001.cbz", 100, 1, 3000, "10", "101", 0, "digital", None, 5.0),
+                    ("k101s", "S/Saga 001 scan.cbr", 300, 1, 1900, "10", "101", 0, "scan", None, 6.0),
+                    ("k101v", "S/Saga 001 variant.cbz", 100, 1, 3000, "10", "101", 0, "digital", "B", 7.0),
+                    ("k102", "S/Saga 002.cbz", 100, 1, 3000, "10", "102", 0, "digital", None, 8.0),
+                    ("k110", "S/Saga 010.cbz", 100, 1, 3000, "10", "110", 0, "digital", None, 9.0),
+                    ("k199", "S/Saga Annual 001.cbz", 100, 1, 3000, "10", "199", 1, "digital", None, 4.0),
+                    ("k201", "P/Paper Girls 001.cbz", 100, 1, 3000, "20", "201", 0, "digital", None, 10.0),
+                    ("k301", "B/Batman 001 & co.cbr", 100, 1, 1500, "30", "301", 0, "scan", None, 3.0),
+                    ("kx", "loose.cbz", 100, 1, 3000, None, None, None, None, None, 11.0)]
+            c.executemany("insert into files (key, path, size, mtime, height, comic_id, issue_id, annual, kind, variant, "
+                          "seen_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", rows)
+        c.close()
+        self.shelf = opds.Shelf(self.path, count_pages=self.count)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def count(self, path):
+        self.counted.append(path)
+        return 20
+
+    def feed(self, xml):
+        root = ET.fromstring(xml)
+        self.assertEqual(root.tag, A + "feed")
+        for need in ("id", "title", "updated"):
+            self.assertIsNotNone(root.find(A + need), need)
+        return root
+
+    def entries(self, root):
+        return [e.find(A + "title").text for e in root.findall(A + "entry")]
+
+
+class TestShelf(OpdsCase):
+    def test_series_issues_best_copy_in_order(self):
+        got = self.shelf.series_issues("10")
+        self.assertEqual([(i["key"], i["label"]) for i in got],
+                         [("k101", "Saga #1"), ("k102", "Saga #2"), ("k110", "Saga #10"), ("k199", "Saga Annual #1")])
+
+    def test_next_in_series(self):
+        self.assertEqual(self.shelf.next_in_series("k101")["key"], "k102")
+        self.assertEqual(self.shelf.next_in_series("k101s")["key"], "k102")  # from any copy of #1
+        self.assertIsNone(self.shelf.next_in_series("k199"))
+        self.assertIsNone(self.shelf.next_in_series("nope"))
+
+    def test_book(self):
+        b = self.shelf.book("k301")
+        self.assertEqual((b["label"], b["comic_id"], b["issue_id"], b["annual"], b["path"]),
+                         ("Batman #1", "30", "301", 0, "B/Batman 001 & co.cbr"))
+        self.assertIsNone(self.shelf.book("kx"))  # not matched to an issue
+
+
+class TestFeeds(OpdsCase):
+    def test_root_is_navigation(self):
+        root = self.feed(opds.root_feed())
+        self.assertEqual(self.entries(root), ["Recently added", "Series A–Z", "Publishers", "Reading lists"])
+        start = [l for l in root.findall(A + "link") if l.get("rel") == "start"]
+        self.assertEqual(start[0].get("href"), "/opds")
+
+    def test_letters_and_series(self):
+        root = self.feed(opds.series_feed(self.shelf, None))
+        self.assertEqual(self.entries(root), ["B (1)", "P (1)", "S (1)"])  # only series with files
+        root = self.feed(opds.series_feed(self.shelf, "S"))
+        self.assertEqual(self.entries(root), ["Saga (2012)"])
+        self.assertEqual(root.find(A + "entry").find(A + "link").get("href"), "/opds/series/10")
+
+    def test_issue_entries_have_download_cover_and_page_streaming(self):
+        root = self.feed(opds.issues_feed(self.shelf, "Saga (2012)", "/opds/series/10",
+                                          self.shelf.series_issues("10"), page=1))
+        self.assertEqual(self.entries(root), ["Saga #1", "Saga #2", "Saga #10", "Saga Annual #1"])
+        e = root.find(A + "entry")
+        links = {l.get("rel"): l for l in e.findall(A + "link")}
+        self.assertEqual(links["http://opds-spec.org/acquisition"].get("href"), "/opds/file?key=k101")
+        self.assertEqual(links["http://opds-spec.org/acquisition"].get("type"), "application/vnd.comicbook+zip")
+        self.assertEqual(links["http://opds-spec.org/image/thumbnail"].get("href"), "/api/cover/file?key=k101&size=thumb")
+        pse = links["http://vaemendis.net/opds-pse/stream"]
+        self.assertEqual(pse.get("href"), "/opds/page?key=k101&n={pageNumber}")
+        self.assertEqual(pse.get(PSE + "count"), "20")
+
+    def test_page_counts_are_kept(self):
+        opds.issues_feed(self.shelf, "S", "/opds/series/10", self.shelf.series_issues("10"), page=1)
+        opds.issues_feed(self.shelf, "S", "/opds/series/10", self.shelf.series_issues("10"), page=1)
+        self.assertEqual(len(self.counted), 4)  # once per file
+
+    def test_pages_of_fifty(self):
+        items = [dict(self.shelf.series_issues("10")[0], key="k%d" % n, label="Saga #%d" % n) for n in range(120)]
+        root = self.feed(opds.issues_feed(self.shelf, "S", "/opds/series/10", items, page=2))
+        self.assertEqual(len(root.findall(A + "entry")), 50)
+        rels = {l.get("rel"): l.get("href") for l in root.findall(A + "link")}
+        self.assertEqual((rels["next"], rels["previous"]), ("/opds/series/10?page=3", "/opds/series/10?page=1"))
+
+    def test_recent_publishers_and_names_are_escaped(self):
+        root = self.feed(opds.issues_feed(self.shelf, "Recently added", "/opds/recent", self.shelf.recent(), page=1))
+        self.assertEqual(self.entries(root)[:3], ["Paper Girls #1", "Saga #10", "Saga #2"])
+        root = self.feed(opds.publishers_feed(self.shelf))
+        self.assertEqual(self.entries(root), ["DC Comics (1)", "Image (2)"])
+        root = self.feed(opds.issues_feed(self.shelf, "Batman", "/opds/series/30", self.shelf.series_issues("30"), 1))
+        acq = [l for l in root.find(A + "entry").findall(A + "link") if l.get("rel").endswith("acquisition")][0]
+        self.assertEqual(acq.get("type"), "application/vnd.comicbook-rar")
+
+
+if __name__ == "__main__":
+    unittest.main()

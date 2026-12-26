@@ -91,6 +91,13 @@ class FileOut:
         self.path, self.cache, self.download = path, cache, download
 
 
+class BytesOut:
+    """A route's answer that is bytes with their own type (a page image, an OPDS feed)."""
+
+    def __init__(self, data, ctype, cache="no-store"):
+        self.data, self.ctype, self.cache = data, ctype, cache
+
+
 class ApiError(Exception):
     def __init__(self, status, message):
         super().__init__(message)
@@ -101,7 +108,7 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                 catalogue=None, refresh=None, covers=None, cv=None, open_file=None, sources=None,
                 filer=None, journal=None, editor=None, backup=None, details=None, explore=None, vpass=None,
                 releases=None, importer=None, remover=None, allowed_hosts=None, mylar=None, notifier=None,
-                lists=None):
+                lists=None, books=None):
     feed = feed or activity.FEED
     run_id = secrets.token_hex(4)  # changes on every start, so an open page can tell the finder restarted
     health_cache = {"t": 0.0, "v": None}
@@ -880,7 +887,84 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
             raise ApiError(e.status, str(e))
         return None
 
+    def route_books(method, path, q, body):
+        """The web reader (/api/read/...) and the OPDS feed for tablet apps (/opds...)."""
+        if not path.startswith(("/api/read/", "/opds")):
+            return None
+        if books is None:
+            raise ApiError(503, "The reader isn't set up")
+        import opds
+        from reader import ReadError
+        b = body if isinstance(body, dict) else {}
+
+        def page_no(v):
+            try:
+                return int(v)
+            except (TypeError, ValueError):
+                raise ApiError(400, "n must be a page number") from None
+
+        def page_q():
+            return max(1, page_no(q.get("page") or 1))
+        try:
+            if method == "GET" and path == "/api/read/book":
+                return books.book(q.get("key"))
+            if method == "GET" and path in ("/api/read/page", "/opds/page"):
+                data, ctype = books.page(q.get("key"), page_no(q.get("n")))
+                return BytesOut(data, ctype, "private, max-age=604800")
+            if method == "POST" and path == "/api/read/position":
+                return books.position(b.get("key"), b.get("page"))
+            if method == "POST" and path == "/api/read/mark":
+                if not isinstance(b.get("read"), bool) or not isinstance(b.get("issue_id"), str) \
+                        or not isinstance(b.get("comic_id"), str):
+                    raise ApiError(400, "Expected {comic_id, issue_id, annual, read: true or false}")
+                books.state.mark(b["comic_id"], b["issue_id"], bool(b.get("annual")), b["read"])
+                return {"ok": True}
+            m = re.fullmatch(r"/api/read/series/([^/]+)", path)
+            if method == "GET" and m:
+                return {"reading": books.state.series(m.group(1))}
+            if method != "GET":
+                return None
+            atom = lambda xml, kind=opds.NAV: BytesOut(xml, kind + ";charset=utf-8")
+            if path == "/opds":
+                return atom(opds.root_feed())
+            if path == "/opds/recent":
+                return atom(opds.issues_feed(books.shelf, "Recently added", "/opds/recent", books.shelf.recent(),
+                                             page_q()), opds.ACQ)
+            if path == "/opds/series":
+                return atom(opds.series_feed(books.shelf, q.get("letter")))
+            m = re.fullmatch(r"/opds/series/([^/]+)", path)
+            if m:
+                items = books.shelf.series_issues(m.group(1))
+                if not items:
+                    raise ApiError(404, "No such series with files")
+                return atom(opds.issues_feed(books.shelf, items[0]["series"], "/opds/series/" +
+                                             urllib.parse.quote(m.group(1)), items, page_q()), opds.ACQ)
+            if path == "/opds/publishers":
+                return atom(opds.publishers_feed(books.shelf))
+            if path == "/opds/publisher":
+                return atom(opds.publisher_feed(books.shelf, q.get("name") or ""))
+            if path == "/opds/lists":
+                return atom(opds.lists_feed(lists))
+            m = re.fullmatch(r"/opds/list/([0-9]{1,9})", path)
+            if m and lists is not None:
+                from reading_lists import ListError
+                try:
+                    v = lists.view(int(m.group(1)))
+                except ListError as e:
+                    raise ApiError(e.status, str(e))
+                items = books.shelf.keys_issues([i["issue_id"] for i in v["items"] if i["group"] == "have"])
+                return atom(opds.issues_feed(books.shelf, v["list"]["name"], "/opds/list/" + m.group(1), items,
+                                             page_q()), opds.ACQ)
+            if path == "/opds/file":
+                return FileOut(books.path(q.get("key")), download=True)
+        except ReadError as e:
+            raise ApiError(e.status, str(e))
+        return None
+
     def route(method, path, q, body):
+        out = route_books(method, path, q, body)
+        if out is not None:
+            return out
         out = route_lists(method, path, q, body)
         if out is not None:
             return out
@@ -1102,12 +1186,15 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                 out = route(method, path, q, body)
                 if isinstance(out, FileOut):
                     self._file(out)
+                elif isinstance(out, BytesOut):
+                    self._send(200, out.data, out.ctype, out.cache)
                 else:
                     self._send(200, out)
                 # the open page polls these every few seconds, and a gallery asks for hundreds of covers:
                 # logging them would rotate real history out of the log
                 if not (method == "GET" and (path in ("/api/activity", "/api/queue", "/api/health", "/api/explore/status")
-                                             or path.startswith(("/api/jobs/", "/api/cover/", "/api/cv-image")))):
+                                             or path.startswith(("/api/jobs/", "/api/cover/", "/api/cv-image",
+                                                                 "/api/read/page", "/opds/page")))):
                     log.info("%s %s 200", method, path)
             except ConnectionError:  # the browser went away (a cancelled download, a page left): nothing to answer
                 self.close_connection = True
@@ -1151,6 +1238,15 @@ def setup_logging(folder=os.path.join(HERE, "logs")):
     # a crash below Python (no traceback otherwise) writes every thread's stack here; the file must stay open
     faulthandler.enable(open(os.path.join(folder, "crash.log"), "a", encoding="utf-8"), all_threads=True)
     logging.getLogger("mylar-airdcpp").info("Bag & Board starting (log folder %s)", folder)
+
+
+def build_books(db_path, lists=None):
+    """The web reader and OPDS: pages read from the library's archives (a packed .cbr unpacked once into
+    reader-cache beside the database), where each issue was left, and each file's page count."""
+    import opds
+    from reader import Books, Reader, ReadState
+    rdr = Reader(os.path.join(os.path.dirname(os.path.abspath(db_path)), "reader-cache"))
+    return Books(rdr, ReadState(db_path), opds.Shelf(db_path, count_pages=lambda p: len(rdr.pages(p))), lists)
 
 
 def start_arc_refresh(lists, exp, cv, every: float = 6 * 3600):
@@ -1241,6 +1337,7 @@ def main():
     from reading_lists import ReadingLists
     lists = ReadingLists(cfg.app_db, exp.cvdb)
     start_arc_refresh(lists, exp, cv)
+    books = build_books(cfg.app_db, lists)
     import releases as releases_mod
     rel = releases_mod.Releases(cat, cv, activity.FEED, cfg.annuals_on)
     rel.start()
@@ -1273,7 +1370,7 @@ def main():
                       details=details, explore=exp, vpass=vpass, releases=rel, importer=imp,
                       remover=SeriesRemover(cat, lib, journal, lib.roots_now, downloading, activity.FEED),
                       mylar=MylarImport(cat, journal, sources=srcs, library=lib, cv=cv, feed=activity.FEED),
-                      notifier=notifier, lists=lists,
+                      notifier=notifier, lists=lists, books=books,
                       **({"host": "0.0.0.0", "allowed_hosts": network_names()} if cfg.listen_network else {}))
     log.info("Serving on http://localhost:%d", cfg.port)
     if cfg.listen_network:

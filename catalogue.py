@@ -1071,15 +1071,15 @@ def _files_by_issue(c, comic_id):
     """(comic_id, issue_id, annual) -> ([non-variant files], variant count), matched files only."""
     out = {}
     where, args = ("" if comic_id is None else " and comic_id = ?"), ([] if comic_id is None else [comic_id])
-    for cid, iid, a, path, kind, height, grp, tags, size, variant in c.execute(
-            "select comic_id, issue_id, annual, path, kind, height, grp, tags, size, variant from files "
+    for cid, iid, a, path, kind, height, grp, tags, size, variant, key in c.execute(
+            "select comic_id, issue_id, annual, path, kind, height, grp, tags, size, variant, key from files "
             "where issue_id is not null" + where, args):
         e = out.setdefault((cid, iid, a), ([], 0))
         if variant is not None:
             out[(cid, iid, a)] = (e[0], e[1] + 1)
         else:
             e[0].append(dict(path=path, kind=kind, height=height, grp=grp,
-                             tags=json.loads(tags) if tags else [], size=size))
+                             tags=json.loads(tags) if tags else [], size=size, key=key))
     return out
 
 

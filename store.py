@@ -158,6 +158,15 @@ MIGRATIONS = [
     create table list_items (list_id integer not null references lists (list_id) on delete cascade,
                              position integer not null, issue_id text not null, primary key (list_id, issue_id));
     """,
+    # 18: reading — where each issue was left in the reader, and whether it has been read; each file's page count
+    # (for the OPDS feed), kept while the file is unchanged.
+    """
+    create table reading (comic_id text not null, issue_id text not null, annual integer not null,
+                          page integer not null, pages integer not null, finished integer not null,
+                          updated real not null, primary key (comic_id, issue_id, annual));
+    create table page_counts (key text primary key, size integer not null, mtime integer not null,
+                              pages integer not null);
+    """,
 ]
 
 

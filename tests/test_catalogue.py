@@ -601,7 +601,7 @@ class TestGallery(ReadModelCase):
         a1 = self.gallery()[("a1", False)]
         self.assertEqual(a1["best"]["kind"], "digital")
         self.assertEqual(len(a1["files"]), 2)
-        self.assertEqual(set(a1["best"]), {"path", "kind", "height", "grp", "tags", "size"})
+        self.assertEqual(set(a1["best"]), {"path", "kind", "height", "grp", "tags", "size", "key"})
         self.assertEqual(a1["best"]["tags"], ["digital"])
         self.assertEqual(self.gallery("B")[("b1", False)]["best"]["height"], 1800)
 
