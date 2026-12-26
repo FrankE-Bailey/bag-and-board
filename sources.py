@@ -159,5 +159,10 @@ class DCSource:
     def bundles(self):
         return self.airdc.bundles()
 
+    def forget(self, folder):
+        """Remove the bundles downloading into folder from AirDC++'s queue."""
+        if hasattr(self.airdc, "forget"):
+            self.airdc.forget(folder)
+
     def status(self):
         return self.airdc.status()

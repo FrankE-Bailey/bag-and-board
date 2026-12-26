@@ -839,3 +839,36 @@ class TestScheduledJobs(unittest.TestCase):
         r.prune()
         self.assertIsNone(r.get(j))
 
+class TestBadReleases(unittest.TestCase):
+    def make(self, **kw):
+        self.clock = Clock()
+        self.air = FakeAirDC(self.clock, **kw)
+        return JobRunner(self.air, gap=10, collect_wait=5, sleep=self.clock.sleep, clock=self.clock.now)
+
+    ANSWERS = {"Terra Obscura 003": [R("a", "Terra Obscura 003 (2003) (Digital).cbr", size=9000),
+                                     R("b", "Terra Obscura 003 (2003).cbr", size=5000),
+                                     R("c", "Terra Obscura 003 (2003) (scan).cbr", size=4000)]}
+
+    def test_a_release_that_failed_before_is_marked_and_never_the_pick(self):
+        r = self.make(answers=self.ANSWERS)
+        r.bad_names = lambda iid, annual: {"terra obscura 003 (2003) (digital).cbr": "damaged"} if iid == "i3" else {}
+        jid = r.submit("C1", "Terra Obscura", [issue(3)])
+        r.run_pending()
+        rows = {x["name"]: x for x in r.get(jid)["issues"][0]["results"]}
+        bad = rows["Terra Obscura 003 (2003) (Digital).cbr"]
+        self.assertEqual((bad["bad"], bad["best"]), (True, False))
+        self.assertIn("failed before: damaged", bad["why"])
+        self.assertTrue(rows["Terra Obscura 003 (2003).cbr"]["best"])
+
+    def test_next_result(self):
+        r = self.make(answers=self.ANSWERS)
+        jid = r.submit("C1", "Terra Obscura", [issue(3)])
+        r.run_pending()
+        best = next(x for x in r.get(jid)["issues"][0]["results"] if x["best"])["name"]
+        name, hit, iss = r.next_result(jid, "i3", {best.lower(): "damaged"})
+        self.assertEqual((name, iss["issue_id"]), ("dc", "i3"))
+        self.assertNotEqual(hit.name, best)
+        left = {x["name"].lower(): "x" for x in r.get(jid)["issues"][0]["results"]}
+        self.assertIsNone(r.next_result(jid, "i3", left))
+        self.assertIsNone(r.next_result("nope", "i3", {}))
+

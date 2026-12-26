@@ -127,6 +127,20 @@ class TestAirDC(unittest.TestCase):
         finally:
             Router.extra = {}
 
+    def test_forget_removes_the_folders_bundles(self):
+        Router.extra = {
+            ("GET", "/api/v1/queue/bundles/0/500"): (200, [
+                {"id": 11, "name": "a.cbz", "target": "Q:\\staging\\a2\\a.cbz", "size": 5, "status": {"id": "failed"}},
+                {"id": 12, "name": "b.cbz", "target": "Q:\\staging\\a3\\b.cbz", "size": 5, "status": {"id": "queued"}}]),
+            ("POST", "/api/v1/queue/bundles/11/remove"): (200, None),
+        }
+        try:
+            self.c.forget("Q:\\staging\\a2")
+            self.assertEqual(self.fake.requests[-1]["path"], "/api/v1/queue/bundles/11/remove")
+            self.assertFalse(any(r["path"].endswith("/12/remove") for r in self.fake.requests))
+        finally:
+            Router.extra = {}
+
     def test_a_list_open_already_moves_to_the_folder(self):
         Router.extra = {
             ("POST", "/api/v1/filelists"): (409, {"message": "Filelist from this user is open already"}),

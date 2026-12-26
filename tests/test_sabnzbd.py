@@ -45,6 +45,13 @@ class TestSAB(unittest.TestCase):
         self.assertEqual(q, {"mode": "addurl", "name": NZB, "nzbname": "i42", "cat": "comics", "output": "json",
                              "apikey": SAB_KEY})
 
+    def test_remove_drops_queue_and_history_with_files(self):
+        s, http = sab()
+        s.remove("SABnzbd_nzo_1")
+        got = [dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(c).query)) for c in http.calls]
+        self.assertEqual([(q["mode"], q["name"], q["value"], q["del_files"]) for q in got],
+                         [("queue", "delete", "SABnzbd_nzo_1", "1"), ("history", "delete", "SABnzbd_nzo_1", "1")])
+
     def test_queue_history_version(self):
         s, _ = sab({"queue": {"queue": {"slots": [{"nzo_id": "n1", "percentage": "42", "status": "Downloading"}]}},
                     "history": {"history": {"slots": [{"nzo_id": "n2", "status": "Completed", "storage": "x",

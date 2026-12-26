@@ -11,7 +11,7 @@ from catalogue import CatalogueError
 log = logging.getLogger(__name__)
 
 DEFAULTS = {"auto_search": True, "auto_every_hours": 6, "auto_batch": 40, "auto_daily_downloads": 60,
-            "min_free_gb": 5, "rss_every_minutes": 15, "rss_digital_only": True}
+            "min_free_gb": 5, "rss_every_minutes": 15, "rss_digital_only": True, "stall_hours": 12}
 
 
 def setting(cat, key):
@@ -168,6 +168,13 @@ class AutoSearch:
         cands = self.cat.auto_candidates(self.today(), self.annuals_on, self.wall(), batch * 5)
         return choose(cands, batch)
 
+    def search_one(self, comic_id, issue_id, annual):
+        """A retry: search one issue now, as a scheduled job (after any manual search) that downloads its pick."""
+        issues = [i for i in self.cat.search_issues(comic_id, [issue_id], self.annuals_on, self.today())
+                  if bool(i["annual"]) == bool(annual)]
+        if issues:
+            self.runner.submit(comic_id, issues[0]["series"], issues, auto=True, smart=False, scheduled=True)
+
     def run_once(self) -> dict:
         """One run now: what it searched. The schedule counts from here."""
         now = self.wall()
@@ -212,3 +219,67 @@ class AutoSearch:
                 if msg != self._failed:
                     self._failed = msg
                     self.feed.add("auto", "Automatic search failed: %s — trying again next time" % msg, level="error")
+
+
+# --- failed downloads ------------------------------------------------------
+import re  # noqa: E402
+
+# what filing says when the downloaded file itself is broken (filing.FilingError's wording)
+_RELEASE = re.compile(r"is damaged|holds no pages|is empty$|holds no comic|can't be opened|is password-protected|"
+                      r"^unpacking .* failed")
+# and when it's our side: these never make a release bad, even beside a release fault
+_OURS = re.compile(r"unrar isn't installed|already in staging|both in staging|no library folder|isn't in the catalogue|"
+                   r"^filing failed|staging folder|errno|permission|disk|recycle|space", re.I)
+RETRIES_A_DAY = 3
+
+
+def release_fault(why: str, from_source: bool = False) -> bool:
+    """Whether a failed download was the release's own fault (so it's never picked again for that issue): the
+    source said it failed (a DC bundle, SAB's verify or unpack, an Easynews transfer), or every reason filing
+    gave is about the file being broken. Our own trouble (unrar missing, staging, disk, Recycle Bin) never is."""
+    if from_source:
+        return True
+    parts = [p.strip() for p in (why or "").split(";") if p.strip()]
+    if not parts or any(_OURS.search(p) for p in parts):
+        return False
+    return all(_RELEASE.search(p) for p in parts)
+
+
+class Retrier:
+    """A download that failed through the release's fault (or stalled): its slot is cleared (the file to the Recycle
+    Bin, the source's entry removed, the row dropped), then the job's next-best result is queued through the gate;
+    with no job, no other result, or a search gone stale, a one-issue scheduled search goes in at once. At most
+    RETRIES_A_DAY a day per issue; after that it waits for its normal turn."""
+
+    def __init__(self, cat, dm, runner, gate, feed=None, wall=time.time, search_again=None):
+        self.cat, self.dm, self.runner, self.gate = cat, dm, runner, gate
+        self.feed = feed or activity.FEED
+        self.wall, self.search_again = wall, search_again
+        self.tries = {}  # (issue_id, local midnight) -> retries today
+
+    def failed(self, item, why, bad=True):
+        iid, annual = item["issue_id"], bool(item.get("annual"))
+        who = "%s #%s" % (item.get("series") or "issue", item.get("number") or iid)
+        if bad:
+            self.cat.record_bad_release(iid, annual, item.get("name") or "", item.get("src") or "", why, self.wall())
+        self.dm.clear_slot(iid)
+        day = (iid, midnight(self.wall()))
+        if self.tries.get(day, 0) >= RETRIES_A_DAY:
+            self.feed.add("auto", "%s: %d retries today already — it waits for its normal turn" % (who, RETRIES_A_DAY))
+            return
+        self.tries[day] = self.tries.get(day, 0) + 1
+        nxt = None
+        if item.get("job_id"):
+            nxt = self.runner.next_result(item["job_id"], iid, self.cat.bad_releases(iid, annual))
+        if nxt is not None:
+            name, hit, iss = nxt
+            res = self.gate.queue_hit(name, hit, dict(iss, result_name=hit.name), "retry")
+            if res.get("ok"):
+                self.feed.add("auto", "%s: %s — trying the next result, %s" % (who, why, hit.name))
+                return
+            if "expired" not in (res.get("error") or "").lower():
+                self.feed.add("auto", "%s: %s — the next result couldn't be queued: %s" % (who, why, res.get("error")))
+                return
+        self.feed.add("auto", "%s: %s — searching for it again" % (who, why))
+        if self.search_again is not None:
+            self.search_again(item["comic_id"], iid, annual)

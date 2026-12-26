@@ -78,6 +78,7 @@ class JobRunner:
         self.held_variants = None  # (comic_id, issue_id, annual) -> lowercased labels of variants already held
         self.autopick = None  # (job_id, rids) -> results, set to DownloadManager.queue once that exists
         self.autogate = None  # the same for scheduled jobs: automatic search's checks (pipeline, daily cap, space)
+        self.bad_names = None  # (issue_id, annual) -> {lowercased release name: why}: releases that failed before
         self.sources = sources or OneSource(DCSource(airdc, gap, collect_wait, sleep=sleep, clock=clock, feed=self.feed))
         self.clock = clock
         self.jobs = {}
@@ -186,6 +187,22 @@ class JobRunner:
                     row = x["rows"].get(rid) or {}
                     return name, hit, dict(x["issue"], result_name=hit.name, variant=row.get("variant"))
         raise KeyError(rid)
+
+    def next_result(self, job_id: str, issue_id: str, bad: dict):
+        """(source name, hit, issue dict) for an issue's best result left once the releases in bad are set aside,
+        the way the pick is chosen; None when there's none, or the job is gone."""
+        with self.lock:
+            j = self.jobs.get(job_id)
+            x = next((x for x in j["issues"] if x["issue"]["issue_id"] == issue_id), None) if j else None
+            if x is None:
+                return None
+            rows = [dict(r, trade=False) for r in x["results"] if r["name"].lower() not in bad and not r.get("bad")
+                    and not r.get("variant") and not r.get("trade_volume") and r["rid"] in x["hits"]]
+            if not rows:
+                return None
+            best = max(rows, key=lambda r: (r["pick"], r["size"] or 0, r["score"]))
+            name, hit = x["hits"][best["rid"]]
+            return name, hit, dict(x["issue"])
 
     def pack_cover(self, job_id: str, rid: str) -> list:
         """The issues of a job (not sibling trades) a pack result holds, in the job's order; KeyError if unknown."""
@@ -333,8 +350,9 @@ class JobRunner:
         """The best non-trade, non-variant result by points, then size, then match score is the one auto-download takes.
         Trades/TPBs are never the pick; a pack is, only when no single file matched."""
         rows = list(rows)
-        singles = [x for x in rows if not x["trade"] and not x["variant"] and not x.get("pack")] or \
-            [x for x in rows if x.get("pack")]
+        ok = [x for x in rows if not x.get("bad")]  # a release that failed before is never the pick
+        singles = [x for x in ok if not x["trade"] and not x["variant"] and not x.get("pack")] or \
+            [x for x in ok if x.get("pack")]
         for x in rows:
             x["best"] = False
         if singles:
@@ -381,6 +399,9 @@ class JobRunner:
                              variant=None if pack else
                              (variants.label(name) or "variant") if variants.is_variant(name, h.size) else None,
                              pack=("#%d-%d" % pack) if pack else None)
+            failed = (self.bad_names(iss["issue_id"], bool(iss.get("annual"))) if self.bad_names else {}).get(h.name.lower())
+            if failed:
+                rows[key].update(bad=True, why=why + ["failed before: %s" % failed])
             hits[h.rid] = (src.name, h)
         if variants_only:  # a variant search: only covers the library doesn't have yet
             held = self._held(iss)

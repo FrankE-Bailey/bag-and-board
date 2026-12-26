@@ -108,7 +108,7 @@ class ApiError(Exception):
 # automatic search settings: (lowest, highest); auto_search is on/off
 AUTO_LIMITS = {"auto_search": (0, 0), "auto_every_hours": (1, 168), "auto_batch": (1, 500),
                "auto_daily_downloads": (0, 1000), "min_free_gb": (0, 100000), "rss_every_minutes": (0, 1440),
-               "rss_digital_only": (0, 0)}
+               "rss_digital_only": (0, 0), "stall_hours": (1, 720)}
 AUTO_BOOLS = ("auto_search", "rss_digital_only")
 
 
@@ -1442,6 +1442,10 @@ def main():
     def can_search():
         return any(s.status() == "ok" for s in srcs.enabled())
     auto = autosearch.AutoSearch(cat, runner, annuals_on=cfg.annuals_on, can_search=can_search)
+    # a download that fails through the release's fault, or stalls, is set aside and the next result tried
+    runner.bad_names = cat.bad_releases
+    dl.on_failed = autosearch.Retrier(cat, dl, runner, gate, search_again=auto.search_one).failed
+    dl.stall_for = lambda: float(autosearch.setting(cat, "stall_hours")) * 3600
     runner.held_variants = lambda cid, iid, annual: variants.held_labels(lib.variants(cid), iid, annual)
     runner.start()
     dl.start()

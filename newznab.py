@@ -252,6 +252,15 @@ class UsenetSource:
     def release(self, handle):
         pass
 
+    def forget(self, folder):
+        """Remove SAB's jobs for folder (a failed or stalled download)."""
+        want = folder.rstrip("\\/")
+        for nzo, f in list(self.jobs.items()):
+            if f == want:
+                self.sab.remove(nzo)
+                self.jobs.pop(nzo, None)
+                self.done.pop(nzo, None)
+
     def newest(self, limit=100):
         """The indexers' newest comics, for the RSS watch."""
         return self.searcher.newest(limit)
