@@ -11,6 +11,7 @@ import sqlite3
 import threading
 import time
 
+import bundles as bundle_ranges
 import comicvine
 import credits
 import cvdb
@@ -29,8 +30,11 @@ _DATE = re.compile(r"\d{4}-\d{2}-\d{2}$")
 _CANDIDATE = "(location is null or location = '' or status = 'Wanted') and status not in (?, ?)"
 # once the library index has run, "have" means a matched file that isn't a variant is on disk (the issues table
 # is named, not aliased, wherever this is used)
-_ON_DISK = ("exists (select 1 from files f where f.comic_id = issues.comic_id "
-            "and f.issue_id = issues.issue_id and f.annual = issues.annual and f.variant is null)")
+# ... or a bundle on disk covers it (a file holding several issues)
+_ON_DISK = ("(exists (select 1 from files f where f.comic_id = issues.comic_id "
+            "and f.issue_id = issues.issue_id and f.annual = issues.annual and f.variant is null) "
+            "or exists (select 1 from bundles b join files f on f.key = b.key and f.variant is null "
+            "where b.comic_id = issues.comic_id and b.issue_id = issues.issue_id and b.annual = issues.annual))")
 _CANDIDATE_DISK = "status not in (?, ?) and not " + _ON_DISK
 MISSING_FILE = "Missing file"  # recorded as Downloaded, but no file for it is on disk
 WANTED = ("Wanted", "Snatched", MISSING_FILE)  # Snatched with no file: the grab never arrived, so still wanted
@@ -108,8 +112,7 @@ class Catalogue:
                     raise CatalogueError("No issue %s in this series" % iid)
                 old, loc, name, num = r
                 if indexed:
-                    has = c.execute("select 1 from files where comic_id = ? and issue_id = ? and annual = ? "
-                                    "and variant is null", (comic_id, iid, a)).fetchone() is not None
+                    has = _has_file(c, comic_id, iid, a)
                 else:
                     has = _recorded_have(old, loc)
                 if has or _meaning(old) == status:
@@ -585,8 +588,7 @@ class Catalogue:
                 have = wanted = 0
                 for iid, status, loc, vol in c.execute("select issue_id, status, location, trade_volume from issues "
                                                        "where comic_id = ? and annual = 0", (t["comic_id"],)).fetchall():
-                    on_disk = c.execute("select 1 from files where comic_id = ? and issue_id = ? and annual = 0 "
-                                        "and variant is null", (t["comic_id"], iid)).fetchone() is not None
+                    on_disk = _has_file(c, t["comic_id"], iid, 0)
                     got = on_disk or (not from_disk and _recorded_have(status, loc))
                     have += got
                     wanted += (not got) and _meaning(status) == "Wanted"
@@ -663,6 +665,39 @@ class Catalogue:
                        trade_volume=tvol)
             return _with_shape(out, _shape(c, comic_id))
         return self._read(q)
+
+    # ---------- bundles: one file, several issues ----------
+
+    def set_bundle(self, key: str, spec: str) -> dict:
+        """Record that the file holds the issues in spec ("1-4, 6": numbers of its own series, not annuals), or
+        nothing more than its own issue when spec is empty. KeyError for an unknown or unmatched file, ValueError
+        for a range that can't be read or names no issue of the series."""
+        spans = bundle_ranges.parse(spec)
+
+        def q(c):
+            f = c.execute("select comic_id, issue_id, annual from files where key = ? and issue_id is not null "
+                          "and variant is null", (key,)).fetchone()
+            if f is None:
+                raise KeyError(key)
+            cid, own, own_annual = f
+            got = [(iid, num) for iid, num in c.execute(
+                "select issue_id, number from issues where comic_id = ? and annual = 0 order by int_number, rowid",
+                (cid,)) if bundle_ranges.covers(spans, num)]
+            if spans and not got:
+                raise ValueError("The series has no issue %s" % spec.strip())
+            c.execute("delete from bundles where key = ?", (key,))
+            c.execute("delete from bundle_specs where key = ?", (key,))
+            if spans:
+                c.executemany("insert into bundles (key, comic_id, issue_id, annual) values (?, ?, ?, 0)",
+                              [(key, cid, iid) for iid, _ in got if not (iid == own and not own_annual)])
+                c.execute("insert into bundle_specs (key, spec) values (?, ?)", (key, spec.strip()))
+            return {"covers": [str(n) for _, n in got], "spec": spec.strip() if spans else ""}
+        return self._write(q)
+
+    def bundle_of(self, key: str):
+        """The range a file was given as a bundle, or None."""
+        r = self._read(lambda c: c.execute("select spec from bundle_specs where key = ?", (key,)).fetchone())
+        return r[0] if r else None
 
     def record_searches(self, comic_id: str, outcomes, now: float):
         """[(issue_id, annual, found)] from one finished search."""
@@ -1080,7 +1115,22 @@ def _files_by_issue(c, comic_id):
         else:
             e[0].append(dict(path=path, kind=kind, height=height, grp=grp,
                              tags=json.loads(tags) if tags else [], size=size, key=key))
+    for cid, iid, a, path, kind, height, grp, tags, size, key in c.execute(
+            "select b.comic_id, b.issue_id, b.annual, f.path, f.kind, f.height, f.grp, f.tags, f.size, f.key "
+            "from bundles b join files f on f.key = b.key and f.variant is null"
+            + ("" if comic_id is None else " where b.comic_id = ?"), args):
+        e = out.setdefault((cid, iid, a), ([], 0))
+        e[0].append(dict(path=path, kind=kind, height=height, grp=grp, tags=json.loads(tags) if tags else [],
+                         size=size, key=key, bundle=True))
     return out
+
+
+def _has_file(c, comic_id, issue_id, annual) -> bool:
+    """A matched file that isn't a variant is on disk for the issue, its own or a bundle's."""
+    return c.execute("select 1 from files where comic_id = ? and issue_id = ? and annual = ? and variant is null "
+                     "union all select 1 from bundles b join files f on f.key = b.key and f.variant is null "
+                     "where b.comic_id = ? and b.issue_id = ? and b.annual = ? limit 1",
+                     (comic_id, issue_id, annual) * 2).fetchone() is not None
 
 
 def _best(files):

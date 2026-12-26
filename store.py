@@ -167,6 +167,14 @@ MIGRATIONS = [
     create table page_counts (key text primary key, size integer not null, mtime integer not null,
                               pages integer not null);
     """,
+    # 19: bundles — a file that holds several issues (a release group's own collection): the range it was given,
+    # and each issue it covers besides the one it's matched to.
+    """
+    create table bundle_specs (key text primary key, spec text not null);
+    create table bundles (key text not null, comic_id text not null, issue_id text not null, annual integer not null,
+                          primary key (key, comic_id, issue_id, annual));
+    create index bundles_by_issue on bundles(comic_id, issue_id, annual);
+    """,
 ]
 
 

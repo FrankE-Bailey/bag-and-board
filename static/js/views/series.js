@@ -72,7 +72,7 @@ export function render(root, params) {
         el("div", {class: "acts-inline small"},
           ...(() => {
             const c = continueIssue(V.issues, V.reading || {});
-            return c ? [el("a", {class: "button primary", href: href("read", {key: c.best.key}),
+            return c ? [el("a", {class: "button primary", href: href("read", {key: c.best.key, issue: c.issue_id}),
               text: "Continue reading: " + fieldValue(c, "number"), title: "Open the reader where you left off"})] : [];
           })(),
           editBtn({text: d.paused ? "Resume" : "Pause", title: d.paused ? "Put this series back in Wanted and searches" : "Take this series out of Wanted and searches",
@@ -97,7 +97,7 @@ export function render(root, params) {
     const out = [];
     const st = (V.reading || {})[readKey(i)];
     if (isHad(i) && i.best && i.best.key) {
-      out.push(el("a", {class: "button primary", href: href("read", {key: i.best.key}), text: readLabel(st),
+      out.push(el("a", {class: "button primary", href: href("read", {key: i.best.key, issue: i.issue_id}), text: readLabel(st),
                         onclick: (e) => e.stopPropagation()}));
     }
     if (isHad(i) && i.best && !compact) {
@@ -108,6 +108,11 @@ export function render(root, params) {
     if (searchable(i) && !(V.detail && V.detail.paused)) {
       out.push(el("a", {class: "button primary", href: href("wanted", {series: i.comic_id, issues: i.issue_id}), text: "Search",
                         onclick: (e) => e.stopPropagation()}));
+    }
+    if (isHad(i) && i.best && i.best.key && !compact) {
+      out.push(el("button", {type: "button", text: i.best.bundle ? "Bundle…" : "Covers issues…",
+        title: "This file holds several issues (a release group's own collection): say which, and they count as had",
+        onclick: (e) => { e.stopPropagation(); editBundle(i.best.key); }}));
     }
     if (isHad(i) && i.best && !compact) {
       const done = !!(st && st.finished);
@@ -239,6 +244,19 @@ export function render(root, params) {
     dlg.addEventListener("close", () => dlg.remove());
     document.body.append(dlg);
     dlg.showModal();
+  }
+  // a file holding several issues: which ones it covers ("1-4"), so they count as had; the file isn't touched
+  async function editBundle(key) {
+    let b;
+    try { b = await api("/api/read/bundle?key=" + encodeURIComponent(key)); } catch (e) { return notice(e.message); }
+    const hint = b.suggest && !b.spec ? "\n\nIts pages look like issues " + b.suggest + "." : "";
+    const spec = prompt("Which issues does " + b.label + "'s file hold? A range like 1-4, or 1-4, 6. Leave it empty for just its own issue." + hint,
+      b.spec || b.suggest || "");
+    if (spec === null) return;
+    let r;
+    try { r = await api("/api/read/bundle", {key, spec}); } catch (e) { return notice(e.message); }
+    notice(r.covers.length ? "It now counts for #" + r.covers.join(", #") : "It counts for its own issue only");
+    reload();
   }
   async function markRead(i, read) {
     try {
@@ -392,6 +410,7 @@ export function render(root, params) {
     const row = el("div", {class: "badges"});
     const st = (V.reading || {})[readKey(i)];
     if (st && st.finished) row.append(el("span", {class: "badge read", text: "Read"}));
+    if (i.best && i.best.bundle) row.append(el("span", {class: "badge", text: "In bundle", title: "Held in a file with other issues: " + i.best.path}));
     for (const b of badges(i)) {
       row.append(b.variants
         ? el("a", {class: "badge " + b.cls, text: b.text, title: "See this issue's variant covers",

@@ -77,6 +77,19 @@ class Shelf:
         got = self._best(self._q(self._SELECT + " and f.comic_id = ? and f.issue_id = ? and f.annual = ?",
                                  (str(comic_id), str(issue_id), 1 if annual else 0)))
         return got[0] if got else None
+    def bundle_issues(self, key) -> list:
+        """The issues a bundle file holds (its own and those it was marked as covering), in issue order, each
+        {issue_id, annual, number, label}; [] when the file isn't a bundle."""
+        rows = self._q("select i.issue_id, i.annual, i.number, i.int_number, s.name from bundles b "
+                       "join issues i on i.comic_id = b.comic_id and i.issue_id = b.issue_id and i.annual = b.annual "
+                       "join series s on s.comic_id = b.comic_id where b.key = ? "
+                       "union select i.issue_id, i.annual, i.number, i.int_number, s.name from files f "
+                       "join issues i on i.comic_id = f.comic_id and i.issue_id = f.issue_id and i.annual = f.annual "
+                       "join series s on s.comic_id = f.comic_id "
+                       "where f.key = ? and exists (select 1 from bundles b where b.key = f.key)", (key, key))
+        rows.sort(key=lambda r: (r[1], r[3] if r[3] is not None else 1e12, _natural(r[2])))
+        return [{"issue_id": r[0], "annual": bool(r[1]), "number": r[2],
+                 "label": "%s%s #%s" % (r[4], " Annual" if r[1] else "", r[2])} for r in rows]
 
     def next_in_series(self, key):
         """The next issue of the same series (issues, then annuals) that has a file, from any copy of this one."""

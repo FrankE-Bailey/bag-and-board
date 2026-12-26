@@ -257,8 +257,30 @@ class Books:
             raise ReadError(404, "That file isn't there any more")
         return b
 
-    def book(self, key) -> dict:
+    def _part(self, key, issue=None):
+        """(file, the issue read, first page, end page): a bundle reads one of its issues at a time, its chapter's
+        pages where the chapters show them, else the whole file; any other file is its own issue, whole."""
+        import bundles
         b = self._book(key)
+        n = len(self.reader.pages(b["path"]))
+        held = self.shelf.bundle_issues(key) if hasattr(self.shelf, "bundle_issues") else []
+        if not held:
+            if issue not in (None, "", b["issue_id"]):
+                raise ReadError(404, "That file doesn't hold that issue")
+            return b, {"issue_id": b["issue_id"], "annual": b["annual"], "label": b["label"]}, 0, n, None
+        want = issue or b["issue_id"]
+        at = next((k for k, h in enumerate(held) if h["issue_id"] == want), None)
+        if at is None:
+            raise ReadError(404, "That file doesn't hold that issue")
+        ranges = bundles.parts(self.reader.pages(b["path"]), [h["number"] for h in held])
+        start, end = ranges[at] if ranges else (0, n)
+        nxt = held[at + 1] if at + 1 < len(held) else None
+        return b, dict(held[at], next=nxt), start, end, held
+
+    def book(self, key, issue=None) -> dict:
+        b, part, start, end, held = self._part(key, issue)
+        if held is not None:
+            return self._bundle_book(b, part, start, end, held)
         nxt = self.shelf.next_in_series(key)
         lists = []
         if self.lists is not None and not b["annual"]:
@@ -272,12 +294,33 @@ class Books:
                 "state": self.state.get(b["comic_id"], b["issue_id"], b["annual"]),
                 "next_series": {"key": nxt["key"], "label": nxt["label"]} if nxt else None, "next_lists": lists}
 
-    def page(self, key, n):
-        return self.reader.page(self._book(key)["path"], n)
+    def _bundle_book(self, b, part, start, end, held) -> dict:
+        if part["next"] is not None:
+            nxt = {"key": b["key"], "issue": part["next"]["issue_id"], "label": part["next"]["label"]}
+        else:  # after the bundle: the series' next issue with a file that the bundle doesn't hold
+            inside = {(h["issue_id"], h["annual"]) for h in held}
+            items = self.shelf.series_issues(b["comic_id"])
+            at = next((k for k, f in enumerate(items) if f["key"] == b["key"]
+                       or (f["issue_id"], bool(f["annual"])) == (b["issue_id"], bool(b["annual"]))), None)
+            later = [f for f in items[at + 1:] if (f["issue_id"], bool(f["annual"])) not in inside] if at is not None else []
+            nxt = {"key": later[0]["key"], "label": later[0]["label"]} if later else None
+        return {"key": b["key"], "label": part["label"], "comic_id": b["comic_id"], "issue_id": part["issue_id"],
+                "annual": part["annual"], "pages": end - start, "part": [start, end],
+                "state": self.state.get(b["comic_id"], part["issue_id"], part["annual"]),
+                "next_series": nxt, "next_lists": []}
+
+    def page(self, key, n, issue=None):
+        """Page n (from 0) of the file, or with issue, of that issue's pages in a bundle."""
+        if issue in (None, ""):
+            return self.reader.page(self._book(key)["path"], n)
+        b, _, start, end, _ = self._part(key, issue)
+        if not isinstance(n, int) or not 0 <= n < end - start:
+            raise ReadError(404, "There's no page %s" % n)
+        return self.reader.page(b["path"], start + n)
 
     def path(self, key) -> str:
         return self._book(key)["path"]
 
-    def position(self, key, page) -> dict:
-        b = self._book(key)
-        return self.state.save(b["comic_id"], b["issue_id"], b["annual"], page, len(self.reader.pages(b["path"])))
+    def position(self, key, page, issue=None) -> dict:
+        b, part, start, end, _ = self._part(key, issue)
+        return self.state.save(b["comic_id"], part["issue_id"], part["annual"], page, end - start)

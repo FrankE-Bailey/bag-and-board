@@ -1357,6 +1357,49 @@ class TestReaderRoutes(unittest.TestCase):
         self.assertEqual((st, [(x["kind"], x["key"]) for x in b["continue"]]), (200, [("series", "k2")]))
         self.assertEqual([(x["series"], x["count"]) for x in b["recent"]], [("Series A", 2)])  # one card per series
 
+    def test_bundle(self):
+        self.start()
+        st, b = self.call("/api/read/bundle?key=k1")
+        self.assertEqual((st, b["spec"], b["suggest"], b["label"]), (200, None, None, "Series A #1"))
+        st, b = self.call("/api/read/bundle", {"key": "k1", "spec": "1-4"})
+        self.assertEqual((st, b["covers"]), (200, ["1", "2", "3", "4"]))
+        self.assertEqual(self.call("/api/read/bundle?key=k1")[1]["spec"], "1-4")
+        self.assertEqual(self.call("/api/read/bundle", {"key": "k1", "spec": "x"})[0], 400)
+        self.assertEqual(self.call("/api/read/bundle", {"key": "k1", "spec": "40-50"})[0], 400)
+        self.assertEqual(self.call("/api/read/bundle", {"key": "nope", "spec": "1-2"})[0], 404)
+        self.assertEqual(self.call("/api/read/bundle", {"key": "k1", "spec": ""})[1]["covers"], [])
+
+    def test_reading_an_issue_inside_a_bundle(self):
+        import zipfile
+        from tests.test_library import jpeg
+        self.start()
+        book3 = os.path.join(self.tmp.name, "Series A 003-005.cbz")
+        with zipfile.ZipFile(book3, "w") as z:
+            for n, name in enumerate(["c003 p1", "c003 p2", "c004 p1", "c004 p2", "c005 p1"], 1):
+                z.writestr(name + ".jpg", jpeg(n, n))
+        c = sqlite3.connect(self.cat.path)
+        with c:
+            c.execute("insert into files (key, path, size, mtime, height, comic_id, issue_id, annual, kind, seen_at) "
+                      "values ('k3', ?, 1, 1, 3000, 'A', 'a3', 0, 'digital', 2.0)", (book3,))
+        c.close()
+        self.cat.set_bundle("k3", "3-5")
+        st, b = self.call("/api/read/book?key=k3&issue=a4")
+        self.assertEqual((st, b["label"], b["issue_id"], b["pages"], b["part"]), (200, "Series A #4", "a4", 2, [2, 4]))
+        self.assertEqual((b["next_series"]["key"], b["next_series"]["issue"], b["next_series"]["label"]),
+                         ("k3", "a5", "Series A #5"))
+        self.assertEqual(self.raw("/api/read/page?key=k3&issue=a4&n=0")[2], jpeg(3, 3))  # c004's first page
+        self.assertEqual(self.call("/api/read/page?key=k3&issue=a4&n=2")[0], 404)  # past #4's last page
+        st, r = self.call("/api/read/position", {"key": "k3", "issue": "a4", "page": 1})
+        self.assertEqual((st, r["finished"]), (200, True))
+        reading = self.call("/api/read/series/A")[1]["reading"]
+        self.assertTrue(reading["a4:0"]["finished"])
+        self.assertNotIn("a3:0", reading)
+        st, b = self.call("/api/read/book?key=k3")  # its own issue, #3
+        self.assertEqual((b["issue_id"], b["pages"]), ("a3", 2))
+        self.assertIsNone(self.call("/api/read/book?key=k3&issue=a5")[1]["next_series"])  # the last part
+        self.assertEqual(self.call("/api/read/book?key=k3&issue=a1")[0], 404)  # not in the bundle
+        self.assertEqual(self.call("/api/read/book?key=k1&issue=a2")[0], 404)  # not a bundle
+
     def test_opds(self):
         import xml.etree.ElementTree as ET
         from tests.test_library import jpeg
