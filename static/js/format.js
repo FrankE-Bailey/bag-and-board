@@ -37,3 +37,11 @@ export function cancelledLine(j) {
   return j.stopped ? "You stopped this search after " + (p.done || 0) + " of " + p.total + " issue" + (p.total === 1 ? "" : "s") + "."
     : "This search was replaced by a newer one.";
 }
+
+// a file name from its issue number on ("Batman 149 (1962).cbr" → "149 (1962).cbr"), for places that already show the series
+export function fromIssue(name, number) {
+  const n = String(number || "").replace(/^0+(?=\d)/, "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  if (!n) return name;
+  const m = new RegExp("\\s((?:annual\\s+)?0*" + n + ")(?=[\\s.(]|$)", "i").exec(name);
+  return m ? name.slice(m.index + 1) : name;
+}

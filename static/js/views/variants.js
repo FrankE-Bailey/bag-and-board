@@ -1,7 +1,7 @@
 // One issue's variant covers: its own cover first, then every variant file the library has tied to it.
 import {el, api, notice} from "../core.js";
 import {href} from "../route.js";
-import {size} from "../format.js";
+import {size, fromIssue} from "../format.js";
 import {baseName} from "../work.js";
 
 const open = async (path) => { try { await api("/api/open", {path}); } catch (e) { notice(e.message); } };
@@ -24,12 +24,13 @@ export function render(root, params) {
       el("strong", {text: " " + name + " " + num}),
       el("span", {class: "muted small", text: " · " + mine.length + " variant cover" + (mine.length === 1 ? "" : "s")}));
     const cards = [];
+    const short = (path) => issue ? fromIssue(baseName(path), issue.number) : baseName(path);
     const issueSrc = (sz) => "/api/cover/issue/" + encodeURIComponent(id) + "/" + encodeURIComponent(iid) +
       "?annual=" + (annual ? 1 : 0) + "&size=" + sz;
-    cards.push({src: issueSrc, title: "Main cover", sub: issue && issue.best ? baseName(issue.best.path) : "", path: issue && issue.best ? issue.best.path : null});
+    cards.push({src: issueSrc, title: "Main cover", sub: issue && issue.best ? short(issue.best.path) : "", path: issue && issue.best ? issue.best.path : null});
     for (const f of mine) {
       const src = (sz) => "/api/cover/file?key=" + encodeURIComponent(f.key) + "&size=" + sz;
-      cards.push({src, title: f.label && f.label !== "variant" ? f.label : "Variant", sub: baseName(f.path) + (f.size ? " · " + size(f.size) : ""), path: f.path});
+      cards.push({src, title: f.label && f.label !== "variant" ? f.label : "Variant", sub: short(f.path) + (f.size ? " · " + size(f.size) : ""), path: f.path});
     }
     if (!mine.length) {
       body.replaceChildren(card(cards[0], 0), el("div", {class: "empty", text: "No variant covers of this issue in the library."}));

@@ -42,3 +42,14 @@ test("what a search found, in plain words", async () => {
   assert.equal(cancelledLine({stopped: true, progress: {done: 1, total: 1}}), "You stopped this search after 1 of 1 issue.");
   assert.equal(cancelledLine({stopped: false, progress: {}}), "This search was replaced by a newer one.");
 });
+
+test("fromIssue drops the series name before the issue number", async () => {
+  const {fromIssue} = await import("../../static/js/format.js");
+  assert.equal(fromIssue("DC-Marvel Batman-Deadpool 001 (2026) (Blue Blank Variant) (Digital).cbz", "1"),
+    "001 (2026) (Blue Blank Variant) (Digital).cbz");
+  assert.equal(fromIssue("2000 AD 2000 (2016).cbr", "2000"), "2000 (2016).cbr");
+  assert.equal(fromIssue("Spawn Annual 001 (2009).cbz", "1"), "Annual 001 (2009).cbz");
+  assert.equal(fromIssue("Hellboy 1.5 (2021).cbz", "1.5"), "1.5 (2021).cbz");
+  assert.equal(fromIssue("odd name.cbz", "3"), "odd name.cbz");
+  assert.equal(fromIssue("Batman 149.cbr", "149"), "149.cbr");
+});
