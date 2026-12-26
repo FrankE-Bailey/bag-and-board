@@ -47,7 +47,7 @@ class Feed:
     def __init__(self):
         self.lines = []
 
-    def add(self, src, msg, detail=None, poll=False, level="info"):
+    def add(self, src, msg, detail=None, poll=False, level="info", event=None):
         self.lines.append(msg)
 
 

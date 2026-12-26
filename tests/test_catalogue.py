@@ -433,6 +433,7 @@ class TestRefresh(CatalogueCase):
         st = r.status()
         self.assertEqual((st["cv"], st["cv_added"], st["series"], st["issues"]), ("ok", 1, 2, 11))
         self.assertTrue(any("1 new issue for Series A (2020)" in m for m in self.msgs()))
+        self.assertIn("new_issues", [e["event"] for e in self.feed.since(0)])
 
     def test_busy_ends_the_pass(self):
         cv = FakeCV(fail={"A": comicvine.ComicVineBusy("budget")})

@@ -236,7 +236,8 @@ class DownloadManager:
                         was = item["state"]
                         item.update(state=b.state, progress=b.progress, error=b.error)
                     if was != b.state:
-                        self._said(item, "%s%s" % (b.state, ": " + b.error if b.error else ""))
+                        self._said(item, "%s%s" % (b.state, ": " + b.error if b.error else ""),
+                                   event="failed" if b.state == "failed" else None)
                     if b.state == "failed":
                         with self.lock:
                             item.pop("pack", None)
@@ -447,7 +448,8 @@ class DownloadManager:
                     was = item["state"]
                     item.update(state=b.state, progress=b.progress, error=b.error)
                 if was != b.state:
-                    self._said(item, "%s%s" % (b.state, ": " + b.error if b.error else ""))
+                    self._said(item, "%s%s" % (b.state, ": " + b.error if b.error else ""),
+                                   event="failed" if b.state == "failed" else None)
             elif self._staged(sub):
                 with self.lock:
                     was = item["state"]
@@ -473,27 +475,28 @@ class DownloadManager:
                     self._progress_errors[src.name] = msg
                     log.info("%s progress skipped: %s", src.name, msg)
                     self.feed.add("download", "Couldn't read %s's downloads: %s" % (LABELS.get(src.name, src.name), msg),
-                                  level="error")
+                                  level="error", event="source_down:" + src.name)
                 continue
             if self._progress_errors.pop(src.name, None) is not None:
-                self.feed.add("download", "%s's downloads can be read again" % LABELS.get(src.name, src.name))
+                self.feed.add("download", "%s's downloads can be read again" % LABELS.get(src.name, src.name),
+                              event="source_up:" + src.name)
             per[src.name] = got
             for folder, p in got.items():
                 if folder not in out or (p.state in ACTIVE and out[folder].state not in ACTIVE):
                     out[folder] = p
         return per, out
 
-    def _said(self, item, what, level="info"):
+    def _said(self, item, what, level="info", event=None):
         item["since"] = self.wall()  # every change to a row is said, so this is when it last changed
         who = ("%s #%s" % (item["series"], item["number"])) if item["series"] else "issue %s" % item["issue_id"]
-        self.feed.add("download", "%s: %s" % (who, what), level=level)
+        self.feed.add("download", "%s: %s" % (who, what), level=level, event=event)
 
     def _fail(self, item, why, filed=None):
         with self.lock:
             item.update(state="failed", error=why, msg=None)
             if filed is not None:
                 item["filed"] = filed  # nothing more for the watcher to do with it
-        self._said(item, why, "error")
+        self._said(item, why, "error", event="failed")
 
     def _clear_done(self):
         """Drop rows filed more than keep_done ago, once the file has left staging."""

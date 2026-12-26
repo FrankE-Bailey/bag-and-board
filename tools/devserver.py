@@ -197,7 +197,7 @@ def main():
     dst = sqlite3.connect(copy)
     src.backup(dst)
     # the real source settings hold passwords and keys: never carry them into a scratch copy
-    dst.execute("delete from meta where key in ('setting:sources', 'setting:comicvine_key')")
+    dst.execute("delete from meta where key in ('setting:sources', 'setting:comicvine_key', 'setting:notifications')")
     # the live filing history points at real library files: an Undo in the dev server must never move them
     dst.execute("delete from journal")
     dst.execute("delete from journal_batches")

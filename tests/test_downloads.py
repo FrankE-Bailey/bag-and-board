@@ -161,6 +161,7 @@ class TestDownloads(unittest.TestCase):
         item = self.dm.items()[0]
         self.assertEqual((item["state"], item["error"]), ("failed", "Disk full"))
         self.assertEqual(self.filer.calls, [])
+        self.assertTrue(any(e["event"] == "failed" and "Disk full" in e["msg"] for e in self.dm.feed.since(0)))
 
     def test_orphan_staging_processed_on_start(self):
         os.makedirs(self.sub("aa1"))
@@ -342,6 +343,7 @@ class TestDownloadsFromSources(unittest.TestCase):
         self.assertEqual((item["state"], item["progress"]), ("downloading", 0.5))
         said = [e for e in self.feed.since(0) if "Easynews didn't answer" in e["msg"]]
         self.assertEqual(len(said), 1)  # once per change, not every pass
+        self.assertEqual(said[0]["event"], "source_down:easynews")  # notifications say it after an hour
 
     def test_row_shows_source(self):
         self.dm.queue("j1", ["easynews:h1"])

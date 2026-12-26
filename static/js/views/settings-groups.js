@@ -8,6 +8,7 @@ import {statusLines} from "../explore.js";
 import {href} from "../route.js";
 import {lines} from "../settings-model.js";
 import {summaryLines} from "../mylar.js";
+import {PROVIDERS as NOTIFY_PROVIDERS, EVENTS as NOTIFY_EVENTS, takeNotify, notifyBody} from "../notify-model.js";
 
 const clone = (x) => JSON.parse(JSON.stringify(x));
 
@@ -350,6 +351,56 @@ export function display(ctx) {
 }
 
 /* ---------- 6. Backups ---------- */
+/* ---------- Notifications (kept by /api/settings/notifications) ---------- */
+export function takeNotifications(ctx, raw) {
+  ctx.NOT = {raw, draft: takeNotify(raw)};
+  ctx.NOT.saved = JSON.stringify(notifyBody(ctx.NOT.draft));
+}
+export const notificationsBody = (ctx) => notifyBody(ctx.NOT.draft);
+
+function notifyCard(ctx, p) {
+  const q = ctx.NOT.draft.providers[p.id];
+  const out = el("span", {class: "small muted"});
+  const test = el("button", {type: "button", text: "Send test", title: "Sends with the saved settings: save first"});
+  test.onclick = async () => {
+    test.disabled = true; out.textContent = "sending…"; out.className = "small muted";
+    try { await api("/api/notifications/" + p.id + "/test", {}); out.textContent = "sent"; out.className = "small ok"; }
+    catch (e) { out.textContent = e.message; out.className = "small bad"; }
+    test.disabled = false;
+  };
+  const fields = p.fields.map((f) => {
+    if (f.secret) return field(f.label, secret(ctx, p.label + " " + f.label, q.secrets[f.id]));
+    if (f.choices) {
+      const s = el("select", {"aria-label": p.label + " " + f.label},
+        ...f.choices.map((c) => el("option", {value: c, text: c, selected: q.values[f.id] === c})));
+      s.addEventListener("change", () => { q.values[f.id] = s.value; ctx.changed(); });
+      return field(f.label, s);
+    }
+    return textInput(ctx, f.label, String(q.values[f.id] ?? ""), (v) => { q.values[f.id] = f.id === "port" ? (v.trim() === "" ? "" : Number(v) || v) : v; },
+      "text", f.id === "server" || f.id === "to" || f.id === "host" ? "wide" : "");
+  });
+  return card([p.label],
+    null,
+    checkbox(ctx, q.enabled, (v) => { q.enabled = v; ctx.draw(); }, "Send notifications with " + p.label),
+    ...(q.enabled ? [
+      el("div", {class: "notify-fields"}, ...fields),
+      el("div", {class: "small muted", text: "Send when:"}),
+      ...NOTIFY_EVENTS.map((e) => checkbox(ctx, q.events.includes(e.id), (v) => {
+        q.events = v ? [...q.events, e.id] : q.events.filter((x) => x !== e.id);
+      }, e.label)),
+      el("div", {class: "acts"}, test, out)] : []));
+}
+
+export function notifications(ctx) {
+  if (!ctx.NOT) return [el("div", {class: "muted", text: "Notifications aren't available."})];
+  const d = ctx.NOT.draft;
+  return [
+    card("How often", "Each message as it happens, or one round-up a day.",
+      checkbox(ctx, d.digest, (v) => { d.digest = v; }, "One daily digest at 08:00 instead (a source down still comes at once)")),
+    ...NOTIFY_PROVIDERS.map((p) => notifyCard(ctx, p)),
+  ];
+}
+
 export function backups(ctx) {
   const D = ctx.D;
   const state = el("div", {class: "small muted", text: "…"});

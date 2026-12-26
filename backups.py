@@ -123,7 +123,7 @@ class Scheduler:
             except (OSError, sqlite3.Error, BackupError) as e:
                 msg = "Backup failed: %s" % e
                 if msg != self.last_error:
-                    self.feed.add("backup", msg, level="error")
+                    self.feed.add("backup", msg, level="error", event="backup_failed")
                 self.last_error = msg
                 return None
             self.last_error = None

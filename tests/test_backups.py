@@ -78,6 +78,16 @@ class TestBackups(unittest.TestCase):
         s.run_once()  # not due again
         self.assertEqual(len(os.listdir(self.folder)), 1)
 
+    def test_a_failed_backup_is_an_event(self):
+        feed = Activity()
+        os.makedirs(self.folder, exist_ok=True)
+        blocked = os.path.join(self.folder, "not-a-folder")
+        with open(blocked, "w") as f:
+            f.write("x")
+        s = backups.Scheduler(self.db, lambda: blocked, feed, clock=lambda: D(2026, 12, 24, 9, 5))
+        s.run_once()
+        self.assertEqual([e["event"] for e in feed.since(0) if e["level"] == "error"], ["backup_failed"])
+
     def test_newest(self):
         self.assertIsNone(backups.newest(self.folder))
         backups.backup_now(self.db, self.folder, D(2026, 12, 24, 9, 5))

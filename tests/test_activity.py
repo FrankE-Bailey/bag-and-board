@@ -19,7 +19,7 @@ class TestActivity(unittest.TestCase):
         self.assertEqual([e["msg"] for e in a.since(4)], ["m4"])
         self.assertEqual(a.since(5), [])
         e = got[0]
-        self.assertEqual(set(e), {"seq", "t", "src", "msg", "detail", "poll", "level"})
+        self.assertEqual(set(e), {"seq", "t", "src", "msg", "detail", "poll", "level", "event"})
 
 
 class TestAirDCLogged(unittest.TestCase):

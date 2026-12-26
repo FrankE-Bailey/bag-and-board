@@ -45,13 +45,26 @@ class Activity:
         self._items = collections.deque(maxlen=maxlen)
         self._seq = 0
         self._lock = threading.Lock()
+        self._listeners = []
 
-    def add(self, src: str, msg: str, detail=None, poll: bool = False, level: str = "info") -> int:
+    def listen(self, fn):
+        """fn(entry) after each entry is added (notifications); a listener that fails is ignored."""
+        self._listeners.append(fn)
+
+    def add(self, src: str, msg: str, detail=None, poll: bool = False, level: str = "info", event=None) -> int:
+        """event names what happened for notifications: filed, failed, new_issues, backup_failed,
+        source_down:<source> or source_up:<source>."""
         with self._lock:
             self._seq += 1
-            self._items.append(dict(seq=self._seq, t=time.time(), src=src, msg=msg,
-                                    detail=list(detail or []), poll=poll, level=level))
+            entry = dict(seq=self._seq, t=time.time(), src=src, msg=msg, detail=list(detail or []), poll=poll,
+                         level=level, event=event)
+            self._items.append(entry)
             seq = self._seq
+        for fn in list(self._listeners):
+            try:
+                fn(dict(entry, detail=list(entry["detail"])))
+            except Exception:  # noqa: BLE001 - a notification problem never stops the app saying things
+                log.exception("activity listener failed")
         # the pane only keeps the last few hundred entries (mostly polling): keep everything else in the log file
         if not poll:
             if level == "error":

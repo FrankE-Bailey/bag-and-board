@@ -283,8 +283,8 @@ class Filer:
         from downloads import recycle  # late: downloads imports this module
         return recycle(path)
 
-    def _say(self, what, msg, level="info"):
-        self.feed.add("download", "%s: %s" % (what, msg), level=level)
+    def _say(self, what, msg, level="info", event=None):
+        self.feed.add("download", "%s: %s" % (what, msg), level=level, event=event)
 
     def _where(self, folder):
         for root in self.lib.roots_now():
@@ -336,7 +336,7 @@ class Filer:
                     held.append(str(e))
                     continue
                 (filed if state == "filed" else binned).append((msg, target))
-                self._say(what, msg)
+                self._say(what, msg, event="filed" if state == "filed" else None)
             if held:
                 out = self._hold(sub, what, held)
                 out.paths = [t for _, t in filed]
@@ -354,7 +354,7 @@ class Filer:
                 f.write(why)
         except OSError as e:
             log.warning("couldn't write the hold mark in %s: %s", sub, e)
-        self._say(what, "held in staging: %s" % why, "error")
+        self._say(what, "held in staging: %s" % why, "error", event="failed")
         return Outcome("held", why, [])
 
     def _tidy(self, sub):

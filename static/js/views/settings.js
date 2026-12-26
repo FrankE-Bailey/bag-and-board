@@ -28,13 +28,14 @@ export function render(root, params = {}) {
   const say = (text) => { msg.textContent = text ? "· " + text : ""; };
   const sourcesDirty = () => group.sources && ctx.SRC && JSON.stringify(G.sourcesBody(ctx)) !== ctx.SRC.saved;
   const cvDirty = () => group.cvKey && !!(ctx.CV.typed || ctx.CV.clear);
+  const notifyDirty = () => group.notify && ctx.NOT && JSON.stringify(G.notificationsBody(ctx)) !== ctx.NOT.saved;
   const patch = () => {
     if (!ctx.S) return {};
     const d = {...ctx.D};
     if (group.keys.includes("variant_sources")) d.variant_sources = folders(d.variant_sources);
     return settingsPatch(ctx.S, d, group.keys);
   };
-  const dirty = () => !!ctx.S && (Object.keys(patch()).length > 0 || sourcesDirty() || cvDirty());
+  const dirty = () => !!ctx.S && (Object.keys(patch()).length > 0 || sourcesDirty() || cvDirty() || notifyDirty());
 
   function changed() {
     const was = bar.hidden;
@@ -54,6 +55,7 @@ export function render(root, params = {}) {
   discardBtn.onclick = () => {
     takeSaved();
     if (ctx.SRC) G.takeSources(ctx, ctx.SRC.raw);
+    if (ctx.NOT) G.takeNotifications(ctx, ctx.NOT.raw);
     draw(); say("changes discarded");
   };
   saveBtn.onclick = async () => {
@@ -65,6 +67,7 @@ export function render(root, params = {}) {
       const p = patch();
       if (Object.keys(p).length) Object.assign(ctx.S, await api("/api/settings", p));
       if (sourcesDirty()) G.takeSources(ctx, await api("/api/settings/sources", G.sourcesBody(ctx)));
+      if (notifyDirty()) G.takeNotifications(ctx, await api("/api/settings/notifications", G.notificationsBody(ctx)));
       if (cvDirty()) Object.assign(ctx.S, await api("/api/settings/comicvine", {key: ctx.CV.typed ? ctx.CV.typed : ""}));
       takeSaved();
       draw(); say(group.title + " saved");
@@ -79,8 +82,13 @@ export function render(root, params = {}) {
   leave.guard = ask;
   window.addEventListener("beforeunload", onUnload);
 
-  Promise.all([api("/api/settings"), api("/api/settings/sources").catch(() => null)])
-    .then(([s, src]) => { if (ctx.gone) return; ctx.S = s; takeSaved(); if (src) G.takeSources(ctx, src); draw(); })
+  Promise.all([api("/api/settings"), api("/api/settings/sources").catch(() => null),
+               group.notify ? api("/api/settings/notifications").catch(() => null) : null])
+    .then(([s, src, nt]) => {
+      if (ctx.gone) return; ctx.S = s; takeSaved(); if (src) G.takeSources(ctx, src);
+      if (nt) G.takeNotifications(ctx, nt);
+      draw();
+    })
     .catch(e => body.replaceChildren(el("div", {class: "empty", text: e.message})));
   return () => {
     ctx.gone = true; clearTimeout(ctx.statusTimer);

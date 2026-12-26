@@ -87,7 +87,7 @@ class Releases:
             added = self.cat.add_cv_issues(cid, its, now, mark_refreshed=False)
             if added:
                 self.feed.add("catalogue", "Pull list: %d new issue%s for %s"
-                              % (added, "" if added == 1 else "s", self.cat.series_label(cid)))
+                              % (added, "" if added == 1 else "s", self.cat.series_label(cid)), event="new_issues")
 
     def _say(self, msg: str):
         with self._lock:

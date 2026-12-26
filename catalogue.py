@@ -1290,7 +1290,7 @@ class CatalogueRefresh:
             if added:
                 self._cv_added += added
                 self.feed.add("catalogue", "ComicVine: %d new issue%s for %s"
-                              % (added, "" if added == 1 else "s", self.cat.series_label(cid)))
+                              % (added, "" if added == 1 else "s", self.cat.series_label(cid)), event="new_issues")
         else:
             # a short pass that only failed still says so; one with any success is fine
             self._cv = pending[-1][1] if pending and len(pending) == len(due) else "ok"

@@ -268,3 +268,6 @@ button.danger:hover:not(:disabled){background:#e5534b;color:#fff}
 /* Import from Mylar: what one import did */
 .mylar-result { margin: .5em 0 0; padding-left: 1.2em; }
 .mylar-result li { margin: .15em 0; }
+
+/* Notifications */
+.notify-fields { display: flex; flex-wrap: wrap; gap: .5em 1em; margin: .4em 0; }

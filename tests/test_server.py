@@ -269,7 +269,7 @@ SOURCES = {"easynews": {"enabled": True, "user": "frank", "password": "PW-easy-1
 class TestServer(unittest.TestCase):
     def start(self, airdc_status="ok", library=None, refresh=None, cv=None, covers=False, sources=False, filer=None,
               journal=None, editing=False, backup=None, details=None, explore=None, vpass=None, releases=None,
-              importer=None, remover=None, allowed_hosts=None, mylar=None):
+              importer=None, remover=None, allowed_hosts=None, mylar=None, notifier=None):
         self.tmp = tempfile.TemporaryDirectory()
         db = os.path.join(self.tmp.name, "fixture.db")
         make_fixture_db(db)
@@ -299,7 +299,8 @@ class TestServer(unittest.TestCase):
                                       releases=releases(self) if releases else None,
                                       importer=importer(self) if importer else None,
                                       remover=remover(self) if remover else None, allowed_hosts=allowed_hosts,
-                                      mylar=mylar(self) if mylar else None)
+                                      mylar=mylar(self) if mylar else None,
+                                      notifier=notifier(self) if notifier else None)
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
         self.base = "http://127.0.0.1:%d" % self.srv.server_address[1]
         self.bodies = []
@@ -1252,6 +1253,46 @@ class TestMylarImportRoutes(unittest.TestCase):
     def test_not_set_up(self):
         self.start()
         self.assertEqual(self.call("/api/mylar-import")[0], 503)
+
+
+class FakeNotifier:
+    def __init__(self, t):
+        self.tested = []
+
+    def test(self, name):
+        import notify
+        self.tested.append(name)
+        if name == "pushover":
+            raise notify.NotifyError("Pushover needs its app token and user key")
+        return {"ok": True}
+
+
+class TestNotificationRoutes(unittest.TestCase):
+    start, call, tearDown = TestServer.start, TestServer.call, TestServer.tearDown
+
+    def test_settings_keep_secrets_in(self):
+        self.start(notifier=FakeNotifier)
+        st, b = self.call("/api/settings/notifications")
+        self.assertEqual((st, b["providers"]["discord"]["enabled"], b["providers"]["discord"]["webhook"]),
+                         (200, False, {"set": False}))
+        st, b = self.call("/api/settings/notifications", {"digest": True, "providers": {"discord": {
+            "enabled": True, "webhook": "https://discord.com/api/webhooks/1/SECRETHOOK", "events": ["filed"]}}})
+        self.assertEqual((st, b["digest"], b["providers"]["discord"]["webhook"]), (200, True, {"set": True}))
+        self.assertNotIn("SECRETHOOK", "".join(self.bodies))
+        self.assertEqual(self.cat.settings_get("notifications", {})["providers"]["discord"]["webhook"],
+                         "https://discord.com/api/webhooks/1/SECRETHOOK")
+        st, b = self.call("/api/settings/notifications", {"providers": {"email": {"port": "abc"}}})
+        self.assertEqual((st, b["error"]), (400, "Email's port must be a number"))
+
+    def test_send_test(self):
+        self.start(notifier=FakeNotifier)
+        self.assertEqual(self.call("/api/notifications/discord/test", {}), (200, {"ok": True}))
+        st, b = self.call("/api/notifications/pushover/test", {})
+        self.assertEqual((st, b["error"]), (400, "Pushover needs its app token and user key"))
+
+    def test_not_set_up(self):
+        self.start()
+        self.assertEqual(self.call("/api/notifications/discord/test", {})[0], 503)
 
 
 class TestBackupRoutes(TestServer):

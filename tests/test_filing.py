@@ -325,6 +325,7 @@ class TestFiler(FilerCase):
         self.assertEqual([e["op"] for e in b["entries"]], ["mkdir", "mkdir", "mkdir", "mkdir", "move"])
         self.assertTrue(any("filed as X 001 (2011) (digital).cbz in " + os.path.join("Image", "X", "V2011") in m
                             for m in self.said()))
+        self.assertIn("filed", [e["event"] for e in self.feed.since(0)])  # for notifications
 
     def test_upgrade_replaces_scan(self):
         old = cbz(os.path.join(self.folder, "X 001 (2011).cbr"), 1450)
