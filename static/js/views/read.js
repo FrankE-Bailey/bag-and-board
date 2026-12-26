@@ -10,9 +10,10 @@ const FIT_NAMES = {screen: "Fit screen", width: "Fit width", height: "Fit height
 
 export function render(root, params) {
   const key = params.key || "";
+  let issue = params.issue || "";  // in a bundle: which of its issues, read as its own pages
   let book = null, n = 0, gone = false, saveTimer = null, hideTimer = null;
   let fit = store.get(FIT_KEY, "screen"), spread = store.get(SPREAD_KEY, "0") === "1";
-  const pageUrl = (i) => "/api/read/page?key=" + encodeURIComponent(key) + "&n=" + i;
+  const pageUrl = (i) => "/api/read/page?key=" + encodeURIComponent(key) + "&n=" + i + (issue ? "&issue=" + encodeURIComponent(issue) : "");
 
   const title = el("a", {class: "rd-title", text: "…"});
   const count = el("span", {class: "rd-count"});
@@ -40,13 +41,13 @@ export function render(root, params) {
       clearTimeout(saveTimer);
       const at = visible(n, book.pages, spread);
       const page = at[at.length - 1];  // a spread counts as read to its second page
-      saveTimer = setTimeout(() => api("/api/read/position", {key, page}).catch(() => {}), 700);
+      saveTimer = setTimeout(() => api("/api/read/position", {key, issue, page}).catch(() => {}), 700);
     }
   }
 
   function endPanel() {
     const next = [];
-    if (book.next_series) next.push(el("a", {class: "button primary", href: href("read", {key: book.next_series.key}),
+    if (book.next_series) next.push(el("a", {class: "button primary", href: href("read", {key: book.next_series.key, issue: book.next_series.issue}),
       text: "Next: " + book.next_series.label}));
     for (const l of book.next_lists) next.push(el("a", {class: "button", href: href("read", {key: l.key}),
       text: "Next in " + l.name + ": " + l.label}));
@@ -62,7 +63,7 @@ export function render(root, params) {
     count.textContent = progressText(n, book.pages, spread);
     if (n >= book.pages) {
       // the last page was saved when it was shown: the issue is read
-      api("/api/read/position", {key, page: book.pages - 1}).catch(() => {});
+      api("/api/read/position", {key, issue, page: book.pages - 1}).catch(() => {});
       return stage.replaceChildren(endPanel());
     }
     const shown = visible(n, book.pages, spread);
@@ -105,9 +106,10 @@ export function render(root, params) {
   box.addEventListener("mousemove", showBar);
   document.addEventListener("keydown", onKey);
 
-  api("/api/read/book?key=" + encodeURIComponent(key)).then((b) => {
+  api("/api/read/book?key=" + encodeURIComponent(key) + (issue ? "&issue=" + encodeURIComponent(issue) : "")).then((b) => {
     if (gone) return;
     book = b;
+    issue = b.issue_id;  // so a bundle's pages and place are its issue's
     title.textContent = b.label;
     title.href = href("series", {id: b.comic_id});
     close.setAttribute("href", href("series", {id: b.comic_id}));

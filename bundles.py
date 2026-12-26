@@ -57,3 +57,27 @@ def suggest(name: str, pages: list):
         if a < b and b - a <= MAX_SPAN and not (a in _YEAR and b in _YEAR):
             return "%d-%d" % (a, b)
     return None
+
+
+def parts(pages: list, numbers: list):
+    """Each covered issue's pages in the file, as [(start, end)] in the order of numbers (its issues, in issue
+    order): chapters c003, c004... named for the issues, or c001, c002... in order. None when the chapters don't
+    line up with the issues, or run out of order."""
+    firsts = []  # (chapter, first page), as they come
+    for n, p in enumerate(pages or ()):
+        m = _CHAPTER.search(p.rsplit("/", 1)[-1])
+        if not m:
+            continue
+        ch = int(m.group(1))
+        if not firsts or firsts[-1][0] != ch:
+            if any(ch <= c for c, _ in firsts):
+                return None
+            firsts.append((ch, n))
+    nums = [_num(x) for x in numbers]
+    if len(firsts) != len(nums) or len(nums) < 2 or None in nums:
+        return None
+    starts = [0] + [s for _, s in firsts[1:]]  # anything before the first chapter (a cover) goes with it
+    if sorted(c for c, _ in firsts) != sorted(nums) and [c for c, _ in firsts] != list(range(1, len(nums) + 1)):
+        return None
+    ends = starts[1:] + [len(pages)]
+    return list(zip(starts, ends))

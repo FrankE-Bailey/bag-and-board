@@ -960,12 +960,12 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                     except KeyError:
                         raise ApiError(404, "That file isn't matched to an issue") from None
             if method == "GET" and path == "/api/read/book":
-                return books.book(q.get("key"))
+                return books.book(q.get("key"), q.get("issue"))
             if method == "GET" and path in ("/api/read/page", "/opds/page"):
-                data, ctype = books.page(q.get("key"), page_no(q.get("n")))
+                data, ctype = books.page(q.get("key"), page_no(q.get("n")), q.get("issue"))
                 return BytesOut(data, ctype, "private, max-age=604800")
             if method == "POST" and path == "/api/read/position":
-                return books.position(b.get("key"), b.get("page"))
+                return books.position(b.get("key"), b.get("page"), b.get("issue"))
             if method == "POST" and path == "/api/read/mark":
                 if not isinstance(b.get("read"), bool) or not isinstance(b.get("issue_id"), str) \
                         or not isinstance(b.get("comic_id"), str):

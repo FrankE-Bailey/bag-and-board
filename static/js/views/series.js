@@ -72,7 +72,7 @@ export function render(root, params) {
         el("div", {class: "acts-inline small"},
           ...(() => {
             const c = continueIssue(V.issues, V.reading || {});
-            return c ? [el("a", {class: "button primary", href: href("read", {key: c.best.key}),
+            return c ? [el("a", {class: "button primary", href: href("read", {key: c.best.key, issue: c.issue_id}),
               text: "Continue reading: " + fieldValue(c, "number"), title: "Open the reader where you left off"})] : [];
           })(),
           editBtn({text: d.paused ? "Resume" : "Pause", title: d.paused ? "Put this series back in Wanted and searches" : "Take this series out of Wanted and searches",
@@ -97,7 +97,7 @@ export function render(root, params) {
     const out = [];
     const st = (V.reading || {})[readKey(i)];
     if (isHad(i) && i.best && i.best.key) {
-      out.push(el("a", {class: "button primary", href: href("read", {key: i.best.key}), text: readLabel(st),
+      out.push(el("a", {class: "button primary", href: href("read", {key: i.best.key, issue: i.issue_id}), text: readLabel(st),
                         onclick: (e) => e.stopPropagation()}));
     }
     if (isHad(i) && i.best && !compact) {

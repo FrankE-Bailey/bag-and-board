@@ -34,6 +34,21 @@ class TestRanges(unittest.TestCase):
         self.assertIsNone(bundles.suggest("X-Men 1991-2001 Omnibus.cbz", ["c001 p1.jpg"]))  # years, one chapter
 
 
+class TestParts(unittest.TestCase):
+    def test_chapters_numbered_as_the_issues(self):
+        pages = [CRISIS % (c, p) for c, p in ((1, 0), (1, 1), (1, 2), (2, 3), (2, 4), (3, 5), (4, 6), (4, 7))]
+        self.assertEqual(bundles.parts(pages, ["1", "2", "3", "4"]), [(0, 3), (3, 5), (5, 6), (6, 8)])
+
+    def test_chapters_in_order_when_numbered_from_one(self):
+        pages = ["X c001 p1.jpg", "X c001 p2.jpg", "X c002 p1.jpg", "X c003 p1.jpg"]
+        self.assertEqual(bundles.parts(pages, ["7", "8", "9"]), [(0, 2), (2, 3), (3, 4)])
+
+    def test_no_parts_when_chapters_dont_fit(self):
+        self.assertIsNone(bundles.parts(["X c001 p1.jpg", "X c002 p1.jpg"], ["1", "2", "3"]))
+        self.assertIsNone(bundles.parts(["p1.jpg", "p2.jpg"], ["1", "2"]))
+        self.assertIsNone(bundles.parts(["X c002 p1.jpg", "X c001 p1.jpg"], ["1", "2"]))  # out of order
+
+
 class TestBundleCounts(CatalogueCase):
     def setUp(self):
         super().setUp()
