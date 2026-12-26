@@ -93,6 +93,25 @@ class TestCheck(unittest.TestCase):
         with self.assertRaises(FilingError):
             check(p, measure=lambda path: 3056, unrar="unrar", run=Run({"t": (3, b"")}))
 
+    def test_a_zip_named_cbr_is_checked_as_what_it_is(self):
+        p = cbz(os.path.join(self.d, "X 001.cbr"))
+        self.assertEqual(check(p, run=Run({"t": (10, b"")})).kind, "digital")  # unrar isn't asked
+
+    def test_why_a_check_failed(self):
+        p = os.path.join(self.d, "X 001.cbr")
+        with open(p, "wb") as f:
+            f.write(b"Rar!\x1a\x07\x00 fake")
+        for code, kind in ((3, "damaged"), (10, "damaged"), (6, "problem"), (8, "problem")):
+            with self.assertRaises(FilingError) as e:
+                check(p, unrar="unrar", run=Run({"t": (code, b"")}))
+            self.assertEqual(e.exception.kind, kind, code)
+        with self.assertRaises(FilingError) as e:
+            check(p, unrar=None)
+        self.assertEqual(e.exception.kind, "problem")
+        with self.assertRaises(FilingError) as e:
+            check(os.path.join(self.d, "gone.cbz"))
+        self.assertEqual(e.exception.kind, "problem")
+
     def test_cb7_and_pdf_only_need_bytes(self):
         empty = os.path.join(self.d, "X 001.pdf")
         open(empty, "wb").close()

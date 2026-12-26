@@ -109,6 +109,16 @@ export function dropSummary(d) {
     : n + " files in " + d.folder + " couldn't be filed by themselves. Match them by hand, or fix their names.";
 }
 
+// the drop folder's files by what they need, empty groups left out; a kind it doesn't know needs you
+export function dropGroups(files) {
+  const of = (f) => f.kind === "duplicate" || f.kind === "damaged" ? f.kind : "you";
+  return [
+    {id: "you", title: "Needs you", hint: "Match them by hand, or fix their names. Those with no match are tried again when the catalogue changes."},
+    {id: "duplicate", title: "Duplicates", hint: "Not better than the copy you have. Tried again if that copy changes or goes."},
+    {id: "damaged", title: "Damaged", hint: "The file itself is broken. Tried again when you replace it."},
+  ].map((g) => ({...g, files: files.filter((f) => of(f) === g.id)})).filter((g) => g.files.length);
+}
+
 // "no series called X" (or "... started by 2012"): X, the series to offer to add; else null
 export function missingSeries(reason) {
   const m = /^no series called (.+?)(?: started by \d{4})?$/.exec(String(reason || ""));

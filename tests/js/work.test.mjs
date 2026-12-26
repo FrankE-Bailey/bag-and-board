@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {groupByFolder, groupBySeries, folderOf, baseName, isVariantFolder, collectSummary,
-  actionLabel, progressText, skipToEnd, previewRows, keyAction, filesMatched, numberRange, yearClash, volumeYearClash, dropSummary, missingSeries} from "../../static/js/work.js";
+  actionLabel, progressText, skipToEnd, previewRows, keyAction, filesMatched, numberRange, yearClash, volumeYearClash, dropSummary, missingSeries, dropGroups} from "../../static/js/work.js";
 
 test("folders and names from Windows and / paths", () => {
   assert.equal(folderOf("q:\\Comics\\Other\\x 001.cbz"), "q:\\Comics\\Other");
@@ -143,4 +143,13 @@ test("the series a reason says is missing, for its Add series button", () => {
   assert.equal(missingSeries("no series called Saga started by 2012"), "Saga");
   assert.equal(missingSeries("no #9 in this series"), null);
   assert.equal(missingSeries(undefined), null);
+});
+
+test("the drop folder's files by what they need", () => {
+  const f = (name, kind) => ({name, kind});
+  const got = dropGroups([f("a", "unmatched"), f("b", "damaged"), f("c", "duplicate"), f("d", "mismatch"), f("e", "problem"), f("g")]);
+  assert.deepEqual(got.map(g => [g.title, g.files.map(x => x.name).join("")]),
+    [["Needs you", "adeg"], ["Duplicates", "c"], ["Damaged", "b"]]);
+  assert.deepEqual(dropGroups([f("b", "damaged")]).map(g => g.title), ["Damaged"]);
+  assert.deepEqual(dropGroups([]), []);
 });

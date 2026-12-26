@@ -1464,6 +1464,15 @@ class FakeDrop:
         self.assigned.append((path, comic_id, issue_id, annual))
         return {"state": "filed", "message": "filed", "paths": []}
 
+    def retry(self, paths):
+        return {"trying": 7 if paths is None else len(paths)}
+
+    def set_aside(self, paths):
+        import drop
+        if paths == ["gone"]:
+            raise drop.DropError(404, "That file isn't in the drop folder any more")
+        return {"moved": len(paths), "problems": []}
+
 
 class TestDropRoutes(unittest.TestCase):
     start_server, call, tearDown = TestServer.start, TestServer.call, TestServer.tearDown
@@ -1493,6 +1502,13 @@ class TestDropRoutes(unittest.TestCase):
         self.assertEqual((st, self.box.assigned), (200, [("D:\\Drop\\X 001.cbz", "A", "a1", False)]))
         self.assertEqual(self.call("/api/drop/assign", {"path": "p.cbz", "comic_id": "nope", "issue_id": "a1"})[0], 409)
         self.assertEqual(self.call("/api/drop/assign", {"path": 3})[0], 400)
+        self.assertEqual(self.call("/api/drop/retry", {})[1], {"trying": 7})
+        self.assertEqual(self.call("/api/drop/retry", {"paths": ["a", "b"]})[1], {"trying": 2})
+        self.assertEqual(self.call("/api/drop/aside", {"paths": ["a"]})[1], {"moved": 1, "problems": []})
+        self.assertEqual(self.call("/api/drop/aside", {"paths": ["gone"]})[0], 404)
+        for bad in ({}, {"paths": []}, {"paths": "a"}, {"paths": [1]}):
+            self.assertEqual(self.call("/api/drop/aside", bad)[0], 400, bad)
+        self.assertEqual(self.call("/api/drop/retry", {"paths": "a"})[0], 400)
         self.assertEqual(self.call("/api/settings", {"drop_folder": ""})[1]["drop_folder"], "")
 
 

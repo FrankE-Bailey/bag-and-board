@@ -189,6 +189,13 @@ MIGRATIONS = [
     """
     create table cv_volume_about (volume_id text primary key, deck text, description text, fetched_at real not null);
     """,
+    # 22: what is known about each drop-folder file that couldn't be filed, so it isn't tried again until something
+    # changes. kind: unmatched, mismatch, duplicate, damaged or problem; basis: what the verdict rested on.
+    """
+    create table drop_files (key text primary key, path text not null, size integer not null, mtime integer not null,
+                             kind text not null, reason text not null, comic_id text, issue_id text,
+                             annual integer not null default 0, basis text not null default '', tried_at real not null);
+    """,
 ]
 
 

@@ -5,7 +5,7 @@ import {describeEdit} from "../editing.js";
 import {href} from "../route.js";
 import {size, day} from "../format.js";
 import {groupBySeries, baseName, folderOf, isVariantFolder, collectSummary,
-        actionLabel, progressText, skipToEnd, previewRows, keyAction, filesMatched, numberRange, yearClash, volumeYearClash, dropSummary, missingSeries} from "../work.js";
+        actionLabel, progressText, skipToEnd, previewRows, keyAction, filesMatched, numberRange, yearClash, volumeYearClash, dropSummary, missingSeries, dropGroups} from "../work.js";
 import {FORMATS} from "../trades.js";
 import {guessChip, sureCount, candidateLabel} from "../importing.js";
 
@@ -61,6 +61,7 @@ export function render(root, params) {
     const tally = () => { note.textContent = "· " + progressText(total, resolved, filesLeft); };
     tally();
     const top = importPanel(plans);
+    const closed = new Set(["duplicate", "damaged"]);  // the drop folder's groups folded away: what needs you comes first
     // the drop folder's files that couldn't be filed by themselves, above the library's own
     function dropPanel(d) {
       const line = dropSummary(d);
@@ -75,15 +76,48 @@ export function render(root, params) {
             if (!gone) panel.replaceWith(dropPanel(fresh) || el("div"));
           } catch (e) { notice(e.message); scan.disabled = false; }
         }});
+      const redraw = async () => {
+        const fresh = await api("/api/drop");
+        if (!gone && panel.isConnected) panel.replaceWith(dropPanel(fresh) || el("div"));
+      };
+      const paths = (files) => files.map((f) => f.path);
+      const act = (text, title, url, files, said) => {
+        const b = el("button", {type: "button", class: "small", text, title, onclick: async () => {
+          b.disabled = true;
+          try { notice(said(await api(url, {paths: paths(files)}))); await redraw(); }
+          catch (e) { notice(e.message); b.disabled = false; }
+        }});
+        return b;
+      };
+      const again = (files, text) => act(text, "Look this up and check it again now, in the background", "/api/drop/retry", files,
+        (r) => "Trying " + r.trying + " again in the background.");
+      const aside = (files, text) => act(text, "Move to the _Unmatchable folder in the drop folder, which is never looked at. Undo it in Filing history", "/api/drop/aside", files,
+        (r) => r.problems.length ? r.problems.join(" ") : "Set " + r.moved + " aside. Undo it in Filing history.");
+      const dropRow = (f) => {
+        const row = el("div", {class: "frow"});
+        row.append(el("div", {}, el("span", {text: f.name}), " ", el("span", {class: "muted small", text: "· " + (f.trying ? "trying again…" : f.reason)}), " ", openBtn(f.path),
+          " ", addSeriesLink(f.reason), " ", f.trying ? null : again([f], "Try again"), " ", aside([f], "Set aside")),
+          matchForm(f, row, null, "/api/drop/assign"));
+        return row;
+      };
+      const dropGroup = (g) => el("details", {class: "drop-group", open: !closed.has(g.id),
+          ontoggle: (e) => { if (e.target.open) closed.delete(g.id); else closed.add(g.id); }},
+        el("summary", {}, el("strong", {text: g.title + " (" + g.files.length + ")"}), " ", el("span", {class: "muted small", text: g.hint})),
+        g.files.length > 1 ? el("div", {class: "acts-inline small"}, again(g.files, "Try all " + g.files.length + " again"),
+          aside(g.files, "Set all " + g.files.length + " aside")) : null,
+        ...g.files.map(dropRow));
+      // files being tried again: look for their results, unless a match is being typed
+      if (d.waiting.some((f) => f.trying)) {
+        const poll = () => setTimeout(() => {
+          if (gone || !panel.isConnected) return;
+          if (panel.querySelector(".match :focus")) return poll();
+          redraw().catch(() => {});
+        }, 4000);
+        poll();
+      }
       const panel = el("div", {class: "fcard drop-panel"},
         el("div", {class: "bar"}, el("strong", {text: "Drop folder"}), el("span", {class: "muted small", text: line}), d.ready ? scan : null),
-        ...d.waiting.map((f) => {
-          const row = el("div", {class: "frow"});
-          row.append(el("div", {}, el("span", {text: f.name}), " ", el("span", {class: "muted small", text: "· " + f.reason}), " ", openBtn(f.path),
-            " ", addSeriesLink(f.reason)),
-            matchForm(f, row, null, "/api/drop/assign"));
-          return row;
-        }));
+        ...dropGroups(d.waiting).map(dropGroup));
       return panel;
     }
     const drops = dropPanel(dropped);

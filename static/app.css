@@ -342,6 +342,8 @@ body.reading { overflow: hidden; }
 /* Import: the drop folder's waiting files */
 .drop-panel { margin-bottom: 1em; }
 .drop-panel .bar { gap: .8em; flex-wrap: wrap; }
+.drop-group { margin-top: .6em; }
+.drop-group summary { cursor: pointer; }
 .drop-panel .frow { padding: .4em 0; border-top: 1px solid var(--line); }
 /* dashboard */
 .dash-needs{display:flex;flex-wrap:wrap;gap:8px;padding:12px}

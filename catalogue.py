@@ -2,6 +2,7 @@
 
 Issue statuses keep the values the catalogue started with (Wanted, Skipped, Downloaded, Archived, Snatched...), read
 as the app's two: Wanted or Skipped."""
+import hashlib
 import datetime
 import json
 import logging
@@ -797,6 +798,32 @@ class Catalogue:
                         c.execute("select key, comic_id, issue_id, annual from assignments")}
             return series, issues, assigned
         return self._read(q)
+
+    def match_signature(self) -> str:
+        """Changes whenever a series or issue a file name could match is added, removed or renumbered."""
+        def q(c):
+            h = hashlib.sha1()
+            for r in c.execute("select comic_id, name, year, format from series order by comic_id"):
+                h.update(repr(tuple(r)).encode("utf-8"))
+            h.update(repr(tuple(c.execute(
+                "select count(*), max(rowid), total(int_number), count(issue_date), count(release_date) from issues"
+            ).fetchone())).encode("utf-8"))
+            return h.hexdigest()
+        return self._read(q)
+
+    DROP_COLS = ("key", "path", "size", "mtime", "kind", "reason", "comic_id", "issue_id", "annual", "basis", "tried_at")
+
+    def drop_files(self) -> list:
+        """What is remembered about the drop folder's files that couldn't be filed: dicts by DROP_COLS."""
+        return self._read(lambda c: [dict(zip(self.DROP_COLS, r)) for r in
+                                     c.execute("select %s from drop_files" % ", ".join(self.DROP_COLS))])
+
+    def drop_remember(self, row: dict):
+        self._write(lambda c: c.execute("insert or replace into drop_files (%s) values (%s)" % (
+            ", ".join(self.DROP_COLS), ", ".join("?" * len(self.DROP_COLS))), [row[k] for k in self.DROP_COLS]))
+
+    def drop_forget(self, keys):
+        self._write(lambda c: c.executemany("delete from drop_files where key = ?", [(k,) for k in keys]))
 
     def replace_files(self, rows: list, finished_at: float):
         """The whole index, swapped in at once: readers see the old one or the new one, never half."""

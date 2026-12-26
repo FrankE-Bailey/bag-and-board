@@ -300,6 +300,12 @@ def main():
     class NoFiling:  # outside --filing mode a dev copy never moves a file into the real library
         def file_loose(self, *a, **kw):
             return Outcome("held", "dev server: run with --filing to file into the scratch library", [])
+
+        def copies(self, *a):
+            return ""
+
+        def set_aside(self, paths, folder):
+            return [], ["dev server: run with --filing to set files aside"]
     box = drop_mod.DropFolder(cat, filer or NoFiling(), lambda: cat.settings_get("drop_folder", "") or None,
                               activity.FEED)
     box.start()

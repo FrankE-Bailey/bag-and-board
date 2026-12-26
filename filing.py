@@ -11,6 +11,7 @@ import subprocess
 import threading
 import xml.etree.ElementTree as ET
 import zipfile
+import zlib
 from dataclasses import dataclass, field
 
 import activity
@@ -38,7 +39,11 @@ _OLD_STYLE = re.compile(r"^(?P<stem>.+)\.(?:rar|r\d{2,3})$", re.I)
 
 
 class FilingError(Exception):
-    """Why a download can't be filed, said for Frank."""
+    """Why a download can't be filed, said for Frank. kind: "damaged" (the file itself), "duplicate" (you have it),
+    "mismatch" (its name isn't the issue's) or "problem" (anything that may pass)."""
+    def __init__(self, msg, kind="problem"):
+        super().__init__(msg)
+        self.kind = kind
 
 
 @dataclass
@@ -188,28 +193,34 @@ def check(path: str, measure=library.page_height, unrar=library.UNRAR, run=subpr
     except OSError as e:
         raise FilingError("%s can't be read: %s" % (name, e)) from None
     if size == 0:
-        raise FilingError("%s is empty" % name)
+        raise FilingError("%s is empty" % name, "damaged")
     ext = os.path.splitext(name)[1].lower()
+    if ext in (".cbz", ".cbr"):
+        ext = sniff.EXT.get(sniff.sniff(path), ext)  # a ZIP named .cbr is checked as a ZIP
     info = None
     if ext == ".cbz":
         try:
             with zipfile.ZipFile(path) as z:
                 if z.testzip() is not None:
-                    raise FilingError("%s is damaged" % name)
+                    raise FilingError("%s is damaged" % name, "damaged")
                 names = z.namelist()
                 if not any(library.IMAGE.search(n) for n in names):
                     raise FilingError("%s holds no pages" % name)
                 ci = [n for n in names if os.path.basename(n).lower() == "comicinfo.xml"]
                 if ci and z.getinfo(ci[0]).file_size <= MAX_INFO:
                     info = _info(z.read(ci[0]))
-        except (zipfile.BadZipFile, OSError, RuntimeError, EOFError, ValueError) as e:
+        except OSError as e:
             raise FilingError("%s can't be opened: %s" % (name, e)) from None
+        except (zipfile.BadZipFile, zlib.error, RuntimeError, EOFError, ValueError) as e:
+            raise FilingError("%s can't be opened: %s" % (name, e), "damaged") from None
     elif ext == ".cbr":
         if not unrar:
             raise FilingError("unrar isn't installed, so %s can't be checked" % name)
         r = _unrar(run, [unrar, "t", "-p-", "-inul", path])
         if r.returncode != 0:
-            raise FilingError("%s is damaged (unrar's test said %d)" % (name, r.returncode))
+            # 6 can't open, 7 bad command, 8 no memory, 255 stopped: unrar's trouble, not the file's
+            raise FilingError("%s is damaged (unrar's test said %d)" % (name, r.returncode),
+                              "problem" if r.returncode in (6, 7, 8, 255) else "damaged")
         names = _listing(run, unrar, path)
         if not any(library.IMAGE.search(n) for n in names):
             raise FilingError("%s holds no pages" % name)
@@ -263,6 +274,7 @@ class Outcome:
     state: str  # filed | held | binned
     message: str
     paths: list = field(default_factory=list)
+    kind: str = "problem"  # a held file's FilingError.kind
 
 
 class _Held(Exception):
@@ -408,9 +420,42 @@ class Filer:
                 _state, msg, target = self._one(path, info, comic_id, issue_id, annual, None, source, new_batch,
                                                 keep=True, trust=trust)
             except FilingError as e:
-                return Outcome("held", str(e), [])
+                return Outcome("held", str(e), [], e.kind)
             self._say(what, msg, event="filed")
             return Outcome("filed", msg, [target])
+
+    def copies(self, comic_id: str, issue_id: str, annual: bool) -> str:
+        """The copies of an issue on disk, as text that changes when one comes, goes or is replaced."""
+        paths = {h["path"] for h in self.lib.files_for(comic_id, issue_id, 1 if annual else 0)}
+        paths |= {r["path"] for r in self.lib.rows_for(comic_id)
+                  if r["issue_id"] == issue_id and bool(r["annual"]) == bool(annual)}
+        out = []
+        for p in sorted(paths):
+            try:
+                st = os.stat(p)
+                out.append("%s|%d|%d" % (p, st.st_size, int(st.st_mtime)))
+            except OSError:
+                pass
+        return "\n".join(out)
+
+    def set_aside(self, paths: list, folder: str) -> tuple:
+        """Move files into folder, under their own names, as one undoable batch: ([paths moved], [problems])."""
+        moved, problems, batch = [], [], None
+        with self.lock:
+            for path in paths:
+                stem, ext = os.path.splitext(os.path.basename(path))
+                target, n = os.path.join(folder, stem + ext), 2
+                while os.path.exists(target):
+                    target, n = os.path.join(folder, "%s (%d)%s" % (stem, n, ext)), n + 1
+                if batch is None:
+                    batch = self.journal.batch("aside", "Set %s aside from the drop folder" % (
+                        os.path.basename(path) if len(paths) == 1 else "%d files" % len(paths)))
+                try:
+                    self.journal.move(batch, path, target)
+                    moved.append(path)
+                except OSError as e:
+                    problems.append("%s: %s" % (os.path.basename(path), e.strerror or e))
+        return moved, problems
 
     def _hold(self, sub, what, reasons):
         why = "; ".join(reasons)
@@ -440,7 +485,7 @@ class Filer:
         chk = check(path, measure=self.measure)
         why = None if trust else confirm(name, chk.info, info)
         if why:
-            raise FilingError("%s: %s" % (name, why))
+            raise FilingError("%s: %s" % (name, why), "mismatch")
         size = os.path.getsize(path)
         d = library_index.describe(path, size, chk.height)
         # only copies still on disk: the index can lag behind an undo or a file moved by hand
@@ -448,14 +493,15 @@ class Filer:
         action, old, reason = decide(chk, forced or d["variant"] is not None, have, upgrade_from)
         if action == "not better":
             if keep:
-                raise FilingError("%s: not better than what you have (%s)" % (name, reason))
+                raise FilingError("%s: not better than what you have (%s)" % (name, reason), "duplicate")
             self._bin(batch, path, name)
             return "binned", "not better than what you have (%s); the download is in the Recycle Bin" % reason, None
         if action == "variant":
             twin = self._same_cover(path, comic_id, issue_id, annual, size)
             if twin:
                 if keep:
-                    raise FilingError("%s: you already have this cover as %s" % (name, os.path.basename(twin)))
+                    raise FilingError("%s: you already have this cover as %s" % (name, os.path.basename(twin)),
+                                      "duplicate")
                 self._bin(batch, path, name)
                 return "binned", "you already have this cover (%s); the download is in the Recycle Bin" \
                     % os.path.basename(twin), None
@@ -463,7 +509,9 @@ class Filer:
         series, number = trades.file_series(info, tvol or info.get("trade_volume"))
         values = dict(series=series, number=number, year=info["year"], cover_date=info["cover_date"],
                       tags=d["tags"], group=d["grp"], height=chk.height, source=source, size=size)
-        ext = os.path.splitext(path)[1]  # a sniffed .cbr stays .cbr
+        ext = os.path.splitext(path)[1]
+        if ext.lower() in (".cbz", ".cbr"):
+            ext = sniff.EXT.get(sniff.sniff(path), ext)  # named for what it is; its contents never change
         folder = self._series_folder(info)
         if action == "variant":
             folder = os.path.join(folder, VARIANTS)
@@ -485,7 +533,7 @@ class Filer:
         if os.path.exists(target):
             if os.path.isfile(target) and filecmp.cmp(path, target, shallow=False):
                 if keep:
-                    raise FilingError("%s: already filed as %s" % (name, new_name))
+                    raise FilingError("%s: already filed as %s" % (name, new_name), "duplicate")
                 self._bin(batch, path, name)
                 return "binned", "already filed as %s; the download is in the Recycle Bin" % new_name, None
             raise FilingError("%s: %s is already in %s" % (name, new_name, self._where(folder)))

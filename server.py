@@ -1054,7 +1054,7 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
         return None
 
     def route_drop(method, path, body):
-        """The drop folder: what's waiting in it, a look now, and matching a waiting file by hand."""
+        """The drop folder: what's waiting in it, a look now, and matching, retrying or setting aside a file."""
         if not path.startswith("/api/drop"):
             return None
         if drop is None:
@@ -1066,6 +1066,16 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                     "waiting": drop.waiting(), "last": drop.last}
         if method == "POST" and path == "/api/drop/scan":
             return drop.scan()
+        if method == "POST" and path in ("/api/drop/retry", "/api/drop/aside"):
+            paths = b.get("paths")
+            if paths is None and path.endswith("/retry"):
+                return drop.retry(None)
+            if not isinstance(paths, list) or not paths or not all(isinstance(p, str) and p for p in paths):
+                raise ApiError(400, 'Expected {paths: ["<file in the drop folder>"]}')
+            try:
+                return drop.retry(paths) if path.endswith("/retry") else drop.set_aside(paths)
+            except drop_mod.DropError as e:
+                raise ApiError(e.status, str(e))
         if method == "POST" and path == "/api/drop/assign":
             if not all(isinstance(b.get(k), str) and b.get(k) for k in ("path", "comic_id", "issue_id")):
                 raise ApiError(400, "Expected {path, comic_id, issue_id, annual}")

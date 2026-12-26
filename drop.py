@@ -4,19 +4,26 @@ Every couple of minutes each comic file in the folder (and its subfolders) that 
 look is matched by its name: the series by name and year, then the issue by number, the way library files are
 matched. A match is filed like a download (moved and renamed, never repacked; undoable in Filing history). A file
 that can't be placed, or isn't better than the copy you have, stays where it is with the reason, and shows on the
-Import page to match by hand."""
+Import page to match by hand, try again or set aside.
+
+What was learned about such a file is remembered (over restarts too), and it is tried again only when something it
+rested on changes: the file itself; for one with no match, the catalogue; for a duplicate, your copy. A damaged file
+waits until it is replaced."""
 import logging
 import os
 import threading
 import time
 
 import activity
+from catalogue import CatalogueError
 from library_index import SeriesIndex, _key, _parse, is_comic, match_in_series, skip_dir
 from unmatched import _candidates, _norm
 
 log = logging.getLogger(__name__)
 
 EVERY = 120   # seconds between looks
+RETRY_PROBLEM = 6 * 3600  # a trouble that may pass (a locked file, a full disk) is tried again this much later
+ASIDE = "_Unmatchable"    # in the drop folder: files set aside, never looked at
 SETTLE = 60   # a file must sit unchanged this long (across two looks) before it is filed: it may still be copying
 
 
@@ -88,10 +95,12 @@ class DropFolder:
         self.cat, self.filer, self.folder_fn = cat, filer, folder_fn
         self.feed = feed or activity.FEED
         self.clock, self.settle, self.every = clock, settle, every
-        self.lock = threading.Lock()
+        self.lock = threading.Lock()  # one scan at a time; held while files are checked, which can take minutes
+        self._mem = threading.Lock()  # guards the four below, only ever briefly
         self._wake = threading.Event()
         self._seen = {}     # key -> ((size, mtime), first seen at)
-        self._waiting = {}  # key -> {path, name, size, reason, sig, placed}
+        self._known = None  # key -> what is remembered (catalogue.DROP_COLS), loaded when first needed
+        self._again = set()  # keys to try again whatever is remembered
         self.last = None
 
     def folder(self):
@@ -114,10 +123,71 @@ class DropFolder:
 
     def _files(self, folder):
         for top, dirs, names in os.walk(folder):
-            dirs[:] = sorted(d for d in dirs if not d.startswith(".") and not skip_dir(d))
+            dirs[:] = sorted(d for d in dirs if not d.startswith(".") and not skip_dir(d)
+                             and not (top == folder and d.lower() == ASIDE.lower()))
             for n in sorted(names):
                 if is_comic(n) and not n.startswith("."):
                     yield os.path.join(top, n)
+
+    # ---------- what is remembered ----------
+
+    def _memory(self) -> dict:
+        """The remembered files, by key. Call with self._mem held."""
+        if self._known is None:
+            try:
+                self._known = {r["key"]: r for r in self.cat.drop_files()}
+            except CatalogueError as e:
+                log.warning("couldn't read what is known about the drop folder: %s", e)
+                return {}
+        return self._known
+
+    def _forget(self, keys):
+        with self._mem:
+            known = self._memory()
+            keys = [k for k in keys if known.pop(k, None) is not None or k in self._again]
+            self._again.difference_update(keys)
+        if keys:
+            try:
+                self.cat.drop_forget(keys)
+            except CatalogueError as e:
+                log.warning("couldn't forget %d drop folder files: %s", len(keys), e)
+
+    def _remember(self, path, sig, kind, reason, target, basis):
+        key = _key(path)
+        cid, iid, annual = target
+        row = dict(key=key, path=path, size=sig[0], mtime=sig[1], kind=kind, reason=reason, comic_id=cid, issue_id=iid,
+                   annual=1 if annual else 0, basis=basis, tried_at=self.clock())
+        with self._mem:
+            old = self._memory().get(key)
+            self._memory()[key] = row
+            self._again.discard(key)
+        try:
+            self.cat.drop_remember(row)
+        except CatalogueError as e:
+            log.warning("couldn't remember %s: %s", path, e)
+        if not old or old["reason"] != reason:
+            self.feed.add("drop", "%s left in the drop folder: %s" % (row["path"].rpartition(os.sep)[2], reason))
+
+    def _facts(self, target) -> str:
+        """What a file's name was compared with: changes when the issue or its series does."""
+        return repr(self.cat.filing_info(*target))
+
+    def _basis(self, kind, target, signature) -> str:
+        if kind == "duplicate":
+            return self.filer.copies(*target)
+        if kind == "mismatch":
+            return signature + "|" + self._facts(target)
+        return signature if kind == "unmatched" else ""
+
+    def _settled(self, row, signature, now) -> bool:
+        """Whether what is remembered still holds, so the file needs no other try."""
+        if row["kind"] == "damaged":
+            return True
+        if row["kind"] == "problem":
+            return now - row["tried_at"] < RETRY_PROBLEM
+        return row["basis"] == self._basis(row["kind"], (row["comic_id"], row["issue_id"], row["annual"]), signature)
+
+    # ---------- looking ----------
 
     def scan(self) -> dict:
         """One look at the folder: file what has settled and can be placed. {filed, waiting}."""
@@ -125,9 +195,8 @@ class DropFolder:
             folder = self.folder()
             if folder is None:
                 self._seen.clear()
-                self._waiting.clear()
                 return {"filed": 0, "waiting": 0}
-            now, filed, present, index = self.clock(), 0, set(), None
+            now, filed, present, index, signature = self.clock(), 0, set(), None, self.cat.match_signature()
             for path in self._files(folder):
                 key = _key(path)
                 try:
@@ -136,74 +205,115 @@ class DropFolder:
                     continue
                 present.add(key)
                 sig = (st.st_size, int(st.st_mtime))
-                seen = self._seen.get(key)
-                if seen is None or seen[0] != sig:
-                    self._seen[key] = (sig, now)  # new or still changing: look again next time
+                with self._mem:
+                    row = self._memory().get(key)
+                    again = key in self._again
+                if row and (row["size"], row["mtime"]) != sig:
+                    row = None  # replaced since: as good as new
+                if row is None:
+                    seen = self._seen.get(key)
+                    if seen is None or seen[0] != sig:
+                        self._seen[key] = (sig, now)  # new or still changing: look again next time
+                        continue
+                    if now - seen[1] < self.settle:
+                        continue
+                elif not again and self._settled(row, signature, now):
                     continue
-                if now - seen[1] < self.settle:
-                    continue
-                w = self._waiting.get(key)
-                if w and w["sig"] == sig and w["placed"]:
-                    continue  # placed but held by filing (not better, already filed): unchanged, so still held
                 if index is None:
                     index = self._index()
                 cid, iid, annual, reason = place(os.path.basename(path), index[0], index[1], self._issue_year)
-                placed = iid is not None
-                if placed:
+                target, kind = (cid, iid, annual), "unmatched"
+                if iid is not None:
+                    if (row and not again and row["kind"] == "mismatch"
+                            and target == (row["comic_id"], row["issue_id"], row["annual"])
+                            and row["basis"].partition("|")[2] == self._facts(target)):
+                        # the catalogue changed, but not for this file: no need to read the archive again
+                        self._remember(path, sig, "mismatch", row["reason"], target, self._basis("mismatch", target, signature))
+                        continue
                     out = self.filer.file_loose(path, cid, iid, bool(annual), source="drop folder")
                     if out.state == "filed":
                         filed += 1
-                        self._waiting.pop(key, None)
-                        self._seen.pop(key, None)
+                        self._gone(key)
                         continue
-                    reason = out.message
-                self._wait(key, path, st.st_size, sig, reason, placed)
-            for gone in set(self._waiting) - present:
-                del self._waiting[gone]
-            for gone in set(self._seen) - present:
-                del self._seen[gone]
+                    if not os.path.isfile(path):  # matched by hand or set aside while it waited its turn
+                        self._gone(key)
+                        continue
+                    reason, kind = out.message, out.kind
+                self._remember(path, sig, kind, reason, target, self._basis(kind, target, signature))
+            with self._mem:
+                gone = [k for k in list(self._memory()) + list(self._again) if k not in present]
+            self._forget(gone)
+            for k in set(self._seen) - present:
+                self._seen.pop(k, None)
             self.last = now
-            return {"filed": filed, "waiting": len(self._waiting)}
+            return {"filed": filed, "waiting": len(self.waiting())}
 
-    def _wait(self, key, path, size, sig, reason, placed):
-        old = self._waiting.get(key)
-        if not old or old["reason"] != reason:
-            self.feed.add("drop", "%s left in the drop folder: %s" % (os.path.basename(path), reason))
-        self._waiting[key] = {"path": path, "name": os.path.basename(path), "size": size, "reason": reason,
-                              "sig": sig, "placed": placed}
+    def _gone(self, key):
+        self._seen.pop(key, None)
+        self._forget([key])
 
     def waiting(self) -> list:
-        with self.lock:
-            return [{k: w[k] for k in ("path", "name", "size", "reason")}
-                    for w in sorted(self._waiting.values(), key=lambda w: w["path"].lower())]
+        """The files that couldn't be filed, with why; a scan under way doesn't hold this up."""
+        folder = self.folder()
+        if folder is None:
+            return []
+        inside = _key(folder).rstrip("\\/") + os.sep
+        with self._mem:
+            rows = [dict(r, trying=r["key"] in self._again) for r in self._memory().values()
+                    if r["key"].startswith(inside)]
+        return [dict({k: r[k] for k in ("path", "size", "reason", "kind", "tried_at", "trying")},
+                     name=os.path.basename(r["path"])) for r in sorted(rows, key=lambda r: r["path"].lower())]
 
-    def assign(self, path, comic_id, issue_id, annual) -> dict:
-        """File a waiting file as the issue you picked."""
+    # ---------- by hand ----------
+
+    def _own(self, path) -> str:
+        """The drop folder, once path is known to be a comic in it that isn't set aside. DropError otherwise."""
         folder = self.folder()
         if not isinstance(path, str) or folder is None:
             raise DropError(400, "There's no drop folder set")
-        me = os.path.normcase(os.path.abspath(path))
-        inside = os.path.normcase(os.path.abspath(folder))
-        try:
-            ok = os.path.commonpath([me, inside]) == inside and me != inside
-        except ValueError:
-            ok = False
-        if not ok or not is_comic(path):
+        me, inside = _key(os.path.abspath(path)), _key(os.path.abspath(folder)).rstrip("\\/") + os.sep
+        if not me.startswith(inside) or not is_comic(path):
             raise DropError(400, "That isn't a comic in the drop folder")
+        if me.startswith(inside + os.path.normcase(ASIDE) + os.sep):
+            raise DropError(400, "That file is set aside: undo that in Filing history first")
         if not os.path.isfile(path):
             raise DropError(404, "That file isn't in the drop folder any more")
+        return folder
+
+    def assign(self, path, comic_id, issue_id, annual) -> dict:
+        """File a waiting file as the issue you picked."""
+        self._own(path)
         out = self.filer.file_loose(path, comic_id, issue_id, bool(annual), source="drop folder", trust=True)
-        with self.lock:
-            key = _key(path)
-            if out.state == "filed":
-                self._waiting.pop(key, None)
-                self._seen.pop(key, None)
-            else:
-                st = os.stat(path)
-                self._wait(key, path, st.st_size, (st.st_size, int(st.st_mtime)), out.message, True)
-        if out.state != "filed":
+        if out.state == "filed":
+            self._gone(_key(path))
+        else:
+            if os.path.isfile(path):
+                st, target = os.stat(path), (comic_id, issue_id, 1 if annual else 0)
+                self._remember(path, (st.st_size, int(st.st_mtime)), out.kind, out.message, target,
+                               self._basis(out.kind, target, ""))
             raise DropError(409, out.message)
         return {"state": out.state, "message": out.message, "paths": out.paths}
+
+    def retry(self, paths=None) -> dict:
+        """Try these waiting files (all of them, given none) again in the background. {trying}."""
+        want = None if paths is None else {_key(p) for p in paths}
+        waiting = {_key(w["path"]) for w in self.waiting()}
+        keys = waiting if want is None else waiting & want
+        with self._mem:
+            self._again |= keys
+        self.wake()
+        return {"trying": len(keys)}
+
+    def set_aside(self, paths) -> dict:
+        """Move files into the drop folder's _Unmatchable folder, out of sight; undoable from Filing history."""
+        if not paths:
+            raise DropError(400, "No files were given")
+        for p in paths:
+            folder = self._own(p)
+        moved, problems = self.filer.set_aside(list(paths), os.path.join(folder, ASIDE))
+        for p in moved:
+            self._gone(_key(p))
+        return {"moved": len(moved), "problems": problems}
 
     def wake(self):
         self._wake.set()

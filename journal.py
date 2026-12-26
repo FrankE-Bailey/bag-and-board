@@ -13,7 +13,7 @@ import uuid
 import store
 
 PARTIAL = ".partial"
-KINDS = ("file", "rename", "duplicate", "variant", "edit", "import", "remove")
+KINDS = ("file", "rename", "duplicate", "variant", "edit", "import", "remove", "aside")
 _NOT_SAME_DEVICE = 17  # Windows' ERROR_NOT_SAME_DEVICE
 
 
