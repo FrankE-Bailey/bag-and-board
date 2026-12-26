@@ -204,6 +204,7 @@ dialog.popover .field input{width:100%;box-sizing:border-box}
 
 .vgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:16px;padding:16px}
 .vcard{display:flex;flex-direction:column;gap:4px;min-width:0}
+.vgrid.spanwide{grid-auto-flow:dense} .vgrid.spanwide .vcard.wrap{grid-column:span 2}
 .vcover{padding:0;border:0;background:none;cursor:zoom-in}
 .vcover img{width:100%;border-radius:4px;display:block}
 .vnocover{aspect-ratio:2/3;display:grid;place-items:center;background:var(--panel-2,#eee);border-radius:4px}
