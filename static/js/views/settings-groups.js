@@ -7,6 +7,7 @@ import {estimateText} from "../filing.js";
 import {statusLines} from "../explore.js";
 import {href} from "../route.js";
 import {lines} from "../settings-model.js";
+import {summaryLines} from "../mylar.js";
 
 const clone = (x) => JSON.parse(JSON.stringify(x));
 
@@ -206,16 +207,45 @@ function variantFolders(ctx) {
     el("div", {class: "acts"}, el("button", {type: "button", text: "Add folder", onclick: () => { rows.push(""); ctx.draw(); }})));
 }
 
+// Import from Mylar: one button; the result stays on the card until you leave Settings
+function mylarCard(ctx) {
+  const M = ctx.mylar = ctx.mylar || {folder: null, out: null, error: null, busy: false};
+  if (M.folder === null) {
+    M.folder = "";
+    api("/api/mylar-import").then((r) => { if (!M.folder && r.folder) { M.folder = r.folder; ctx.draw(); } }).catch(() => {});
+  }
+  const go = el("button", {type: "button", class: "primary", text: M.busy ? "Importing…" : "Import from Mylar", disabled: M.busy});
+  go.onclick = async () => {
+    M.busy = true; M.error = null; M.out = null; ctx.draw();
+    try {
+      M.out = await api("/api/mylar-import", {folder: M.folder});
+      const s = await api("/api/settings");  // the library folders may have grown
+      ctx.S.library_roots = ctx.D.library_roots = s.library_roots;
+      ctx.say("imported from Mylar");
+    } catch (e) { M.error = e.message; }
+    M.busy = false; ctx.draw();
+  };
+  const result = M.error ? el("div", {class: "small bad", text: M.error})
+    : M.out ? el("ul", {class: "small mylar-result"}, ...summaryLines(M.out).map((t) => el("li", {text: t}))) : null;
+  return el("div", {id: "mylar"}, card("Import from Mylar",
+    "Coming from Mylar? Point this at the folder Mylar keeps mylar.db and config.ini in. Your series and their statuses come over, with Mylar's library folder, ComicVine key, SABnzbd and indexers where you have none yet. Nothing already here is changed, and Mylar's own files are only read.",
+    el("label", {class: "field"}, el("span", {class: "small", text: "Mylar's folder"}),
+      el("input", {type: "text", class: "wide", value: M.folder, spellcheck: "false", placeholder: "e.g. C:\\Mylar3",
+        oninput: (e) => { M.folder = e.target.value; }})),
+    el("div", {class: "acts"}, go), result));
+}
+
 export function library(ctx) {
   const S = ctx.S, D = ctx.D;
   return [
-    card("Library folders", "Where your comics are. Set in config.ini (library_roots); restart the app after changing them.",
+    card("Library folders", "Where your comics are: config.ini's library_roots (restart after changing them), plus any folder brought in from Mylar.",
       ...(S.library_roots.length ? S.library_roots.map((r) => el("div", {class: "path", text: r})) : [el("div", {class: "muted small", text: "None yet."})])),
     namingCard(ctx),
     card("Import", null,
       checkbox(ctx, D.import_auto !== false, (v) => { D.import_auto = v; },
         "Add a new library folder by itself when ComicVine's match is sure (its missing issues Skipped; undo in Filing history)")),
     variantFolders(ctx),
+    mylarCard(ctx),
   ];
 }
 

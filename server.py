@@ -100,7 +100,7 @@ class ApiError(Exception):
 def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed=None, library=None,
                 catalogue=None, refresh=None, covers=None, cv=None, open_file=None, sources=None,
                 filer=None, journal=None, editor=None, backup=None, details=None, explore=None, vpass=None,
-                releases=None, importer=None, remover=None, allowed_hosts=None):
+                releases=None, importer=None, remover=None, allowed_hosts=None, mylar=None):
     feed = feed or activity.FEED
     run_id = secrets.token_hex(4)  # changes on every start, so an open page can tell the finder restarted
     health_cache = {"t": 0.0, "v": None}
@@ -763,7 +763,32 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
             raise ApiError(e.status, e.message)
         return None
 
+    def route_mylar(method, path, body):
+        """Import from Mylar: the folder it's probably in, and the one-button import itself."""
+        if path != "/api/mylar-import":
+            return None
+        if mylar is None:
+            raise ApiError(503, "Import from Mylar isn't set up")
+        if method == "GET":
+            return mylar.suggested()
+        if method != "POST":
+            return None
+        import mylar_import
+        folder = body.get("folder") if isinstance(body, dict) else None
+        if not isinstance(folder, str) or not folder.strip():
+            raise ApiError(400, "Expected {folder: \"<Mylar's data folder>\"}")
+        try:
+            out = mylar.run(folder)
+        except mylar_import.MylarImportError as e:
+            raise ApiError(400, str(e))
+        with health_lock:
+            health_cache["v"] = None  # a ComicVine key or sources may have come in
+        return out
+
     def route(method, path, q, body):
+        out = route_mylar(method, path, body)
+        if out is not None:
+            return out
         out = route_import(method, path, q, body)
         if out is not None:
             return out
@@ -1116,13 +1141,16 @@ def main():
     imp = importer_mod.Importer(cat, cv, lib, journal, _Folders(lib, cat, editor, cv, lib.roots_now, activity.FEED),
                                 lib.roots_now, activity.FEED, busy_fn=downloading, auto_fn=auto_import)
     journal.unimport, journal.check_undo = imp.unimport, imp.check_undo
+    journal.unimport_many = imp.unimport_many
     lib.on_pass(imp.after_pass)
     imp.start()
     from remover import SeriesRemover
+    from mylar_import import MylarImport
     srv = make_server(cfg, airdc, runner, dl, library=lib, catalogue=cat, refresh=refresh, covers=cov, cv=cv,
                       sources=srcs, filer=filer, journal=journal, editor=editor, backup=backup,
                       details=details, explore=exp, vpass=vpass, releases=rel, importer=imp,
                       remover=SeriesRemover(cat, lib, journal, lib.roots_now, downloading, activity.FEED),
+                      mylar=MylarImport(cat, journal, sources=srcs, library=lib, cv=cv, feed=activity.FEED),
                       **({"host": "0.0.0.0", "allowed_hosts": network_names()} if cfg.listen_network else {}))
     log.info("Serving on http://localhost:%d", cfg.port)
     if cfg.listen_network:

@@ -122,6 +122,7 @@ class ImporterCase(FoldersCase):
                                      self.feed, busy_fn=lambda cid: cid in self.busy, auto_fn=lambda: self.auto[0],
                                      clock=lambda: self.now[0])
         self.journal.unimport, self.journal.check_undo = self.imp.unimport, self.imp.check_undo
+        self.journal.unimport_many = self.imp.unimport_many
 
     @property
     def recycled(self):
@@ -239,6 +240,25 @@ class TestImporter(ImporterCase):
         self.imp.after_pass()
         self.run_queue()
         self.assertNotIn("2", self.cat.comics_info())
+
+    def test_undo_of_a_series_with_no_folder(self):  # Import from Mylar brings series Mylar never gave a folder
+        self.cat.add_series("77", "Folderless", 2001, "Pub", None, None)
+        b = self.journal.batch("import", "Imported 1 series from Mylar")
+        self.journal.imported_many(b, [("77", "")])
+        self.assertEqual(self.journal.undo(b), [])
+        self.assertNotIn("77", self.cat.comics_info())
+        self.assertIsNone(self.cat.import_guess(importer._key("")))  # no stray "undone" guess for a blank folder
+
+    def test_undo_many_at_once(self):
+        self.cat.add_series("77", "One", 2001, "Pub", self.groo, None)
+        self.cat.add_series("78", "Two", 2002, "Pub", None, None)
+        self.assertEqual(self.imp.unimport_many([{"comic_id": "77", "folder": self.groo},
+                                                 {"comic_id": "78", "folder": ""}]), [])
+        info = self.cat.comics_info()
+        self.assertNotIn("77", info)
+        self.assertNotIn("78", info)
+        self.assertEqual(self.cat.import_guess(importer._key(self.groo))["state"], "undone")  # never auto-imported back
+        self.assertIsNone(self.cat.import_guess(importer._key("")))
 
     def test_undo_sticks_when_the_folder_was_already_queued(self):
         self.imp.after_pass()

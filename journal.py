@@ -96,6 +96,8 @@ class Journal:
     # check_undo(batch_id, entries) returns why a batch can't be undone yet, or None
     unimport = None
     check_undo = None
+    # set by the importer too: unimport_many([{"comic_id", "folder"}, ...]) for a batch of many series at once
+    unimport_many = None
 
     def __init__(self, db_path: str, recycle=None, clock=time.time, revert=None):
         """revert(changes) puts a batch's catalogue edits back in one go and returns a message for each one it
@@ -171,6 +173,16 @@ class Journal:
     def imported(self, batch: str, comic_id: str, folder: str) -> None:
         """A series added by an import: undoing the batch takes it out again (through unimport)."""
         self._add(batch, "import", json.dumps({"comic_id": comic_id, "folder": folder}))
+
+    def imported_many(self, batch: str, rows) -> None:
+        """Many imported series at once, [(comic_id, folder)], in one transaction."""
+        c = self._conn()
+        try:
+            with c:
+                c.executemany("insert into journal (batch, op, src, dst) values (?, 'import', ?, '')",
+                              [(batch, json.dumps({"comic_id": cid, "folder": folder})) for cid, folder in rows])
+        finally:
+            c.close()
 
     def removed(self, batch: str, comic_id: str, label: str) -> None:
         """A series taken out of the catalogue: undo can only say how to add it again."""
@@ -265,6 +277,10 @@ class Journal:
             if why:
                 raise UndoRefused(why)
         problems, edits = [], []
+        imports = [json.loads(src) for op, src, _ in entries if op == "import"]
+        if len(imports) > 1 and self.unimport_many is not None:  # an Import from Mylar: all of them in one go
+            problems += [m for m in self.unimport_many(imports) if m]
+            entries = [e for e in entries if e[0] != "import"]
         for op, src, dst in entries:
             if op == "move":
                 if os.path.isfile(dst) and not os.path.exists(src):

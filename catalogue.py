@@ -175,6 +175,34 @@ class Catalogue:
                       (comic_id, name, str(year) if year else None, publisher, location, cover_url))
         self._read(q)
 
+    def import_series(self, series: list, issues: list):
+        """Add series (and their issues) from another catalogue, Mylar's, in one transaction; a series already here
+        is left exactly as it is. series: dicts (comic_id, name, year, publisher, location, have, total, volume,
+        status, cover_url, format); issues: rows (issue_id, comic_id, series_name, number, int_number, status,
+        location, issue_date, release_date, annual, deleted, cover_url). Returns ([(comic_id, location)] added,
+        [names of those already here], issues added)."""
+        def q(c):
+            here = {r[0]: r[1] for r in c.execute("select comic_id, name from series")}
+            added, skipped = [], []
+            for s in series:
+                if s["comic_id"] in here:
+                    skipped.append(here[s["comic_id"]])
+                    continue
+                c.execute("insert into series (comic_id, name, year, publisher, location, have, total, volume, status, "
+                          "cover_url, format, format_source) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'mylar')",
+                          (s["comic_id"], s["name"], str(s["year"]) if s["year"] else None, s["publisher"],
+                           s["location"], s["have"], s["total"], s["volume"], s["status"] or "Active",
+                           s["cover_url"], s["format"] if s["format"] in FORMATS else "issues"))
+                here[s["comic_id"]] = s["name"]
+                added.append((s["comic_id"], s["location"]))
+            new = {cid for cid, _ in added}
+            rows = [i for i in issues if i[1] in new]
+            c.executemany("insert or ignore into issues (issue_id, comic_id, series_name, number, int_number, status, "
+                          "location, issue_date, release_date, annual, deleted, cover_url, source) "
+                          "values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'mylar')", rows)
+            return added, skipped, len(rows)
+        return self._write(q)
+
     # ---------- ComicVine top-up ----------
 
     def add_cv_issues(self, comic_id: str, issues: list, now: float, mark_refreshed: bool = True,
@@ -288,6 +316,22 @@ class Catalogue:
             "fingerprint = excluded.fingerprint, state = excluded.state, json = excluded.json, "
             "checked_at = excluded.checked_at, error = excluded.error",
             (key, folder, fingerprint, state, json.dumps(guess) if guess is not None else None, now, error)))
+
+    def remove_series_many(self, comic_ids, undone_folders=(), now: float = 0.0) -> None:
+        """remove_series for many series in one transaction (an Import from Mylar undone), and each of
+        undone_folders [(key, folder)] marked undone so the importer never adds it back by itself."""
+        ids = [(cid,) for cid in comic_ids]
+
+        def q(c):
+            for t in ("issues", "assignments", "searches", "series_trades", "hidden_trades"):
+                c.executemany("delete from %s where comic_id = ?" % t, ids)
+            c.executemany("update files set comic_id = null, issue_id = null, annual = null where comic_id = ?", ids)
+            c.executemany("delete from series where comic_id = ?", ids)
+            c.executemany("insert into import_guesses (key, folder, fingerprint, state, json, checked_at, error) "
+                          "values (?, ?, '', 'undone', null, ?, null) on conflict(key) do update set "
+                          "state = 'undone', checked_at = excluded.checked_at",
+                          [(k, f, now) for k, f in undone_folders])
+        self._write(q)
 
     def remove_series(self, comic_id: str) -> None:
         """Take a series out of the catalogue (an import undone): it, its issues, hand matches, search history,

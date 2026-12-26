@@ -479,13 +479,28 @@ class Importer:
                 self.cat.remove_series(cid)
             except CatalogueError as e:
                 return ["Couldn't remove the series %s: %s" % (cid, e)]
-            self.library.rematch(folder)
+            if folder:  # a series that never had a folder (one from Mylar) has no files to match again
+                self.library.rematch(folder)
             self.library.wake()
+            if not folder:
+                return []
             key = _key(folder)
             g = self.cat.import_guess(key)
             # never imported by itself again (Frank can still import it by hand)
             self.cat.save_import_guess(key, g["folder"] if g else folder, g["fingerprint"] if g else "", "undone",
                                        g["guess"] if g else None, self.clock(), None)
+        return []
+
+    def unimport_many(self, datas) -> list:
+        """Take many imported series out at once (an Import from Mylar undone): one transaction, then one library
+        pass matches their files again, instead of a re-match per folder."""
+        with self._import_lock:
+            folders = {_key(d["folder"]): d["folder"] for d in datas if d.get("folder")}
+            try:
+                self.cat.remove_series_many([d["comic_id"] for d in datas], sorted(folders.items()), self.clock())
+            except CatalogueError as e:
+                return ["Couldn't remove the series: %s" % e]
+            self.library.wake()
         return []
 
     # --- Import from... ------------------------------------------------------

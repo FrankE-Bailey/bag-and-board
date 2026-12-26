@@ -31,6 +31,7 @@ from catalogue import Catalogue  # noqa: E402
 from comicvine import ComicVine  # noqa: E402
 from covers import Covers  # noqa: E402
 from library_index import LibraryIndex  # noqa: E402
+from mylar_import import MylarImport  # noqa: E402
 from search_job import JobRunner  # noqa: E402
 from source_set import SourceSet  # noqa: E402
 from sources import Batch, Hit, Progress, SourceError, folder_key  # noqa: E402
@@ -283,7 +284,10 @@ def main():
                              # removing: in --filing mode its files go to the scratch Recycle Bin; otherwise the
                              # journal's recycle refuses, so only the catalogue copy changes
                              remover=SeriesRemover(cat, lib, journal, (lambda: (lib_root,)) if filing_mode else lib.roots_now,
-                                                   lambda cid: False, activity.FEED) if journal is not None else None)
+                                                   lambda cid: False, activity.FEED) if journal is not None else None,
+                             # Import from Mylar writes only the copy (keys and sources land in the copy's settings)
+                             mylar=MylarImport(cat, journal, sources=srcs, library=lib, cv=None, feed=activity.FEED)
+                             if journal is not None else None)
     print("dev server on http://127.0.0.1:%d (catalogue copy %s)" % (port, copy), flush=True)
     srv.serve_forever()
 

@@ -650,6 +650,20 @@ class TestLibraryIndex(IndexCase):
         self.assertEqual(self.index(roots=("q:\\x",)).roots_now(), ("q:\\x",))
 
 
+    def test_saved_roots_join_the_others(self):
+        extra = os.path.join(self.tmp.name, "More")
+        self.cat.settings_set("library_roots", [extra, self.a])  # self.a is inside the library already
+        self.assertEqual([li._key(r) for r in self.index().roots_now()], [li._key(self.lib), li._key(extra)])
+        self.assertEqual(self.index(roots=("q:\\x",)).roots_now(), ("q:\\x", extra, self.a))
+
+    def test_a_pass_walks_saved_roots(self):
+        extra = os.path.join(self.tmp.name, "More")
+        p = self.put(extra, "loose 001.cbz", 1500)
+        self.cat.settings_set("library_roots", [extra])
+        ix = self.index()
+        ix.run_once()
+        self.assertIn(p, {r["path"] for r in ix.unmatched()})
+
 if __name__ == "__main__":
     unittest.main()
 

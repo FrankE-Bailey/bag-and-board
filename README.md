@@ -19,10 +19,16 @@ RARs, and their metadata lives in the app's own database.
    `config.ini` is git-ignored.
 3. **ComicVine:** put your API key in `[comicvine]` (or paste it in Settings). Add series from the Add series page.
 4. **Library:** list the folders that hold your comics in `[library] roots`.
+5. **Coming from Mylar?** In Settings → Library, point **Import from Mylar** at Mylar's data folder (the one holding
+   `mylar.db` and `config.ini`) and press the button. Your series and their statuses come over, with Mylar's library
+   folder, ComicVine key, SABnzbd and Newznab indexers wherever the app has none yet. Nothing already in the app is
+   changed, Mylar's files are only read, and the import can be undone in Filing history.
 
 ## Run
 
-Double-click `start.bat`, then open <http://localhost:8095>. The page is only reachable from this PC.
+Double-click `start.bat`, then open <http://localhost:8095>. The page is only reachable from this PC, unless
+`[app] listen = network` is in `config.ini`: then other devices on your network can open `http://<this PC>:8095`
+(allow port 8095 in Windows Firewall for private networks). There's no login, so only do that on a network you trust.
 
 To start it with Windows:
 1. Press Win+R and run `shell:startup`.

@@ -269,7 +269,7 @@ SOURCES = {"easynews": {"enabled": True, "user": "frank", "password": "PW-easy-1
 class TestServer(unittest.TestCase):
     def start(self, airdc_status="ok", library=None, refresh=None, cv=None, covers=False, sources=False, filer=None,
               journal=None, editing=False, backup=None, details=None, explore=None, vpass=None, releases=None,
-              importer=None, remover=None, allowed_hosts=None):
+              importer=None, remover=None, allowed_hosts=None, mylar=None):
         self.tmp = tempfile.TemporaryDirectory()
         db = os.path.join(self.tmp.name, "fixture.db")
         make_fixture_db(db)
@@ -298,7 +298,8 @@ class TestServer(unittest.TestCase):
                                       vpass=vpass(self) if vpass else None,
                                       releases=releases(self) if releases else None,
                                       importer=importer(self) if importer else None,
-                                      remover=remover(self) if remover else None, allowed_hosts=allowed_hosts)
+                                      remover=remover(self) if remover else None, allowed_hosts=allowed_hosts,
+                                      mylar=mylar(self) if mylar else None)
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
         self.base = "http://127.0.0.1:%d" % self.srv.server_address[1]
         self.bodies = []
@@ -1212,6 +1213,45 @@ class TestSourceSettings(unittest.TestCase):
         c.request("GET", "/api/health", headers={"Host": "192.168.1.9:%d" % port})
         self.assertEqual(c.getresponse().status, 403)
         c.close()
+
+
+class FakeMylarImport:
+    def __init__(self, t):
+        self.runs = []
+        t.mylar_fake = self
+
+    def suggested(self):
+        return {"folder": "Q:\\Mylar3"}
+
+    def run(self, folder):
+        import mylar_import
+        self.runs.append(folder)
+        if folder == "bad":
+            raise mylar_import.MylarImportError("There's no mylar.db in bad")
+        return {"series": 2, "issues": 4, "skipped": [], "batch": "b1", "notes": [], "library": [],
+                "comicvine": "added", "usenet": "none", "sab": False, "indexers": 0}
+
+
+class TestMylarImportRoutes(unittest.TestCase):
+    start, call, tearDown = TestServer.start, TestServer.call, TestServer.tearDown
+
+    def test_suggested_folder_and_import(self):
+        self.start(mylar=FakeMylarImport)
+        self.assertEqual(self.call("/api/mylar-import"), (200, {"folder": "Q:\\Mylar3"}))
+        st, b = self.call("/api/mylar-import", {"folder": "Q:\\Mylar3"})
+        self.assertEqual((st, b["series"], b["comicvine"]), (200, 2, "added"))
+        self.assertEqual(self.mylar_fake.runs, ["Q:\\Mylar3"])
+
+    def test_problems_are_said(self):
+        self.start(mylar=FakeMylarImport)
+        st, b = self.call("/api/mylar-import", {"folder": "bad"})
+        self.assertEqual((st, b["error"]), (400, "There's no mylar.db in bad"))
+        st, b = self.call("/api/mylar-import", {})
+        self.assertEqual(st, 400)
+
+    def test_not_set_up(self):
+        self.start()
+        self.assertEqual(self.call("/api/mylar-import")[0], 503)
 
 
 class TestBackupRoutes(TestServer):

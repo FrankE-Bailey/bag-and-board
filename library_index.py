@@ -243,7 +243,20 @@ class LibraryIndex:
         return out
 
     def roots_now(self) -> tuple:
-        return self.roots or tuple(self.default_roots())
+        """config.ini's roots (else the deepest folder holding every series folder), plus folders saved in the
+        app (Import from Mylar adds Mylar's library folder there) that aren't inside one of those already."""
+        out = list(self.roots or self.default_roots())
+        try:
+            saved = self.cat.settings_get("library_roots", []) or []
+        except CatalogueError:
+            saved = []
+        for r in saved:
+            if not isinstance(r, str) or not r.strip():
+                continue
+            k = _key(r)
+            if not any(k == _key(x) or k.startswith(_key(x).rstrip("\\/") + os.sep) for x in out):
+                out.append(r)
+        return tuple(out)
 
     # --- a pass ------------------------------------------------------------
     def start(self):
@@ -260,7 +273,7 @@ class LibraryIndex:
     def _pass(self):
         try:
             series, issues, assigned = self.cat.index_inputs()
-            roots = self.roots or tuple(self.default_roots())
+            roots = self.roots_now()
         except CatalogueError as e:
             return self._fail("couldn't read the catalogue: %s" % e)
         if not roots:

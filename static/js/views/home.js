@@ -69,7 +69,9 @@ export function render(root) {
     const shown = sortSeries(filterSeries(rows, f), f.sort, f.dir);
     count.textContent = shown.length === rows.length ? rows.length + " series" : shown.length + " of " + rows.length + " series";
     grid.replaceChildren(...shown.map(card));
-    if (!shown.length) grid.append(el("div", {class: "empty", text: rows.length ? "No series match these filters." : "No series yet."}));
+    if (!shown.length) grid.append(rows.length ? el("div", {class: "empty", text: "No series match these filters."})
+      : el("div", {class: "empty"}, "No series yet. Coming from Mylar? ",
+          el("a", {href: href("settings", {group: "library"}), text: "Import your collection"}), " in one go, or add a series."));
   }
   (async () => {
     grid.replaceChildren(el("div", {class: "empty", text: "Loading the library…"}));

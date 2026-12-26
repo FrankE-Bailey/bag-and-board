@@ -151,6 +151,15 @@ class TestImportEntries(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
+    def test_many_series_go_in_one_call(self):  # an Import from Mylar batch: hundreds of series, one removal
+        b = self.j.batch("import", "Imported 3 series from Mylar")
+        self.j.imported_many(b, [("1", "q:\\a"), ("2", ""), ("3", "q:\\c")])
+        many = []
+        self.j.unimport_many = lambda datas: many.append(datas) or []
+        self.assertEqual(self.j.undo(b), [])
+        self.assertEqual([[d["comic_id"] for d in m] for m in many], [["3", "2", "1"]])
+        self.assertEqual(self.removed, [])
+
     def test_copy_is_checked_and_keeps_the_original(self):
         b = self.j.batch("import", "Imported Saga")
         self.j.copy(b, self.src, self.dst)
