@@ -204,7 +204,7 @@ Each phase leaves a working app, running side by side with Mylar.
 6. **Engines:** start and watch AirDC++ and SABnzbd.
 7. **Metron:** variant covers per issue.
 
-## Later (see `docs/backlog.md`)
+## Later (see `docs/todo.md`)
 
 - Hands-off batch mode.
 - Take a whole run from one user's filelist.
