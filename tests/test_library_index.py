@@ -348,6 +348,24 @@ class TestLibraryIndex(IndexCase):
         self.assertEqual(ix.status()["duplicates"], 1)
         self.assertEqual(ix.scans()[0]["height"], 1600)  # the tallest copy stands for the issue
 
+    def test_duplicate_variant_covers(self):
+        """The same cover twice (its label spelled a little differently, the same size) is a duplicate; two covers
+        of one size, or one cover at two sizes, are not."""
+        v = os.path.join(self.a, "Variants")
+        one = self.put(v, "Series A 001 (2019) (Erik M. Gist Variant) (Digital) (MikeNY76-Empire).cbz", 3000, size=605184)
+        two = self.put(v, "Series A - 001 (2019) (Erik M Gist Variant) (Digital) (MikeNY76-Empire).cbz", 3000, size=605184)
+        self.put(v, "Series A 001 (2019) (Games Workshop Variant) (Digital).cbz", 3000, size=605184)
+        self.put(v, "Series A 001 (2019) (Max Dunbar Variant).cbz", 3000, size=700000)
+        self.put(v, "Series A 001 (2019) (Max Dunbar Variant) (Digital).cbz", 3000, size=700001)
+        ix = self.index()
+        ix.run_once()
+        [d] = ix.duplicates()
+        self.assertEqual((d["issue_id"], d["variant"], sorted(f["path"] for f in d["files"])),
+                         ("a1", "Erik M. Gist Variant", sorted([one, two])))
+        self.assertEqual(ix.status()["duplicates"], 1)
+        self.assertEqual(sorted(h["path"] for h in ix.copies_of(li._key(one))), sorted([one, two]))
+        self.assertEqual(len(ix.variants()), 5)  # still listed as variants too
+
     def test_duplicate_scores_prefer_digital(self):
         scan = self.put(self.a, "Series A 001 (2019) (c2c) (Scanner).cbr", 3200)
         dig = self.put(self.a, "Series A 001 (2019) (digital) (Zone-Empire).cbz", 3000)

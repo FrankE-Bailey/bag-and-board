@@ -108,3 +108,9 @@ export function dropSummary(d) {
   return n === 1 ? "1 file in " + d.folder + " couldn't be filed by itself. Match it by hand, or fix its name."
     : n + " files in " + d.folder + " couldn't be filed by themselves. Match them by hand, or fix their names.";
 }
+
+// "no series called X" (or "... started by 2012"): X, the series to offer to add; else null
+export function missingSeries(reason) {
+  const m = /^no series called (.+?)(?: started by \d{4})?$/.exec(String(reason || ""));
+  return m ? m[1] : null;
+}

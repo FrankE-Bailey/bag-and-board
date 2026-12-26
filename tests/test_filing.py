@@ -266,6 +266,21 @@ class FakeLib:
     def roots_now(self):
         return (self.root,)
 
+    def forget(self, keys):
+        for k in keys:
+            self.rows.pop(k, None)
+
+    def copies_of(self, key):  # as the library index weighs them
+        import library_index
+        row = self.rows.get(key)
+        if row is None:
+            return []
+        if not row["variant"]:
+            return [dict(r) for r in self.rows.values() if not r["variant"]
+                    and (r["comic_id"], r["issue_id"], r["annual"]) == (row["comic_id"], row["issue_id"], row["annual"])]
+        return [dict(r) for r in self.rows.values()
+                if r["variant"] and library_index._twin_key(r) == library_index._twin_key(row)]
+
     def files_for(self, comic_id, issue_id, annual):
         return list(self.have.get((comic_id, issue_id, annual), []))
 
@@ -521,6 +536,17 @@ class TestLibraryTools(FilerCase):
         self.assertEqual(self.filer.undo(out["batch"]),
                          ["Restore %s from the Recycle Bin" % os.path.join(self.folder, "X 001 (2011).cbr")])
 
+    def test_keep_one_of_a_variant_cover_held_twice(self):
+        v = os.path.join(self.folder, "Variants")
+        main = self.lib.add(self.put("X 001 (2011) (digital).cbz", 3056), height=3056)
+        keep = self.lib.add(self.put("X 001 (2011) (Erik M. Gist Variant).cbz", folder=v), variant="Erik M. Gist Variant")
+        self.lib.add(self.put("X - 001 (2011) (Erik M Gist Variant).cbz", folder=v), variant="Erik M Gist Variant")
+        self.lib.add(self.put("X 001 (2011) (Games Workshop Variant).cbz", folder=v), variant="Games Workshop Variant")
+        out = self.filer.keep_duplicate(keep)
+        self.assertEqual((out["recycled"], self.binned), (1, ["X - 001 (2011) (Erik M Gist Variant).cbz"]))
+        self.assertTrue(os.path.isfile(self.lib.rows[main]["path"]))  # the issue itself is untouched
+        self.assertTrue(os.path.isfile(os.path.join(v, "X 001 (2011) (Games Workshop Variant).cbz")))
+
     def test_keep_duplicate_refuses_a_missing_file(self):
         keep = self.lib.add(self.put("X 001 (2011) (digital).cbz", 3056), height=3056)
         self.lib.add(self.put("X 001 (2011).cbr"))
@@ -704,6 +730,19 @@ class TestVariantDownloads(FilerCase):
         self.assertEqual(self.filer.file("i1", "X", False, sub=self.SUB).state, "filed")
         self.assertEqual(os.listdir(os.path.join(self.folder, "Variants")), ["X 001 (2011) (Ross).cbz"])
         self.assertFalse(os.path.exists(os.path.join(self.folder, "X 001 (2011) (Ross).cbz")))
+
+    def test_the_same_cover_under_another_name_isnt_filed_twice(self):
+        v = os.path.join(self.folder, "Variants")
+        have = cbz(os.path.join(v, "X 001 (2011) (Erik M. Gist Variant) (Digital).cbz"), 3056)
+        self.lib.add(have, variant="Erik M. Gist Variant")
+        os.makedirs(os.path.join(self.staging, self.SUB))
+        shutil.copy(have, os.path.join(self.staging, self.SUB, "X - 001 (2011) (Erik M Gist Variant) (Digital).cbz"))
+        with open(os.path.join(self.staging, self.SUB, filing.VARIANT_MARK), "w", encoding="utf-8") as f:
+            f.write("Erik M Gist Variant")
+        out = self.filer.file("i1", "X", False, sub=self.SUB)
+        self.assertEqual(out.state, "binned")
+        self.assertIn("you already have this cover", out.message)
+        self.assertEqual(os.listdir(v), ["X 001 (2011) (Erik M. Gist Variant) (Digital).cbz"])
 
     def test_variant_never_replaces_the_issue(self):
         cbz(os.path.join(self.folder, "X 001 (2011) (Zone).cbz"), 1450)

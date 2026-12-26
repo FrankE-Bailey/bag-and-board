@@ -17,7 +17,11 @@ export function placeholder(text, cls) {
   return el("div", {class: "noimg " + (cls || ""), "aria-hidden": "true"}, el("span", {text}));
 }
 
-export function render(root) {
+export function render(root, params = {}) {
+  if (params.add) {  // from another page's Add series: open it here, searching for that name
+    history.replaceState(null, "", "#/");
+    setTimeout(() => openAddSeries(params.add), 0);
+  }
   let saved = {};
   try { saved = JSON.parse(store.get(KEY, "{}")) || {}; } catch (e) { saved = {}; }
   const f = Object.assign({q: "", publisher: "", run: "any", format: "all", wanted: false, scans: false, sort: "name", dir: 1}, saved);

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {groupByFolder, groupBySeries, folderOf, baseName, isVariantFolder, collectSummary,
-  actionLabel, progressText, skipToEnd, previewRows, keyAction, filesMatched, numberRange, yearClash, volumeYearClash, dropSummary} from "../../static/js/work.js";
+  actionLabel, progressText, skipToEnd, previewRows, keyAction, filesMatched, numberRange, yearClash, volumeYearClash, dropSummary, missingSeries} from "../../static/js/work.js";
 
 test("folders and names from Windows and / paths", () => {
   assert.equal(folderOf("q:\\Comics\\Other\\x 001.cbz"), "q:\\Comics\\Other");
@@ -136,4 +136,11 @@ test("the drop folder's line on the Import page", () => {
   assert.equal(dropSummary({folder: "D:\\Drop", ready: true, waiting: []}), "Nothing waiting in D:\\Drop. Comics put there are filed by themselves.");
   assert.equal(dropSummary({folder: "D:\\Drop", ready: true, waiting: [{}]}), "1 file in D:\\Drop couldn't be filed by itself. Match it by hand, or fix its name.");
   assert.equal(dropSummary({folder: "D:\\Drop", ready: true, waiting: [{}, {}]}), "2 files in D:\\Drop couldn't be filed by themselves. Match them by hand, or fix their names.");
+});
+
+test("the series a reason says is missing, for its Add series button", () => {
+  assert.equal(missingSeries("no series called Warhammer 40,000 - Sisters of Battle"), "Warhammer 40,000 - Sisters of Battle");
+  assert.equal(missingSeries("no series called Saga started by 2012"), "Saga");
+  assert.equal(missingSeries("no #9 in this series"), null);
+  assert.equal(missingSeries(undefined), null);
 });

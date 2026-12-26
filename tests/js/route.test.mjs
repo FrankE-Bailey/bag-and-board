@@ -57,3 +57,9 @@ test("settings groups have their own addresses", () => {
   assert.deepEqual(parse(href("settings", {group: "library"})), {view: "settings", params: {group: "library"}});
   assert.equal(href("settings"), "#/settings");
 });
+
+test("the library home can open Add series with a name", () => {
+  assert.deepEqual(parse("#/?add=Warhammer%2040%2C000%20-%20Sisters"), {view: "home", params: {add: "Warhammer 40,000 - Sisters"}});
+  assert.deepEqual(parse(href("home", {add: "Saga & Co"})), {view: "home", params: {add: "Saga & Co"}});
+  assert.deepEqual(parse("#/"), {view: "home", params: {}});
+});

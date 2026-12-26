@@ -13,6 +13,7 @@ export function parse(hash) {
   try { parts = path.split("/").filter(Boolean).map(decodeURIComponent); } catch (e) { return HOME(); }
   const params = {};
   for (const [k, v] of new URLSearchParams(q < 0 ? "" : h.slice(q + 1))) params[k] = v;
+  if (!parts.length) return {view: "home", params};  // #/?add=<name> opens Add series on the library
   if (parts.length === 2 && parts[0] === "series") return {view: "series", params: {...params, id: parts[1]}};
   if (parts.length === 3 && parts[0] === "series" && parts[2] === "variants") {
     return {view: "variants-of", params: {...params, id: parts[1]}};

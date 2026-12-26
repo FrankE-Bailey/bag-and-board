@@ -1,7 +1,7 @@
 // Add series: search ComicVine by name and add the chosen volume, with its format (added from ComicVine).
 import {pictureUrl} from "./images.js";
 import {FORMATS} from "./trades.js";
-import {el, api} from "./core.js";
+import {el, api, seriesButton} from "./core.js";
 
 // volume: {volume_id, name} opens on that one series (Format + Add) without asking ComicVine; the box keeps prefill for a manual search
 export function openAddSeries(prefill = "", volume = null) {
@@ -20,12 +20,13 @@ export function openAddSeries(prefill = "", volume = null) {
     list.replaceChildren(...r.results.map(volumeRow));
   }
   function volumeRow(v) {
-    const act = v.in_catalogue ? el("span", {class: "badge", text: "In library"})
+    const act = v.in_catalogue ? el("span", {}, el("span", {class: "badge", text: "In library"}), " ", seriesButton(v.volume_id))
       : el("button", {type: "button", class: "primary", text: "Add", onclick: async (e) => {
           const b = e.target; b.disabled = true; b.textContent = "Adding…";
           try {
             const done = await api("/api/series/add", {volume_id: v.volume_id, format: fmt.value});
-            b.replaceWith(el("span", {class: "st-finished small", text: (done && done.message) || "Added"}));
+            b.replaceWith(el("span", {class: "st-finished small"}, el("span", {text: ((done && done.message) || "Added") + " "}),
+              seriesButton(done && done.comic_id)));
           } catch (err) { b.disabled = false; b.textContent = "Add"; status.textContent = err.message; }
         }});
     const fmt = el("select", {"aria-label": "Format of " + (v.name || "this series"), class: "small"},

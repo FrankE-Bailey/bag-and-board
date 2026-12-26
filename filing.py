@@ -414,6 +414,14 @@ class Filer:
                 raise FilingError("%s: not better than what you have (%s)" % (name, reason))
             self._bin(batch, path, name)
             return "binned", "not better than what you have (%s); the download is in the Recycle Bin" % reason, None
+        if action == "variant":
+            twin = self._same_cover(path, comic_id, issue_id, annual, size)
+            if twin:
+                if keep:
+                    raise FilingError("%s: you already have this cover as %s" % (name, os.path.basename(twin)))
+                self._bin(batch, path, name)
+                return "binned", "you already have this cover (%s); the download is in the Recycle Bin" \
+                    % os.path.basename(twin), None
         tvol = matcher.judge(name, info, 0, 0)[1] if not annual else None  # read from the name as downloaded
         series, number = trades.file_series(info, tvol or info.get("trade_volume"))
         values = dict(series=series, number=number, year=info["year"], cover_date=info["cover_date"],
@@ -454,6 +462,18 @@ class Filer:
                     "Duplicates%s" % (new_name, old_desc, e, extra), target
             return "filed", "upgraded: replaced %s with %s%s" % (old_desc, new_name, extra), target
         return "filed", "filed as %s in %s%s" % (new_name, self._where(folder), extra), target
+
+    def _same_cover(self, path, comic_id, issue_id, annual, size):
+        """A variant cover of this issue already in the library with the same bytes (its name may differ), or None."""
+        for r in self.lib.rows_for(comic_id):
+            if (r.get("variant") and r["issue_id"] == issue_id and bool(r["annual"]) == bool(annual)
+                    and r.get("size") == size and os.path.isfile(r["path"])):
+                try:
+                    if filecmp.cmp(path, r["path"], shallow=False):
+                        return r["path"]
+                except OSError:
+                    continue
+        return None
 
     def _bin(self, batch, path, name):
         try:
@@ -521,14 +541,15 @@ class Filer:
             return dict(renamed=renamed, problems=problems, batch=batch)
 
     def keep_duplicate(self, key: str) -> dict:
-        """Keep one copy of an issue: its other copies (not variants) go to the Recycle Bin."""
+        """Keep one copy of an issue: its other copies (not variants) go to the Recycle Bin. For a variant cover held
+        twice, only the other copies of that same cover go."""
         with self.lock:
             row = self.lib.row(key)
             if row is None or not row.get("issue_id"):
                 raise ValueError("%s isn't in the library index" % key)
             if not os.path.isfile(row["path"]):
                 raise ValueError("%s isn't there any more: the library list is out of date" % os.path.basename(row["path"]))
-            others = [h for h in self.lib.files_for(row["comic_id"], row["issue_id"], row["annual"])
+            others = [h for h in self.lib.copies_of(key)
                       if os.path.normcase(h["path"]) != os.path.normcase(row["path"])]
             batch, problems, n = None, [], 0
             for h in others:
@@ -541,7 +562,10 @@ class Filer:
                     n += 1
                 except Exception as e:  # noqa: BLE001 - the Recycle Bin call is a subprocess
                     problems.append("couldn't move %s to the Recycle Bin: %s" % (os.path.basename(h["path"]), e))
-            self.lib.note(row["issue_id"], row["path"], row.get("height"), row["comic_id"], row["annual"])
+            if not row.get("variant"):  # a variant stays where the index has it
+                self.lib.note(row["issue_id"], row["path"], row.get("height"), row["comic_id"], row["annual"])
+            else:
+                self.lib.forget([h["key"] for h in others if h.get("key") and not os.path.exists(h["path"])])
             return dict(recycled=n, problems=problems, batch=batch)
 
     def move_variant(self, key: str) -> dict:

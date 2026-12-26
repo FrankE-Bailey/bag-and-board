@@ -118,6 +118,21 @@ class SeriesIndex:
         return idx
 
 
+def _twin_key(r):
+    """A variant cover's identity: its issue, its label without spaces and punctuation, and its size."""
+    return (r["comic_id"], r["issue_id"], r["annual"], re.sub(r"[^a-z0-9]+", "", (r["variant"] or "").lower()),
+            r.get("size"))
+
+
+def _variant_twins(rows) -> dict:
+    """The variant covers held more than once: twin key -> their rows (two or more)."""
+    out = collections.defaultdict(list)
+    for r in rows:
+        if r["issue_id"] and r["variant"] and r.get("size"):
+            out[_twin_key(r)].append(r)
+    return {k: v for k, v in out.items() if len(v) > 1}
+
+
 def _trade_volume(path: str):
     """A one-book trade's own volume number from its file name ("... v05 - Lost In The Plot"), or None."""
     t = matcher.parse_trade(_as_comic(os.path.basename(path)))
@@ -576,7 +591,8 @@ class LibraryIndex:
                                    unmatched=sum(1 for r in rows if not r["issue_id"]),
                                    scans=kinds["scan"], digital=kinds["digital"], unknown=kinds["unknown"],
                                    variants=sum(1 for r in rows if r["issue_id"] and r["variant"]),
-                                   duplicates=sum(1 for n in per.values() if n > 1))
+                                   duplicates=sum(1 for n in per.values() if n > 1)
+                                   + len(_variant_twins(rows)))
             out = dict(self._stats, state=self.state, done=self.done, total=self.total,
                        finished_at=self.finished_at, error=self.error)
         try:
@@ -606,9 +622,14 @@ class LibraryIndex:
         return sorted(out, key=lambda x: (x["comic_id"], x["annual"], x["path"].lower()))
 
     def duplicates(self) -> list:
+        """Issues with more than one copy, and variant covers held twice (variant: the cover's label)."""
         info = self.cat.issue_info()
         out = []
-        for (cid, iid, annual), files in self._by_issue().items():
+        with self.lock:
+            twins = _variant_twins(list(self.rows.values()))
+        groups = [(k, files, None) for k, files in self._by_issue().items()]
+        groups += [(k[:3], files, max((f["variant"] for f in files), key=len)) for k, files in twins.items()]
+        for (cid, iid, annual), files, label in groups:
             if len(files) < 2:
                 continue
             i = info.get((cid, iid, annual), {})
@@ -616,8 +637,21 @@ class LibraryIndex:
                           tags=f["tags"] or [], score=_score(f)) for f in sorted(files, key=lambda f: f["path"].lower())]
             best = max(shown, key=lambda f: (f["score"], f["size"] or 0))
             out.append(dict(comic_id=cid, issue_id=iid, annual=bool(annual), series=i.get("series"),
-                            number=i.get("number"), files=shown, best=best["path"]))
+                            number=i.get("number"), files=shown, best=best["path"], variant=label))
         return sorted(out, key=lambda d: ((d["series"] or "").lower(), d["annual"], d["files"][0]["path"].lower()))
+
+    def copies_of(self, key: str) -> list:
+        """The copies a "keep this one" on the Duplicates page weighs: the issue's other copies, or for a variant
+        cover the other copies of that same cover. This file included; [] when it isn't matched."""
+        with self.lock:
+            row = self.rows.get(key)
+            if row is None or not row["issue_id"]:
+                return []
+            if not row["variant"]:
+                return [dict(r) for r in self.rows.values() if r["issue_id"] and not r["variant"]
+                        and (r["comic_id"], r["issue_id"], r["annual"]) == (row["comic_id"], row["issue_id"], row["annual"])]
+            k = _twin_key(row)
+            return [dict(r) for r in self.rows.values() if r["issue_id"] and r["variant"] and _twin_key(r) == k]
 
     def known(self, path):
         """The indexed path for path (same file, any spelling), or None: only these are served or opened."""

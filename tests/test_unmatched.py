@@ -272,6 +272,7 @@ class TestFolders(FoldersCase):
     def test_rematch_resolves_a_stale_folder(self):
         r = self.svc.apply({"path": self.prov, "action": "rematch"})
         self.assertEqual((r["ok"], r["matched"], r["left"], r["batch"]), (True, 3, [], None))
+        self.assertEqual(r["comic_id"], "PROV")  # for the page's Open series button
         self.assertEqual(self.unmatched_in(self.prov), [])
 
     def test_twice_is_409(self):
@@ -284,7 +285,7 @@ class TestFolders(FoldersCase):
         r = self.svc.apply({"path": self.sky, "action": "link", "comic_id": "INV"})
         self.assertEqual(self.cat.series_detail("INV")["location"], self.sky)
         self.assertEqual({x["how"] for x in self.ix.rows_for("INV") if x["path"].startswith(self.image)}, {"assigned"})
-        self.assertEqual((r["matched"], r["left"]), (2, []))
+        self.assertEqual((r["matched"], r["left"], r["comic_id"]), (2, [], "INV"))
         self.assertTrue(r["batch"])  # journaled: undone from Filing history
         self.assertIn("Invincible", r["message"])
         self.ix.run_once()
@@ -334,6 +335,7 @@ class TestFolders(FoldersCase):
 
     def test_add_links_this_folder(self):
         r = self.svc.apply({"path": self.groo, "action": "add", "volume_id": "2"})
+        self.assertEqual(r["comic_id"], "2")
         self.assertEqual(self.cat.series_detail("2")["location"], self.groo)
         self.assertEqual((r["matched"], r["left"], r["batch"]), (2, [], None))
         self.assertIn("Added Groo (1985)", r["message"])

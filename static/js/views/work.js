@@ -1,11 +1,11 @@
 // The work pages: Dead ends, Unmatched files, Duplicates, Variants, Rename files and Filing history.
-import {el, api, notice, agoEl, store} from "../core.js";
+import {el, api, notice, agoEl, store, seriesButton} from "../core.js";
 import {describeBatch, undoLines, opLabel, entryText} from "../filing.js";
 import {describeEdit} from "../editing.js";
 import {href} from "../route.js";
 import {size, day} from "../format.js";
 import {groupBySeries, baseName, folderOf, isVariantFolder, collectSummary,
-        actionLabel, progressText, skipToEnd, previewRows, keyAction, filesMatched, numberRange, yearClash, volumeYearClash, dropSummary} from "../work.js";
+        actionLabel, progressText, skipToEnd, previewRows, keyAction, filesMatched, numberRange, yearClash, volumeYearClash, dropSummary, missingSeries} from "../work.js";
 import {FORMATS} from "../trades.js";
 import {guessChip, sureCount, candidateLabel} from "../importing.js";
 
@@ -15,6 +15,11 @@ const TITLES = {"dead-ends": "Dead ends", unmatched: "Import", duplicates: "Dupl
 const num = (i) => (i.annual ? "Annual #" : "#") + i.number;
 const open = async (path) => { try { await api("/api/open", {path}); } catch (e) { notice(e.message); } };
 const openBtn = (path) => el("button", {type: "button", text: "Open", onclick: () => open(path)});
+// for a "no series called X" reason: a button to the library's Add series, searching ComicVine for X
+const addSeriesLink = (reason) => {
+  const name = missingSeries(reason);
+  return name ? el("a", {class: "button small", href: href("home", {add: name}), text: "Add series"}) : null;
+};
 const seriesLink = (cid, name) => el("a", {href: href("series", {id: cid}), text: name || "(series " + cid + ")"});
 
 export function render(root, params) {
@@ -74,7 +79,8 @@ export function render(root, params) {
         el("div", {class: "bar"}, el("strong", {text: "Drop folder"}), el("span", {class: "muted small", text: line}), d.ready ? scan : null),
         ...d.waiting.map((f) => {
           const row = el("div", {class: "frow"});
-          row.append(el("div", {}, el("span", {text: f.name}), " ", el("span", {class: "muted small", text: "· " + f.reason}), " ", openBtn(f.path)),
+          row.append(el("div", {}, el("span", {text: f.name}), " ", el("span", {class: "muted small", text: "· " + f.reason}), " ", openBtn(f.path),
+            " ", addSeriesLink(f.reason)),
             matchForm(f, row, null, "/api/drop/assign"));
           return row;
         }));
@@ -111,7 +117,9 @@ export function render(root, params) {
         go.disabled = true;
         try {
           await api(url, {path: f.path, comic_id: chosen.comic_id, issue_id: iid, annual: a === "1"});
-          row.replaceWith(el("div", {class: "frow st-finished small", text: baseName(f.path) + " → " + chosen.name + " " + issue.selectedOptions[0].text.split(" · ")[0]}));
+          row.replaceWith(el("div", {class: "frow st-finished small"},
+            el("span", {text: baseName(f.path) + " → " + chosen.name + " " + issue.selectedOptions[0].text.split(" · ")[0] + " "}),
+            seriesButton(chosen.comic_id)));
           if (onDone) onDone();
         } catch (e) { msg.textContent = e.message; go.disabled = false; }
       });
@@ -244,12 +252,12 @@ export function render(root, params) {
       if (gone || c.done) return;  // finished meanwhile (its last file matched by hand)
       filesLeft -= filesMatched(p.count, handled(p), r.left.length);
       finish(c, folderLabel(p.folder) + " → " + target(c) + ": " + r.matched + " matched" + (r.left.length ? ", " + r.left.length + " left" : ""),
-             r.left, r.batch);
+             r.left, r.batch, r.comic_id);
     }
     const handled = (p) => p.pairs.filter(x => x.handled).length;
     // the card collapses to its done line (with any files still left); resolved once nothing is left
-    function finish(c, line, left, batch) {
-      c.done = true; c.msg = "";
+    function finish(c, line, left, batch, comicId) {
+      c.done = true; c.msg = ""; c.comicId = comicId || (p => p && p.suggestion && p.suggestion.comic_id)(c.plan);
       c.line = line; c.batch = batch || null; c.left = left; c.leftN = left.length;
       if (!left.length) resolved += 1;
       tally();
@@ -360,6 +368,7 @@ export function render(root, params) {
       if (c.done) {
         n.className = "fcard done" + (c === cur ? " current" : "");
         const line = el("div", {class: "st-finished small", text: c.line + " "},
+          seriesButton(c.comicId), c.comicId && c.batch ? " " : null,
           c.batch ? el("a", {href: href("history"), text: "Undo in Filing history"}) : null);
         n.replaceChildren(line, ...(c.left || []).map(f => {
           const row = el("div", {class: "frow"});
@@ -568,8 +577,8 @@ export function render(root, params) {
   /* ---------- duplicates ---------- */
   async function duplicates() {
     const issues = (await api("/api/library/duplicates")).issues;
-    note.textContent = "· " + issues.length + " issues with more than one copy. " +
-      "Keep this sends the issue's other copies to the Recycle Bin (undo it in Filing history).";
+    note.textContent = "· " + issues.length + " issues or variant covers with more than one copy. " +
+      "Keep this sends the other copies to the Recycle Bin (undo it in Filing history).";
     const keepBtn = (f, box) => el("button", {type: "button", text: "Keep this", onclick: async (ev) => {
       ev.target.disabled = true;
       try {
@@ -589,7 +598,7 @@ export function render(root, params) {
     const issueBox = (i) => {
       const box = el("div", {class: "dup-files"});
       box.append(...i.files.map(f => fileBox(i, f, box)));
-      return el("div", {class: "dup"}, el("div", {class: "small", text: num(i)}), box);
+      return el("div", {class: "dup"}, el("div", {class: "small", text: num(i) + (i.variant ? " · variant cover: " + i.variant : "")}), box);
     };
     show(...groupBySeries(issues).map(g => el("div", {class: "group"},
       el("div", {class: "group-head"}, seriesLink(g.comic_id, g.series)), ...g.items.map(issueBox))));
@@ -652,7 +661,8 @@ export function render(root, params) {
         r.matched.length ? el("div", {class: "acts"}, go) : null, said,
         r.unmatched.length ? el("details", {}, el("summary", {class: "small", text: r.unmatched.length + " left where they are"}),
           el("table", {}, el("tbody", {}, ...r.unmatched.map(u => el("tr", {},
-            el("td", {class: "small path", text: u.path}), el("td", {class: "muted small", text: u.reason})))))) : null].filter(Boolean));
+            el("td", {class: "small path", text: u.path}), el("td", {class: "muted small", text: u.reason}),
+            el("td", {}, addSeriesLink(u.reason))))))) : null].filter(Boolean));
     }
     return el("div", {class: "group"}, el("div", {class: "group-head"}, el("strong", {text: "Collect variants"}),
       el("span", {class: "muted small", text: " · variant covers outside their series, moved into its Variants folder (undoable)"}), " ", preview), out);

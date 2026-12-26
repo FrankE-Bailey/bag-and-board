@@ -1,5 +1,5 @@
 // The shell: nav, the router that swaps views, health, the queue panel and the activity pane.
-import {$, el, api, store, app, emit, on, agoEl, leave} from "./core.js";
+import {$, el, api, store, app, emit, on, agoEl, leave, seriesButton} from "./core.js";
 import {ago} from "./format.js";
 import {parse, href} from "./route.js";
 
@@ -94,7 +94,7 @@ async function loadQueue() {
       }});
       st = el("span", {class: "st-failed"}, el("span", {text: "held: " + (it.error || "") + " "}), retry);
     } else if (it.state === "failed") st = el("span", {class: "st-failed", text: "failed: " + (it.error || "")});
-    else if (it.filed) st = el("span", {class: "st-finished", text: "✓ " + (it.msg || "filed")});
+    else if (it.filed) st = el("span", {class: "st-finished"}, el("span", {text: "✓ " + (it.msg || "filed") + " "}), seriesButton(it.comic_id));
     else if (it.state === "finished") st = el("span", {class: it.msg ? "st-failed" : "muted", text: it.msg || "filing…"});
     else st = el("span", {class: "muted", text: it.state});
     const pct = Math.round((it.progress || 0) * 100);

@@ -820,7 +820,7 @@ class TestServer(unittest.TestCase):
     def test_add_series_uses_comicvine(self):
         self.start(cv=FakeCV(), library=FakeLibrary())
         st, b = self.call("/api/series/add", {"volume_id": "17993"})
-        self.assertEqual((st, b["ok"]), (200, True))
+        self.assertEqual((st, b["ok"], b["comic_id"]), (200, True, "17993"))
         self.assertEqual([i["number"] for i in self.cat.missing_issues("17993", "all", False, "2026-12-23")], ["1", "2"])
         self.assertEqual(self.cat.comic_location("17993"), os.path.join("q:\\Comics", "Image", "Invincible", "V2003"))
         self.assertEqual(self.call("/api/series/add", {"volume_id": "17993"})[0], 409)

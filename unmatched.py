@@ -292,7 +292,23 @@ class UnmatchedFolders:
             folder, files = self._grouped().get(_key(path), (path, []))
             if not files:
                 raise ApplyError(409, "Nothing left to match in that folder")
-            return getattr(self, "_" + action)(folder, body)
+            out = getattr(self, "_" + action)(folder, body)
+            out["comic_id"] = self._series_of(folder, action, body)  # for the page's Open series button
+            return out
+
+    def _series_of(self, folder, action, body):
+        """The series a folder was just matched to, or None when that isn't one series."""
+        if action == "link":
+            return body.get("comic_id")
+        if action == "add":
+            return body.get("volume_id")  # a series added from ComicVine is known by its volume id
+        if action == "files":
+            ids = {it.get("comic_id") for it in body.get("issues") or [] if isinstance(it, dict)}
+            return ids.pop() if len(ids) == 1 else None
+        for cid, _name, location, *_ in self.cat.index_inputs()[0]:
+            if location and _key(location) == _key(folder):
+                return cid
+        return None
 
     @staticmethod
     def _reply(done, message, batch=None):

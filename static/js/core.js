@@ -1,5 +1,12 @@
 // DOM helpers shared by every view. Data from the server is only ever set as text or attributes: never as HTML.
 import {ago} from "./format.js";
+import {href} from "./route.js";
+
+// a button to a series' page, shown wherever a filing or an added series is reported; null without an id
+export function seriesButton(id, text = "Open series") {
+  if (id == null || id === "") return null;
+  return el("a", {class: "button small", href: href("series", {id: String(id)}), text, onclick: (e) => e.stopPropagation()});
+}
 
 export const $ = (s, root = document) => root.querySelector(s);
 
