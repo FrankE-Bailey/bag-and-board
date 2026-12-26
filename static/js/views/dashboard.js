@@ -48,7 +48,7 @@ export function render(root) {
 
   api("/api/read/home").then((r) => {
     reading(r.continue.length
-      ? shelf(r.continue.map((x) => card(href("read", {key: x.key}), cover(x.comic_id, x.issue_id, x.annual), "?",
+      ? shelf(r.continue.map((x) => card(href("read", {key: x.key, issue: x.issue_id}), cover(x.comic_id, x.issue_id, x.annual), "?",
           x.label, readingLine(x), x.kind === "progress" ? x.progress : null)))
       : el("div", {class: "empty", text: "Nothing on the go. Open an issue with Read on a series page and it shows here."}));
     recent(r.recent.length

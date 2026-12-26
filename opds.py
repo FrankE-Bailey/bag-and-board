@@ -73,10 +73,22 @@ class Shelf:
         return self._best(rows)[0] if rows else None
 
     def issue_copy(self, comic_id, issue_id, annual):
-        """An issue's best copy, or None when the library has no file of it."""
-        got = self._best(self._q(self._SELECT + " and f.comic_id = ? and f.issue_id = ? and f.annual = ?",
-                                 (str(comic_id), str(issue_id), 1 if annual else 0)))
-        return got[0] if got else None
+        """An issue's best copy, or None when the library has no file of it; for an issue held only in a bundle,
+        the bundle file under that issue's id and label (open it with the issue to read just that one)."""
+        args = (str(comic_id), str(issue_id), 1 if annual else 0)
+        got = self._best(self._q(self._SELECT + " and f.comic_id = ? and f.issue_id = ? and f.annual = ?", args))
+        if got:
+            return got[0]
+        r = self._q("select b.key, i.number, s.name from bundles b join files f on f.key = b.key and f.variant is null "
+                    "join issues i on i.comic_id = b.comic_id and i.issue_id = b.issue_id and i.annual = b.annual "
+                    "join series s on s.comic_id = b.comic_id where b.comic_id = ? and b.issue_id = ? and b.annual = ?",
+                    args)
+        if not r:
+            return None
+        f = self.book(r[0][0])
+        return dict(f, issue_id=str(issue_id), annual=args[2], number=r[0][1],
+                    label="%s%s #%s" % (r[0][2], " Annual" if annual else "", r[0][1]))
+
     def bundle_issues(self, key) -> list:
         """The issues a bundle file holds (its own and those it was marked as covering), in issue order, each
         {issue_id, annual, number, label}; [] when the file isn't a bundle."""

@@ -34,6 +34,18 @@ class TestContinueReading(OpdsCase):
         self.assertEqual(self.keys(out), [("progress", "k102")])
         self.assertEqual((out[0]["label"], out[0]["progress"], out[0]["comic_id"]), ("Saga #2", 0.25, "10"))
 
+    def test_part_read_issue_inside_a_bundle(self):
+        import sqlite3
+        c = sqlite3.connect(self.path)
+        with c:
+            c.execute("insert into issues (issue_id, comic_id, series_name, number, int_number, status, annual, deleted, "
+                      "source) values ('103', '10', 'Saga', '3', 3, 'Wanted', 0, 0, 'app')")
+            c.execute("insert into bundles (key, comic_id, issue_id, annual) values ('k102', '10', '103', 0)")
+        c.close()
+        self.state.save("10", "103", 0, 4, 20)
+        out = dashboard.continue_reading(self.state, self.shelf, FakeLists())
+        self.assertEqual([(x["key"], x["issue_id"], x["label"]) for x in out], [("k102", "103", "Saga #3")])
+
     def test_finished_issue_offers_the_next_one(self):
         self.state.save("10", "101", 0, 19, 20)
         out = dashboard.continue_reading(self.state, self.shelf, FakeLists())
