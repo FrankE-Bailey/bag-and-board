@@ -450,6 +450,46 @@ class Catalogue:
             return out
         return self._read(q)
 
+    NEW_DAYS = 60  # an issue out this recently and never searched goes first in an automatic run
+
+    def auto_candidates(self, today: str, annuals_on: bool, now: float, limit: int) -> list:
+        """The Wanted issues an automatic run searches, best first, at most limit: in series that aren't paused,
+        out by today (undated ones last), and not waiting after empty searches (next_try). Issues out in the
+        last NEW_DAYS and never searched first, then the never searched, then the oldest last search first.
+        Each is shaped like missing_issues' issues, plus last_searched (epoch seconds or None)."""
+        import datetime
+        new_from = (datetime.date.fromisoformat(today) - datetime.timedelta(days=self.NEW_DAYS)).isoformat()
+
+        def q(c):
+            hist = _dead_end_history(c, None)
+            ranked = []
+            for i in _missing(c, None, "wanted", annuals_on, today, dated=True):
+                h = hist.get((i["comic_id"], i["issue_id"], 1 if i["annual"] else 0), [])
+                t = next_try(h)
+                if t is not None and t > now:
+                    continue
+                last = h[0][0] if h else None
+                d = i.pop("date")
+                tier = (0 if d and d >= new_from else 1) if last is None else 2
+                ranked.append(((tier, d is None, last or 0, i["comic_id"]), i, last))
+            ranked.sort(key=lambda x: x[0])
+            out, shapes = [], {}
+            for _, i, last in ranked[:limit]:
+                cid = i["comic_id"]
+                if cid not in shapes:
+                    shapes[cid] = (_volume(c, cid), _shape(c, cid))
+                vol, shape = shapes[cid]
+                i["volume"] = None if i["annual"] else vol
+                i["last_searched"] = last
+                out.append(_with_shape(i, shape))
+            return out
+        return self._read(q)
+
+    def search_issues(self, comic_id: str, issue_ids, annuals_on: bool, today: str) -> list:
+        """The issues of one series a search would build for these issue ids (missing_issues' shape)."""
+        want = set(issue_ids)
+        return [i for i in self.missing_issues(comic_id, "all", annuals_on, today) if i["issue_id"] in want]
+
     def downloaded_issues(self, comic_id, annuals_on: bool) -> list:
         def q(c):
             folders = dict(c.execute("select comic_id, location from series"))
@@ -1220,7 +1260,7 @@ def _candidates(c, comic_id, annuals_on):
     return out
 
 
-def _missing(c, comic_id, mode, annuals_on, today):
+def _missing(c, comic_id, mode, annuals_on, today, dated=False):
     res = []
     from_disk = _indexed(c)
     held = {}  # comic_id -> (paused, skip annuals): wanted mode leaves those out
@@ -1243,6 +1283,8 @@ def _missing(c, comic_id, mode, annuals_on, today):
         year = int(d[:4]) if d else None
         res.append(dict(issue_id=iid, comic_id=cid, series=name, number=str(num),
                         year=year, status=status, annual=annual))
+        if dated:
+            res[-1]["date"] = d
     return res
 
 

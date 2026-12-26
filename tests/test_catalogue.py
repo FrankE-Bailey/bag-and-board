@@ -1114,3 +1114,53 @@ class TestCollectOnlyTrades(TestTradesLookup):
         self.refresh(cv)
         self.assertEqual(cv.searched, [n for n in cv.searched if n != "The Unbelievable Gwenpool"])
         self.assertIn("901", self.cat.comics_info())
+
+class TestAutoCandidates(CatalogueCase):
+    """Which Wanted issues an automatic run searches, in what order. TODAY is 2026-11-30."""
+    DAY = 86400.0
+    NOW = 1_800_000_000.0
+
+    def add(self, iid, number, date, status="Wanted", comic_id="B", annual=0):
+        self.cat._read(lambda c: c.execute(
+            "insert into issues (issue_id, comic_id, series_name, number, int_number, status, issue_date, "
+            "release_date, annual, source) values (?, ?, 'Series B', ?, ?, ?, ?, ?, ?, 'test')",
+            (iid, comic_id, str(number), int(number) * 1000, status, date, date, annual)))
+
+    def ids(self, **kw):
+        args = dict(today=TODAY, annuals_on=True, now=self.NOW, limit=40)
+        args.update(kw)
+        return [i["issue_id"] for i in self.cat.auto_candidates(**args)]
+
+    def test_new_releases_first_then_never_searched_then_oldest_search(self):
+        self.add("b3", 3, "2026-11-20")  # new: in the last 60 days, never searched
+        self.add("b4", 4, "2018-05-01")  # never searched
+        self.cat.record_searches("A", [("a2", False, True)], self.NOW - 10 * self.DAY)  # found something
+        self.cat.record_searches("A", [("aa1", True, True)], self.NOW - 20 * self.DAY)  # found, longer ago
+        self.assertEqual(self.ids()[:4], ["b3", "b4", "aa1", "a2"])
+        self.assertNotIn("aa2", self.ids()[:3])  # aa2 is never searched too: after b3, with b4
+
+    def test_waits_after_empty_searches(self):
+        self.cat.record_searches("A", [("a2", False, False)], self.NOW - 0.5 * self.DAY)  # one miss: a day's wait
+        self.assertNotIn("a2", self.ids())
+        self.assertIn("a2", self.ids(now=self.NOW + self.DAY))
+
+    def test_unreleased_skipped_and_paused_series_left_out(self):
+        self.assertNotIn("a4", self.ids())  # 2999
+        self.cat._read(lambda c: c.execute("update series set status = 'Paused' where comic_id = 'A'"))
+        self.assertEqual([i for i in self.ids() if i.startswith("a")], [])
+
+    def test_undated_last(self):
+        self.add("b5", 5, "")
+        self.add("b6", 6, "2010-01-01")
+        got = self.ids()
+        self.assertGreater(got.index("b5"), got.index("b6"))
+
+    def test_limit_and_shape(self):
+        got = self.cat.auto_candidates(TODAY, True, self.NOW, 2)
+        self.assertEqual(len(got), 2)
+        self.assertTrue(all("format" in i and "volume" in i and "last_searched" in i for i in got))
+
+    def test_search_issues(self):
+        got = self.cat.search_issues("A", ["a2", "aa1", "nope"], True, TODAY)
+        self.assertEqual(sorted(i["issue_id"] for i in got), ["a2", "aa1"])
+
