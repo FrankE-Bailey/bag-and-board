@@ -225,10 +225,43 @@ def _key(text: str) -> str:
     return " ".join(x for x in (normalise_series(part) for part in _PART.split(text)) if x)
 
 
+# Foreign-language editions: Novaro's Mexican Batman is not DC's Batman, whatever its number. Publishers count only
+# inside a bracket tag ("Batman (Novaro) 0135"), so a title that merely contains the word isn't caught.
+_FOREIGN_PUBLISHERS = (("editorial novaro", "Novaro"), ("novaro", "Novaro"), ("televisa", "Televisa"),
+                       ("ecc ediciones", "ECC"), ("zinco", "Zinco"), ("ebal", "Ebal"), ("editora abril", "Abril"),
+                       ("editorial vid", "Vid"), ("planeta deagostini", "Planeta"), ("planeta de agostini", "Planeta"),
+                       ("urban comics", "Urban Comics"))
+_FOREIGN_LANGUAGES = {"español": "Spanish", "espanol": "Spanish", "spanish": "Spanish", "castellano": "Spanish",
+                      "es": "Spanish", "italiano": "Italian", "italian": "Italian", "ita": "Italian",
+                      "français": "French", "francais": "French", "french": "French",
+                      "deutsch": "German", "german": "German", "português": "Portuguese", "portugues": "Portuguese",
+                      "portuguese": "Portuguese", "pt-br": "Portuguese", "ptbr": "Portuguese"}
+
+
+def foreign_edition(name: str):
+    """The publisher or language that marks a name as a foreign-language edition ("Novaro", "Spanish"), or None."""
+    raw = name or ""
+    if re.search(r"_es_", raw, re.I) or re.search(r"\ben espa[ñn]ol\b", raw.replace("_", " "), re.I):
+        return "Spanish"
+    for tag in re.findall(r"[\(\[]([^\)\]]*)[\)\]]", raw):
+        t = " ".join(tag.lower().split())
+        for marker, label in _FOREIGN_PUBLISHERS:
+            if re.search(r"(?:^|\s)%s(?:\s|$)" % re.escape(marker), t):
+                return label
+        if t in _FOREIGN_LANGUAGES:
+            return _FOREIGN_LANGUAGES[t]
+        for word in t.split():
+            if len(word) > 3 and word in _FOREIGN_LANGUAGES:
+                return _FOREIGN_LANGUAGES[word]
+    return None
+
+
 def judge(name: str, issue: dict, sources: int, free_slots: int):
     """(score or None, trade volume or None) for a file name against a wanted issue, read the way the issue's
     series format needs: single issues as score() reads them; trades, graphic novels, hardcovers and one-shots by
     their volume marker and name. The trade volume is a one-book trade's own number ("Vol. 05 - Lost In The Plot")."""
+    if foreign_edition(name) and not foreign_edition(issue.get("series") or ""):
+        return None, None  # a foreign-language edition is never the English issue
     fmt = issue.get("format") or "issues"
     if fmt == "issues":
         pts = score(parse_filename(name), issue["series"], issue["number"], issue.get("year"), sources, free_slots,

@@ -1,6 +1,6 @@
 import unittest
 
-from matcher import normalise_series, normalise_issue, parse_filename, score, query_name, pick_points, is_trade
+from matcher import foreign_edition, judge, normalise_series, normalise_issue, parse_filename, score, query_name, pick_points, is_trade
 
 
 class TestIsDigital(unittest.TestCase):
@@ -404,3 +404,31 @@ class TestMangaPublisher(unittest.TestCase):
             self.assertTrue(manga_publisher(p), p)
         for p in ("DC Comics", "Dark Horse Comics", "Image", None, "Vertigo", "Vertical Horizon Press X"[:0]):
             self.assertFalse(manga_publisher(p), p)
+
+
+class TestForeignEditions(unittest.TestCase):
+    def test_spotted_by_publisher_or_language(self):
+        for name in ("Batman (Novaro) 0135 (S. Arakaki).cbr", "Batman 135 (Editorial Novaro).cbr",
+                     "Batman 012 (Televisa).cbz", "Batman 012 (ECC Ediciones).cbz", "Batman_012_es_.cbr",
+                     "Batman 012 (Español).cbz", "Batman 012 (Espanol) (Zone).cbz", "Batman 012 [Spanish].cbr",
+                     "Batman 012 (ITA).cbz", "Batman 012 (Italiano).cbz", "Batman 012 (French).cbz",
+                     "Batman 012 (Português).cbr", "Batman 012 (PT-BR).cbr", "Batman 012 (Deutsch).cbz",
+                     "Batman 012 en Español.cbr", "Batman 012 (Editora Abril).cbr", "Batman 012 (Zinco).cbr"):
+            self.assertIsNotNone(foreign_edition(name), name)
+        self.assertEqual(foreign_edition("Batman (Novaro) 0135 (S. Arakaki).cbr"), "Novaro")
+        self.assertEqual(foreign_edition("Batman 012 (Español).cbz"), "Spanish")
+
+    def test_english_releases_pass(self):
+        for name in ("Batman 012 (2012) (Digital) (Zone-Empire).cbz", "Batman 135 (1960) (c2c) (Novus-Scan).cbr",
+                     "Spanish Fly 001 (2020).cbz" , "Batman 012 (Webrip) (es-Empire).cbz", "Hulk 001 (Panini).cbz",
+                     "Italian Job 001.cbz", "The French Connection 001 (2005).cbr", "Batman Novaro Tribute 001.cbz"):
+            self.assertIsNone(foreign_edition(name), name)
+
+    def test_search_skips_them_for_an_english_series(self):
+        issue = {"series": "Batman", "number": "135", "year": 1960, "format": "issues"}
+        self.assertIsNone(judge("Batman (Novaro) 135 (1960).cbr", issue, 3, 1)[0])
+        self.assertIsNotNone(judge("Batman 135 (1960) (c2c).cbr", issue, 3, 1)[0])
+
+    def test_unless_the_series_is_that_edition(self):
+        issue = {"series": "Batman (Novaro)", "number": "135", "year": 1962, "format": "issues"}
+        self.assertTrue(foreign_edition(issue["series"]))

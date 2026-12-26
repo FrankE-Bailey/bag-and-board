@@ -41,6 +41,26 @@ class TestMatchFile(unittest.TestCase):
         self.assertEqual(li.match_in_series("Series A 002 (2020).cbz", "A", index()), ("A", "a2", 0, "number", None))
         self.assertEqual(li.match_in_series("Series A 009 (2020).cbz", "A", index())[4], "no #9 in this series")
 
+    def test_foreign_edition_isnt_the_english_issue(self):
+        self.assertEqual(li.match_file(r"q:\L\A\Series A (Novaro) 002 (1962).cbr", index()),
+                         (None, None, None, None, "foreign-language edition (Novaro), not this series"))
+        self.assertEqual(li.match_file(r"q:\L\A\Series A 002 (Español).cbr", index())[4],
+                         "foreign-language edition (Spanish), not this series")
+
+    def test_foreign_edition_even_under_its_recorded_name(self):
+        rows = ISSUES + [("A", "a3", 0, "3", "2020-03-01", None, "Series A (Novaro) 003.cbr")]
+        idx = li.SeriesIndex.build(SERIES, rows, {})
+        self.assertIsNone(li.match_file(r"q:\L\A\Series A (Novaro) 003.cbr", idx)[0])
+
+    def test_a_hand_match_still_wins(self):
+        p = r"q:\L\A\Series A (Novaro) 002 (1962).cbr"
+        self.assertEqual(li.match_file(p, index({li._key(p): ("A", "a2", 0)}))[:2], ("A", "a2"))
+
+    def test_a_foreign_series_takes_its_own_files(self):
+        idx = li.SeriesIndex.build(SERIES + [("N", "Batman (Novaro)", r"q:\L\N")],
+                                   ISSUES + [("N", "n135", 0, "135", "1962-01-01", None, None)], {})
+        self.assertEqual(li.match_file(r"q:\L\N\Batman (Novaro) 0135 (S. Arakaki).cbr", idx)[:2], ("N", "n135"))
+
     def test_number_match(self):
         self.assertEqual(li.match_file(r"q:\L\A\Series A 002 (2020).cbz", index()), ("A", "a2", 0, "number", None))
         self.assertEqual(li.match_file(r"q:\L\A\Series A 000.5 (2019).cbr", index()), ("A", "a05", 0, "number", None))

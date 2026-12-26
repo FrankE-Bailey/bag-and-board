@@ -88,12 +88,14 @@ class SeriesIndex:
     annual_series: set = field(default_factory=set)    # series whose own name says Annual
     collected: dict = field(default_factory=dict)      # comic_id of a trade, GN or HC series -> its main issue ids
     assignments: dict = field(default_factory=dict)    # _key(path) -> (comic_id, issue_id, annual)
+    names: dict = field(default_factory=dict)          # comic_id -> series name
 
     @classmethod
     def build(cls, rows_series, rows_issues, assignments):
         idx = cls()
         for row in rows_series:
             cid, name, location = row[:3]
+            idx.names[cid] = name or ""
             if len(row) > 3 and row[3] in ("trade", "gn", "hc"):
                 idx.collected[cid] = []
             if location:
@@ -136,6 +138,9 @@ def match_file(path: str, idx: SeriesIndex):
 def match_in_series(name: str, cid: str, idx: SeriesIndex):
     """(comic_id, issue_id, annual, how, reason) for a file of this name in series cid: its recorded name, a
     one-book trade, then its issue number (and year, between issues sharing a number)."""
+    foreign = matcher.foreign_edition(name)
+    if foreign and not matcher.foreign_edition(idx.names.get(cid, "")):
+        return None, None, None, None, "foreign-language edition (%s), not this series" % foreign
     hit = idx.by_recorded_name.get((cid, name.lower()))
     if hit:
         return cid, hit[0], hit[1], "recorded", None
