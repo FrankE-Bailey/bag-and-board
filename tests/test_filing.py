@@ -7,6 +7,7 @@ from unittest import mock
 import zipfile
 
 import filing
+import library_index
 from filing import Checked, FilingError, check, staged, unpack
 
 
@@ -546,6 +547,75 @@ class TestLibraryTools(FilerCase):
         self.assertEqual((out["recycled"], self.binned), (1, ["X - 001 (2011) (Erik M Gist Variant).cbz"]))
         self.assertTrue(os.path.isfile(self.lib.rows[main]["path"]))  # the issue itself is untouched
         self.assertTrue(os.path.isfile(os.path.join(v, "X 001 (2011) (Games Workshop Variant).cbz")))
+
+    def identical_pair(self):
+        """X #1 held twice byte for byte (the tagged name is the better one), a third copy that differs, and a
+        variant cover held twice."""
+        v = os.path.join(self.folder, "Variants")
+        plain = self.put("X 001 (2011).cbz", 3056)
+        tagged = os.path.join(self.folder, "X 001 (2011) (digital) (Zone-Empire).cbz")
+        shutil.copy(plain, tagged)
+        other = self.put("X 001 (2011) (c2c).cbr", 1800)
+        cover = self.put("X 001 (2011) (Erik M. Gist Variant).cbz", folder=v)
+        twin = os.path.join(v, "X 001 (2011) (Erik M Gist Variant).cbz")  # the same cover, less fully named
+        shutil.copy(cover, twin)
+        for path in (plain, tagged, other):
+            self.lib.add(path, height=3056 if path != other else 1800)
+        self.lib.add(cover, variant="Erik M. Gist Variant")
+        self.lib.add(twin, variant="Erik M Gist Variant")
+        return plain, tagged, other, cover, twin
+
+    def test_identical_copies_are_resolved(self):
+        plain, tagged, other, cover, twin = self.identical_pair()
+        out = self.filer.resolve_identical()
+        self.assertEqual((out["groups"], out["recycled"], out["problems"]), (2, 2, []))
+        self.assertEqual(sorted(self.binned), sorted([os.path.basename(plain), os.path.basename(twin)]))
+        for kept in (tagged, other, cover):
+            self.assertTrue(os.path.isfile(kept))
+        self.assertEqual(self.journal.batches()[0]["kind"], "duplicate")
+        self.assertNotIn(library_index._key(plain), self.lib.rows)  # off the Duplicates page at once
+        self.assertEqual(self.filer.resolve_identical(), dict(groups=0, recycled=0, problems=[], batch=None))
+
+    def test_identical_copies_keep_the_template_name_on_a_tie(self):
+        named = self.put("X 001 (2011).cbz", 3056)  # what the naming template makes
+        odd = os.path.join(self.folder, "X 001 (0000) (Odd Scan Name).cbz")
+        shutil.copy(named, odd)
+        self.lib.add(named, height=3056)
+        self.lib.add(odd, height=3056)
+        self.assertEqual(library_index._score(self.lib.rows[library_index._key(named)]),
+                         library_index._score(self.lib.rows[library_index._key(odd)]))
+        self.filer.resolve_identical()
+        self.assertEqual(self.binned, [os.path.basename(odd)])
+
+    def test_copies_brought_back_by_an_undo_are_left_alone(self):
+        plain, tagged, other, cover, twin = self.identical_pair()
+        out = self.filer.resolve_identical()
+        self.filer.undo(out["batch"])
+        shutil.copy(tagged, plain)  # Frank restores them from the Recycle Bin
+        shutil.copy(cover, twin)
+        self.lib.add(plain, height=3056)
+        self.lib.add(twin, variant="Erik M Gist Variant")
+        self.assertEqual(self.filer.resolve_identical()["recycled"], 0)
+
+    def test_identical_sweep_after_a_pass(self):
+        class Feed:
+            def __init__(self):
+                self.said = []
+
+            def add(self, src, msg, **kw):
+                self.said.append((src, msg))
+        plain, tagged, other, cover, twin = self.identical_pair()
+        feed, on = Feed(), [False]
+        sweep = filing.IdenticalSweep(self.filer, lambda: on[0], feed, threaded=False)
+        sweep.after_pass()
+        self.assertEqual((self.binned, feed.said), ([], []))  # switched off in Settings
+        on[0] = True
+        sweep.after_pass()
+        self.assertEqual(len(self.binned), 2)
+        self.assertEqual(feed.said, [("library", "Removed 2 identical copies of 2 issues or covers to the Recycle Bin "
+                                                 "(undo it in Filing history)")])
+        sweep.after_pass()
+        self.assertEqual(len(feed.said), 1)  # nothing more to say
 
     def test_keep_duplicate_refuses_a_missing_file(self):
         keep = self.lib.add(self.put("X 001 (2011) (digital).cbz", 3056), height=3056)

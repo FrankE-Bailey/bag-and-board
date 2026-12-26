@@ -578,7 +578,8 @@ export function render(root, params) {
   async function duplicates() {
     const issues = (await api("/api/library/duplicates")).issues;
     note.textContent = "· " + issues.length + " issues or variant covers with more than one copy. " +
-      "Keep this sends the other copies to the Recycle Bin (undo it in Filing history).";
+      "Keep this sends the other copies to the Recycle Bin (undo it in Filing history). " +
+      "Identical copies are removed by themselves after each scan (Settings → Library).";
     const keepBtn = (f, box) => el("button", {type: "button", text: "Keep this", onclick: async (ev) => {
       ev.target.disabled = true;
       try {
@@ -588,6 +589,18 @@ export function render(root, params) {
           ...r.problems.map(p => el("div", {class: "small st-failed", text: p})));
       } catch (e) { notice(e.message); ev.target.disabled = false; }
     }});
+    const said = el("span", {class: "small"});
+    const sweep = el("button", {type: "button", text: "Remove identical copies", title: "Copies that are byte for byte the same file: the best-named stays", onclick: async () => {
+      sweep.disabled = true;
+      said.textContent = " Comparing files…";
+      try {
+        const r = await api("/api/duplicates/identical", {});
+        said.replaceChildren(el("span", {text: " " + (r.recycled ? "Sent " + r.recycled + " identical cop" + (r.recycled === 1 ? "y" : "ies") + " to the Recycle Bin. " : "No identical copies. ")}),
+          r.batch ? el("a", {href: href("history"), text: "Undo in Filing history"}) : "", ...r.problems.map(p => el("div", {class: "st-failed", text: p})));
+        if (r.recycled) setTimeout(() => location.reload(), 1500);
+      } catch (e) { said.textContent = " " + e.message; sweep.disabled = false; }
+    }});
+    note.append(" ", sweep, said);
     if (!issues.length) return show(el("div", {class: "empty", text: "No issue has two copies."}));
     const fileBox = (i, f, box) => el("div", {class: "dup-file" + (f.path === i.best ? " keep" : "")},
       f.path === i.best ? el("div", {class: "badge digital", text: "would keep"}) : null,

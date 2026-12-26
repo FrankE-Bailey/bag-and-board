@@ -306,6 +306,7 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                     "backup_dir": backup.folder_fn() if backup else None,
                     "fetch_details": bool(cat_call("settings_get", "fetch_details", True)),
                     "import_auto": bool(cat_call("settings_get", "import_auto", True)),
+                    "dups_auto": bool(cat_call("settings_get", "dups_auto", True)),
                     "variant_sources": variant_sources(),
                     "releases_hidden_publishers": cat_call("settings_get", "releases_hidden_publishers", []),
                     "drop_folder": cat_call("settings_get", "drop_folder", "") or ""}
@@ -322,7 +323,7 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                     raise ApiError(400, str(e))
                 cat_call("settings_set", "naming", body["naming"])
                 out["naming"] = body["naming"]
-            for key in ("fetch_details", "import_auto"):
+            for key in ("fetch_details", "import_auto", "dups_auto"):
                 if isinstance(body, dict) and key in body:
                     if not isinstance(body[key], bool):
                         raise ApiError(400, "%s must be true or false" % key)
@@ -516,6 +517,9 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                                                      if k not in still]
             library.wake()
             return out
+        if method == "POST" and path == "/api/duplicates/identical":
+            needs_filer()
+            return filer.resolve_identical()
         if method == "POST" and path in ("/api/duplicates/keep", "/api/variants/move"):
             needs_filer()
             k = key_of(body)
@@ -1317,7 +1321,7 @@ def main():
     from catalogue import Catalogue, CatalogueRefresh
     from comicvine import ComicVine
     from downloads import DownloadManager
-    from filing import Filer
+    from filing import Filer, IdenticalSweep
     from journal import Journal
     from library_index import LibraryIndex
     from search_job import JobRunner
@@ -1400,6 +1404,10 @@ def main():
     journal.unimport, journal.check_undo = imp.unimport, imp.check_undo
     journal.unimport_many = imp.unimport_many
     lib.on_pass(imp.after_pass)
+
+    def auto_identical():
+        return bool(cat.settings_get("dups_auto", True))
+    lib.on_pass(IdenticalSweep(filer, auto_identical, activity.FEED).after_pass)
     imp.start()
     from remover import SeriesRemover
     from mylar_import import MylarImport

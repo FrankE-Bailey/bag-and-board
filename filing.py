@@ -269,6 +269,43 @@ class _Held(Exception):
     pass
 
 
+class IdenticalSweep:
+    """After each library pass (when Settings allow it): identical copies go to the Recycle Bin, said in Activity.
+    One sweep at a time, off the index's thread: it reads whole files."""
+
+    def __init__(self, filer, enabled_fn, feed=None, threaded=True):
+        self.filer, self.enabled_fn, self.feed, self.threaded = filer, enabled_fn, feed or activity.FEED, threaded
+        self._busy = threading.Lock()
+
+    def after_pass(self):
+        try:
+            if not self.enabled_fn():
+                return
+        except Exception:  # noqa: BLE001 - an unreadable setting means off
+            return
+        if not self._busy.acquire(blocking=False):
+            return
+        if self.threaded:
+            threading.Thread(target=self._run, name="identical-copies", daemon=True).start()
+        else:
+            self._run()
+
+    def _run(self):
+        try:
+            r = self.filer.resolve_identical()
+            if r["recycled"]:
+                self.feed.add("library", "Removed %d identical cop%s of %d issue%s or cover%s to the Recycle Bin "
+                              "(undo it in Filing history)" % (r["recycled"], "y" if r["recycled"] == 1 else "ies",
+                                                               r["groups"], "" if r["groups"] == 1 else "s",
+                                                               "" if r["groups"] == 1 else "s"))
+            for p in r["problems"]:
+                self.feed.add("library", p, level="warn")
+        except Exception:  # noqa: BLE001 - a failed sweep waits for the next pass
+            log.exception("identical copies: the sweep failed")
+        finally:
+            self._busy.release()
+
+
 class Filer:
     """Files finished downloads into the library, and does the other things that
     move library files: the rename tool, keeping one duplicate and moving a variant. One lock serialises them all."""
@@ -567,6 +604,64 @@ class Filer:
             else:
                 self.lib.forget([h["key"] for h in others if h.get("key") and not os.path.exists(h["path"])])
             return dict(recycled=n, problems=problems, batch=batch)
+
+    def resolve_identical(self) -> dict:
+        """Copies of one issue, or of one variant cover, that are byte for byte the same: the best-named stays and
+        the rest go to the Recycle Bin, in one undoable batch. Copies an undone duplicate batch brought back are
+        left alone. Compared outside the lock (it reads whole files); each file is checked again before it goes."""
+        spared = self._spared()
+        groups = {}
+        for r in self.lib.rows_for():
+            if r.get("issue_id") and r.get("size"):
+                k = library_index._twin_key(r) if r.get("variant") else \
+                    (r["comic_id"], r["issue_id"], r["annual"], None, r["size"])
+                groups.setdefault(k, []).append(r)
+        plans = []
+        for rows in groups.values():
+            rows = [r for r in rows if os.path.isfile(r["path"])]
+            if len(rows) < 2 or any(os.path.normcase(r["path"]) in spared for r in rows):
+                continue
+            rows.sort(key=self._keep_first)
+            keep, same = rows[0], []
+            for r in rows[1:]:
+                try:
+                    if filecmp.cmp(keep["path"], r["path"], shallow=False):
+                        same.append(r)
+                except OSError:
+                    continue
+            if same:
+                plans.append((keep, same))
+        batch, problems, n, gone = None, [], 0, []
+        with self.lock:
+            for keep, same in plans:
+                for r in same:
+                    if not (os.path.isfile(keep["path"]) and os.path.isfile(r["path"])):
+                        continue
+                    if batch is None:
+                        batch = self.journal.batch("duplicate", "Removed identical copies")
+                    try:
+                        self.journal.recycle(batch, r["path"])
+                        n += 1
+                        gone.append(r["key"])
+                    except Exception as e:  # noqa: BLE001 - the Recycle Bin call is a subprocess
+                        problems.append("couldn't move %s to the Recycle Bin: %s" % (os.path.basename(r["path"]), e))
+            self.lib.forget(gone)
+        return dict(groups=len(plans) if n else 0, recycled=n, problems=problems, batch=batch)
+
+    def _keep_first(self, r):
+        """Which of identical copies stays: the best score, then the one already named by the template, then the
+        fuller name ("40,000 -" over "40000", "Erik M." over "Erik M")."""
+        name = os.path.basename(r["path"])
+        try:
+            templated = not r.get("variant") and self._rename_target(r) == name
+        except Exception:  # noqa: BLE001 - a name the template can't make is simply not templated
+            templated = False
+        return (-library_index._score(r), not templated, -len(name), name.lower())
+
+    def _spared(self) -> set:
+        """Files an undone duplicate batch sent to the Recycle Bin: Frank wanted them, so they stay."""
+        return {os.path.normcase(e["src"]) for b in self.journal.batches(limit=1000)
+                if b["kind"] == "duplicate" and b["undone_at"] for e in b["entries"] if e["op"] == "recycle"}
 
     def move_variant(self, key: str) -> dict:
         """Move a variant cover into its folder's Variants subfolder."""

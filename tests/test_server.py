@@ -139,6 +139,10 @@ class FakeFiler:
             raise ValueError("gone isn't in the library index")
         return dict(recycled=1, problems=[], batch="b2")
 
+    def resolve_identical(self):
+        self.calls.append(("identical",))
+        return dict(groups=1, recycled=1, problems=[], batch="b4")
+
     def move_variant(self, key):
         self.calls.append(("variant", key))
         return dict(path="q:\\B\\Variants\\x.cbz", batch="b3")
@@ -859,6 +863,7 @@ class TestServer(unittest.TestCase):
         self.assertEqual(self.call("/api/rename", {"keys": ["k1"]})[1]["renamed"], 1)
         self.assertEqual(self.call("/api/duplicates/keep", {"key": "k1"})[1]["recycled"], 1)
         self.assertEqual(self.call("/api/duplicates/keep", {"key": "gone"})[0], 404)
+        self.assertEqual(self.call("/api/duplicates/identical", {})[1], dict(groups=1, recycled=1, problems=[], batch="b4"))
         self.assertEqual(self.call("/api/variants/move", {"key": "k1"})[1]["batch"], "b3")
         for path, bad in (("/api/rename", {"keys": "k1"}), ("/api/rename", {"keys": [1]}), ("/api/duplicates/keep", {}),
                           ("/api/variants/move", {"key": 5})):
@@ -989,6 +994,9 @@ class TestImportRoutes(unittest.TestCase):
         self.assertEqual(self.call("/api/settings", {"import_auto": False})[1]["import_auto"], False)
         self.assertIs(self.call("/api/settings")[1]["import_auto"], False)
         self.assertEqual(self.call("/api/settings", {"import_auto": "yes"})[0], 400)
+        self.assertIs(self.call("/api/settings")[1]["dups_auto"], True)
+        self.assertEqual(self.call("/api/settings", {"dups_auto": False})[1]["dups_auto"], False)
+        self.assertIs(self.call("/api/settings")[1]["dups_auto"], False)
 
 
 class TestImportRoutesNotSetUp(unittest.TestCase):

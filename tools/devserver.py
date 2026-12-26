@@ -234,6 +234,9 @@ def main():
                         lambda: threading.Thread(target=lib.run_once, daemon=True).start())
         filer = Filer(cat, lib, journal, staging, lambda: cat.settings_get("naming", __import__("naming").DEFAULT_TEMPLATE),
                       recycle=to_bin)
+        # the index still lists the real library's other series: a dev copy never sweeps them
+        filer.resolve_identical = lambda: dict(groups=0, recycled=0, batch=None,
+                                               problems=["dev server: identical copies are only removed by the live app"])
         import backups
         backup = backups.Scheduler(copy, lambda: cat.settings_get("backup_dir", os.path.join(scratch, "backups")),
                                    activity.FEED)
