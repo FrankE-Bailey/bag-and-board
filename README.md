@@ -2,74 +2,92 @@
 
 ![Bag & Board](static/logo.png)
 
-Formerly the Mylar AirDC++ Finder; it no longer needs Mylar.
+**Your comic collection, finally having as much fun as you are.**
 
-A local web app for a comic collection. It keeps its own catalogue of your series (topped up from ComicVine), finds
-missing issues on the DC++ hubs (through AirDC++), Easynews and usenet, downloads the ones you pick and files them
-into your library. Downloaded archives are never altered: files are only moved, renamed or unpacked from multi-part
-RARs, and their metadata lives in the app's own database.
+Remember the thrill of finding the one issue you were missing in a back-issue bin? Bag & Board brings that feeling
+home. It knows every series you love, shows you what's on your shelf and what isn't, goes out and finds the gaps,
+and files every new arrival neatly into place. You get the fun part: browsing covers, reading, and watching your
+runs fill up.
 
-## Setup (one-off)
+---
 
-1. **AirDC++:** turn on the Web Server and have a web user for this tool, with search, download and queue permissions. Admin also works.
-2. **Config:** copy `config.ini.example` to `config.ini` and fill in the `[airdcpp]` section:
-   - `url`: the Web Server's address, for example `http://192.168.1.9:5600`
-   - `user` and `password`: the web user's login
+## What you can do with it
 
-   `config.ini` is git-ignored.
-3. **ComicVine:** put your API key in `[comicvine]` (or paste it in Settings). Add series from the Add series page.
-4. **Library:** list the folders that hold your comics in `[library] roots`.
-5. **Coming from Mylar?** In Settings → Library, point **Import from Mylar** at Mylar's data folder (the one holding
-   `mylar.db` and `config.ini`) and press the button. Your series and their statuses come over, with Mylar's library
-   folder, ComicVine key, SABnzbd and Newznab indexers wherever the app has none yet. Nothing already in the app is
-   changed, Mylar's files are only read, and the import can be undone in Filing history.
+### See your whole collection at a glance
+- **Beautiful cover walls.** Every series is a gallery of covers, with a slider to make them as big as you like.
+  Wraparound covers get the room they deserve.
+- **A dashboard to start your day.** What's new this week in the series you follow, where you left off reading,
+  and anything that needs a hand.
+- **Click any cover for the full story.** A big cover view with everything about the issue right beside it:
+  the title, the creators, the characters, the story arcs, the plot summary, and details about your copy.
+- **Know what you have.** Digital or scan, file size, page quality, and duplicates spotted for you.
 
-## Run
+### Fill the gaps, the easy way
+- **Wanted lists that work for you.** Mark what you're after and Bag & Board goes hunting across the places
+  comics are shared: DC++ hubs, Easynews, Usenet and GetComics.
+- **Automatic search.** Every few hours it quietly looks for the issues you want most, new releases first, and
+  downloads the best copies it finds. You set a daily limit, and it keeps an eye on your disk space.
+- **New releases, caught as they land.** With Usenet switched on, new digital releases of your Wanted issues
+  are picked up within minutes of appearing.
+- **Whole runs in one go.** When someone is sharing a complete run, Bag & Board takes the lot from them: one
+  search, a few seconds, dozens of issues.
+- **Smart picks.** It prefers clean digital releases and the best-quality files, skips trades when you want
+  single issues, and never tries a broken download twice.
+- **Upgrades.** Swap scans for digital editions when they turn up.
+- **Variant covers.** Hunt down the variants you haven't got and keep them beside the issue they belong to.
 
-Double-click `start.bat`, then open <http://localhost:8095>. The page is only reachable from this PC, unless
-`[app] listen = network` is in `config.ini`: then other devices on your network can open `http://<this PC>:8095`
-(allow port 8095 in Windows Firewall for private networks). There's no login, so only do that on a network you trust.
+### Everything filed, nothing touched
+- **Automatic filing.** Downloads land in the right series folder with tidy, consistent names.
+- **Your files stay yours.** Comics are moved and renamed, never repacked or altered.
+- **Undo anything.** Every filing, rename and import is in Filing history and can be reversed.
+- **A drop folder.** Got comics from somewhere else? Drop them in and they're matched and filed for you.
 
-To start it with Windows:
-1. Press Win+R and run `shell:startup`.
-2. Put a shortcut to `start.bat` in the folder that opens.
+### Discover and read
+- **Explore.** Follow a writer, an artist, a character or a team across your whole collection, and see what
+  you're missing.
+- **Story arcs and reading lists.** Build a reading order and see at a glance which parts you have.
+- **Read right in your browser,** on your computer, tablet or phone. Pick up where you left off, even when one
+  file holds several issues.
+- **Bring your favourite reader app.** Bag & Board serves your collection over OPDS, which most comic reader
+  apps understand.
+- **Releases.** A weekly look at what's coming out for the series you collect.
 
-## Using it
+### Peace of mind
+- **Nightly backups** of your catalogue, kept for a month.
+- **Notifications** when downloads finish or need your attention.
+- **Coming from Mylar?** Bring your series, statuses and settings over in one click.
 
-1. **Choose a mode.** **Wanted only** shows issues marked Wanted. **All missing** shows every issue you don't have, except future ones and those marked Archived or Ignored.
-2. **Click a series** to search for each of its missing issues.
-   - Searches are spaced at least 10 s apart so the hubs don't ban you.
-   - A series with more than 40 missing issues asks how many to search first.
-3. **Download what you want.** Tick the results you want and press **Download ticked**.
-   - Each file goes to `<staging_dir>\<IssueID>\` first.
-   - When a file finishes, the app files it into the series folder under the naming template (Settings).
-   - The Queue panel shows progress and when the file has been filed; Filing history can undo it.
-4. **Or let it pick.** Tick **Auto-download best** before clicking a series. When the search finishes, each issue's best pick (marked ★) is queued for you.
-   - The pick score is the sum of points from the `[scoring]` section of `config.ini`: `digital`, `empire` and `largest` (the biggest matching file). Each defaults to 10.
-   - Ties go to the higher match score. Trades/TPBs are never auto-picked. The Activity pane lists what was queued and anything that was refused.
+---
 
-If the app is closed while downloads finish, it files them the next time it starts.
+## Getting started
 
-## Backups
+You'll need Windows, Python 3.10 or newer, and a free [ComicVine](https://comicvine.gamespot.com/api/) API key.
+To download from the DC++ hubs you'll also want [AirDC++](https://airdcpp.net/) with its Web Server turned on.
 
-The app database (`data/app.db`: the catalogue, filing history, settings) is copied every day after 03:00 into
-`data/backups` (Settings → Library → Backups to change the folder or back up now). The newest 7 days and one copy
-for each of the 4 weeks before this one are kept.
+1. Copy `config.ini.example` to `config.ini` and fill in your AirDC++ web login, your ComicVine key and the
+   folders where your comics live. Everything else can be set from the Settings page later.
+2. Double-click **`start.bat`** (if Python lives somewhere else on your PC, change its path in that file) and
+   open <http://localhost:8095>.
+3. Add your series from **Library**, or use **Settings → Library → Import from Mylar** to bring everything over.
+4. Mark what you want, and let the fun begin.
 
-To restore one: stop the app, copy the backup you want over `data/app.db` (keep the old one aside first), and
-start the app again.
+Want it on your phone or tablet too? Add `listen = network` under `[app]` in `config.ini` and open
+`http://<your PC's name or address>:8095` from any device at home. There's no login, so only do this on a
+network you trust.
 
-Backups hold everything in `app.db`, including the ComicVine key and the source logins saved in Settings: keep the
-backup folder private.
+To start Bag & Board with Windows, put a shortcut to `start.bat` in the folder that opens when you run
+`shell:startup`.
 
-## Tests
+## Keeping things safe
+
+Your catalogue is backed up every night to `data/backups`. To restore one, stop the app, copy the backup over
+`data/app.db` (keep the old one aside), and start it again. Backups include the logins you've saved in Settings,
+so keep that folder private.
+
+## For tinkerers
+
+Bag & Board is plain Python with no extra packages to install. Run the tests with:
 
 ```
-D:\Programs\Python310\python.exe -m unittest discover -s tests -v
-```
-
-To capture real AirDC++ API responses into `tests/fixtures/airdcpp/live/` (tokens redacted), run:
-
-```
-D:\Programs\Python310\python.exe tools\probe_airdcpp.py
+python -m unittest discover -s tests
 ```
