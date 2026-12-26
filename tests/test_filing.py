@@ -829,3 +829,53 @@ class TestVariantDownloads(FilerCase):
         sub = os.path.join(self.staging, self.SUB)
         self.assertTrue(os.path.isfile(os.path.join(sub, filing.HOLD_MARK)))
         self.assertTrue(os.path.isfile(os.path.join(sub, filing.VARIANT_MARK)))
+
+    def _long_location(self, name, variant=True):
+        """A series folder long enough that name in it (in Variants for a variant) is exactly MAX_PATH long."""
+        base = os.path.join(self.root, "")
+        extra = len(os.path.join("Variants", "")) if variant else 0
+        loc = base + "p" * (filing.MAX_PATH - len(base) - 1 - extra - len(name))
+        c = store.open_db(self.cat.path)
+        with c:
+            c.execute("update series set location = ?", (loc,))
+        c.close()
+        self.assertEqual(len(os.path.join(loc, "Variants" if variant else "", name)), filing.MAX_PATH)
+        return loc
+
+    def test_a_variant_too_long_drops_its_tags_but_keeps_its_label(self):
+        name = "X 001 (2011) (Cover C Chippendale Variant) (Digital) (MikeNY76-Empire).cbz"
+        loc = self._long_location(name)
+        self.stage_variant(name, "Cover C Chippendale Variant")
+        out = self.filer.file("i1", "X", False, sub=self.SUB)
+        self.assertEqual(out.state, "filed", out.message)
+        self.assertEqual(os.listdir(os.path.join(loc, "Variants")), ["X 001 (2011) (Cover C Chippendale Variant).cbz"])
+
+    def test_two_shortened_variants_never_share_a_name(self):
+        name = "X 001 (2011) (Cover C Chippendale Variant) (Digital) (MikeNY76-Empire).cbz"
+        loc = self._long_location(name)
+        cbz(os.path.join(loc, "Variants", "X 001 (2011) (Cover C Chippendale Variant).cbz"), 1000)  # other bytes
+        self.stage_variant(name, "Cover C Chippendale Variant")
+        out = self.filer.file("i1", "X", False, sub=self.SUB)
+        self.assertEqual(out.state, "filed", out.message)
+        self.assertEqual(sorted(os.listdir(os.path.join(loc, "Variants"))),
+                         ["X 001 (2011) (Cover C Chippendale Variant) (2).cbz",
+                          "X 001 (2011) (Cover C Chippendale Variant).cbz"])
+
+    def test_a_shortened_variant_already_filed_is_binned(self):
+        name = "X 001 (2011) (Cover C Chippendale Variant) (Digital) (MikeNY76-Empire).cbz"
+        loc = self._long_location(name)
+        self.stage_variant(name, "Cover C Chippendale Variant")
+        os.makedirs(os.path.join(loc, "Variants"))
+        shutil.copy(os.path.join(self.staging, self.SUB, name),
+                    os.path.join(loc, "Variants", "X 001 (2011) (Cover C Chippendale Variant).cbz"))
+        out = self.filer.file("i1", "X", False, sub=self.SUB)
+        self.assertEqual(out.state, "binned", out.message)
+        self.assertIn("already filed", out.message)
+
+    def test_an_issue_too_long_drops_its_tags(self):
+        name = "X 001 (2011) (Digital) (MikeNY76-Empire).cbz"
+        loc = self._long_location(name, variant=False)
+        self.stage(name)
+        out = self.file()
+        self.assertEqual(out.state, "filed", out.message)
+        self.assertEqual(os.listdir(loc), ["X 001 (2011).cbz"])
