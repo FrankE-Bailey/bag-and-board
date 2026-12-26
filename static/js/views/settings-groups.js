@@ -190,9 +190,8 @@ function autoCard(ctx) {
     el("div", {class: "muted small", text: "A download that fails, or arrives damaged, is never picked again for that issue: the next-best result is tried instead (at most 3 times a day per issue)."}),
     el("h4", {text: "Usenet RSS"}),
     el("div", {class: "muted small", text: "With Usenet on, the indexers' newest comics are checked every few minutes and a match for a Wanted issue is downloaded at once, within the same daily limit. 0 minutes turns it off."}),
-    el("div", {class: "acts"},
-      numberInput(ctx, "Check every (minutes)", "rss_every_minutes"),
-      checkbox(ctx, D.rss_digital_only !== false, (v) => { D.rss_digital_only = v; }, "Digital releases only (scans wait for the scheduled search, which compares every source)")));
+    el("div", {class: "acts"}, numberInput(ctx, "Check every (minutes)", "rss_every_minutes")),
+    checkbox(ctx, D.rss_digital_only !== false, (v) => { D.rss_digital_only = v; }, "Digital releases only (scans wait for the scheduled search, which compares every source)"));
 }
 export const searchingProblem = (ctx) => ctx.D.rules.map(checkRule).find(Boolean) || null;
 

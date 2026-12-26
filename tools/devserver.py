@@ -117,6 +117,12 @@ class Downloads:
     def retry(self, issue_id):
         return False
 
+    def in_pipeline(self, issue_id):
+        return False
+
+    def queue_hit(self, name, hit, iss, job_id=None, rid=None):
+        return dict(rid=rid or hit.rid, issue_id=iss["issue_id"], ok=False, error="dev server: nothing is downloaded")
+
 
 def _cbz(path, height):
     """A tiny but real comic: three PNG pages of the given height."""
@@ -261,6 +267,10 @@ def main():
         dl = DownloadManager(Air(), runner, staging, poll=3, store=cat, sources=srcs, filer=filer)
         dl.recycle = to_bin  # a split pack's leftovers go to the scratch Recycle Bin
         dl.start()
+    # automatic search over the copy: never on its own (no thread), only Run now; its picks go nowhere
+    import autosearch
+    runner.autogate = autosearch.Gate(cat, dl, staging if filing_mode else scratch).queue
+    auto = autosearch.AutoSearch(cat, runner, annuals_on=cfg.annuals_on, can_search=lambda: True)
     exp, vpass = server.build_explore(cat, cv, details, copy)  # over the scratch copy; the pass is off until Start
     from reading_lists import ReadingLists
     lists = ReadingLists(copy, exp.cvdb)
@@ -304,7 +314,7 @@ def main():
                              # Import from Mylar writes only the copy (keys and sources land in the copy's settings)
                              mylar=MylarImport(cat, journal, sources=srcs, library=lib, cv=None, feed=activity.FEED)
                              if journal is not None else None,
-                             lists=lists, books=books)
+                             lists=lists, books=books, auto=auto)
     print("dev server on http://127.0.0.1:%d (catalogue copy %s)" % (port, copy), flush=True)
     srv.serve_forever()
 
