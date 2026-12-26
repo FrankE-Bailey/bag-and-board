@@ -1541,6 +1541,27 @@ class TestMetadataRoutes(TestServer):
         self.assertFalse(self.call("/api/settings")[1]["fetch_details"])
         self.assertEqual(self.call("/api/settings", {"fetch_details": "no"})[0], 400)
 
+    def test_issue_details(self):
+        queued = []
+        d = FakeDetails()
+        d.queue = lambda ids, priority="explore": queued.append((ids, priority)) or len(ids)
+        self.start(details=d)
+        st, b = self.call("/api/issue/a2/details")
+        self.assertEqual((st, b["fetched"]), (200, False))
+        self.cat.cache_cv_issue("a2", {"name": "Part Two", "description": "<p>A &amp; B</p>",
+                                       "person_credits": [{"id": 1, "name": "W", "role": "writer"}]}, 1.0)
+        st, b = self.call("/api/issue/a2/details")
+        self.assertEqual((st, b["fetched"], b["title"], b["summary"], b["credits"][0]["role"]),
+                         (200, True, "Part Two", ["A & B"], "Writer"))
+        self.assertEqual(self.call("/api/issue/a2/details/fetch", {}), (200, {"queued": 1}))
+        self.assertEqual(queued, [(["a2"], "filing")])
+        self.assertEqual(self.call("/api/issue/..%2Fx/details")[0], 404)
+
+    def test_issue_details_without_comicvine(self):
+        self.start()
+        self.assertEqual(self.call("/api/issue/a2/details")[1]["fetched"], False)
+        self.assertEqual(self.call("/api/issue/a2/details/fetch", {})[0], 503)
+
     def test_removed_settings_are_gone(self):
         self.start()
         b = self.call("/api/settings")[1]

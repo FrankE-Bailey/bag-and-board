@@ -1,5 +1,6 @@
 """Bag & Board: HTTP server (JSON API + static page)."""
 import datetime
+import issue_info
 import json
 import logging
 import mimetypes
@@ -594,6 +595,16 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                 raise ApiError(409, str(e))
             except ValueError as e:
                 raise ApiError(409, "That was %s" % e)
+        m = re.fullmatch(r"/api/issue/([\w-]{1,40})/details(/fetch)?", path)
+        if m and method == "GET" and not m.group(2):
+            raw = cat_call("cv_issue_cached", m.group(1))
+            if raw is None:
+                return {"fetched": False, "comicvine": details is not None}
+            return dict(issue_info.shape(raw), fetched=True, comicvine=details is not None)
+        if m and method == "POST" and m.group(2):
+            if details is None:
+                raise ApiError(503, "ComicVine details aren't set up")
+            return {"queued": details.queue([m.group(1)], "filing")}
         if path == "/api/metadata" and method == "GET":
             if details is None:
                 raise ApiError(503, "ComicVine details aren't set up")

@@ -10,6 +10,7 @@ import {tagRows} from "../explore.js";
 import {filesLine, keptLine, doneText} from "../removing.js";
 import {addToList} from "../listpick.js";
 import {readLabel, continueIssue, readKey} from "../reader-model.js";
+import {fileRows, dateLine, detailsUrl, EXPLORE_KINDS} from "../issue-panel.js";
 
 const DEFAULT_DISPLAY = {cards: ["number", "year", "group", "height"], list: ["number", "year", "cover_date", "group", "height", "size", "tags"]};
 
@@ -464,34 +465,110 @@ export function render(root, params) {
   }
 
   /* ---------- lightbox ---------- */
+  const cvDetails = new Map();  // issue id -> its ComicVine details (a promise), kept while the page is open
+  function cvFor(iid, fresh) {
+    if (fresh || !cvDetails.has(iid)) cvDetails.set(iid, api(detailsUrl(iid)).catch((e) => ({error: e.message})));
+    return cvDetails.get(iid);
+  }
+  function nameLink(x) {
+    return EXPLORE_KINDS.has(x.kind) && x.id
+      ? el("a", {href: href("explore", {kind: x.kind, id: x.id}), text: x.name, onclick: () => document.querySelectorAll("dialog.lightbox").forEach(d => d.close())})
+      : el("span", {text: x.name});
+  }
+  function nameList(items) {
+    const out = [];
+    items.forEach((x, k) => { if (k) out.push(document.createTextNode(", ")); out.push(nameLink(x)); });
+    return el("div", {class: "lbp-names"}, ...out);
+  }
+  function section(title, ...kids) {
+    return el("section", {class: "lbp-sec"}, el("h4", {text: title}), ...kids);
+  }
+  // the panel beside the cover: the library's copy now, ComicVine's details once they come
+  function panelFor(i, panel, isCurrent) {
+    const cv = el("div", {class: "lbp-cv"}, el("div", {class: "muted small", text: "Loading ComicVine details…"}));
+    const title = el("h3", {class: "lbp-title", text: V.series.name + " " + fieldValue(i, "number")});
+    const sub = el("div", {class: "muted small"});
+    panel.replaceChildren(title, sub,
+      section("Your copy", el("dl", {class: "lbp-rows"}, ...fileRows(i).flatMap(([k, v]) =>
+        [el("dt", {text: k}), el("dd", {class: k === "File" ? "path" : "", text: v})]))),
+      cv);
+    const show = (d, tries) => {
+      if (!isCurrent()) return;
+      if (d.error) return cv.replaceChildren(el("div", {class: "muted small", text: "ComicVine details: " + d.error}));
+      if (!d.fetched) {
+        const kids = [el("div", {class: "muted small", text: "No ComicVine details for this issue yet."})];
+        if (d.comicvine) {
+          const btn = el("button", {type: "button", class: "small", text: "Fetch from ComicVine"});
+          btn.onclick = async () => {
+            btn.disabled = true;
+            try { await api(detailsUrl(i.issue_id) + "/fetch", {}); }
+            catch (e) { btn.disabled = false; return notice(e.message); }
+            btn.textContent = "Asked — they arrive in a minute or two";
+            const again = (n) => setTimeout(async () => {
+              if (!isCurrent()) return;
+              const got = await cvFor(i.issue_id, true);
+              if (got.fetched || n <= 0) show(got, 0); else again(n - 1);
+            }, 5000);
+            again(24);
+          };
+          kids.push(btn);
+        }
+        return cv.replaceChildren(...kids);
+      }
+      if (d.title) title.textContent = V.series.name + " " + fieldValue(i, "number") + ": " + d.title;
+      sub.textContent = dateLine(d);
+      const parts = [];
+      if (d.summary.length) parts.push(section("Summary", ...d.summary.map((t) => el("p", {class: "lbp-text", text: t}))));
+      if (d.credits.length) parts.push(section("Credits", el("dl", {class: "lbp-rows"}, ...d.credits.flatMap((c) =>
+        [el("dt", {text: c.role}), el("dd", {}, nameList(c.people))]))));
+      d.groups.forEach((g) => parts.push(section(g.label, nameList(g.items))));
+      if (d.url) parts.push(el("a", {class: "small", href: d.url, target: "_blank", rel: "noopener noreferrer", text: "View on ComicVine ↗"}));
+      cv.replaceChildren(...parts);
+    };
+    cvFor(i.issue_id).then((d) => show(d, 0));
+  }
+
   function lightbox(start) {
     const shown = shownIssues();
-    let n = start;
+    let n = start, seq = 0;
     const img = el("img", {alt: ""});
     const info = el("div", {class: "lb-info"});
+    const panel = el("aside", {class: "lb-panel", "aria-label": "Issue details"});
+    const toggle = el("button", {type: "button", class: "lb-toggle", "aria-pressed": "true", text: "Details",
+      title: "Show or hide the details (i)", onclick: () => setPanel(dlg.classList.contains("no-panel"))});
     const dlg = el("dialog", {class: "lightbox", "aria-label": "Cover"},
       el("button", {type: "button", class: "lb-nav lb-prev", "aria-label": "Previous", text: "‹", onclick: () => go(n - 1)}),
-      el("div", {class: "lb-main"}, img, info),
+      el("div", {class: "lb-body"}, el("div", {class: "lb-main"}, img, info), panel),
       el("button", {type: "button", class: "lb-nav lb-next", "aria-label": "Next", text: "›", onclick: () => go(n + 1)}),
+      toggle,
       el("button", {type: "button", class: "lb-close", "aria-label": "Close", text: "×", onclick: () => dlg.close()}));
+    function setPanel(on) {
+      dlg.classList.toggle("no-panel", !on);
+      toggle.setAttribute("aria-pressed", on ? "true" : "false");
+      store.set("mad.lbdetails", on ? "1" : "0");
+    }
     function go(k) {
       n = Math.max(0, Math.min(shown.length - 1, k));
-      const i = shown[n];
+      const i = shown[n], mine = ++seq;
       img.src = coverUrl(i, "large");
       img.onerror = () => { img.removeAttribute("src"); img.alt = fieldValue(i, "number") + " has no cover"; };
       info.replaceChildren(...[
         el("div", {}, el("strong", {text: V.series.name + " " + fieldValue(i, "number")}),
           el("span", {class: "muted", text: "  " + (n + 1) + " of " + shown.length})),
         el("div", {class: "small", text: V.display.cards.filter(f => f !== "number").map(f => fieldValue(i, f)).filter(Boolean).join(" · ")}),
-        badgeRow(i), i.best ? el("div", {class: "muted small path", text: i.best.path}) : null, actions(i)].filter(Boolean));
+        badgeRow(i), actions(i)].filter(Boolean));
+      panelFor(i, panel, () => mine === seq && dlg.open);
+      panel.scrollTop = 0;
     }
     dlg.addEventListener("keydown", (e) => {
+      if (e.key === "i" && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); return setPanel(dlg.classList.contains("no-panel")); }
       const k = {ArrowLeft: n - 1, ArrowRight: n + 1, Home: 0, End: shown.length - 1}[e.key];
       if (k !== undefined) { e.preventDefault(); go(k); }
     });
     dlg.addEventListener("click", (e) => { if (e.target === dlg) dlg.close(); });
     dlg.addEventListener("close", () => dlg.remove());
     document.body.append(dlg);
+    setPanel(store.get("mad.lbdetails", "1") === "1");
     dlg.showModal();
     go(n);
   }
