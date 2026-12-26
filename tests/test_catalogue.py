@@ -122,7 +122,7 @@ class TestDeadEnds(CatalogueCase):
         self.cat.record_searches("A", [("a2", False, False)], 1000.0)
         self.cat.record_searches("A", [("a2", False, False), ("aa1", True, False)], 2000.0)
         i = self.status("a2", 3000.0)
-        self.assertEqual((i["status"], i["retry_after"]), ("Dead end", 2000.0 + 14 * self.DAY))
+        self.assertEqual((i["status"], i["retry_after"]), ("Dead end", 2000.0 + 7 * self.DAY))
         self.assertEqual(self.status("aa1", 3000.0)["status"], "Wanted")  # searched once
         self.assertEqual(self.status("a2", 3000.0, "wanted")["status"], "Dead end")  # still listed as wanted
         self.assertNotIn("retry_after", self.status("aa1", 3000.0))
@@ -131,10 +131,27 @@ class TestDeadEnds(CatalogueCase):
         self.cat.record_searches("A", [("a2", False, False)], 1000.0)
         self.assertEqual(self.status("a2", 2000.0)["status"], "Wanted")
 
-    def test_dead_end_expires_after_14_days(self):
+    def test_dead_end_expires_after_7_days(self):
         self.cat.record_searches("A", [("a2", False, False)], 1000.0)
         self.cat.record_searches("A", [("a2", False, False)], 2000.0)
-        self.assertEqual(self.status("a2", 2000.0 + 14 * self.DAY + 1)["status"], "Wanted")
+        self.assertEqual(self.status("a2", 2000.0 + 7 * self.DAY - 1)["status"], "Dead end")
+        self.assertEqual(self.status("a2", 2000.0 + 7 * self.DAY + 1)["status"], "Wanted")
+
+    def test_three_empty_searches_wait_30_days(self):
+        for t in (1000.0, 2000.0, 3000.0):
+            self.cat.record_searches("A", [("a2", False, False)], t)
+        i = self.status("a2", 3000.0 + 8 * self.DAY)
+        self.assertEqual((i["status"], i["retry_after"]), ("Dead end", 3000.0 + 30 * self.DAY))
+
+    def test_next_try(self):
+        from catalogue import next_try
+        D = self.DAY
+        self.assertEqual(next_try([]), None)  # never searched: now
+        self.assertEqual(next_try([(500.0, True)]), None)  # found last time
+        self.assertEqual(next_try([(500.0, False)]), 500.0 + D)
+        self.assertEqual(next_try([(500.0, False), (400.0, False)]), 500.0 + 7 * D)
+        self.assertEqual(next_try([(500.0, False), (400.0, False), (300.0, False)]), 500.0 + 30 * D)
+        self.assertEqual(next_try([(500.0, False), (400.0, True), (300.0, False)]), 500.0 + D)
 
     def test_a_find_clears_it(self):
         for t, found in ((1000.0, False), (2000.0, False), (3000.0, True)):
@@ -575,7 +592,7 @@ class TestGallery(ReadModelCase):
         got = {k[0]: i["status"] for k, i in g.items()}
         self.assertEqual(got, {"a1": "Have digital", "a2": "Dead end", "a3": "Have", "a4": "Not out yet",
                                "a5": "Skipped", "a6": "Skipped", "a7": "Skipped", "aa1": "Wanted"})
-        self.assertEqual(g[("a2", False)]["retry_after"], 2000.0 + catalogue.DEAD_END_FOR)
+        self.assertEqual(g[("a2", False)]["retry_after"], 2000.0 + 7 * catalogue.DAY)
         self.assertIsNone(g[("a1", False)]["retry_after"])
         b = {k[0]: i["status"] for k, i in self.gallery("B").items()}
         self.assertEqual(b, {"b1": "Have scan", "b2": "Missing file"})
@@ -629,7 +646,7 @@ class TestDeadEndsList(ReadModelCase):
         self.assertEqual(set(got), {("A", "a2", False), ("A", "aa1", True), ("B", "b2", False)})
         b2 = got[("B", "b2", False)]
         self.assertEqual((b2["series"], b2["number"], b2["year"], b2["searched"], b2["retry_after"]),
-                         ("Series B", "2", 2019, 3, 2500.0 + catalogue.DEAD_END_FOR))
+                         ("Series B", "2", 2019, 3, 2500.0 + 30 * catalogue.DAY))  # three empty searches: 30 days
         self.assertEqual({d["issue_id"] for d in self.cat.dead_ends(TODAY, False, now=3000.0)}, {"a2", "b2"})
 
 
@@ -1097,3 +1114,53 @@ class TestCollectOnlyTrades(TestTradesLookup):
         self.refresh(cv)
         self.assertEqual(cv.searched, [n for n in cv.searched if n != "The Unbelievable Gwenpool"])
         self.assertIn("901", self.cat.comics_info())
+
+class TestAutoCandidates(CatalogueCase):
+    """Which Wanted issues an automatic run searches, in what order. TODAY is 2026-11-30."""
+    DAY = 86400.0
+    NOW = 1_800_000_000.0
+
+    def add(self, iid, number, date, status="Wanted", comic_id="B", annual=0):
+        self.cat._read(lambda c: c.execute(
+            "insert into issues (issue_id, comic_id, series_name, number, int_number, status, issue_date, "
+            "release_date, annual, source) values (?, ?, 'Series B', ?, ?, ?, ?, ?, ?, 'test')",
+            (iid, comic_id, str(number), int(number) * 1000, status, date, date, annual)))
+
+    def ids(self, **kw):
+        args = dict(today=TODAY, annuals_on=True, now=self.NOW, limit=40)
+        args.update(kw)
+        return [i["issue_id"] for i in self.cat.auto_candidates(**args)]
+
+    def test_new_releases_first_then_never_searched_then_oldest_search(self):
+        self.add("b3", 3, "2026-11-20")  # new: in the last 60 days, never searched
+        self.add("b4", 4, "2018-05-01")  # never searched
+        self.cat.record_searches("A", [("a2", False, True)], self.NOW - 10 * self.DAY)  # found something
+        self.cat.record_searches("A", [("aa1", True, True)], self.NOW - 20 * self.DAY)  # found, longer ago
+        self.assertEqual(self.ids()[:4], ["b3", "b4", "aa1", "a2"])
+        self.assertNotIn("aa2", self.ids()[:3])  # aa2 is never searched too: after b3, with b4
+
+    def test_waits_after_empty_searches(self):
+        self.cat.record_searches("A", [("a2", False, False)], self.NOW - 0.5 * self.DAY)  # one miss: a day's wait
+        self.assertNotIn("a2", self.ids())
+        self.assertIn("a2", self.ids(now=self.NOW + self.DAY))
+
+    def test_unreleased_skipped_and_paused_series_left_out(self):
+        self.assertNotIn("a4", self.ids())  # 2999
+        self.cat._read(lambda c: c.execute("update series set status = 'Paused' where comic_id = 'A'"))
+        self.assertEqual([i for i in self.ids() if i.startswith("a")], [])
+
+    def test_undated_last(self):
+        self.add("b5", 5, "")
+        self.add("b6", 6, "2010-01-01")
+        got = self.ids()
+        self.assertGreater(got.index("b5"), got.index("b6"))
+
+    def test_limit_and_shape(self):
+        got = self.cat.auto_candidates(TODAY, True, self.NOW, 2)
+        self.assertEqual(len(got), 2)
+        self.assertTrue(all("format" in i and "volume" in i and "last_searched" in i for i in got))
+
+    def test_search_issues(self):
+        got = self.cat.search_issues("A", ["a2", "aa1", "nope"], True, TODAY)
+        self.assertEqual(sorted(i["issue_id"] for i in got), ["a2", "aa1"])
+

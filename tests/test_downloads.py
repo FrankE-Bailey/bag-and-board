@@ -120,6 +120,27 @@ class TestDownloads(unittest.TestCase):
         self.air.bundle_list = [Bundle(id=1, name=name, target=os.path.join(self.sub(iid), name), state=state,
                                        progress=1.0 if state == "finished" else 0.1, error=error)]
 
+    def test_queue_hit_without_a_job(self):
+        iss = dict(self.runner.issue, result_name="Series A 002 (2020).cbz")
+        res = self.dm.queue_hit("dc", Hit("dc", "1:R1", "Series A 002 (2020).cbz", 1), iss)
+        self.assertEqual(res, dict(rid="dc:1:R1", issue_id="a2", ok=True, error=None))
+        self.assertEqual(self.air.downloads, [(1, "R1", self.sub() + os.sep)])
+        self.assertEqual((self.dm.items()[0]["job_id"], self.dm.items()[0]["rid"]), (None, "dc:1:R1"))
+
+    def test_rows_remember_their_job_and_result(self):
+        self.dm.queue("j1", ["1:R1"])
+        self.assertEqual((self.dm.items()[0]["job_id"], self.dm.items()[0]["rid"]), ("j1", "1:R1"))
+
+    def test_in_pipeline(self):
+        self.assertFalse(self.dm.in_pipeline("a2"))
+        self.dm.queue("j1", ["1:R1"])
+        self.assertTrue(self.dm.in_pipeline("a2"))
+        self.dm.items_by_issue["a2"]["state"] = "failed"
+        self.assertFalse(self.dm.in_pipeline("a2"))  # failed, and its staging folder is empty
+        open(os.path.join(self.sub(), "x.cbz"), "wb").close()
+        self.assertTrue(self.dm.in_pipeline("a2"))  # but a file waiting in staging (held, or no row yet) is
+        self.assertFalse(self.dm.in_pipeline("a9"))
+
     def test_queue_targets_staging(self):
         res = self.dm.queue("j1", ["1:R1"])
         self.assertEqual(res, [dict(rid="1:R1", issue_id="a2", ok=True, error=None)])
@@ -761,3 +782,75 @@ class TestOnQueued(TestDownloads):
         self.dm = DownloadManager(self.air, self.runner, self.staging, poll=0.01,
                                   clock=lambda: self.now, on_queued=boom)
         self.assertTrue(self.dm.queue("j1", ["1:R1"])[0]["ok"])
+
+
+class TestFailedReleases(unittest.TestCase):
+    """A failed download goes to on_failed(item, why, bad) once; clear_slot empties its slot."""
+    tearDown, sub, finish = TestDownloads.tearDown, TestDownloads.sub, TestDownloads.finish
+
+    def setUp(self):
+        TestDownloads.setUp(self)
+        self.calls, self.recycled, self.forgot = [], [], []
+        self.dm.on_failed = lambda item, why, bad: self.calls.append((item["issue_id"], why, bad))
+        self.dm.recycle = lambda p: (self.recycled.append(p), __import__('shutil').rmtree(p))
+        self.air.forget = self.forgot.append
+
+    def test_a_source_failure_is_the_releases_fault(self):
+        self.dm.queue("j1", ["1:R1"])
+        self.finish(state="failed", error="Disk full")
+        self.dm.tick()
+        self.dm.tick()
+        self.assertEqual(self.calls, [("a2", "Disk full", True)])
+
+    def test_a_damaged_file_is_the_releases_fault(self):
+        self.filer.hold = "Series A 002 (2020).cbz is damaged"
+        self.dm.queue("j1", ["1:R1"])
+        self.finish()
+        self.dm.tick()
+        self.assertEqual(self.calls, [("a2", "Series A 002 (2020).cbz is damaged", True)])
+
+    def test_held_for_another_reason_waits_for_you(self):
+        self.filer.hold = "the name doesn't match Series A #2"
+        self.dm.queue("j1", ["1:R1"])
+        self.finish()
+        self.dm.tick()
+        self.assertEqual(self.calls, [])
+
+    def test_no_progress_for_stall_hours_is_abandoned_not_bad(self):
+        self.dm.stall_for = lambda: 12 * 3600
+        self.wall = 5000.0
+        self.dm.wall = lambda: self.wall
+        self.dm.queue("j1", ["1:R1"])
+        self.air.bundle_list = [Bundle(id=1, name="x", target=os.path.join(self.sub(), "x"), state="downloading",
+                                       progress=0.3, error=None)]
+        self.dm.tick()
+        self.wall += 11 * 3600
+        self.dm.tick()
+        self.assertEqual(self.calls, [])
+        self.wall += 2 * 3600
+        self.dm.tick()
+        self.assertEqual(self.calls, [("a2", "no progress for 12 hours", False)])
+
+    def test_progress_resets_the_stall_clock(self):
+        self.dm.stall_for = lambda: 12 * 3600
+        self.wall = 5000.0
+        self.dm.wall = lambda: self.wall
+        self.dm.queue("j1", ["1:R1"])
+        for p in (0.1, 0.2):
+            self.air.bundle_list = [Bundle(id=1, name="x", target=os.path.join(self.sub(), "x"), state="downloading",
+                                           progress=p, error=None)]
+            self.dm.tick()
+            self.wall += 8 * 3600
+        self.dm.tick()
+        self.assertEqual(self.calls, [])
+
+    def test_clear_slot(self):
+        self.dm.queue("j1", ["1:R1"])
+        self.finish(state="failed", error="Disk full")
+        open(os.path.join(self.sub(), "part.cbz"), "wb").close()
+        self.dm.tick()
+        self.dm.clear_slot("a2")
+        self.assertEqual(self.dm.items(), [])
+        self.assertEqual(self.recycled, [self.sub()])
+        self.assertEqual(self.forgot, [self.sub()])
+        self.assertFalse(self.dm.in_pipeline("a2"))

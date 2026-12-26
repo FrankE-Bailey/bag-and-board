@@ -5,6 +5,7 @@ import {size, day, nothingFound, hiddenLine, cancelledLine} from "./format.js";
 import {href} from "./route.js";
 import {formatWhy} from "./rules.js";
 import {badge, issueLabel} from "./trades.js";
+import {autoLine, previewLines} from "./auto-model.js";
 
 const MODES = ["wanted", "all", "upgrade", "find-variants"];
 // the finder's views by the search mode the server knows them as
@@ -35,11 +36,36 @@ export function render(root, params) {
       if (S.sort === key) S.dir = -S.dir; else { S.sort = key; S.dir = (key === "missing" || key === "wanted") ? -1 : 1; }
       renderSeries();
     } : null});
+  // Wanted only: when automatic search runs next, what its last run did, and what the next would search
+  const autoText = el("span", {}), autoList = el("ul", {class: "small"});
+  const runNow = el("button", {type: "button", class: "small", text: "Run now", title: "Search the issues below now, as an automatic run (downloads within today's limit)",
+    onclick: async () => {
+      runNow.disabled = true;
+      try { showAuto(await api("/api/auto/run", {})); }
+      catch (e) { notice(e.message, "error"); }
+      runNow.disabled = false;
+    }});
+  const autoBox = S.mode === "wanted" ? el("div", {class: "auto-line muted small", hidden: true}, autoText, " ", runNow,
+    el("details", {}, el("summary", {text: "What the next run searches"}), autoList)) : null;
+  function showAuto(st) {
+    autoBox.hidden = false;
+    autoText.textContent = autoLine(st, Date.now());
+    runNow.hidden = st.busy;
+    const lines = previewLines(st);
+    autoList.replaceChildren(...(lines.length ? lines : ["Nothing: every Wanted issue was searched recently, or isn't out yet."])
+      .map((t) => el("li", {text: t})));
+  }
+  async function loadAuto() {
+    if (!autoBox) return;
+    try { showAuto(await api("/api/auto")); } catch (e) { autoBox.hidden = true; }
+    later(loadAuto, 60000);
+  }
   const tbody = el("tbody", {});
   const detailBox = el("section", {class: "panel detail"},
     el("div", {class: "empty", text: V ? "Click a series to search for variant covers of the issues you have." : "Click a series to search AirDC++ for its missing issues."}));
   root.append(el("div", {class: "finder"},
     el("section", {class: "panel"},
+      autoBox,
       el("div", {class: "bar"},
         el("div", {class: "toggle", role: "group", "aria-label": "Which issues count as missing"},
           modeBtn("wanted", "Wanted only"), modeBtn("all", "All missing"),
@@ -310,6 +336,7 @@ export function render(root, params) {
   }
   start();
   libStatus();
+  loadAuto();
 
   return () => {
     S.gone = true;

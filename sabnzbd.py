@@ -70,5 +70,10 @@ class SAB:
                               "name": s.get("name")}
                 for s in slots if isinstance(s, dict) and s.get("nzo_id")}
 
+    def remove(self, nzo_id: str) -> None:
+        """Take a job out of SAB's queue and history, with what it downloaded (a failed or stalled download)."""
+        self._call("queue", name="delete", value=nzo_id, del_files=1)
+        self._call("history", name="delete", value=nzo_id, del_files=1)
+
     def version(self) -> str:
         return str(self._call("version").get("version") or "")

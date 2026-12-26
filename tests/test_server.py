@@ -280,7 +280,7 @@ class TestServer(unittest.TestCase):
     def start(self, airdc_status="ok", library=None, refresh=None, cv=None, covers=False, sources=False, filer=None,
               journal=None, editing=False, backup=None, details=None, explore=None, vpass=None, releases=None,
               importer=None, remover=None, allowed_hosts=None, mylar=None, notifier=None, lists=None, books=None,
-              drop=None):
+              drop=None, auto=None):
         self.tmp = tempfile.TemporaryDirectory()
         db = os.path.join(self.tmp.name, "fixture.db")
         make_fixture_db(db)
@@ -314,7 +314,8 @@ class TestServer(unittest.TestCase):
                                       notifier=notifier(self) if notifier else None,
                                       lists=lists(self) if lists else None,
                                       books=books(self) if books else None,
-                                      drop=drop(self) if drop else None)
+                                      drop=drop(self) if drop else None,
+                                      auto=auto(self) if auto else None)
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
         self.base = "http://127.0.0.1:%d" % self.srv.server_address[1]
         self.bodies = []
@@ -1019,6 +1020,23 @@ class TestImportRoutes(unittest.TestCase):
         self.assertIs(self.call("/api/settings")[1]["start_dashboard"], True)
         self.assertEqual(self.call("/api/settings", {"start_dashboard": False})[1]["start_dashboard"], False)
         self.assertIs(self.call("/api/settings")[1]["start_dashboard"], False)
+
+    def test_automatic_search_settings(self):
+        got = self.call("/api/settings")[1]
+        self.assertEqual({k: got[k] for k in ("auto_search", "auto_every_hours", "auto_batch", "auto_daily_downloads",
+                                              "min_free_gb")}, {"auto_search": True, "auto_every_hours": 6,
+                                                                "auto_batch": 40, "auto_daily_downloads": 60,
+                                                                "min_free_gb": 5})
+        st, b = self.call("/api/settings", {"auto_search": False, "auto_every_hours": 12, "min_free_gb": 2.5})
+        self.assertEqual((st, b["auto_search"], b["auto_every_hours"], b["min_free_gb"]), (200, False, 12, 2.5))
+        self.assertEqual(self.call("/api/settings")[1]["auto_every_hours"], 12)
+        self.assertEqual(self.call("/api/settings", {"rss_every_minutes": 0, "rss_digital_only": False})[0], 200)
+        got = self.call("/api/settings")[1]
+        self.assertEqual((got["rss_every_minutes"], got["rss_digital_only"]), (0, False))
+        for bad in ({"auto_every_hours": 0}, {"auto_batch": 1.5}, {"auto_daily_downloads": "60"},
+                    {"auto_search": 1}, {"min_free_gb": -1}, {"auto_batch": True}, {"rss_every_minutes": 2000},
+                    {"rss_digital_only": "no"}):
+            self.assertEqual(self.call("/api/settings", bad)[0], 400, bad)
 
 
 class TestImportRoutesNotSetUp(unittest.TestCase):
@@ -2038,3 +2056,35 @@ class TestNetworkNames(unittest.TestCase):
         self.assertIn(socket.gethostname().lower(), names)
         self.assertTrue(all(n == n.lower() for n in names))
         self.assertNotIn("0.0.0.0", names)
+
+
+class TestAutoRoutes(unittest.TestCase):
+    start_server, call, tearDown = TestServer.start, TestServer.call, TestServer.tearDown
+
+    def make_auto(self, t):
+        import autosearch
+
+        class Jobs:
+            jobs, submitted = {}, []
+
+            def submit(self, cid, series, issues, **kw):
+                self.submitted.append((cid, [i["issue_id"] for i in issues], kw))
+                self.jobs["j%d" % len(self.submitted)] = dict(state="queued")
+                return "j%d" % len(self.submitted)
+        t.jobs = Jobs()
+        return autosearch.AutoSearch(t.cat, t.jobs, today=lambda: "2026-11-30", feed=t.feed)
+
+    def test_503_without_it(self):
+        self.start_server()
+        self.assertEqual(self.call("/api/auto")[0], 503)
+
+    def test_status_and_run_now(self):
+        self.start_server(auto=self.make_auto)
+        st, b = self.call("/api/auto")
+        self.assertEqual((st, b["on"], b["last"]), (200, True, None))
+        self.assertEqual([(p["series"], p["numbers"]) for p in b["preview"]],
+                         [("Series A", ["2", "Annual 1"])])  # an annual goes with its series; aa2 is deleted
+        st, b = self.call("/api/auto/run", {})
+        self.assertEqual((st, b["last"]["searched"], b["busy"]), (200, 2, True))
+        self.assertEqual(self.jobs.submitted[0][2], dict(auto=True, smart=True, scheduled=True))
+        self.assertEqual(self.call("/api/auto/run", {})[0], 409)  # still going

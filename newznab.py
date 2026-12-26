@@ -74,6 +74,7 @@ class NewznabSearch:
         self.state = {i.name: "ok" for i in self.indexers}
         self.next_allowed = {}
         self.paused_until = {}  # name -> clock time; auth failures pause until the settings change (a new instance)
+        self.newest_how = {}  # name -> the way its newest comics last came (NEWEST)
 
     def statuses(self):
         return dict(self.state)
@@ -92,6 +93,40 @@ class NewznabSearch:
         self.feed.add("search", redact(text, self.keys), level=level)
 
     def _ask(self, ix, pattern, limit, cancelled):
+        return self._get(ix, "/api", {"t": "search", "q": pattern, "cat": CATEGORY, "limit": min(limit, MAX_RESULTS),
+                                      "extended": 1, "apikey": ix.key}, cancelled)
+
+    # an indexer's newest comics, asked three ways in turn until one works (that way is then used first)
+    NEWEST = ("browse", "empty", "rss")
+
+    def _newest_once(self, ix, how, limit):
+        n = min(limit, MAX_RESULTS)
+        if how == "rss":
+            return self._get(ix, "/rss", {"t": CATEGORY, "dl": 1, "num": n, "r": ix.key}, lambda: False)
+        q = {"t": "search"}
+        if how == "empty":
+            q["q"] = ""
+        q.update({"cat": CATEGORY, "limit": n, "extended": 1, "apikey": ix.key})
+        return self._get(ix, "/api", q, lambda: False)
+
+    def _newest(self, ix, limit):
+        worked = self.newest_how.get(ix.name)
+        ways = ([worked] if worked else []) + [w for w in self.NEWEST if w != worked]
+        for n, how in enumerate(ways):
+            try:
+                hits = self._newest_once(ix, how, limit)
+            except _Failed as e:
+                if e.state != "unreachable" or n == len(ways) - 1:  # a refused key or a limit: no other way helps
+                    raise
+                continue
+            self.newest_how[ix.name] = how
+            return hits
+
+    def newest(self, limit=100):
+        """Every enabled indexer's newest comics (for the RSS watch), as search hits."""
+        return self._each(lambda ix: self._newest(ix, limit), lambda: False)
+
+    def _get(self, ix, path, params, cancelled):
         while not cancelled():
             left = self.next_allowed.get(ix.name, 0) - self.clock()
             if left <= 0:
@@ -100,9 +135,7 @@ class NewznabSearch:
         if cancelled():
             return None
         self.next_allowed[ix.name] = self.clock() + GAP
-        q = urllib.parse.urlencode({"t": "search", "q": pattern, "cat": CATEGORY, "limit": min(limit, MAX_RESULTS),
-                                    "extended": 1, "apikey": ix.key})
-        url = ix.url.rstrip("/") + "/api?" + q
+        url = ix.url.rstrip("/") + path + "?" + urllib.parse.urlencode(params)
         try:
             status, _, body = self.http(url, {"Accept": "application/rss+xml, application/xml"})
         except Exception as e:  # noqa: BLE001 - its text may hold the URL, so only its type is said
@@ -153,6 +186,9 @@ class NewznabSearch:
     def search(self, pattern, limit, cancelled):
         """Each enabled indexer in turn: its hits, or None once cancelled. An indexer that fails is said and
         skipped; SourceError only when none could search."""
+        return self._each(lambda ix: self._ask(ix, pattern, limit, cancelled), cancelled)
+
+    def _each(self, ask, cancelled):
         if not self.indexers:
             raise SourceError("other", "No Newznab indexer is enabled — add one in Settings")
         hits, errors, asked = [], [], 0
@@ -164,7 +200,7 @@ class NewznabSearch:
                 errors.append((self.state[ix.name], "%s is paused (%s)" % (ix.name, self.state[ix.name])))
                 continue
             try:
-                got = self._ask(ix, pattern, limit, cancelled)
+                got = ask(ix)
             except _Failed as e:
                 self.state[ix.name] = e.state
                 if e.state == "limited":
@@ -215,6 +251,19 @@ class UsenetSource:
 
     def release(self, handle):
         pass
+
+    def forget(self, folder):
+        """Remove SAB's jobs for folder (a failed or stalled download)."""
+        want = folder.rstrip("\\/")
+        for nzo, f in list(self.jobs.items()):
+            if f == want:
+                self.sab.remove(nzo)
+                self.jobs.pop(nzo, None)
+                self.done.pop(nzo, None)
+
+    def newest(self, limit=100):
+        """The indexers' newest comics, for the RSS watch."""
+        return self.searcher.newest(limit)
 
     def status(self):
         try:

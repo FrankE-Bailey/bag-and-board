@@ -45,7 +45,10 @@ TRADES_PER_PASS = 5  # series whose trades one refresh pass looks up on ComicVin
 TRADES_EVERY = 30 * 86400  # how old a trades lookup gets before it is done again
 PAUSED = "Paused"  # a series status: out of Wanted and searches until resumed
 DEAD_END = "Dead end"  # the last two searches found nothing: skipped by series searches for a while
-DEAD_END_FOR = 14 * 86400.0
+DAY = 86400.0
+# how long to wait after a run of empty searches before the next try: 1 → a day (auto search only), 2 → a week
+# (a Dead end, on the pages too), 3 or more → 30 days
+WAIT_AFTER = {1: DAY, 2: 7 * DAY, 3: 30 * DAY}
 FILE_COLS = ("key", "path", "size", "mtime", "height", "comic_id", "issue_id", "annual", "how", "reason", "tags",
              "grp", "kind", "variant", "seen_at")
 
@@ -433,7 +436,7 @@ class Catalogue:
 
     def missing_issues(self, comic_id: str, mode: str, annuals_on: bool, today: str, now=None) -> list:
         """Not-have issues; an issue searched twice in a row with nothing found shows "Dead end" with
-        retry_after (epoch seconds), until 14 days after the latest of those searches."""
+        retry_after (epoch seconds), until 7 days after the latest of those searches (30 after three or more)."""
         now = time.time() if now is None else now
 
         def q(c):
@@ -446,6 +449,46 @@ class Catalogue:
                 _with_shape(i, shape)
             return out
         return self._read(q)
+
+    NEW_DAYS = 60  # an issue out this recently and never searched goes first in an automatic run
+
+    def auto_candidates(self, today: str, annuals_on: bool, now: float, limit: int) -> list:
+        """The Wanted issues an automatic run searches, best first, at most limit: in series that aren't paused,
+        out by today (undated ones last), and not waiting after empty searches (next_try). Issues out in the
+        last NEW_DAYS and never searched first, then the never searched, then the oldest last search first.
+        Each is shaped like missing_issues' issues, plus last_searched (epoch seconds or None)."""
+        import datetime
+        new_from = (datetime.date.fromisoformat(today) - datetime.timedelta(days=self.NEW_DAYS)).isoformat()
+
+        def q(c):
+            hist = _dead_end_history(c, None)
+            ranked = []
+            for i in _missing(c, None, "wanted", annuals_on, today, dated=True):
+                h = hist.get((i["comic_id"], i["issue_id"], 1 if i["annual"] else 0), [])
+                t = next_try(h)
+                if t is not None and t > now:
+                    continue
+                last = h[0][0] if h else None
+                d = i.pop("date")
+                tier = (0 if d and d >= new_from else 1) if last is None else 2
+                ranked.append(((tier, d is None, last or 0, i["comic_id"]), i, last))
+            ranked.sort(key=lambda x: x[0])
+            out, shapes = [], {}
+            for _, i, last in ranked[:limit]:
+                cid = i["comic_id"]
+                if cid not in shapes:
+                    shapes[cid] = (_volume(c, cid), _shape(c, cid))
+                vol, shape = shapes[cid]
+                i["volume"] = None if i["annual"] else vol
+                i["last_searched"] = last
+                out.append(_with_shape(i, shape))
+            return out
+        return self._read(q)
+
+    def search_issues(self, comic_id: str, issue_ids, annuals_on: bool, today: str) -> list:
+        """The issues of one series a search would build for these issue ids (missing_issues' shape)."""
+        want = set(issue_ids)
+        return [i for i in self.missing_issues(comic_id, "all", annuals_on, today) if i["issue_id"] in want]
 
     def downloaded_issues(self, comic_id, annuals_on: bool) -> list:
         def q(c):
@@ -698,6 +741,43 @@ class Catalogue:
         """The range a file was given as a bundle, or None."""
         r = self._read(lambda c: c.execute("select spec from bundle_specs where key = ?", (key,)).fetchone())
         return r[0] if r else None
+
+    def record_auto_download(self, at: float, issue_id: str, source: str, how: str):
+        """One download automatic search ("auto"), the RSS watch ("rss") or a retry ("retry") queued."""
+        self._read(lambda c: c.execute("insert into auto_downloads (at, issue_id, source, how) values (?, ?, ?, ?)",
+                                       (at, issue_id, source, how)))
+
+    def auto_queued_since(self, t: float, how: str = None) -> int:
+        """Downloads queued automatically since t (all kinds, or one: auto, rss, retry)."""
+        if how is None:
+            return self._read(lambda c: c.execute("select count(*) from auto_downloads where at >= ?", (t,)).fetchone()[0])
+        return self._read(lambda c: c.execute("select count(*) from auto_downloads where at >= ? and how = ?",
+                                              (t, how)).fetchone()[0])
+
+    # ---------- the RSS watch and failed releases ----------
+
+    def rss_unseen(self, guids, now: float, keep: float = 14 * 86400.0) -> list:
+        """The guids not looked at before, in order; all of them are remembered from now (for keep seconds)."""
+        def q(c):
+            c.execute("delete from rss_seen where at < ?", (now - keep,))
+            seen = set()
+            for i in range(0, len(guids), 500):
+                part = guids[i:i + 500]
+                seen |= {g for (g,) in c.execute("select guid from rss_seen where guid in (%s)" % ",".join("?" * len(part)), part)}
+            c.executemany("insert or ignore into rss_seen (guid, at) values (?, ?)", [(g, now) for g in guids])
+            return [g for g in guids if g not in seen]
+        return self._read(q)
+
+    def record_bad_release(self, issue_id: str, annual: bool, name: str, source: str, why: str, at: float):
+        self._read(lambda c: c.execute(
+            "insert into bad_releases (issue_id, annual, name, source, why, at) values (?, ?, ?, ?, ?, ?)",
+            (issue_id, 1 if annual else 0, name, source, why, at)))
+
+    def bad_releases(self, issue_id: str, annual: bool) -> dict:
+        """{lowercased release name: why it failed} for one issue."""
+        return {n.lower(): w for n, w in self._read(lambda c: c.execute(
+            "select name, why from bad_releases where issue_id = ? and annual = ? order by at",
+            (issue_id, 1 if annual else 0)).fetchall())}
 
     def record_searches(self, comic_id: str, outcomes, now: float):
         """[(issue_id, annual, found)] from one finished search."""
@@ -1165,15 +1245,31 @@ def _dead_end_history(c, comic_id):
             "select comic_id, issue_id, annual, searched_at, found from searches %s order by searched_at desc"
             % ("" if comic_id is None else "where comic_id = ?"), args):
         h = hist.setdefault((cid, iid, a), [])
-        if len(h) < 2:
+        if len(h) < 3:
             h.append((t, found))
     return hist
 
 
+def _empty_run(h) -> int:
+    """How many of the latest searches (newest first, up to 3) in a row found nothing."""
+    n = 0
+    for _, found in h:
+        if found:
+            break
+        n += 1
+    return n
+
+
+def next_try(h):
+    """When an issue with this search history (newest first) is next worth searching, or None for now."""
+    n = _empty_run(h)
+    return h[0][0] + WAIT_AFTER[min(n, 3)] if n else None
+
+
 def _dead_until(h, now):
-    """The retry time when the two latest searches both found nothing and are recent, else None."""
-    if len(h) == 2 and not h[0][1] and not h[1][1] and now < h[0][0] + DEAD_END_FOR:
-        return h[0][0] + DEAD_END_FOR
+    """The retry time while two or more searches in a row found nothing and the wait isn't over, else None."""
+    if _empty_run(h) >= 2 and now < next_try(h):
+        return next_try(h)
     return None
 
 
@@ -1201,7 +1297,7 @@ def _candidates(c, comic_id, annuals_on):
     return out
 
 
-def _missing(c, comic_id, mode, annuals_on, today):
+def _missing(c, comic_id, mode, annuals_on, today, dated=False):
     res = []
     from_disk = _indexed(c)
     held = {}  # comic_id -> (paused, skip annuals): wanted mode leaves those out
@@ -1224,6 +1320,8 @@ def _missing(c, comic_id, mode, annuals_on, today):
         year = int(d[:4]) if d else None
         res.append(dict(issue_id=iid, comic_id=cid, series=name, number=str(num),
                         year=year, status=status, annual=annual))
+        if dated:
+            res[-1]["date"] = d
     return res
 
 

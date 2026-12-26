@@ -1,5 +1,6 @@
 """AirDC++ Web API client (search, download, queue)."""
 import json
+import os
 import re
 import threading
 import time
@@ -206,6 +207,13 @@ class AirDC:
     def download(self, instance_id: int, result_id: str, target_dir: str) -> None:
         self._call("POST", "/search/%d/results/%s/download" % (instance_id, result_id),
                    {"target_directory": target_dir, "priority": 3})
+
+    def forget(self, folder: str) -> None:
+        """Remove from the queue every bundle downloading into folder (a failed or stalled download)."""
+        want = os.path.normcase(os.path.normpath(folder))
+        for b in self.bundles():
+            if os.path.normcase(os.path.normpath(os.path.dirname(b.target.rstrip("\\/")))) == want:
+                self._call("POST", "/queue/bundles/%s/remove" % b.id, {"remove_finished": False})
 
     def bundles(self) -> list:
         out = []

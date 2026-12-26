@@ -165,7 +165,33 @@ export function searching(ctx) {
       list,
       el("div", {class: "acts"},
         el("button", {type: "button", text: "Add rule", onclick: () => { rules.push({label: "", type: "contains", value: "", score: 5}); ctx.draw(); }}))),
+    autoCard(ctx),
   ];
+}
+
+function numberInput(ctx, label, key, step = "1") {
+  const D = ctx.D;
+  const i = el("input", {type: "number", min: "0", step, value: String(D[key]), "aria-label": label, class: "score"});
+  i.addEventListener("input", () => { D[key] = i.value === "" ? NaN : Number(i.value); ctx.changed(); });
+  return field(label, i);
+}
+
+function autoCard(ctx) {
+  const D = ctx.D;
+  return card("Automatic search",
+    "Every few hours, search the Wanted issues most worth a try (new ones first, then the never searched, then the longest since) and download the best picks, within a daily limit. The Wanted page shows when it runs next and what it will search.",
+    checkbox(ctx, D.auto_search !== false, (v) => { D.auto_search = v; }, "Search for Wanted issues by itself"),
+    el("div", {class: "acts"},
+      numberInput(ctx, "Every (hours)", "auto_every_hours"),
+      numberInput(ctx, "Issues per run", "auto_batch"),
+      numberInput(ctx, "Downloads per day", "auto_daily_downloads"),
+      numberInput(ctx, "Keep free on the staging drive (GB)", "min_free_gb", "0.5"),
+      numberInput(ctx, "Give up on a download with no progress after (hours)", "stall_hours")),
+    el("div", {class: "muted small", text: "A download that fails, or arrives damaged, is never picked again for that issue: the next-best result is tried instead (at most 3 times a day per issue)."}),
+    el("h4", {text: "Usenet RSS"}),
+    el("div", {class: "muted small", text: "With Usenet on, the indexers' newest comics are checked every few minutes and a match for a Wanted issue is downloaded at once, within the same daily limit. 0 minutes turns it off."}),
+    el("div", {class: "acts"}, numberInput(ctx, "Check every (minutes)", "rss_every_minutes")),
+    checkbox(ctx, D.rss_digital_only !== false, (v) => { D.rss_digital_only = v; }, "Digital releases only (scans wait for the scheduled search, which compares every source)"));
 }
 export const searchingProblem = (ctx) => ctx.D.rules.map(checkRule).find(Boolean) || null;
 

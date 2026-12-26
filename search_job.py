@@ -77,11 +77,14 @@ class JobRunner:
         self.rules = rules or (lambda: scoring.DEFAULT_RULES)
         self.held_variants = None  # (comic_id, issue_id, annual) -> lowercased labels of variants already held
         self.autopick = None  # (job_id, rids) -> results, set to DownloadManager.queue once that exists
+        self.autogate = None  # the same for scheduled jobs: automatic search's checks (pipeline, daily cap, space)
+        self.bad_names = None  # (issue_id, annual) -> {lowercased release name: why}: releases that failed before
         self.sources = sources or OneSource(DCSource(airdc, gap, collect_wait, sleep=sleep, clock=clock, feed=self.feed))
         self.clock = clock
         self.jobs = {}
         self.lock = threading.Lock()
-        self.q = queue.Queue()
+        self.q = queue.PriorityQueue()  # (0 a person's search / 1 scheduled, order, job id)
+        self.order = itertools.count()
         self.ids = itertools.count(1)
         self.run = secrets.token_hex(3)  # in every job id, so ids from before a restart never match new jobs
         self.thread = None
@@ -91,13 +94,19 @@ class JobRunner:
         self.thread = threading.Thread(target=self._loop, daemon=True, name="search-jobs")
         self.thread.start()
 
+    KEEP_FINISHED = 24 * 3600.0  # a finished job's results stay downloadable this long
+
     def submit(self, comic_id: str, series: str, issues: list, auto: bool = False, smart: bool = False,
-               upgrade: bool = False, variants: bool = False) -> str:
+               upgrade: bool = False, variants: bool = False, scheduled: bool = False) -> str:
         """smart: Smart Search — results that also match a later issue of this job fill that issue in,
         and it skips its own search. upgrade: Upgrade mode — only digital releases count as matches.
-        variants: a variant search of issues already had — only variant covers not yet in the library count."""
+        variants: a variant search of issues already had — only variant covers not yet in the library count.
+        scheduled: automatic search's job — it cancels no other job, waits behind people's searches, and only a
+        person's search of the same series cancels it."""
+        self.prune()
         jid = "j%d-%s" % (next(self.ids), self.run)
         job = dict(id=jid, comic_id=comic_id, series=series, state="queued", error=None, cancel=False, auto=auto,
+                   scheduled=scheduled,
                    smart=smart, upgrade=upgrade, variants=variants, errored=False, pooled=0, stopped=False,
                    progress=dict(done=0, total=sum(1 for i in issues if not i.get("sibling")), current=None), batches=[],
                    issues=[dict(issue=i, query=None, results=[], hidden=0, rows={}, hits={}) for i in issues])
@@ -106,6 +115,8 @@ class JobRunner:
             # hold up the queue unseen) and any earlier one for the same series. Finished ones for other
             # series stay, so their picks can still be downloaded.
             for old in self.jobs.values():
+                if scheduled or (old.get("scheduled") and old["comic_id"] != comic_id):
+                    continue
                 if old["state"] in ("queued", "running") or (old["comic_id"] == comic_id and old["state"] == "done"):
                     old["cancel"] = True
                     if old["state"] in ("queued", "running"):
@@ -115,11 +126,22 @@ class JobRunner:
                         old["state"] = "cancelled"
                         self._release_all(old)
             self.jobs[jid] = job
-        self.feed.add("search", "Queued %ssearch %s: %s, %d issue%s" % ("Smart " if smart else "", jid, series, len(issues),
+        self.feed.add("search", "Queued %s%ssearch %s: %s, %d issue%s" % (
+            "automatic " if scheduled else "", "Smart " if smart else "", jid, series, len(issues),
                                                                        "" if len(issues) == 1 else "s"),
                       ["#%s %s" % (i["number"], i["status"]) for i in issues])
-        self.q.put(jid)
+        self.q.put((1 if scheduled else 0, next(self.order), jid))
         return jid
+
+    def prune(self):
+        """Drop jobs finished more than KEEP_FINISHED ago, letting go of any searches they still hold."""
+        now = self.clock()
+        with self.lock:
+            old = [j for j in self.jobs.values()
+                   if j.get("finished_at") is not None and now - j["finished_at"] > self.KEEP_FINISHED]
+            for j in old:
+                self._release_all(j)
+                del self.jobs[j["id"]]
 
     def stop(self, job_id: str) -> bool:
         """Stop a waiting or running search, keeping what it has found so far; False if it isn't going."""
@@ -148,6 +170,7 @@ class JobRunner:
             return dict(
                 id=j["id"], comic_id=j["comic_id"], state=j["state"], error=j["error"], progress=progress,
                 upgrade=bool(j.get("upgrade")), variants=bool(j.get("variants")), stopped=bool(j.get("stopped")),
+                scheduled=bool(j.get("scheduled")),
                 issues=[dict(issue_id=x["issue"]["issue_id"], number=x["issue"]["number"],
                              status=x["issue"]["status"], annual=x["issue"]["annual"], query=x["query"],
                              format=x["issue"].get("format") or "issues", count=x["issue"].get("count"),
@@ -165,6 +188,22 @@ class JobRunner:
                     return name, hit, dict(x["issue"], result_name=hit.name, variant=row.get("variant"))
         raise KeyError(rid)
 
+    def next_result(self, job_id: str, issue_id: str, bad: dict):
+        """(source name, hit, issue dict) for an issue's best result left once the releases in bad are set aside,
+        the way the pick is chosen; None when there's none, or the job is gone."""
+        with self.lock:
+            j = self.jobs.get(job_id)
+            x = next((x for x in j["issues"] if x["issue"]["issue_id"] == issue_id), None) if j else None
+            if x is None:
+                return None
+            rows = [dict(r, trade=False) for r in x["results"] if r["name"].lower() not in bad and not r.get("bad")
+                    and not r.get("variant") and not r.get("trade_volume") and r["rid"] in x["hits"]]
+            if not rows:
+                return None
+            best = max(rows, key=lambda r: (r["pick"], r["size"] or 0, r["score"]))
+            name, hit = x["hits"][best["rid"]]
+            return name, hit, dict(x["issue"])
+
     def pack_cover(self, job_id: str, rid: str) -> list:
         """The issues of a job (not sibling trades) a pack result holds, in the job's order; KeyError if unknown."""
         name, hit, _ = self.lookup(job_id, rid)
@@ -178,7 +217,7 @@ class JobRunner:
         """Run every queued job on the calling thread (tests, or the worker loop)."""
         while True:
             try:
-                jid = self.q.get_nowait()
+                _, _, jid = self.q.get_nowait()
             except queue.Empty:
                 return
             self._run(jid)
@@ -186,7 +225,7 @@ class JobRunner:
     # --- internals -------------------------------------------------------
     def _loop(self):
         while True:
-            jid = self.q.get()
+            _, _, jid = self.q.get()
             try:
                 self._run(jid)
             except Exception:  # keep the worker alive
@@ -204,6 +243,7 @@ class JobRunner:
         with self.lock:
             job = self.jobs[jid]
             if job["cancel"]:
+                job.setdefault("finished_at", self.clock())
                 return
             job["state"] = "running"
         try:
@@ -222,6 +262,7 @@ class JobRunner:
                     job["progress"]["done"] = n + 1
             with self.lock:
                 job["state"] = "cancelled" if job["cancel"] else "done"
+                job["finished_at"] = self.clock()
             if job["cancel"]:
                 self._release_all(job)
             found = sum(1 for x in asked if x["results"])
@@ -233,11 +274,14 @@ class JobRunner:
                 self._report(job)
             if job["state"] == "done" and job["auto"]:
                 self._auto_download(job)
+            if job.get("scheduled"):  # nobody is looking at it: once its picks are queued, its searches go
+                self._release_all(job)
         except Exception as e:  # SourceError or anything unexpected: never leave a job "running"
             if not isinstance(e, SourceError):
                 log.exception("search job %s failed", jid)
             with self.lock:
                 job["state"], job["error"] = "error", str(e) or type(e).__name__
+                job["finished_at"] = self.clock()
             self._release_all(job)
             self.feed.add("search", "Search %s failed: %s" % (jid, job["error"]), level="error")
 
@@ -291,9 +335,10 @@ class JobRunner:
                 elif r.get("variant") and r["variant"].lower() not in held and r["name"].lower() not in names:
                     names.add(r["name"].lower())
                     rids.append(r["rid"])
-        if not rids or self.autopick is None:
+        pick = self.autogate if job.get("scheduled") and self.autogate is not None else self.autopick
+        if not rids or pick is None:
             return
-        out = self.autopick(job["id"], rids)
+        out = pick(job["id"], rids)
         bad = [x for x in out if not x["ok"]]
         names = {r["rid"]: r["name"] for x in job["issues"] for r in x["results"] if r["best"] or r.get("variant")}
         self.feed.add("download", "Auto-download %s: queued %d of %d best picks" % (job["series"], len(out) - len(bad), len(rids)),
@@ -305,8 +350,9 @@ class JobRunner:
         """The best non-trade, non-variant result by points, then size, then match score is the one auto-download takes.
         Trades/TPBs are never the pick; a pack is, only when no single file matched."""
         rows = list(rows)
-        singles = [x for x in rows if not x["trade"] and not x["variant"] and not x.get("pack")] or \
-            [x for x in rows if x.get("pack")]
+        ok = [x for x in rows if not x.get("bad")]  # a release that failed before is never the pick
+        singles = [x for x in ok if not x["trade"] and not x["variant"] and not x.get("pack")] or \
+            [x for x in ok if x.get("pack")]
         for x in rows:
             x["best"] = False
         if singles:
@@ -353,6 +399,9 @@ class JobRunner:
                              variant=None if pack else
                              (variants.label(name) or "variant") if variants.is_variant(name, h.size) else None,
                              pack=("#%d-%d" % pack) if pack else None)
+            failed = (self.bad_names(iss["issue_id"], bool(iss.get("annual"))) if self.bad_names else {}).get(h.name.lower())
+            if failed:
+                rows[key].update(bad=True, why=why + ["failed before: %s" % failed])
             hits[h.rid] = (src.name, h)
         if variants_only:  # a variant search: only covers the library doesn't have yet
             held = self._held(iss)
