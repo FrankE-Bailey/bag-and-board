@@ -5,7 +5,7 @@ import unittest
 
 import catalogue
 from activity import Activity
-from autosearch import Gate
+from autosearch import AutoSearch, Gate, choose
 from sources import Hit
 
 
@@ -115,6 +115,107 @@ class TestGate(GateCase):
         no = self.gate.queue_hit("dc", Hit("dc", "y", "Series A 2.cbz", 1), iss("i2"), "rss")
         self.assertEqual((ok["ok"], no["ok"]), (True, False))
         self.assertEqual(self.gate.today_count(), 1)
+
+
+def cand(cid, n, annual=False):
+    return dict(issue_id="%s%d" % (cid, n), comic_id=cid, series="Series " + cid, number=str(n), annual=annual)
+
+
+class TestChoose(unittest.TestCase):
+    def test_at_most_eight_series_and_batch_issues(self):
+        cands = [cand(c, n) for n in range(1, 4) for c in "ABCDEFGHIJ"]  # best first, ten series interleaved
+        got = choose(cands, batch=40, max_series=8)
+        self.assertEqual([g[0] for g in got], list("ABCDEFGH"))
+        self.assertEqual(sum(len(g[1]) for g in got), 24)
+        got = choose(cands, batch=5, max_series=8)
+        self.assertEqual([(g[0], [i["number"] for i in g[1]]) for g in got],
+                         [("A", ["1"]), ("B", ["1"]), ("C", ["1"]), ("D", ["1"]), ("E", ["1"])])
+
+
+class FakeJobs:
+    def __init__(self):
+        self.jobs, self.submitted = {}, []
+
+    def submit(self, cid, series, issues, **kw):
+        jid = "j%d" % (len(self.submitted) + 1)
+        self.submitted.append((cid, series, [i["issue_id"] for i in issues], kw))
+        self.jobs[jid] = dict(id=jid, scheduled=kw.get("scheduled"), state="queued")
+        return jid
+
+
+class FakeCat:
+    """The settings and candidates AutoSearch reads, over a real catalogue's settings."""
+    def __init__(self, cat, cands):
+        self.cat, self.cands, self.asked = cat, cands, []
+
+    def __getattr__(self, name):
+        return getattr(self.cat, name)
+
+    def auto_candidates(self, today, annuals_on, now, limit):
+        self.asked.append(limit)
+        return self.cands[:limit]
+
+
+class TestAutoSearch(GateCase):
+    def auto(self):
+        self.jobs = getattr(self, "jobs", None) or FakeJobs()
+        self.fc = FakeCat(self.cat, [cand("A", 1), cand("A", 2), cand("B", 1, annual=True)])
+        return AutoSearch(self.fc, self.jobs, self.feed, today=lambda: "2026-12-26", annuals_on=True,
+                          wall=lambda: self.now, can_search=lambda: True)
+
+    def test_first_run_ten_minutes_after_start(self):
+        a = self.auto()
+        self.assertFalse(a.due())
+        self.now += 9 * 60
+        self.assertFalse(a.due())
+        self.now += 61
+        self.assertTrue(a.due())
+
+    def test_runs_every_n_hours_from_the_last_start_and_a_restart_keeps_it(self):
+        a = self.auto()
+        self.now += 601
+        a.run_once()
+        self.jobs.jobs.clear()  # its searches have finished
+        self.now += 5 * 3600
+        self.assertFalse(a.due())
+        self.now += 3600
+        self.assertTrue(a.due())
+        b = self.auto()  # a restart well after the last run: still waits its 10 minutes
+        self.assertFalse(b.due())
+        self.now += 601
+        self.assertTrue(b.due())
+
+    def test_one_scheduled_smart_auto_job_per_series(self):
+        a = self.auto()
+        a.run_once()
+        self.assertEqual([(s[0], s[2]) for s in self.jobs.submitted], [("A", ["A1", "A2"]), ("B", ["B1"])])
+        self.assertTrue(all(s[3] == dict(auto=True, smart=True, scheduled=True) for s in self.jobs.submitted))
+        st = a.status()
+        self.assertEqual((st["last"]["searched"], st["last"]["series"]), (3, 2))
+
+    def test_off_means_no_runs(self):
+        a = self.auto()
+        self.cat.settings_set("auto_search", False)
+        self.now += 7 * 3600
+        self.assertFalse(a.due())
+
+    def test_waits_while_its_last_jobs_still_run(self):
+        a = self.auto()
+        self.now += 601
+        a.run_once()
+        self.now += 7 * 3600
+        self.assertFalse(a.due())  # the last run's jobs are still queued
+        for j in self.jobs.jobs.values():
+            j["state"] = "done"
+        self.assertTrue(a.due())
+
+    def test_preview_and_queued_count(self):
+        a = self.auto()
+        self.assertEqual([(p["series"], p["numbers"]) for p in a.status()["preview"]],
+                         [("Series A", ["1", "2"]), ("Series B", ["Annual 1"])])
+        a.run_once()
+        self.cat.record_auto_download(self.now + 5, "A1", "dc", "auto")
+        self.assertEqual(a.status()["last"]["queued"], 1)
 
 
 if __name__ == "__main__":

@@ -331,3 +331,7 @@ a.dash-chip:hover{border-color:var(--accent)} .dash-chip.bad{border-color:var(--
 .dash-tile{display:flex;flex-direction:column;gap:2px;padding:10px 12px;border:1px solid var(--line);border-radius:8px;color:inherit;text-decoration:none}
 a.dash-tile:hover{border-color:var(--accent)} .dash-tile strong{font-size:20px;font-weight:600}
 .panel .bar a.right{color:var(--accent);text-decoration:none} .panel .bar a.right:hover{text-decoration:underline}
+.auto-line{padding:6px 10px;border-bottom:1px solid var(--line);display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline}
+.auto-line[hidden]{display:none}
+.auto-line details{flex-basis:100%}
+.auto-line ul{margin:4px 0 0;padding-left:18px}

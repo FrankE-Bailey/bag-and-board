@@ -747,8 +747,12 @@ class Catalogue:
         self._read(lambda c: c.execute("insert into auto_downloads (at, issue_id, source, how) values (?, ?, ?, ?)",
                                        (at, issue_id, source, how)))
 
-    def auto_queued_since(self, t: float) -> int:
-        return self._read(lambda c: c.execute("select count(*) from auto_downloads where at >= ?", (t,)).fetchone()[0])
+    def auto_queued_since(self, t: float, how: str = None) -> int:
+        """Downloads queued automatically since t (all kinds, or one: auto, rss, retry)."""
+        if how is None:
+            return self._read(lambda c: c.execute("select count(*) from auto_downloads where at >= ?", (t,)).fetchone()[0])
+        return self._read(lambda c: c.execute("select count(*) from auto_downloads where at >= ? and how = ?",
+                                              (t, how)).fetchone()[0])
 
     def record_searches(self, comic_id: str, outcomes, now: float):
         """[(issue_id, annual, found)] from one finished search."""

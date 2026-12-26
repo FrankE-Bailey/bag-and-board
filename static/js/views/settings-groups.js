@@ -165,7 +165,27 @@ export function searching(ctx) {
       list,
       el("div", {class: "acts"},
         el("button", {type: "button", text: "Add rule", onclick: () => { rules.push({label: "", type: "contains", value: "", score: 5}); ctx.draw(); }}))),
+    autoCard(ctx),
   ];
+}
+
+function numberInput(ctx, label, key, step = "1") {
+  const D = ctx.D;
+  const i = el("input", {type: "number", min: "0", step, value: String(D[key]), "aria-label": label, class: "score"});
+  i.addEventListener("input", () => { D[key] = i.value === "" ? NaN : Number(i.value); ctx.changed(); });
+  return field(label, i);
+}
+
+function autoCard(ctx) {
+  const D = ctx.D;
+  return card("Automatic search",
+    "Every few hours, search the Wanted issues most worth a try (new ones first, then the never searched, then the longest since) and download the best picks, within a daily limit. The Wanted page shows when it runs next and what it will search.",
+    checkbox(ctx, D.auto_search !== false, (v) => { D.auto_search = v; }, "Search for Wanted issues by itself"),
+    el("div", {class: "acts"},
+      numberInput(ctx, "Every (hours)", "auto_every_hours"),
+      numberInput(ctx, "Issues per run", "auto_batch"),
+      numberInput(ctx, "Downloads per day", "auto_daily_downloads"),
+      numberInput(ctx, "Keep free on the staging drive (GB)", "min_free_gb", "0.5")));
 }
 export const searchingProblem = (ctx) => ctx.D.rules.map(checkRule).find(Boolean) || null;
 

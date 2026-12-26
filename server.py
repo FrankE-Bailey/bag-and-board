@@ -14,6 +14,7 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import activity
+import autosearch
 import backups
 import explore as explore_mod
 import issue_details
@@ -104,11 +105,16 @@ class ApiError(Exception):
         self.status = status
 
 
+# automatic search settings: (lowest, highest); auto_search is on/off
+AUTO_LIMITS = {"auto_search": (0, 0), "auto_every_hours": (1, 168), "auto_batch": (1, 500),
+               "auto_daily_downloads": (0, 1000), "min_free_gb": (0, 100000)}
+
+
 def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed=None, library=None,
                 catalogue=None, refresh=None, covers=None, cv=None, open_file=None, sources=None,
                 filer=None, journal=None, editor=None, backup=None, details=None, explore=None, vpass=None,
                 releases=None, importer=None, remover=None, allowed_hosts=None, mylar=None, notifier=None,
-                lists=None, books=None, drop=None):
+                lists=None, books=None, drop=None, auto=None):
     feed = feed or activity.FEED
     run_id = secrets.token_hex(4)  # changes on every start, so an open page can tell the finder restarted
     health_cache = {"t": 0.0, "v": None}
@@ -328,7 +334,8 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                     "start_dashboard": bool(cat_call("settings_get", "start_dashboard", True)),
                     "variant_sources": variant_sources(),
                     "releases_hidden_publishers": cat_call("settings_get", "releases_hidden_publishers", []),
-                    "drop_folder": cat_call("settings_get", "drop_folder", "") or ""}
+                    "drop_folder": cat_call("settings_get", "drop_folder", "") or "",
+                    **{k: cat_call("settings_get", k, d) for k, d in autosearch.DEFAULTS.items()}}
         if method == "POST" and path == "/api/naming/preview":
             return naming_preview(body.get("template") if isinstance(body, dict) else None)
         if method == "POST" and path == "/api/settings/comicvine":
@@ -387,6 +394,20 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                 out["drop_folder"] = v
                 if drop is not None:
                     drop.wake()
+            for key, (lo, hi) in AUTO_LIMITS.items():
+                if isinstance(body, dict) and key in body:
+                    v = body[key]
+                    if key == "auto_search":
+                        if not isinstance(v, bool):
+                            raise ApiError(400, "auto_search must be true or false")
+                    elif isinstance(v, bool) or not isinstance(v, (int, float)) or not lo <= v <= hi or (
+                            key != "min_free_gb" and v != int(v)):
+                        raise ApiError(400, "%s must be a %s from %g to %g" % (
+                            key, "number" if key == "min_free_gb" else "whole number", lo, hi))
+                    else:
+                        v = v if key == "min_free_gb" else int(v)
+                    cat_call("settings_set", key, v)
+                    out[key] = v
             if isinstance(body, dict) and "rules" in body:
                 try:
                     rules = scoring.validate(body["rules"])
@@ -1175,6 +1196,16 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
             if j is None:
                 raise ApiError(404, "No such search")
             return j
+        if path in ("/api/auto", "/api/auto/run"):
+            if auto is None:
+                raise ApiError(503, "Automatic search isn't running")
+            if method == "POST" and path == "/api/auto/run":
+                if auto.busy():
+                    raise ApiError(409, "The last automatic search is still going")
+                auto.run_once()
+                return auto.status()
+            if method == "GET" and path == "/api/auto":
+                return auto.status()
         if method == "POST" and path == "/api/download":
             if not isinstance(body, dict) or not isinstance(body.get("picks"), list) or not body.get("job"):
                 raise ApiError(400, "Expected {job, picks: [...]}")
@@ -1403,6 +1434,11 @@ def main():
     dl = DownloadManager(airdc, runner, cfg.staging_dir, store=cat, sources=srcs, filer=filer,
                          on_queued=lambda iid: details.prefetch(iid) if fetching() else None)
     runner.autopick = dl.queue
+    runner.autogate = autosearch.Gate(cat, dl, cfg.staging_dir).queue
+
+    def can_search():
+        return any(s.status() == "ok" for s in srcs.enabled())
+    auto = autosearch.AutoSearch(cat, runner, annuals_on=cfg.annuals_on, can_search=can_search)
     runner.held_variants = lambda cid, iid, annual: variants.held_labels(lib.variants(cid), iid, annual)
     runner.start()
     dl.start()
@@ -1453,6 +1489,7 @@ def main():
         return bool(cat.settings_get("dups_auto", True))
     lib.on_pass(IdenticalSweep(filer, auto_identical, activity.FEED).after_pass)
     imp.start()
+    auto.start()
     from remover import SeriesRemover
     from mylar_import import MylarImport
     from notify import Notifier
@@ -1464,7 +1501,7 @@ def main():
                       details=details, explore=exp, vpass=vpass, releases=rel, importer=imp,
                       remover=SeriesRemover(cat, lib, journal, lib.roots_now, downloading, activity.FEED),
                       mylar=MylarImport(cat, journal, sources=srcs, library=lib, cv=cv, feed=activity.FEED),
-                      notifier=notifier, lists=lists, books=books, drop=box,
+                      notifier=notifier, lists=lists, books=books, drop=box, auto=auto,
                       **({"host": "0.0.0.0", "allowed_hosts": network_names()} if cfg.listen_network else {}))
     log.info("Serving on http://localhost:%d", cfg.port)
     if cfg.listen_network:

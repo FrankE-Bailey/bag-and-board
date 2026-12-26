@@ -98,3 +98,117 @@ class Gate:
         if why:
             return dict(rid=hit.rid, issue_id=iss["issue_id"], ok=False, error=why)
         return self._record(self.dm.queue_hit(name, hit, iss), iss["issue_id"], name, how)
+
+
+FIRST_RUN_AFTER = 600  # seconds after startup before the first run
+MAX_SERIES = 8  # series per run: one scheduled job each
+CHECK_EVERY = 60
+
+
+def choose(cands, batch, max_series=MAX_SERIES) -> list:
+    """[(comic_id, [issues])] from candidates best first: at most batch issues from at most max_series series,
+    each series' issues together, series in the order their best issue came."""
+    groups, n = {}, 0
+    for i in cands:
+        if n >= batch:
+            break
+        cid = i["comic_id"]
+        if cid not in groups:
+            if len(groups) >= max_series:
+                continue
+            groups[cid] = []
+        groups[cid].append(i)
+        n += 1
+    return list(groups.items())
+
+
+def _label(i):
+    return ("Annual " if i.get("annual") else "") + str(i["number"])
+
+
+class AutoSearch:
+    """Every auto_every_hours (from the last run's start, kept in meta so a restart neither resets the schedule nor
+    runs at once; never sooner than FIRST_RUN_AFTER after startup): pick the issues most worth a search and submit
+    one scheduled Smart Search per series, whose best picks download through the Gate."""
+
+    def __init__(self, cat, runner, feed=None, today=None, annuals_on=True, wall=time.time, can_search=None):
+        self.cat, self.runner = cat, runner
+        self.feed = feed or activity.FEED
+        self.today = today or (lambda: datetime.date.today().isoformat())
+        self.annuals_on, self.wall = annuals_on, wall
+        self.can_search = can_search or (lambda: True)
+        self.started = wall()
+        self.thread, self._failed = None, None
+
+    # --- schedule --------------------------------------------------------
+    def _last(self):
+        try:
+            return self.cat.settings_get("auto_last", None)
+        except CatalogueError:
+            return None
+
+    def next_at(self) -> float:
+        last = self._last()
+        earliest = self.started + FIRST_RUN_AFTER
+        if not last:
+            return earliest
+        return max(earliest, last["at"] + float(setting(self.cat, "auto_every_hours")) * 3600)
+
+    def busy(self) -> bool:
+        """The last run's searches haven't all finished: the next waits for them."""
+        ids = set((self._last() or {}).get("jobs") or [])
+        return any(j.get("state") in ("queued", "running") for jid, j in list(self.runner.jobs.items()) if jid in ids)
+
+    def due(self) -> bool:
+        return bool(setting(self.cat, "auto_search")) and self.wall() >= self.next_at() and not self.busy()
+
+    # --- a run -----------------------------------------------------------
+    def pick(self):
+        batch = int(setting(self.cat, "auto_batch"))
+        cands = self.cat.auto_candidates(self.today(), self.annuals_on, self.wall(), batch * 5)
+        return choose(cands, batch)
+
+    def run_once(self) -> dict:
+        """One run now: what it searched. The schedule counts from here."""
+        now = self.wall()
+        groups = self.pick()
+        jobs = []
+        for cid, issues in groups:
+            main = [i for i in issues if not i["annual"]] or issues
+            jobs.append(self.runner.submit(cid, main[0]["series"], issues, auto=True, smart=True, scheduled=True))
+        n = sum(len(g[1]) for g in groups)
+        last = dict(at=now, searched=n, series=len(groups), jobs=jobs)
+        self.cat.settings_set("auto_last", last)
+        self.feed.add("auto", "Automatic search: %s" % (
+            "%d issue%s in %d series" % (n, "" if n == 1 else "s", len(groups)) if groups else "nothing to search for now"),
+            ["%s: %s" % (issues[0]["series"], ", ".join("#" + _label(i) for i in issues)) for _, issues in groups])
+        return last
+
+    def status(self) -> dict:
+        last = self._last()
+        if last:
+            last = dict(last, queued=self.cat.auto_queued_since(last["at"], "auto"))
+        return dict(on=bool(setting(self.cat, "auto_search")), every_hours=setting(self.cat, "auto_every_hours"),
+                    next_at=self.next_at(), busy=self.busy(), last=last,
+                    preview=[dict(comic_id=cid, series=issues[0]["series"], numbers=[_label(i) for i in issues])
+                             for cid, issues in self.pick()])
+
+    # --- the thread ------------------------------------------------------
+    def start(self):
+        import threading
+        self.thread = threading.Thread(target=self._loop, daemon=True, name="auto-search")
+        self.thread.start()
+
+    def _loop(self):
+        while True:
+            time.sleep(CHECK_EVERY)
+            try:
+                if self.due() and self.can_search():
+                    self.run_once()
+                self._failed = None
+            except Exception as e:  # noqa: BLE001 - never stop the thread; say each new failure once
+                log.exception("automatic search failed")
+                msg = str(e) or type(e).__name__
+                if msg != self._failed:
+                    self._failed = msg
+                    self.feed.add("auto", "Automatic search failed: %s — trying again next time" % msg, level="error")
