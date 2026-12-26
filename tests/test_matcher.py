@@ -340,6 +340,9 @@ class TestPacks(unittest.TestCase):
         import matcher
         self.assertEqual(matcher.as_comic("X 001 (2020).zip"), "X 001 (2020).cbz")
         self.assertEqual(matcher.as_comic("X 001 (2020).cbr"), "X 001 (2020).cbr")
+        # a Usenet release title has no file name: read it as a comic
+        self.assertEqual(matcher.as_comic("Batman 402 (1986) (digital)"), "Batman 402 (1986) (digital).cbz")
+        self.assertEqual(matcher.as_comic("Batman 1.5 (2020)"), "Batman 1.5 (2020).cbz")
 
 
 class TestOneIssueVolumeIsABook(unittest.TestCase):

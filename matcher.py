@@ -357,8 +357,11 @@ PACK_MAX = 200  # a wider "range" is a year span or a typo, not a pack
 
 
 def as_comic(name: str) -> str:
-    """A name as the matcher reads it: a .zip (a GetComics pack or a plain comic) is read as a .cbz."""
-    return name[:-4] + ".cbz" if name.lower().endswith(".zip") else name
+    """A name as the matcher reads it: a .zip (a GetComics pack or a plain comic) is read as a .cbz, and so is a
+    name with no comic extension at all (a Usenet release title)."""
+    if name.lower().endswith(".zip"):
+        return name[:-4] + ".cbz"
+    return name if name.rpartition(".")[2].lower() in EXTENSIONS else name + ".cbz"
 
 
 def parse_pack(name: str):
