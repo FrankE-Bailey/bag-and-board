@@ -9,7 +9,7 @@ test("six groups, Connections first", () => {
   assert.equal(groupOf(undefined).id, "connections");
   const keys = GROUPS.flatMap((g) => g.keys);
   assert.equal(new Set(keys).size, keys.length);  // every setting lives in one group
-  for (const k of ["rules", "naming", "import_auto", "dups_auto", "variant_sources", "fetch_details", "releases_hidden_publishers", "display", "backup_dir"]) {
+  for (const k of ["rules", "naming", "import_auto", "dups_auto", "start_dashboard", "variant_sources", "fetch_details", "releases_hidden_publishers", "display", "backup_dir"]) {
     assert.ok(keys.includes(k), k);
   }
 });

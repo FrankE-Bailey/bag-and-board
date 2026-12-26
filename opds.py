@@ -72,6 +72,12 @@ class Shelf:
         rows = self._q(self._SELECT + " and f.key = ?", (key,))
         return self._best(rows)[0] if rows else None
 
+    def issue_copy(self, comic_id, issue_id, annual):
+        """An issue's best copy, or None when the library has no file of it."""
+        got = self._best(self._q(self._SELECT + " and f.comic_id = ? and f.issue_id = ? and f.annual = ?",
+                                 (str(comic_id), str(issue_id), 1 if annual else 0)))
+        return got[0] if got else None
+
     def next_in_series(self, key):
         """The next issue of the same series (issues, then annuals) that has a file, from any copy of this one."""
         rows = self._q("select comic_id, issue_id, annual from files where key = ?", (key,))

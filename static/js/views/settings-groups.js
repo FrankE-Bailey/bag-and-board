@@ -350,7 +350,10 @@ function picker(ctx, key, title, hint) {
 }
 
 export function display(ctx) {
-  return [el("div", {class: "cards two"},
+  return [card("Start page", null,
+      checkbox(ctx, ctx.D.start_dashboard !== false, (v) => { ctx.D.start_dashboard = v; },
+        "Open the app on the Dashboard (off: on the Library)")),
+    el("div", {class: "cards two"},
     picker(ctx, "cards", "On cover cards", "Shown under each cover in a series' gallery, in this order."),
     picker(ctx, "list", "List columns", "The columns of a series' list view, in this order."))];
 }

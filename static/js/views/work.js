@@ -18,7 +18,7 @@ const openBtn = (path) => el("button", {type: "button", text: "Open", onclick: (
 // for a "no series called X" reason: a button to the library's Add series, searching ComicVine for X
 const addSeriesLink = (reason) => {
   const name = missingSeries(reason);
-  return name ? el("a", {class: "button small", href: href("home", {add: name}), text: "Add series"}) : null;
+  return name ? el("a", {class: "button small", href: href("library", {add: name}), text: "Add series"}) : null;
 };
 const seriesLink = (cid, name) => el("a", {href: href("series", {id: cid}), text: name || "(series " + cid + ")"});
 

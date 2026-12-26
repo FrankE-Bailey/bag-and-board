@@ -1,0 +1,80 @@
+import unittest
+
+import dashboard
+import reader
+from tests.test_opds import OpdsCase
+
+
+class FakeLists:
+    def __init__(self, nexts=None):
+        self.nexts = nexts or {}
+
+    def next_after(self, issue_id):
+        return self.nexts.get(issue_id, [])
+
+
+class TestContinueReading(OpdsCase):
+    def setUp(self):
+        super().setUp()
+        self.now = [100.0]
+        self.state = reader.ReadState(self.path, clock=lambda: self.now[0])
+
+    def at(self, t):
+        self.now[0] = t
+
+    def keys(self, out):
+        return [(x["kind"], x["key"]) for x in out]
+
+    def test_nothing_read_yet(self):
+        self.assertEqual(dashboard.continue_reading(self.state, self.shelf, FakeLists()), [])
+
+    def test_part_read_issue_with_progress(self):
+        self.state.save("10", "102", 0, 4, 20)
+        out = dashboard.continue_reading(self.state, self.shelf, FakeLists())
+        self.assertEqual(self.keys(out), [("progress", "k102")])
+        self.assertEqual((out[0]["label"], out[0]["progress"], out[0]["comic_id"]), ("Saga #2", 0.25, "10"))
+
+    def test_finished_issue_offers_the_next_one(self):
+        self.state.save("10", "101", 0, 19, 20)
+        out = dashboard.continue_reading(self.state, self.shelf, FakeLists())
+        self.assertEqual(self.keys(out), [("series", "k102")])
+        self.assertIsNone(out[0]["progress"])
+
+    def test_next_already_read_is_skipped(self):
+        self.state.save("10", "102", 0, 19, 20)
+        self.at(200.0)
+        self.state.save("10", "101", 0, 19, 20)  # re-read #1 after finishing #2
+        self.assertEqual(self.keys(dashboard.continue_reading(self.state, self.shelf, FakeLists())), [])
+
+    def test_one_per_series_most_recent_first(self):
+        self.state.save("10", "101", 0, 3, 20)
+        self.at(200.0)
+        self.state.save("20", "201", 0, 2, 20)
+        self.at(300.0)
+        self.state.save("10", "102", 0, 5, 20)
+        out = dashboard.continue_reading(self.state, self.shelf, FakeLists())
+        self.assertEqual(self.keys(out), [("progress", "k102"), ("progress", "k201")])
+
+    def test_next_in_a_reading_list(self):
+        lists = FakeLists({"301": [{"list_id": 7, "name": "Crossover", "next": {"issue_id": "201"}}]})
+        self.state.save("30", "301", 0, 19, 20)
+        out = dashboard.continue_reading(self.state, self.shelf, lists)
+        self.assertEqual(self.keys(out), [("list", "k201")])
+        self.assertEqual(out[0]["list"], "Crossover")
+
+    def test_limit(self):
+        for n, (cid, iid) in enumerate([("10", "101"), ("20", "201"), ("30", "301")]):
+            self.at(100.0 + n)
+            self.state.save(cid, iid, 0, 1, 20)
+        self.assertEqual(len(dashboard.continue_reading(self.state, self.shelf, FakeLists(), limit=2)), 2)
+
+
+class TestRecentlyAdded(OpdsCase):
+    def test_newest_first_one_card_per_series(self):
+        out = dashboard.recently_added(self.shelf, limit=3)
+        self.assertEqual([(x["key"], x["count"]) for x in out], [("k201", 1), ("k110", 4), ("k301", 1)])
+        self.assertEqual(set(out[0]), {"key", "label", "series", "comic_id", "issue_id", "annual", "added", "count"})
+
+
+if __name__ == "__main__":
+    unittest.main()

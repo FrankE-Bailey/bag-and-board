@@ -5,7 +5,7 @@ export const GROUPS = [
   {id: "searching", title: "Searching", hint: "How the best result is picked", keys: ["rules"]},
   {id: "library", title: "Library", hint: "Folders, file names and import", keys: ["naming", "import_auto", "dups_auto", "drop_folder", "variant_sources"]},
   {id: "comicvine", title: "ComicVine", hint: "Details, credits and Releases", keys: ["fetch_details", "releases_hidden_publishers"]},
-  {id: "display", title: "Display", hint: "What cards and lists show", keys: ["display"]},
+  {id: "display", title: "Display", hint: "What cards and lists show", keys: ["start_dashboard", "display"]},
   {id: "notifications", title: "Notifications", hint: "Messages when things happen", keys: [], notify: true},
   {id: "backups", title: "Backups", hint: "Copies of the app database", keys: ["backup_dir"]},
 ];

@@ -19,7 +19,7 @@ export function placeholder(text, cls) {
 
 export function render(root, params = {}) {
   if (params.add) {  // from another page's Add series: open it here, searching for that name
-    history.replaceState(null, "", "#/");
+    history.replaceState(null, "", "#/library");
     setTimeout(() => openAddSeries(params.add), 0);
   }
   let saved = {};

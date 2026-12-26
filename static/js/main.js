@@ -6,7 +6,8 @@ import {parse, href} from "./route.js";
 const finder = () => import("./finder.js");
 const work = () => import("./views/work.js");
 const VIEWS = {
-  home: () => import("./views/home.js"),
+  home: () => import("./views/dashboard.js"),
+  library: () => import("./views/library.js"),
   series: () => import("./views/series.js"),
   "variants-of": () => import("./views/variants.js"),
   wanted: finder, all: finder, upgrade: finder, "find-variants": finder,
@@ -17,7 +18,7 @@ const VIEWS = {
   lists: () => import("./views/lists.js"),
   read: () => import("./views/read.js"),
 };
-const NAV = [["home", "Library"], ["releases", "Releases"], ["explore", "Explore"], ["lists", "Reading lists"], ["wanted", "Wanted"], ["upgrade", "Upgrade"], ["dead-ends", "Dead ends"],
+const NAV = [["home", "Dashboard"], ["library", "Library"], ["releases", "Releases"], ["explore", "Explore"], ["lists", "Reading lists"], ["wanted", "Wanted"], ["upgrade", "Upgrade"], ["dead-ends", "Dead ends"],
              ["unmatched", "Import"], ["duplicates", "Duplicates"], ["variants", "Variants"],
              ["rename", "Rename files"], ["history", "Filing history"], ["settings", "Settings"]];
 
@@ -32,7 +33,7 @@ async function show() {
   const {view, params} = parse(location.hash);
   const mine = ++seq;
   if (cleanup) { try { cleanup(); } catch (e) { console.error(e); } cleanup = null; }
-  const active = view === "all" || view === "find-variants" ? "wanted" : view === "series" || view === "variants-of" ? "home" : view;
+  const active = view === "all" || view === "find-variants" ? "wanted" : view === "series" || view === "variants-of" ? "library" : view;
   document.querySelectorAll("#nav a").forEach(a => a.classList.toggle("on", a.dataset.view === active));
   const root = $("#view");
   root.replaceChildren(el("div", {class: "empty", text: "Loading…"}));
@@ -174,4 +175,10 @@ window.addEventListener("hashchange", show);
 actSetOpen(A.open);
 actPoll();
 loadQueue(); setInterval(loadQueue, 5000);
-health().then(show); setInterval(health, 15000);
+// the app opens on the dashboard, or on the library when Settings → Display says so
+async function startPage() {
+  if (!["", "#", "#/"].includes(location.hash)) return;
+  try { if ((await api("/api/settings")).start_dashboard === false) history.replaceState(null, "", "#/library"); }
+  catch (e) { /* the dashboard, then */ }
+}
+health().then(startPage).then(show); setInterval(health, 15000);

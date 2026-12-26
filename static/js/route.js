@@ -1,6 +1,6 @@
-// Pure: the page's routes, as URL hashes. #/ is the library home.
+// Pure: the page's routes, as URL hashes. #/ is the dashboard; #/library the library.
 
-export const VIEWS = ["home", "series", "wanted", "all", "upgrade", "find-variants", "dead-ends", "unmatched", "duplicates",
+export const VIEWS = ["home", "library", "series", "wanted", "all", "upgrade", "find-variants", "dead-ends", "unmatched", "duplicates",
                       "variants", "rename", "history", "settings", "explore", "releases", "lists", "read"];
 const HOME = () => ({view: "home", params: {}});
 
@@ -13,7 +13,7 @@ export function parse(hash) {
   try { parts = path.split("/").filter(Boolean).map(decodeURIComponent); } catch (e) { return HOME(); }
   const params = {};
   for (const [k, v] of new URLSearchParams(q < 0 ? "" : h.slice(q + 1))) params[k] = v;
-  if (!parts.length) return {view: "home", params};  // #/?add=<name> opens Add series on the library
+  if (!parts.length) return {view: params.add ? "library" : "home", params};  // #/?add=<name>: an older Add series link
   if (parts.length === 2 && parts[0] === "series") return {view: "series", params: {...params, id: parts[1]}};
   if (parts.length === 3 && parts[0] === "series" && parts[2] === "variants") {
     return {view: "variants-of", params: {...params, id: parts[1]}};

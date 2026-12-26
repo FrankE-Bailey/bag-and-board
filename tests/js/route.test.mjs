@@ -4,7 +4,7 @@ import {parse, href, VIEWS} from "../../static/js/route.js";
 
 test("every route round-trips", () => {
   const cases = [
-    ["home", {}], ["series", {id: "796"}], ["wanted", {}], ["all", {}], ["upgrade", {}], ["dead-ends", {}],
+    ["home", {}], ["library", {}], ["library", {add: "Saga"}], ["series", {id: "796"}], ["wanted", {}], ["all", {}], ["upgrade", {}], ["dead-ends", {}],
     ["unmatched", {}], ["duplicates", {}], ["variants", {}], ["rename", {}], ["rename", {comic_id: "796"}],
     ["history", {}], ["settings", {}],
     ["releases", {}], ["releases", {week: "2026-12-21"}],
@@ -58,8 +58,9 @@ test("settings groups have their own addresses", () => {
   assert.equal(href("settings"), "#/settings");
 });
 
-test("the library home can open Add series with a name", () => {
-  assert.deepEqual(parse("#/?add=Warhammer%2040%2C000%20-%20Sisters"), {view: "home", params: {add: "Warhammer 40,000 - Sisters"}});
-  assert.deepEqual(parse(href("home", {add: "Saga & Co"})), {view: "home", params: {add: "Saga & Co"}});
-  assert.deepEqual(parse("#/"), {view: "home", params: {}});
+test("the library can open Add series with a name", () => {
+  assert.deepEqual(parse("#/library?add=Warhammer%2040%2C000%20-%20Sisters"), {view: "library", params: {add: "Warhammer 40,000 - Sisters"}});
+  assert.deepEqual(parse("#/?add=Saga"), {view: "library", params: {add: "Saga"}});  // older links still open it
+  assert.deepEqual(parse(href("library", {add: "Saga & Co"})), {view: "library", params: {add: "Saga & Co"}});
+  assert.deepEqual(parse("#/"), {view: "home", params: {}});  // the dashboard
 });

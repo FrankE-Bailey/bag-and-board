@@ -3,7 +3,7 @@ import {el, api, store, notice} from "../core.js";
 import {href} from "../route.js";
 import {countLine, indexNote} from "../shelf.js";
 import {FIELD_NAMES, fieldValue, rawValue, badges, visible, isHad, searchable} from "../fields.js";
-import {placeholder, initials} from "./home.js";
+import {placeholder, initials} from "./library.js";
 import {issueKey, pickRange} from "../editing.js";
 import {FORMATS, badge, tradesSummary} from "../trades.js";
 import {tagRows} from "../explore.js";
@@ -234,7 +234,7 @@ export function render(root, params) {
       if (!r.removed) { err.textContent = doneText(r, deleting); go.disabled = false; return; }
       dlg.close();
       notice(doneText(r, deleting));
-      location.hash = href("home");
+      location.hash = href("library");
     }
     dlg.addEventListener("close", () => dlg.remove());
     document.body.append(dlg);

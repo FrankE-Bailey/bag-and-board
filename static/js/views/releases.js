@@ -5,7 +5,7 @@ import {el, api, notice, store} from "../core.js";
 import {href} from "../route.js";
 import {isHad, searchable, badges} from "../fields.js";
 import {openAddSeries} from "../addseries.js";
-import {placeholder} from "./home.js";
+import {placeholder} from "./library.js";
 import {shiftWeek, weekLabel, fetchedNote, issueLabel, viewMode} from "../releases.js";
 
 const POLL_MS = 5000, POLL_MAX = 24;

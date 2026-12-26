@@ -230,6 +230,12 @@ class ReadState:
             self._q(lambda c: c.execute("update reading set finished = 0, page = 0, updated = ? where comic_id = ? "
                                         "and issue_id = ? and annual = ?", (self.clock(),) + key), write=True)
 
+    def recent(self, limit: int = 50) -> list:
+        """The issues the reader touched most lately, newest first, with where each was left."""
+        return self._q(lambda c: [dict(comic_id=r[0], issue_id=r[1], annual=bool(r[2]), **self._row(r[3:]))
+                                  for r in c.execute("select comic_id, issue_id, annual, page, pages, finished, updated "
+                                                     "from reading order by updated desc limit ?", (int(limit),))])
+
     def series(self, comic_id) -> dict:
         """Every issue of a series the reader knows, as "issue_id:annual" -> state."""
         return self._q(lambda c: {"%s:%d" % (r[0], r[1]): self._row(r[2:]) for r in c.execute(

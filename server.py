@@ -325,6 +325,7 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                     "fetch_details": bool(cat_call("settings_get", "fetch_details", True)),
                     "import_auto": bool(cat_call("settings_get", "import_auto", True)),
                     "dups_auto": bool(cat_call("settings_get", "dups_auto", True)),
+                    "start_dashboard": bool(cat_call("settings_get", "start_dashboard", True)),
                     "variant_sources": variant_sources(),
                     "releases_hidden_publishers": cat_call("settings_get", "releases_hidden_publishers", []),
                     "drop_folder": cat_call("settings_get", "drop_folder", "") or ""}
@@ -341,7 +342,7 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                     raise ApiError(400, str(e))
                 cat_call("settings_set", "naming", body["naming"])
                 out["naming"] = body["naming"]
-            for key in ("fetch_details", "import_auto", "dups_auto"):
+            for key in ("fetch_details", "import_auto", "dups_auto", "start_dashboard"):
                 if isinstance(body, dict) and key in body:
                     if not isinstance(body[key], bool):
                         raise ApiError(400, "%s must be true or false" % key)
@@ -955,6 +956,10 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                     raise ApiError(400, "Expected {comic_id, issue_id, annual, read: true or false}")
                 books.state.mark(b["comic_id"], b["issue_id"], bool(b.get("annual")), b["read"])
                 return {"ok": True}
+            if method == "GET" and path == "/api/read/home":  # the dashboard: continue reading, recently added
+                import dashboard
+                return {"continue": dashboard.continue_reading(books.state, books.shelf, books.lists),
+                        "recent": dashboard.recently_added(books.shelf)}
             m = re.fullmatch(r"/api/read/series/([^/]+)", path)
             if method == "GET" and m:
                 return {"reading": books.state.series(m.group(1))}

@@ -1016,6 +1016,9 @@ class TestImportRoutes(unittest.TestCase):
         self.assertIs(self.call("/api/settings")[1]["dups_auto"], True)
         self.assertEqual(self.call("/api/settings", {"dups_auto": False})[1]["dups_auto"], False)
         self.assertIs(self.call("/api/settings")[1]["dups_auto"], False)
+        self.assertIs(self.call("/api/settings")[1]["start_dashboard"], True)
+        self.assertEqual(self.call("/api/settings", {"start_dashboard": False})[1]["start_dashboard"], False)
+        self.assertIs(self.call("/api/settings")[1]["start_dashboard"], False)
 
 
 class TestImportRoutesNotSetUp(unittest.TestCase):
@@ -1345,6 +1348,14 @@ class TestReaderRoutes(unittest.TestCase):
         self.assertEqual(self.call("/api/read/mark", {"comic_id": "A", "issue_id": "a1", "annual": False, "read": False})[0], 200)
         self.assertFalse(self.call("/api/read/series/A")[1]["reading"]["a1:0"]["finished"])
         self.assertEqual(self.call("/api/read/position", {"key": "k1", "page": 9})[0], 400)
+
+    def test_reading_home(self):
+        self.start()
+        self.assertEqual(self.call("/api/read/home")[1]["continue"], [])
+        self.call("/api/read/position", {"key": "k1", "page": 2})  # finished #1: #2 is next
+        st, b = self.call("/api/read/home")
+        self.assertEqual((st, [(x["kind"], x["key"]) for x in b["continue"]]), (200, [("series", "k2")]))
+        self.assertEqual([(x["series"], x["count"]) for x in b["recent"]], [("Series A", 2)])  # one card per series
 
     def test_opds(self):
         import xml.etree.ElementTree as ET
