@@ -4,12 +4,7 @@ Kept up to date as things are built. Last updated 2026-12-26.
 
 ## Next, in this order
 
-1. **Automatic search** (core spec, part C), together with the "do the lot" batch mode:
-   - works through Wanted, or Upgrade, by itself, nightly or on a schedule, with the usual pacing, year seeds
-     and Smart Search; ends with a report of what it got and what it couldn't find (and a notification);
-   - watches Usenet indexer RSS feeds for new issues of your series;
-   - retries failed downloads by itself;
-   - skips dead ends, retrying them only after their 14 days.
+Nothing in this section: pick the next item from below.
 
 ## Specced, to plan
 
@@ -34,6 +29,8 @@ Kept up to date as things are built. Last updated 2026-12-26.
 9. **Dashboard:** a "variant covers to collect" chip (needs a cheaper count than a folder walk); after the last
    issue of a bundle, Continue reading should offer the next issue outside it (the reader already does).
 10. **Metron** as a second metadata source alongside ComicVine (chosen at the start, not built).
+11. **Automatic search extras:** the Upgrade list on a schedule too (only Wanted is searched by itself now); an
+    end-of-run report of what it got and what it couldn't find, sent as a notification.
 
 ## Dropped, with reasons
 
@@ -56,3 +53,10 @@ Kept up to date as things are built. Last updated 2026-12-26.
   the series name or a repeated label; wraparound covers spanning two columns and a cover size slider; a
   "Variant covers" search mode; the Dashboard (with a start-page setting); bundles (one file counting for
   several issues) with reading each issue inside one as its own book.
+- Automatic search: every few hours (6), the Wanted issues most worth a try (new ones first, then the never
+  searched, then the longest since; dead ends wait 1, 7, then 30 days) are searched as scheduled Smart Searches
+  that wait behind yours, and their picks downloaded within a daily limit (60) while the staging drive keeps
+  room (5 GB). The Wanted page shows the next run, the last one, Run now and what the next run searches. A
+  Usenet RSS watch queues digital matches for Wanted issues as they appear. A download that fails or arrives
+  damaged is never picked again for that issue and the next result is tried (3 a day); one with no progress
+  for 12 hours is given up on. Usenet release titles now match at all.
