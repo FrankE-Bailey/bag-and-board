@@ -1,4 +1,5 @@
 """SQL for ComicVine's credits in the app database (the cv_* tables): who worked on, and appears in, which series."""
+import issue_info
 import re
 import sqlite3
 
@@ -63,9 +64,18 @@ class CvStore:
         volume fetched."""
         volume_id = str(volume_id)
 
+        about = credits.get("about")
+
         def w(c):
             c.execute("delete from cv_volume_credit where volume_id = ?", (volume_id,))
+            if about is not None:
+                c.execute("insert into cv_volume_about (volume_id, deck, description, fetched_at) values (?, ?, ?, ?) "
+                          "on conflict (volume_id) do update set deck = excluded.deck, "
+                          "description = excluded.description, fetched_at = excluded.fetched_at",
+                          (volume_id, about.get("deck"), about.get("description"), now))
             for kind, items in credits.items():
+                if kind == "about":
+                    continue
                 self.touch_entities(c, [(kind, it["entity_id"], it.get("name")) for it in items])
                 c.executemany("insert into cv_volume_credit (volume_id, kind, entity_id, count) values (?, ?, ?, ?) "
                               "on conflict do nothing",
@@ -81,6 +91,15 @@ class CvStore:
             "insert into cv_volume_fetch (volume_id, fetched_at, cv_error) values (?, ?, ?) "
             "on conflict (volume_id) do update set fetched_at = excluded.fetched_at, cv_error = excluded.cv_error",
             (str(volume_id), now, message)))
+
+    def volume_about(self, volume_id: str):
+        """A volume's own {"deck", "description"} as ComicVine sent them, or None if not fetched yet."""
+        r = self._read(lambda c: c.execute("select deck, description from cv_volume_about where volume_id = ?",
+                                           (str(volume_id),)).fetchone())
+        return {"deck": r[0], "description": r[1]} if r else None
+
+    def volumes_with_about(self) -> set:
+        return self._read(lambda c: {r[0] for r in c.execute("select volume_id from cv_volume_about")})
 
     def volume_fetches(self) -> dict:
         """{volume_id: (fetched_at, cv_error)}"""
@@ -413,6 +432,8 @@ class CvStore:
             out["details"] = {"have": sum(1 for i in ids if i in have), "total": len(ids)}
             out["fetched"] = c.execute("select 1 from cv_volume_fetch where volume_id = ? and fetched_at is not null "
                                        "and cv_error is null", (comic_id,)).fetchone() is not None
+            a = c.execute("select deck, description from cv_volume_about where volume_id = ?", (comic_id,)).fetchone()
+            out["about"] = {"deck": a[0], "summary": issue_info.plain_text(a[1])} if a and (a[0] or a[1]) else None
             return out
         return self._read(q)
 

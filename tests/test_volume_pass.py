@@ -88,7 +88,8 @@ class TestVolumeCredits(unittest.TestCase):
         self.assertEqual(got["concept"], [{"entity_id": "6", "name": "T", "count": 1}])
         for k in ("character", "location"):
             self.assertEqual(got[k], [])
-        self.assertEqual(sorted(got), ["character", "concept", "location", "person"])
+        self.assertEqual(sorted(got), ["about", "character", "concept", "location", "person"])
+        self.assertEqual(got["about"], {"deck": None, "description": None})
 
     def test_volume_credits_long_timeout(self):
         # a big volume's credit lists (Detective Comics) are slow to come back, like a person's
@@ -153,6 +154,15 @@ class TestPass(PassCase):
         now = 400 * DAY
         self.assertEqual(self.vp().due(now), ["3", "4", "2", "1"])
 
+    def test_fetched_before_descriptions_are_due_after_failures(self):
+        self.series("1", "2", "3", "4", "5")
+        about = {"deck": "x", "description": None}
+        self.db.save_volume_credits("1", {"about": about}, 0.0)   # stale (ended: 365 d)
+        self.db.volume_failed("2", 0.0, "old failure")
+        self.db.save_volume_credits("5", {}, 400 * DAY)           # fresh, but fetched before descriptions
+        self.db.save_volume_credits("4", {"about": about}, 400 * DAY)
+        self.assertEqual(self.vp().due(400 * DAY), ["3", "2", "5", "1"])
+
     def test_non_numeric_ids_do_not_count_as_fetched_or_due(self):
         self.series("12", "M12x")
         vp = self.vp()
@@ -210,8 +220,9 @@ class TestPass(PassCase):
     def test_refetch_ages(self):
         self.series("1", issue_date="2026-06-01")  # ongoing relative to 2026-12-24
         self.series("2", issue_date="1990-01-01")  # ended
-        self.db.save_volume_credits("1", {}, 0.0)
-        self.db.save_volume_credits("2", {}, 0.0)
+        about = {"about": {"deck": None, "description": None}}  # fetched with descriptions
+        self.db.save_volume_credits("1", about, 0.0)
+        self.db.save_volume_credits("2", about, 0.0)
         vp = self.vp()
         self.assertEqual(vp.due(30 * DAY - 1), [])
         self.assertEqual(vp.due(30 * DAY), ["1"])

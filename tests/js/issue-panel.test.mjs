@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {fileRows, dateLine, detailsUrl, EXPLORE_KINDS} from "../../static/js/issue-panel.js";
+import {fileRows, dateLine, detailsUrl, EXPLORE_KINDS, seriesAbout} from "../../static/js/issue-panel.js";
 
 const best = {path: "q:\\B\\Batman 402.cbz", height: 1450, grp: "Empire", tags: ["digital", "Zone-Empire"], size: 31457280};
 const had = {issue_id: "1", number: "402", year: 1986, source: "mylar", status: "Have digital", best};
@@ -22,4 +22,13 @@ test("date line", () => {
 test("details url and explore kinds", () => {
   assert.equal(detailsUrl("40/1"), "/api/issue/40%2F1/details");
   assert.deepEqual([...EXPLORE_KINDS].sort(), ["arc", "character", "person", "team"]);
+});
+
+test("series about: blurb, summary, and whether it needs More", () => {
+  assert.equal(seriesAbout(null), null);
+  assert.equal(seriesAbout({deck: null, summary: []}), null);
+  assert.deepEqual(seriesAbout({deck: "Bats.", summary: ["Short."]}), {deck: "Bats.", summary: ["Short."], long: false});
+  assert.equal(seriesAbout({deck: "", summary: ["a", "b"]}).long, true);
+  assert.equal(seriesAbout({deck: "", summary: ["x".repeat(400)]}).long, true);
+  assert.equal(seriesAbout({deck: "Same.", summary: ["Same."]}).summary.length, 0);  // the blurb isn't said twice
 });

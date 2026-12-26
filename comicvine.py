@@ -255,16 +255,19 @@ class ComicVine:
 
     def volume_credits(self, volume_id: str, priority: str = "bulk") -> dict:
         """Who is credited in a volume, by kind: {"person": [{"entity_id", "name", "count"}], "character": [...],
-        "team", "location", "concept", "object"}. count is the number of the volume's issues they are in."""
+        "location", "concept"}, plus "about": the volume's own {"deck", "description"} (one line, and ComicVine's
+        HTML). count is the number of the volume's issues they are in."""
         data = self._get("volume/4050-%s" % volume_id,
-                         {"field_list": "id," + ",".join(self.CREDIT_KEYS.values())}, priority,
+                         {"field_list": "id," + ",".join(self.CREDIT_KEYS.values()) + ",deck,description"}, priority,
                          timeout=LONG_TIMEOUT)  # a long-running volume's credit lists are slow to come back
         try:
             r = data["results"]
             if not isinstance(r, dict):
                 raise TypeError("results")
-            return {kind: [{"entity_id": str(x["id"]), "name": x.get("name") or "", "count": int(x.get("count") or 0)}
-                           for x in r.get(key) or []] for kind, key in self.CREDIT_KEYS.items()}
+            out = {kind: [{"entity_id": str(x["id"]), "name": x.get("name") or "", "count": int(x.get("count") or 0)}
+                          for x in r.get(key) or []] for kind, key in self.CREDIT_KEYS.items()}
+            out["about"] = {"deck": r.get("deck") or None, "description": r.get("description") or None}
+            return out
         except (KeyError, TypeError, AttributeError, ValueError) as e:
             raise ComicVineError("ComicVine sent an unexpected reply (%s)" % type(e).__name__) from None
 

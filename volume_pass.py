@@ -44,8 +44,9 @@ class VolumePass:
     def due(self, now: float) -> list:
         """Volume ids to fetch: never fetched (by id), then failed ones a day on, then stale ones (oldest first)."""
         fetched = self.cvdb.volume_fetches()
+        about = self.cvdb.volumes_with_about()
         ongoing = self.cat.ongoing_series(self.today())
-        never, failed, stale = [], [], []
+        never, failed, no_about, stale = [], [], [], []
         for cid, _ in self._split():
             at, err = fetched.get(cid, (None, None))
             if at is None:
@@ -53,10 +54,12 @@ class VolumePass:
             elif err:
                 if now - at >= RETRY_FAILED:
                     failed.append((at, cid))
+            elif cid not in about:  # fetched before descriptions were asked for
+                no_about.append((at, cid))
             elif now - at >= (CONTINUING_EVERY if cid in ongoing else ENDED_EVERY):
                 stale.append((at, cid))
         never.sort(key=int)
-        return never + [c for _, c in sorted(failed)] + [c for _, c in sorted(stale)]
+        return never + [c for _, c in sorted(failed)] + [c for _, c in sorted(no_about)] + [c for _, c in sorted(stale)]
 
     def run_pass(self, limit: int = 200) -> int:
         """Fetch up to limit due volumes; returns how many were fetched. Stops when ComicVine is busy."""

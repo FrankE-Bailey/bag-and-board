@@ -39,6 +39,15 @@ class CvdbCase(unittest.TestCase):
 
 
 class TestSaveVolumeCredits(CvdbCase):
+    def test_the_series_description_is_kept_with_its_credits(self):
+        self.assertIsNone(self.db.volume_about("796"))
+        self.db.save_volume_credits("796", {"person": [], "about": {"deck": "Bats.", "description": "<p>A &amp; B</p>"}}, 10.0)
+        self.assertEqual(self.db.volume_about("796"), {"deck": "Bats.", "description": "<p>A &amp; B</p>"})
+        self.assertEqual(self.sql("select count(*) from cv_volume_credit where kind = 'about'"), [(0,)])
+        self.db.save_volume_credits("796", {"person": []}, 20.0)  # a save without it keeps the one there
+        self.assertEqual(self.db.volume_about("796")["deck"], "Bats.")
+        self.assertEqual(self.db.volumes_with_about(), {"796"})
+
     def test_save_replaces_volume_rows(self):
         self.db.save_volume_credits("796", {"person": [{"entity_id": "1", "name": "Batman", "count": 3}]}, 10.0)
         self.db.save_volume_credits("796", {"person": [{"entity_id": "2", "name": "Robin", "count": 1}]}, 20.0)
@@ -129,7 +138,7 @@ class TestQueries(CvdbCase):
                     ("i1", "team", "t1", ""), ("i1", "arc", "a1", ""), ("i2", "arc", "a1", ""),
                     ("j1", "person", "p9", "writer"))
         got = self.db.series_tags("1")
-        self.assertEqual(set(got), {"people", "characters", "teams", "arcs", "firsts", "fetched", "details"})
+        self.assertEqual(set(got), {"people", "characters", "teams", "arcs", "firsts", "fetched", "details", "about"})
         self.assertFalse(got["fetched"])
         self.assertEqual(got["details"], {"have": 0, "total": 3})
         self.assertEqual(self.db.series_issue_ids("1"), ["i1", "i2", "i3"])
@@ -143,7 +152,9 @@ class TestQueries(CvdbCase):
         self.assertEqual(got["arcs"], [{"entity_id": "a1", "name": "Dallas", "count": 2}])
         self.assertEqual(self.db.series_tags("none"),
                          {"people": [], "characters": [], "teams": [], "arcs": [], "firsts": [], "fetched": False,
-                          "details": {"have": 0, "total": 0}})
+                          "details": {"have": 0, "total": 0}, "about": None})
+        self.db.save_volume_credits("none", {"about": {"deck": "Bats.", "description": "<p>One.</p><p>Two &amp; three.</p>"}}, 1.0)
+        self.assertEqual(self.db.series_tags("none")["about"], {"deck": "Bats.", "summary": ["One.", "Two & three."]})
 
     def test_series_tags_rank_by_issues_written_or_drawn(self):
         self.series(("1", "S", "2000"))

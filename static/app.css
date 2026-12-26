@@ -357,3 +357,9 @@ a.dash-tile:hover{border-color:var(--accent)} .dash-tile strong{font-size:20px;f
 .auto-line[hidden]{display:none}
 .auto-line details{flex-basis:100%}
 .auto-line ul{margin:4px 0 0;padding-left:18px}
+.series-about{max-width:780px;margin:4px 0 2px}
+.series-about .about-deck{font-style:italic}
+.series-about .about-text p{margin:4px 0}
+.series-about .about-text.clamped{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.series-about .about-text.clamped p{display:inline}
+.series-about .about-text.clamped p+p::before{content:" "}

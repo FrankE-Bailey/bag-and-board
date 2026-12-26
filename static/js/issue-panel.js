@@ -20,3 +20,13 @@ export function dateLine(d) {
   return [d.cover_date ? "Cover date " + d.cover_date : "", d.store_date ? "On sale " + d.store_date : ""]
     .filter(Boolean).join(" · ");
 }
+
+// A series' ComicVine blurb and description for its page's header: null when there's neither. long: worth a
+// More toggle (several paragraphs, or one long one).
+export function seriesAbout(a) {
+  if (!a) return null;
+  const deck = (a.deck || "").trim();
+  const summary = (a.summary || []).filter((t) => t && t.trim() !== deck);
+  if (!deck && !summary.length) return null;
+  return {deck, summary, long: summary.length > 1 || summary.some((t) => t.length > 300)};
+}

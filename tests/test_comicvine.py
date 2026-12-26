@@ -647,15 +647,18 @@ class TestEntities(unittest.TestCase):
         cv = self.make([{"status_code": 1, "results": {
             "id": 89627, "people": [{"id": 56587, "name": "Alan Fine", "count": 26}], "characters": [gwen],
             "objects": [gwen], "concepts": [{"id": 44795, "name": "Fourth Wall", "count": 3}],
-            "locations": [{"id": 41183, "name": "New York City", "count": None}]}}])
+            "locations": [{"id": 41183, "name": "New York City", "count": None}],
+            "deck": "Gwen lands in the Marvel Universe.", "description": "<p>Gwen Poole...</p>"}}])
         got = cv.volume_credits("89627")
         path, q = self.query(0)
         self.assertEqual(path, "/api/volume/4050-89627/")
-        self.assertEqual(q["field_list"], ["id,people,characters,concepts,locations"])
+        self.assertEqual(q["field_list"], ["id,people,characters,concepts,locations,deck,description"])
         self.assertEqual(got, {"person": [{"entity_id": "56587", "name": "Alan Fine", "count": 26}],
                                "character": [{"entity_id": "125054", "name": "Gwenpool", "count": 26}],
                                "concept": [{"entity_id": "44795", "name": "Fourth Wall", "count": 3}],
-                               "location": [{"entity_id": "41183", "name": "New York City", "count": 0}]})
+                               "location": [{"entity_id": "41183", "name": "New York City", "count": 0}],
+                               "about": {"deck": "Gwen lands in the Marvel Universe.",
+                                         "description": "<p>Gwen Poole...</p>"}})
 
     def test_first_appearances_batches_by_kind(self):
         rows = [{"id": 1699, "name": "Batman", "first_appeared_in_issue": {"id": 120, "name": "x", "issue_number": "27"}},

@@ -10,7 +10,7 @@ import {tagRows} from "../explore.js";
 import {filesLine, keptLine, doneText} from "../removing.js";
 import {addToList} from "../listpick.js";
 import {readLabel, continueIssue, readKey} from "../reader-model.js";
-import {fileRows, dateLine, detailsUrl, EXPLORE_KINDS} from "../issue-panel.js";
+import {fileRows, dateLine, detailsUrl, EXPLORE_KINDS, seriesAbout} from "../issue-panel.js";
 
 const DEFAULT_DISPLAY = {cards: ["number", "year", "group", "height"], list: ["number", "year", "cover_date", "group", "height", "size", "tags"]};
 
@@ -33,6 +33,27 @@ export function render(root, params) {
   const pickBar = el("div", {class: "bar pickbar", hidden: true});
   const strip = el("div", {class: "trades-strip", hidden: true});
   const credits = el("div", {class: "trades-strip credits-strip", hidden: true});
+  const aboutBox = el("div", {class: "series-about", hidden: true});  // ComicVine's blurb and description
+  function drawAbout() {
+    const a = seriesAbout(V.about);
+    aboutBox.hidden = !a;
+    if (!a) return aboutBox.replaceChildren();
+    const text = el("div", {class: "about-text"}, ...a.summary.map((t) => el("p", {text: t})));
+    const kids = [];
+    if (a.deck) kids.push(el("div", {class: "about-deck", text: a.deck}));
+    if (a.summary.length) kids.push(text);
+    if (a.long) {
+      text.classList.add("clamped");
+      const more = el("button", {type: "button", class: "linkish small", text: "More", "aria-expanded": "false"});
+      more.onclick = () => {
+        const open = text.classList.toggle("clamped") === false;
+        more.textContent = open ? "Less" : "More";
+        more.setAttribute("aria-expanded", open ? "true" : "false");
+      };
+      kids.push(more);
+    }
+    aboutBox.replaceChildren(...kids);
+  }
   const body = el("div", {class: "gallery-body"});
   root.append(el("section", {class: "panel"}, head, strip, credits, pickBar, body));
   body.append(el("div", {class: "empty", text: "Loading…"}));
@@ -64,6 +85,7 @@ export function render(root, params) {
           badge(d.format) ? el("span", {class: "badge fmt", title: FORMATS[d.format], text: badge(d.format)}) : null,
           d.paused ? el("span", {class: "badge warn", text: "Paused"}) : null),
         el("div", {class: "muted small", text: [s.publisher, countLine(s), wanted ? wanted + " to search for" : "", d.paused ? "paused: not searched" : ""].filter(Boolean).join(" · ")}),
+        aboutBox,
         indexNote(V.library) ? el("div", {class: "small warn", text: indexNote(V.library)}) : null,
         el("div", {class: "small"}, el("a", {href: href("wanted", {series: id}), text: "Open in Wanted"}),
           ...(s.scans > 0 ? [" · ", el("a", {href: href("upgrade", {series: id}), text: "Upgrade to digital",
@@ -291,7 +313,8 @@ export function render(root, params) {
     catch (e) { credits.hidden = true; return; }
     if (V.gone) return;
     V.tags = tagRows(t); V.tagsFetched = !!(t && t.fetched); V.details = (t && t.details) || null;
-    drawTags();
+    V.about = (t && t.about) || null;
+    drawTags(); drawAbout();
     // while its issues' details come in (a minute or two), refresh so roles and arcs appear
     if (V.rolesWatch && V.details && V.details.have < V.details.total) {
       const was = V.rolesWatch.have, now = V.details.have;

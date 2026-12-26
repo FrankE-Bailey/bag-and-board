@@ -185,6 +185,10 @@ MIGRATIONS = [
     create index bad_releases_by_issue on bad_releases(issue_id, annual);
     create table rss_seen (guid text primary key, at real not null);
     """,
+    # 21: a series' own ComicVine blurb and description, fetched with its volume credits, for the series page
+    """
+    create table cv_volume_about (volume_id text primary key, deck text, description text, fetched_at real not null);
+    """,
 ]
 
 
