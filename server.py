@@ -108,7 +108,7 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                 catalogue=None, refresh=None, covers=None, cv=None, open_file=None, sources=None,
                 filer=None, journal=None, editor=None, backup=None, details=None, explore=None, vpass=None,
                 releases=None, importer=None, remover=None, allowed_hosts=None, mylar=None, notifier=None,
-                lists=None, books=None):
+                lists=None, books=None, drop=None):
     feed = feed or activity.FEED
     run_id = secrets.token_hex(4)  # changes on every start, so an open page can tell the finder restarted
     health_cache = {"t": 0.0, "v": None}
@@ -307,7 +307,8 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                     "fetch_details": bool(cat_call("settings_get", "fetch_details", True)),
                     "import_auto": bool(cat_call("settings_get", "import_auto", True)),
                     "variant_sources": variant_sources(),
-                    "releases_hidden_publishers": cat_call("settings_get", "releases_hidden_publishers", [])}
+                    "releases_hidden_publishers": cat_call("settings_get", "releases_hidden_publishers", []),
+                    "drop_folder": cat_call("settings_get", "drop_folder", "") or ""}
         if method == "POST" and path == "/api/naming/preview":
             return naming_preview(body.get("template") if isinstance(body, dict) else None)
         if method == "POST" and path == "/api/settings/comicvine":
@@ -353,6 +354,19 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                 v = [d.strip() for d in v]
                 cat_call("settings_set", "variant_sources", v)
                 out["variant_sources"] = v
+            if isinstance(body, dict) and "drop_folder" in body:
+                import drop as drop_mod
+                v = body["drop_folder"]
+                try:
+                    if not isinstance(v, str):
+                        raise ValueError("The drop folder must be a full path, or empty for none")
+                    v = drop_mod.check_folder(v, roots(), cfg.staging_dir)
+                except ValueError as e:
+                    raise ApiError(400, str(e))
+                cat_call("settings_set", "drop_folder", v)
+                out["drop_folder"] = v
+                if drop is not None:
+                    drop.wake()
             if isinstance(body, dict) and "rules" in body:
                 try:
                     rules = scoring.validate(body["rules"])
@@ -961,7 +975,32 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
             raise ApiError(e.status, str(e))
         return None
 
+    def route_drop(method, path, body):
+        """The drop folder: what's waiting in it, a look now, and matching a waiting file by hand."""
+        if not path.startswith("/api/drop"):
+            return None
+        if drop is None:
+            raise ApiError(503, "The drop folder isn't set up")
+        import drop as drop_mod
+        b = body if isinstance(body, dict) else {}
+        if method == "GET" and path == "/api/drop":
+            return {"folder": cat_call("settings_get", "drop_folder", "") or "", "ready": drop.folder() is not None,
+                    "waiting": drop.waiting(), "last": drop.last}
+        if method == "POST" and path == "/api/drop/scan":
+            return drop.scan()
+        if method == "POST" and path == "/api/drop/assign":
+            if not all(isinstance(b.get(k), str) and b.get(k) for k in ("path", "comic_id", "issue_id")):
+                raise ApiError(400, "Expected {path, comic_id, issue_id, annual}")
+            try:
+                return drop.assign(b["path"], b["comic_id"], b["issue_id"], b.get("annual") is True)
+            except drop_mod.DropError as e:
+                raise ApiError(e.status, str(e))
+        return None
+
     def route(method, path, q, body):
+        out = route_drop(method, path, body)
+        if out is not None:
+            return out
         out = route_books(method, path, q, body)
         if out is not None:
             return out
@@ -1338,6 +1377,9 @@ def main():
     lists = ReadingLists(cfg.app_db, exp.cvdb)
     start_arc_refresh(lists, exp, cv)
     books = build_books(cfg.app_db, lists)
+    import drop as drop_mod
+    box = drop_mod.DropFolder(cat, filer, lambda: cat.settings_get("drop_folder", "") or None, activity.FEED)
+    box.start()
     import releases as releases_mod
     rel = releases_mod.Releases(cat, cv, activity.FEED, cfg.annuals_on)
     rel.start()
@@ -1370,7 +1412,7 @@ def main():
                       details=details, explore=exp, vpass=vpass, releases=rel, importer=imp,
                       remover=SeriesRemover(cat, lib, journal, lib.roots_now, downloading, activity.FEED),
                       mylar=MylarImport(cat, journal, sources=srcs, library=lib, cv=cv, feed=activity.FEED),
-                      notifier=notifier, lists=lists, books=books,
+                      notifier=notifier, lists=lists, books=books, drop=box,
                       **({"host": "0.0.0.0", "allowed_hosts": network_names()} if cfg.listen_network else {}))
     log.info("Serving on http://localhost:%d", cfg.port)
     if cfg.listen_network:

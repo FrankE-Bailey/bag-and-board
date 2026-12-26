@@ -269,7 +269,8 @@ SOURCES = {"easynews": {"enabled": True, "user": "frank", "password": "PW-easy-1
 class TestServer(unittest.TestCase):
     def start(self, airdc_status="ok", library=None, refresh=None, cv=None, covers=False, sources=False, filer=None,
               journal=None, editing=False, backup=None, details=None, explore=None, vpass=None, releases=None,
-              importer=None, remover=None, allowed_hosts=None, mylar=None, notifier=None, lists=None, books=None):
+              importer=None, remover=None, allowed_hosts=None, mylar=None, notifier=None, lists=None, books=None,
+              drop=None):
         self.tmp = tempfile.TemporaryDirectory()
         db = os.path.join(self.tmp.name, "fixture.db")
         make_fixture_db(db)
@@ -302,7 +303,8 @@ class TestServer(unittest.TestCase):
                                       mylar=mylar(self) if mylar else None,
                                       notifier=notifier(self) if notifier else None,
                                       lists=lists(self) if lists else None,
-                                      books=books(self) if books else None)
+                                      books=books(self) if books else None,
+                                      drop=drop(self) if drop else None)
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
         self.base = "http://127.0.0.1:%d" % self.srv.server_address[1]
         self.bodies = []
@@ -1337,6 +1339,62 @@ class TestReaderRoutes(unittest.TestCase):
                   "/opds/publisher?name=Pub%20A", "/opds/lists"):
             ET.fromstring(self.raw(p)[2])
         self.assertEqual(self.call("/opds/file?key=nope")[0], 404)
+
+
+class FakeDrop:
+    def __init__(self, folder):
+        self.folder_fn, self.scans, self.woken, self.assigned, self.last = (lambda: folder), 0, 0, [], 5.0
+
+    def folder(self):
+        return self.folder_fn() or None
+
+    def waiting(self):
+        return [{"path": "D:\\Drop\\X 001.cbz", "name": "X 001.cbz", "size": 9, "reason": "no series called X"}]
+
+    def scan(self):
+        self.scans += 1
+        return {"filed": 1, "waiting": 1}
+
+    def wake(self):
+        self.woken += 1
+
+    def assign(self, path, comic_id, issue_id, annual):
+        import drop
+        if comic_id == "nope":
+            raise drop.DropError(409, "not better than what you have")
+        self.assigned.append((path, comic_id, issue_id, annual))
+        return {"state": "filed", "message": "filed", "paths": []}
+
+
+class TestDropRoutes(unittest.TestCase):
+    start_server, call, tearDown = TestServer.start, TestServer.call, TestServer.tearDown
+
+    def test_routes_and_setting(self):
+        self.box = None
+        saved = {}
+
+        def build(t):
+            t.cat.settings_set("drop_folder", "")
+            self.box = FakeDrop(None)
+            self.box.folder_fn = lambda: t.cat.settings_get("drop_folder", "") or None
+            return self.box
+        self.start_server(drop=build)
+        st, b = self.call("/api/drop")
+        self.assertEqual((st, b["folder"], len(b["waiting"])), (200, "", 1))
+        other = tempfile.TemporaryDirectory()
+        self.addCleanup(other.cleanup)
+        self.assertEqual(self.call("/api/settings", {"drop_folder": self.tmp.name})[0], 400)  # staging's folder
+        self.assertEqual(self.call("/api/settings", {"drop_folder": "relative"})[0], 400)
+        st, b = self.call("/api/settings", {"drop_folder": other.name})
+        self.assertEqual((st, b["drop_folder"], self.box.woken), (200, other.name, 1))
+        self.assertEqual(self.call("/api/settings")[1]["drop_folder"], other.name)
+        self.assertEqual(self.call("/api/drop/scan", {})[1], {"filed": 1, "waiting": 1})
+        st, b = self.call("/api/drop/assign", {"path": "D:\\Drop\\X 001.cbz", "comic_id": "A", "issue_id": "a1",
+                                               "annual": False})
+        self.assertEqual((st, self.box.assigned), (200, [("D:\\Drop\\X 001.cbz", "A", "a1", False)]))
+        self.assertEqual(self.call("/api/drop/assign", {"path": "p.cbz", "comic_id": "nope", "issue_id": "a1"})[0], 409)
+        self.assertEqual(self.call("/api/drop/assign", {"path": 3})[0], 400)
+        self.assertEqual(self.call("/api/settings", {"drop_folder": ""})[1]["drop_folder"], "")
 
 
 class TestNotificationRoutes(unittest.TestCase):

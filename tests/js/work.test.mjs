@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {groupByFolder, groupBySeries, folderOf, baseName, isVariantFolder, collectSummary,
-  actionLabel, progressText, skipToEnd, previewRows, keyAction, filesMatched, numberRange, yearClash, volumeYearClash} from "../../static/js/work.js";
+  actionLabel, progressText, skipToEnd, previewRows, keyAction, filesMatched, numberRange, yearClash, volumeYearClash, dropSummary} from "../../static/js/work.js";
 
 test("folders and names from Windows and / paths", () => {
   assert.equal(folderOf("q:\\Comics\\Other\\x 001.cbz"), "q:\\Comics\\Other");
@@ -128,4 +128,12 @@ test("volumeYearClash compares the folder's year with the volume's start", () =>
   assert.equal(volumeYearClash({year: null}, {start_year: "1992"}), null);
   assert.equal(volumeYearClash({year: "1990"}, {start_year: null}), null);
   assert.equal(volumeYearClash({year: "1990"}, null), null);
+});
+
+test("the drop folder's line on the Import page", () => {
+  assert.equal(dropSummary({folder: "", ready: false, waiting: []}), null);  // none set: no panel
+  assert.equal(dropSummary({folder: "D:\\Drop", ready: false, waiting: []}), "The drop folder D:\\Drop isn't there. Check it in Settings › Library.");
+  assert.equal(dropSummary({folder: "D:\\Drop", ready: true, waiting: []}), "Nothing waiting in D:\\Drop. Comics put there are filed by themselves.");
+  assert.equal(dropSummary({folder: "D:\\Drop", ready: true, waiting: [{}]}), "1 file in D:\\Drop couldn't be filed by itself. Match it by hand, or fix its name.");
+  assert.equal(dropSummary({folder: "D:\\Drop", ready: true, waiting: [{}, {}]}), "2 files in D:\\Drop couldn't be filed by themselves. Match them by hand, or fix their names.");
 });

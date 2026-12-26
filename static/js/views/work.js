@@ -5,7 +5,7 @@ import {describeEdit} from "../editing.js";
 import {href} from "../route.js";
 import {size, day} from "../format.js";
 import {groupBySeries, baseName, folderOf, isVariantFolder, collectSummary,
-        actionLabel, progressText, skipToEnd, previewRows, keyAction, filesMatched, numberRange, yearClash, volumeYearClash} from "../work.js";
+        actionLabel, progressText, skipToEnd, previewRows, keyAction, filesMatched, numberRange, yearClash, volumeYearClash, dropSummary} from "../work.js";
 import {FORMATS} from "../trades.js";
 import {guessChip, sureCount, candidateLabel} from "../importing.js";
 
@@ -47,7 +47,8 @@ export function render(root, params) {
 
   /* ---------- unmatched ---------- */
   async function unmatched() {
-    const plans = (await api("/api/library/folders")).folders;
+    const [plans, dropped] = await Promise.all([api("/api/library/folders").then((r) => r.folders),
+      api("/api/drop").catch(() => null)]);
     if (gone) return;
     let shelf = null;
     const total = plans.length;
@@ -55,12 +56,37 @@ export function render(root, params) {
     const tally = () => { note.textContent = "· " + progressText(total, resolved, filesLeft); };
     tally();
     const top = importPanel(plans);
-    if (!plans.length) return show(top, el("div", {class: "empty", text: "Every file in the library is matched."}));
+    // the drop folder's files that couldn't be filed by themselves, above the library's own
+    function dropPanel(d) {
+      const line = dropSummary(d);
+      if (!line) return null;
+      const scan = el("button", {type: "button", text: "Look now", title: "Look in the drop folder now (new files are filed once they've sat unchanged for a minute)",
+        onclick: async () => {
+          scan.disabled = true;
+          try {
+            const r = await api("/api/drop/scan", {});
+            notice(r.filed ? "Filed " + r.filed + " from the drop folder." : "Nothing new to file from the drop folder.");
+            const fresh = await api("/api/drop");
+            if (!gone) panel.replaceWith(dropPanel(fresh) || el("div"));
+          } catch (e) { notice(e.message); scan.disabled = false; }
+        }});
+      const panel = el("div", {class: "fcard drop-panel"},
+        el("div", {class: "bar"}, el("strong", {text: "Drop folder"}), el("span", {class: "muted small", text: line}), d.ready ? scan : null),
+        ...d.waiting.map((f) => {
+          const row = el("div", {class: "frow"});
+          row.append(el("div", {}, el("span", {text: f.name}), " ", el("span", {class: "muted small", text: "· " + f.reason}), " ", openBtn(f.path)),
+            matchForm(f, row, null, "/api/drop/assign"));
+          return row;
+        }));
+      return panel;
+    }
+    const drops = dropPanel(dropped);
+    if (!plans.length) return show(drops, top, el("div", {class: "empty", text: "Every file in the library is matched."}));
     async function seriesList() {
       if (!shelf) shelf = (await api("/api/shelf")).series;
       return shelf;
     }
-    function matchForm(f, row, onDone) {
+    function matchForm(f, row, onDone, url = "/api/library/assign") {
       const lid = "mad-series-" + (++forms);
       const pick = el("input", {type: "search", placeholder: "Series", "aria-label": "Series", list: lid});
       const list = el("datalist", {id: lid});
@@ -84,7 +110,7 @@ export function render(root, params) {
         const [iid, a] = issue.value.split("|");
         go.disabled = true;
         try {
-          await api("/api/library/assign", {path: f.path, comic_id: chosen.comic_id, issue_id: iid, annual: a === "1"});
+          await api(url, {path: f.path, comic_id: chosen.comic_id, issue_id: iid, annual: a === "1"});
           row.replaceWith(el("div", {class: "frow st-finished small", text: baseName(f.path) + " → " + chosen.name + " " + issue.selectedOptions[0].text.split(" · ")[0]}));
           if (onDone) onDone();
         } catch (e) { msg.textContent = e.message; go.disabled = false; }
@@ -389,7 +415,7 @@ export function render(root, params) {
       draw(c);
     }
     list.append(...cards.map(c => c.node));
-    show(top, list);
+    show(drops, top, list);
     setCurrent(cards[0]);
     const onKey = (e) => {
       const a = keyAction(e);

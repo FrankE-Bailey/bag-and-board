@@ -245,6 +245,8 @@ export function library(ctx) {
     card("Import", null,
       checkbox(ctx, D.import_auto !== false, (v) => { D.import_auto = v; },
         "Add a new library folder by itself when ComicVine's match is sure (its missing issues Skipped; undo in Filing history)")),
+    card("Drop folder", "Put comics in this folder and they're filed into the library by themselves, a minute or two after they arrive: moved and renamed like a download, never repacked, and undoable in Filing history. Files it can't place stay in the folder and show on the Import page to match by hand. Leave it empty for none.",
+      textInput(ctx, "Drop folder", D.drop_folder, (v) => { D.drop_folder = v; }, "text", "wide")),
     variantFolders(ctx),
     mylarCard(ctx),
   ];

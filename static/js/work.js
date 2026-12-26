@@ -98,3 +98,13 @@ export function volumeYearClash(plan, v) {
   const a = parseInt(plan.year, 10), b = v ? parseInt(v.start_year, 10) : NaN;
   return Number.isNaN(a) || Number.isNaN(b) || a === b ? null : {folder: a, volume: b};
 }
+
+// the drop folder's line at the top of the Import page; null when there's no drop folder
+export function dropSummary(d) {
+  if (!d || !d.folder) return null;
+  if (!d.ready) return "The drop folder " + d.folder + " isn't there. Check it in Settings › Library.";
+  const n = d.waiting.length;
+  if (!n) return "Nothing waiting in " + d.folder + ". Comics put there are filed by themselves.";
+  return n === 1 ? "1 file in " + d.folder + " couldn't be filed by itself. Match it by hand, or fix its name."
+    : n + " files in " + d.folder + " couldn't be filed by themselves. Match them by hand, or fix their names.";
+}

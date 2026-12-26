@@ -197,7 +197,8 @@ def main():
     dst = sqlite3.connect(copy)
     src.backup(dst)
     # the real source settings hold passwords and keys: never carry them into a scratch copy
-    dst.execute("delete from meta where key in ('setting:sources', 'setting:comicvine_key', 'setting:notifications')")
+    dst.execute("delete from meta where key in ('setting:sources', 'setting:comicvine_key', 'setting:notifications', "
+                "'setting:drop_folder')")
     # the live filing history points at real library files: an Undo in the dev server must never move them
     dst.execute("delete from journal")
     dst.execute("delete from journal_batches")
@@ -280,10 +281,19 @@ def main():
     imp.after_pass()
     imp.start()
     from remover import SeriesRemover
+    import drop as drop_mod
+    from filing import Outcome
+
+    class NoFiling:  # outside --filing mode a dev copy never moves a file into the real library
+        def file_loose(self, *a, **kw):
+            return Outcome("held", "dev server: run with --filing to file into the scratch library", [])
+    box = drop_mod.DropFolder(cat, filer or NoFiling(), lambda: cat.settings_get("drop_folder", "") or None,
+                              activity.FEED)
+    box.start()
     srv = server.make_server(cfg, Air(), runner, dl, port=port, library=lib, catalogue=cat, covers=cov,
                              cv=cv, open_file=lambda p: activity.FEED.add("library", "dev server: would open %s" % p),
                              sources=srcs, filer=filer, journal=journal, editor=editor, backup=backup, details=details,
-                             explore=exp, vpass=vpass, releases=rel, importer=imp,
+                             explore=exp, vpass=vpass, releases=rel, importer=imp, drop=box,
                              # removing: in --filing mode its files go to the scratch Recycle Bin; otherwise the
                              # journal's recycle refuses, so only the catalogue copy changes
                              remover=SeriesRemover(cat, lib, journal, (lambda: (lib_root,)) if filing_mode else lib.roots_now,

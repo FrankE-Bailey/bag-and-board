@@ -346,6 +346,31 @@ class Filer:
                 return Outcome("filed", "; ".join(m for m, _ in filed + binned), [t for _, t in filed])
             return Outcome("binned", "; ".join(m for m, _ in binned), [])
 
+    def file_loose(self, path: str, comic_id: str, issue_id: str, annual: bool, source: str = "drop folder",
+                   trust: bool = False) -> Outcome:
+        """File one comic from outside staging (the drop folder) as this issue: moved and renamed like a download,
+        undoable from Filing history. A file that isn't better than the copy you have, or is the same file, stays
+        where it is ("held", with the reason): it is yours, so nothing here sends it to the Recycle Bin. trust: you
+        matched it by hand, so its name and ComicInfo.xml aren't checked against the issue."""
+        with self.lock:
+            info = self.cat.filing_info(comic_id, issue_id, 1 if annual else 0)
+            if info is None:
+                return Outcome("held", "the issue isn't in the catalogue", [])
+            what = "%s #%s" % (info["series"], info["number"])
+            batch = []
+
+            def new_batch():
+                if not batch:
+                    batch.append(self.journal.batch("file", "Filed %s from the drop folder" % what))
+                return batch[0]
+            try:
+                _state, msg, target = self._one(path, info, comic_id, issue_id, annual, None, source, new_batch,
+                                                keep=True, trust=trust)
+            except FilingError as e:
+                return Outcome("held", str(e), [])
+            self._say(what, msg, event="filed")
+            return Outcome("filed", msg, [target])
+
     def _hold(self, sub, what, reasons):
         why = "; ".join(reasons)
         try:
@@ -366,10 +391,13 @@ class Filer:
         except Exception as e:  # noqa: BLE001 - leftovers in staging never undo a filing
             log.info("staging folder %s left: %s", sub, e)
 
-    def _one(self, path, info, comic_id, issue_id, annual, upgrade_from, source, batch, forced=False):
+    def _one(self, path, info, comic_id, issue_id, annual, upgrade_from, source, batch, forced=False, keep=False,
+             trust=False):
+        """keep: a file that isn't wanted (not better, or already filed) is left where it is, not binned.
+        trust: matched by hand, so the name isn't checked against the issue."""
         name = os.path.basename(path)
         chk = check(path, measure=self.measure)
-        why = confirm(name, chk.info, info)
+        why = None if trust else confirm(name, chk.info, info)
         if why:
             raise FilingError("%s: %s" % (name, why))
         size = os.path.getsize(path)
@@ -378,6 +406,8 @@ class Filer:
         have = [h for h in self.lib.files_for(comic_id, issue_id, 1 if annual else 0) if os.path.exists(h["path"])]
         action, old, reason = decide(chk, forced or d["variant"] is not None, have, upgrade_from)
         if action == "not better":
+            if keep:
+                raise FilingError("%s: not better than what you have (%s)" % (name, reason))
             self._bin(batch, path, name)
             return "binned", "not better than what you have (%s); the download is in the Recycle Bin" % reason, None
         tvol = matcher.judge(name, info, 0, 0)[1] if not annual else None  # read from the name as downloaded
@@ -393,6 +423,8 @@ class Filer:
             raise FilingError("%s: path too long (%d characters): %s" % (name, len(target), target))
         if os.path.exists(target):
             if os.path.isfile(target) and filecmp.cmp(path, target, shallow=False):
+                if keep:
+                    raise FilingError("%s: already filed as %s" % (name, new_name))
                 self._bin(batch, path, name)
                 return "binned", "already filed as %s; the download is in the Recycle Bin" % new_name, None
             raise FilingError("%s: %s is already in %s" % (name, new_name, self._where(folder)))
