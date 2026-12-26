@@ -66,5 +66,39 @@ class TestNaming(unittest.TestCase):
         self.assertEqual(naming.FIELDS[0], "series")
 
 
+class TestFit(unittest.TestCase):
+    """A name too long for its folder drops its tags (all but the ones kept), then shortens the series."""
+    FOLDER = "Q:\\" + "f" * 100
+    V = dict(series="True Lives of the Fabulous Killjoys National Anthem", number="6", year="2021",
+             tags=["Cover C Chippendale Variant", "Digital", "MikeNY76-Empire"], group="MikeNY76-Empire")
+
+    def test_a_name_that_fits_is_the_template_name(self):
+        self.assertEqual(naming.fit(DEFAULT_TEMPLATE, self.V, ".cbz", self.FOLDER, 240),
+                         render(DEFAULT_TEMPLATE, self.V, ".cbz"))
+
+    def test_tags_go_first_but_the_kept_ones_stay(self):
+        name = naming.fit(DEFAULT_TEMPLATE, self.V, ".cbz", self.FOLDER, 205, keep=["Cover C Chippendale Variant"])
+        self.assertEqual(name, "True Lives of the Fabulous Killjoys National Anthem 006 (2021) "
+                               "(Cover C Chippendale Variant).cbz")
+
+    def test_then_the_series_is_shortened(self):
+        name = naming.fit(DEFAULT_TEMPLATE, self.V, ".cbz", self.FOLDER, 175, keep=["Cover C Chippendale Variant"])
+        self.assertLess(len(self.FOLDER) + 1 + len(name), 175)
+        self.assertTrue(name.startswith("True Lives of the"))
+        self.assertTrue(name.endswith(" 006 (2021) (Cover C Chippendale Variant).cbz"), name)
+        self.assertNotIn("Digital", name)
+
+    def test_a_suffix_is_made_room_for(self):
+        name = naming.fit(DEFAULT_TEMPLATE, self.V, ".cbz", self.FOLDER, 175, keep=["Cover C Chippendale Variant"],
+                          suffix=" (2)")
+        self.assertLess(len(self.FOLDER) + 1 + len(name), 175)
+        self.assertTrue(name.endswith(" (Cover C Chippendale Variant) (2).cbz"), name)
+
+    def test_a_folder_too_long_for_any_name_gives_the_template_name(self):
+        # the caller holds it: there's no name short enough to be worth filing
+        self.assertEqual(naming.fit(DEFAULT_TEMPLATE, self.V, ".cbz", "Q:\\" + "f" * 230, 240),
+                         render(DEFAULT_TEMPLATE, self.V, ".cbz"))
+
+
 if __name__ == "__main__":
     unittest.main()

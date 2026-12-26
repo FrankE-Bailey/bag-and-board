@@ -463,13 +463,25 @@ class Filer:
         series, number = trades.file_series(info, tvol or info.get("trade_volume"))
         values = dict(series=series, number=number, year=info["year"], cover_date=info["cover_date"],
                       tags=d["tags"], group=d["grp"], height=chk.height, source=source, size=size)
-        new_name = naming.render(self.template(), values, os.path.splitext(path)[1])  # a sniffed .cbr stays .cbr
+        ext = os.path.splitext(path)[1]  # a sniffed .cbr stays .cbr
         folder = self._series_folder(info)
         if action == "variant":
             folder = os.path.join(folder, VARIANTS)
+        # too long a path drops the release tags (a variant keeps its label), then shortens the series
+        labels = [d["variant"]] if d["variant"] else []
+        new_name = naming.fit(self.template(), values, ext, folder, MAX_PATH, labels)
         target = os.path.join(folder, new_name)
         if len(target) >= MAX_PATH:
             raise FilingError("%s: path too long (%d characters): %s" % (name, len(target), target))
+        if action == "variant" and new_name != naming.render(self.template(), values, ext):
+            # a shortened name can meet another variant that lost different tags: number it, never overwrite
+            n = 2
+            while os.path.isfile(target) and not filecmp.cmp(path, target, shallow=False):
+                new_name = naming.fit(self.template(), values, ext, folder, MAX_PATH, labels, suffix=" (%d)" % n)
+                target = os.path.join(folder, new_name)
+                if len(target) >= MAX_PATH:
+                    raise FilingError("%s: path too long (%d characters): %s" % (name, len(target), target))
+                n += 1
         if os.path.exists(target):
             if os.path.isfile(target) and filecmp.cmp(path, target, shallow=False):
                 if keep:
@@ -531,7 +543,9 @@ class Filer:
         values = dict(series=series, number=number, year=info["year"], cover_date=info["cover_date"],
                       tags=row.get("tags") or [], group=row.get("grp"), height=row.get("height"), source="",
                       size=row.get("size"))
-        return naming.render(self.template(), values, os.path.splitext(row["path"])[1])
+        # fitted to its folder as filing fits it, so a name shortened at filing isn't offered back at full length
+        return naming.fit(self.template(), values, os.path.splitext(row["path"])[1], os.path.dirname(row["path"]),
+                          MAX_PATH)
 
     def rename_preview(self, comic_id=None) -> list:
         """Matched files that aren't variants and whose template name differs: {key, path, new_name}. Files stay in

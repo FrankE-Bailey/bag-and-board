@@ -97,3 +97,32 @@ def series_folder(root: str, publisher, name: str, start_year) -> str:
     if start_year and str(start_year).strip().isdigit():
         parts.append("V%s" % str(start_year).strip())
     return os.path.join(*parts)
+
+
+MIN_SERIES = 12  # a series shortened for a long path keeps at least this many characters
+
+
+def fit(template: str, values: dict, ext: str, folder: str, limit: int, keep=(), suffix: str = "") -> str:
+    """The template's name for these values, short enough that folder\\name stays under limit characters.
+
+    A name that is too long first drops its tags and group, all but the tags in keep (a variant's label); then the
+    series is cut, never below MIN_SERIES characters. suffix (" (2)") goes before the extension and counts. When no
+    name fits, the template's own name comes back and the caller holds the file."""
+    room = limit - 1 - len(os.path.join(folder, ""))
+
+    def name(vals):
+        return render(template + suffix, vals, ext)
+
+    full = name(values)
+    if len(full) <= room:
+        return full
+    short = dict(values, tags=[t for t in values.get("tags") or [] if t in keep], group=None)
+    out = name(short)
+    series = str(values.get("series") or "")
+    while len(out) > room:
+        cut = len(series) - (len(out) - room)
+        if cut < MIN_SERIES:
+            return full
+        series = series[:cut].rstrip(" -.")
+        out = name(dict(short, series=series))
+    return out
