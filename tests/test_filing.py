@@ -204,6 +204,12 @@ class TestConfirm(unittest.TestCase):
         self.assertIn("Detective Comics", filing.confirm(name, {"Series": "Detective Comics", "Number": "402"}, BATMAN))
         self.assertIsNone(filing.confirm(name, {"Series": "Batman", "Number": "402.0"}, BATMAN))
 
+    def test_comicinfo_series_with_its_years(self):
+        name = "Batman 402 (1986).cbz"
+        for series in ("Batman (1986-)", "Batman (1986)", "Batman (1940-2011)", "Batman (1986 - )"):
+            self.assertIsNone(filing.confirm(name, {"Series": series, "Number": "402"}, BATMAN), series)
+        self.assertIn("Detective Comics", filing.confirm(name, {"Series": "Detective Comics (1937-)"}, BATMAN))
+
 
 class TestDecide(unittest.TestCase):
     D, S, U = Checked(3056, "digital", None), Checked(1450, "scan", None), Checked(None, "unknown", None)

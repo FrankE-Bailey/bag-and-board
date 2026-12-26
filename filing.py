@@ -221,6 +221,9 @@ def check(path: str, measure=library.page_height, unrar=library.UNRAR, run=subpr
     return Checked(height, kind, info)
 
 
+_SERIES_YEARS = re.compile(r"\s*\(\s*\d{4}\s*(?:-\s*(?:\d{4})?\s*)?\)\s*$")
+
+
 def confirm(name: str, info, issue: dict):
     """None when the file is the issue, else why not. The matcher's hard rules (series, number, year, volume)
     judge the name; ComicInfo.xml, when there is one, must agree on the number and the series."""
@@ -233,7 +236,8 @@ def confirm(name: str, info, issue: dict):
         number = re.sub(r"\(?\s*of\s+\d+\s*\)?\s*$", "", info.get("Number") or "", flags=re.I).strip()  # "01 (of 04)"
         if number and matcher.normalise_issue(number) != matcher.normalise_issue(issue["number"]):
             return "ComicInfo.xml says #%s" % info["Number"]
-        if info.get("Series") and matcher.normalise_series(info["Series"]) != matcher.normalise_series(issue["series"]):
+        series = _SERIES_YEARS.sub("", info.get("Series") or "")  # "Batman (1986-)": the series' years, not its name
+        if series and matcher.normalise_series(series) != matcher.normalise_series(issue["series"]):
             return "ComicInfo.xml says the series is %s, not %s" % (info["Series"], issue["series"])
     return None
 
