@@ -147,7 +147,7 @@ dialog.lightbox[open]{display:grid;grid-template-columns:64px 1fr 64px;align-ite
 .lbp-rows dd{margin:0;min-width:0;overflow-wrap:anywhere}
 .lbp-text{margin:0 0 8px;white-space:pre-line}
 .lbp-cv>a{display:inline-block;margin-top:16px}
-.lb-toggle{position:absolute;top:12px;right:56px;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.18);color:#e6e9ef;border-radius:6px;padding:4px 10px;font-size:13px}
+.lb-toggle{position:absolute;z-index:2;top:12px;right:84px;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.18);color:#e6e9ef;border-radius:6px;padding:4px 10px;font-size:13px}
 .lightbox.no-panel .lb-toggle{opacity:.7}
 @media (max-width:999px){
   dialog.lightbox[open]{grid-template-columns:40px 1fr 40px;align-items:start;overflow-y:auto}
@@ -162,7 +162,7 @@ dialog.lightbox[open]{display:grid;grid-template-columns:64px 1fr 64px;align-ite
 .lb-info .muted{color:#98a2b3}
 .lb-nav{font-size:40px;background:none;border:0;color:#e6e9ef;height:100%;padding:0}
 .lb-nav:hover{background:rgba(255,255,255,.06)}
-.lb-close{position:absolute;top:10px;right:14px;font-size:28px;background:none;border:0;color:#e6e9ef}
+.lb-close{position:absolute;z-index:2;top:10px;right:14px;font-size:28px;background:none;border:0;color:#e6e9ef}
 .head-main{display:flex;gap:12px;align-items:center;flex:1;flex-wrap:wrap}
 /* work pages */
 .work{max-height:calc(100vh - 170px);overflow:auto}
