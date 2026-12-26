@@ -942,6 +942,23 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
         def page_q():
             return max(1, page_no(q.get("page") or 1))
         try:
+            if path == "/api/read/bundle":  # a file holding several issues: the range it covers
+                key = q.get("key") if method == "GET" else b.get("key")
+                book = books.book(key)
+                if method == "GET":
+                    import bundles
+                    p = books.path(key)
+                    return {"key": key, "label": book["label"], "spec": cat_call("bundle_of", key),
+                            "suggest": bundles.suggest(os.path.basename(p), books.reader.pages(p))}
+                if method == "POST":
+                    if not isinstance(b.get("spec"), str):
+                        raise ApiError(400, "spec must be a range like 1-4")
+                    try:
+                        return cat_call("set_bundle", key, b["spec"])
+                    except ValueError as e:
+                        raise ApiError(400, str(e)) from None
+                    except KeyError:
+                        raise ApiError(404, "That file isn't matched to an issue") from None
             if method == "GET" and path == "/api/read/book":
                 return books.book(q.get("key"))
             if method == "GET" and path in ("/api/read/page", "/opds/page"):

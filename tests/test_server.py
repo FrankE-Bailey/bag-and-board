@@ -1346,6 +1346,18 @@ class TestReaderRoutes(unittest.TestCase):
         self.assertFalse(self.call("/api/read/series/A")[1]["reading"]["a1:0"]["finished"])
         self.assertEqual(self.call("/api/read/position", {"key": "k1", "page": 9})[0], 400)
 
+    def test_bundle(self):
+        self.start()
+        st, b = self.call("/api/read/bundle?key=k1")
+        self.assertEqual((st, b["spec"], b["suggest"], b["label"]), (200, None, None, "Series A #1"))
+        st, b = self.call("/api/read/bundle", {"key": "k1", "spec": "1-4"})
+        self.assertEqual((st, b["covers"]), (200, ["1", "2", "3", "4"]))
+        self.assertEqual(self.call("/api/read/bundle?key=k1")[1]["spec"], "1-4")
+        self.assertEqual(self.call("/api/read/bundle", {"key": "k1", "spec": "x"})[0], 400)
+        self.assertEqual(self.call("/api/read/bundle", {"key": "k1", "spec": "40-50"})[0], 400)
+        self.assertEqual(self.call("/api/read/bundle", {"key": "nope", "spec": "1-2"})[0], 404)
+        self.assertEqual(self.call("/api/read/bundle", {"key": "k1", "spec": ""})[1]["covers"], [])
+
     def test_opds(self):
         import xml.etree.ElementTree as ET
         from tests.test_library import jpeg
