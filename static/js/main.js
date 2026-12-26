@@ -14,8 +14,9 @@ const VIEWS = {
   settings: () => import("./views/settings.js"),
   explore: () => import("./views/explore.js"),
   releases: () => import("./views/releases.js"),
+  lists: () => import("./views/lists.js"),
 };
-const NAV = [["home", "Library"], ["releases", "Releases"], ["explore", "Explore"], ["wanted", "Wanted"], ["upgrade", "Upgrade"], ["dead-ends", "Dead ends"],
+const NAV = [["home", "Library"], ["releases", "Releases"], ["explore", "Explore"], ["lists", "Reading lists"], ["wanted", "Wanted"], ["upgrade", "Upgrade"], ["dead-ends", "Dead ends"],
              ["unmatched", "Import"], ["duplicates", "Duplicates"], ["variants", "Variants"],
              ["rename", "Rename files"], ["history", "Filing history"], ["settings", "Settings"]];
 

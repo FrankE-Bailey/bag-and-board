@@ -187,7 +187,7 @@ class Explore:
             return {"fetched": fetched[0]}
         return self.jobs.submit("stubs %s %s" % (kind, entity_id), self._guard(work), reuse=True)
 
-    def fetch_arc(self, arc_id: str) -> str:
+    def fetch_arc(self, arc_id: str, priority: str = "user") -> str:
         """Fetch a story arc's name and its issues in ComicVine's order (1 request). A job; its result is
         {"members": n}."""
         if not _ID.fullmatch(str(arc_id)):
@@ -196,7 +196,7 @@ class Explore:
 
         def work():
             try:
-                arc = self.cv.story_arc(arc_id, priority="user")
+                arc = self.cv.story_arc(arc_id, priority=priority)
                 self.cvdb.save_arc(arc, self.clock())
             except comicvine.ComicVineBusy:
                 raise
@@ -205,6 +205,49 @@ class Explore:
                 raise
             return {"members": len(arc.get("issue_ids") or [])}
         return self.jobs.submit("arc %s" % arc_id, self._guard(work))
+
+    def want_arc(self, arc_id: str, add_series, want) -> str:
+        """Want missing: every issue of the story arc that the library doesn't have becomes Wanted. A series the
+        arc needs that isn't in the catalogue is added first, its other issues Skipped (add_series(volume_id); one
+        already here is fine). Then each arc issue still skipped is wanted (want(comic_id, [(issue_id, annual)])
+        returns how many changed). Issues with no details yet can't be placed in a series and are counted. A job;
+        its result says what happened, with any series that couldn't be added."""
+        if not _ID.fullmatch(str(arc_id)):
+            raise ValueError("not a ComicVine id: %r" % (arc_id,))
+        aid = str(arc_id)
+
+        def work():
+            v = self.cvdb.arc_view(aid)
+            if v is None:
+                raise comicvine.ComicVineError("That story arc isn't known here yet: open it in Explore first")
+            need = {}
+            for m in v["members"]:
+                if m["group"] == "missing" and m["volume_id"]:
+                    need.setdefault(m["volume_id"], m["series"] or m["volume_id"])
+            have, added, failed = set(self.cat.comics_info()), [], []
+            for vid, name in need.items():
+                if vid in have:
+                    continue
+                try:
+                    add_series(vid)
+                    added.append(name)
+                except Exception as e:  # noqa: BLE001 - one series failing never stops the rest
+                    if getattr(e, "status", None) != 409:  # 409: it's here after all
+                        failed.append("%s: %s" % (name, self._redacted(e) if not hasattr(e, "status") else e))
+            per, no_details = {}, 0
+            for m in self.cvdb.arc_view(aid)["members"]:
+                if m["group"] == "skipped":
+                    per.setdefault(m["comic_id"], []).append((m["issue_id"], bool(m["annual"])))
+                elif m["group"] == "missing" and not m["volume_id"]:
+                    no_details += 1
+            wanted = 0
+            for cid, keys in per.items():
+                try:
+                    wanted += want(cid, keys)
+                except Exception as e:  # noqa: BLE001
+                    failed.append("%s: %s" % (self.cat.series_label(cid), self._redacted(e)))
+            return {"wanted": wanted, "added": added, "no_details": no_details, "failed": failed}
+        return self.jobs.submit("want arc %s" % aid, self._guard(work))
 
     def arc_view(self, arc_id: str):
         """What the arc page shows (cvdb's arc_view and whether it is stale), or None when the arc isn't known."""

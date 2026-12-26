@@ -1,7 +1,8 @@
 // Explore: look up comics by creator, character, team, story arc or first appearance, from the ComicVine data the app keeps,
 // sorted into what the library has, wants, skips, and doesn't have in the catalogue.
 import {pictureUrl} from "../images.js";
-import {el, api, agoEl} from "../core.js";
+import {el, api, agoEl, notice} from "../core.js";
+import {wantResult} from "../lists-model.js";
 import {href} from "../route.js";
 import {TABS, ROLE_CHIPS, statusLines, roleText, newViewState, setOpen, roleMatches, rolesNote, truncatedNote, countText, bySeries, missingBySeries, pressText, MORE_TEXT, stubLabel}
   from "../explore.js";
@@ -254,10 +255,24 @@ export function render(root, params) {
       stubsBtn.disabled = true;
       startJob("/api/explore/entity/arc/" + encodeURIComponent(id) + "/stubs", stubsLine, () => arcPage(true));
     }}) : null;
+    const wantLine = el("span", {class: "muted small"});
+    const lacking = (counts.skipped || 0) + (counts.missing || 0);
+    const wantBtn = el("button", {type: "button", class: "small", text: "Want missing", disabled: !lacking,
+      title: "Every issue of the arc you don't have becomes Wanted; a series it needs is added (its other issues Skipped)",
+      onclick: () => {
+        wantBtn.disabled = true;
+        startJob("/api/explore/arc/" + encodeURIComponent(id) + "/want", wantLine, (j) => { notice(wantResult(j.result)); arcPage(true); });
+      }});
+    const keepBtn = el("button", {type: "button", class: "small", text: "Keep as a reading list", onclick: async () => {
+      keepBtn.disabled = true;
+      try { location.hash = href("lists", {id: String((await api("/api/explore/arc/" + encodeURIComponent(id) + "/keep", {})).list_id)}); }
+      catch (e) { keepBtn.disabled = false; notice(e.message); }
+    }});
     put(header(a, "Story arc " + id),
       el("div", {class: "muted small"}, a.issue_count != null ? "ComicVine lists " + plural(a.issue_count, "issue") : "Not fetched from ComicVine yet",
         a.fetched_at ? " · fetched " : null, a.fetched_at ? agoEl(a.fetched_at) : null, " · ", refreshBtn),
       line,
+      el("div", {class: "acts-inline"}, wantBtn, keepBtn, wantLine),
       stubsBtn ? el("div", {class: "acts-inline"}, stubsBtn, stubsLine) : null,
       el("div", {class: "muted small", text: v.order === "comicvine" ? "ComicVine order" : "Ordered by cover date (not fetched from ComicVine yet)"}),
       el("div", {class: "muted small", text: ["have", "wanted", "skipped", "missing"].filter((g) => counts[g]).map((g) => GROUP_NAMES[g] + " " + counts[g]).join(" · ")}),

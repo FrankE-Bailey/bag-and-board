@@ -255,22 +255,34 @@ class CvStore:
         known, rows = self._read(q)
         if not known:
             return None
+        return {"arc": arc, "members": self._members(rows, fetched), "order": "comicvine" if fetched else "cover date"}
+
+    def list_members(self, source: str, params: tuple) -> list:
+        """The issues source (a select giving issue_id and position) lists, sorted against the catalogue the way an
+        arc's are, in position order: a reading list's items."""
+        return self._members(self._read(lambda c: self._member_rows(c, source, params)), True)
+
+    def _members(self, rows, by_position: bool) -> list:
+        """_member_rows as members (have, wanted, skipped or missing), by position or else by cover date. A missing
+        issue carries its series' ComicVine id when its stub knows it, so it can be added."""
         best, missing = self._sort_rows(rows)
         members = []
         for _, group, r in best.values():
             members.append({"issue_id": r["issue_id"], "position": r["position"], "group": group,
-                            "comic_id": r["comic_id"], "series": r["series"], "number": r["number"],
-                            "cover_date": r["issue_date"], "_n": r["int_number"]})
+                            "comic_id": r["comic_id"], "annual": r["annual"], "series": r["series"],
+                            "number": r["number"], "cover_date": r["issue_date"], "volume_id": r["comic_id"],
+                            "_n": r["int_number"]})
         for iid, (st, position) in missing.items():
             st = st or {}
             members.append({"issue_id": iid, "position": position, "group": "missing", "comic_id": None,
-                            "series": st.get("volume_name"), "number": st.get("number"),
-                            "cover_date": st.get("cover_date"), "_n": st.get("int_number")})
-        members.sort(key=lambda m: ((m["position"] if fetched else 0) or 0, m["cover_date"] is None,
+                            "annual": False, "series": st.get("volume_name"), "number": st.get("number"),
+                            "cover_date": st.get("cover_date"), "volume_id": st.get("volume_id"),
+                            "_n": st.get("int_number")})
+        members.sort(key=lambda m: ((m["position"] if by_position else 0) or 0, m["cover_date"] is None,
                                     m["cover_date"] or "", m["_n"] or 0, len(m["issue_id"]), m["issue_id"]))
         for m in members:
             del m["_n"]
-        return {"arc": arc, "members": members, "order": "comicvine" if fetched else "cover date"}
+        return members
 
     def firsts(self, kind: str = None) -> list:
         """The entities whose first appearance is an issue the catalogue holds (one an arc or entity names but the

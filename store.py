@@ -150,6 +150,14 @@ MIGRATIONS = [
     create table import_guesses (key text primary key, folder text not null, fingerprint text not null,
                                  state text not null, json text, checked_at real not null, error text);
     """,
+    # 17: reading lists — hand-made ordered lists of ComicVine issue ids, and kept story arcs (a list with an arc_id
+    # whose issues are the arc's own, in ComicVine's order).
+    """
+    create table lists (list_id integer primary key, name text not null, arc_id text unique,
+                        created_at real not null);
+    create table list_items (list_id integer not null references lists (list_id) on delete cascade,
+                             position integer not null, issue_id text not null, primary key (list_id, issue_id));
+    """,
 ]
 
 

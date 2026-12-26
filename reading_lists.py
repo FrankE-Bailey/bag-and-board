@@ -1,0 +1,225 @@
+"""Reading lists: hand-made ordered lists of catalogue issues, and kept story arcs.
+
+A hand list holds ComicVine issue ids in the order Frank puts them. A kept arc is a list with an arc_id: its issues
+are the arc's own (cvdb.arc_view), in ComicVine's reading order, so it isn't edited by hand. Each item is sorted
+against the catalogue the way Explore sorts an arc (have, wanted, skipped, not in catalogue)."""
+import re
+import time
+
+import store
+
+_ID = re.compile(r"[0-9]{1,12}")
+_ISSUE = re.compile(r"[0-9A-Za-z_-]{1,40}")  # catalogue issue ids are ComicVine's, checked against the catalogue
+ARC_REFRESH = 30 * 86400  # a kept arc is fetched again once its copy is this old
+NAME_MAX = 100
+
+
+class ListError(Exception):
+    def __init__(self, status: int, message: str):
+        super().__init__(message)
+        self.status = status
+
+
+class ReadingLists:
+    def __init__(self, db_path: str, cvdb, clock=time.time):
+        self.db_path, self.cvdb, self.clock = db_path, cvdb, clock
+
+    def _read(self, fn):
+        c = store.open_db(self.db_path)
+        try:
+            return fn(c)
+        finally:
+            c.close()
+
+    def _write(self, fn):
+        c = store.open_db(self.db_path)
+        try:
+            with c:
+                return fn(c)
+        finally:
+            c.close()
+
+    # ---------- reading ----------
+
+    def _row(self, c, list_id):
+        r = c.execute("select list_id, name, arc_id, created_at from lists where list_id = ?", (list_id,)).fetchone()
+        if r is None:
+            raise ListError(404, "No such reading list")
+        return {"list_id": r[0], "name": r[1], "arc_id": r[2], "created_at": r[3]}
+
+    def _items(self, row) -> list:
+        if row["arc_id"]:
+            v = self.cvdb.arc_view(row["arc_id"])
+            return v["members"] if v else []
+        return self.cvdb.list_members("select issue_id, position from list_items where list_id = ?",
+                                      (row["list_id"],))
+
+    def view(self, list_id) -> dict:
+        row = self._read(lambda c: self._row(c, _list_id(list_id)))
+        return {"list": row, "items": self._items(row)}
+
+    def lists(self) -> list:
+        """Every list, by name: its size and how many of its issues the library has."""
+        rows = self._read(lambda c: [{"list_id": r[0], "name": r[1], "arc_id": r[2], "created_at": r[3]} for r in
+                                     c.execute("select list_id, name, arc_id, created_at from lists "
+                                               "order by lower(name), list_id")])
+        for r in rows:
+            items = self._items(r)
+            r["count"] = len(items)
+            r["have"] = sum(1 for i in items if i["group"] == "have")
+        return rows
+
+    def holding(self, issue_id) -> list:
+        """The hand lists an issue is on."""
+        return self._read(lambda c: [{"list_id": r[0], "name": r[1]} for r in c.execute(
+            "select l.list_id, l.name from lists l join list_items i on i.list_id = l.list_id "
+            "where i.issue_id = ? order by lower(l.name)", (str(issue_id),))])
+
+    def next_after(self, issue_id) -> list:
+        """For each list the issue is on (hand lists and kept arcs), the next issue after it that the library has:
+        the reader's "next in list"."""
+        iid = str(issue_id)
+        rows = self._read(lambda c: [{"list_id": r[0], "name": r[1], "arc_id": r[2]} for r in c.execute(
+            "select list_id, name, arc_id from lists where list_id in (select list_id from list_items where issue_id = ?)"
+            " or arc_id in (select arc_id from cv_arc_issue where issue_id = ?) order by lower(name)", (iid, iid))])
+        out = []
+        for r in rows:
+            items = self._items(r)
+            at = next((n for n, i in enumerate(items) if i["issue_id"] == iid), None)
+            if at is None:
+                continue
+            nxt = next((i for i in items[at + 1:] if i["group"] == "have"), None)
+            if nxt is not None:
+                out.append({"list_id": r["list_id"], "name": r["name"], "next": nxt})
+        return out
+
+    def stale_arcs(self) -> list:
+        """Kept arcs whose ComicVine copy is over a month old (or never fetched): the monthly refresh's work."""
+        cut = self.clock() - ARC_REFRESH
+        return self._read(lambda c: [r[0] for r in c.execute(
+            "select l.arc_id from lists l left join cv_entity e on e.kind = 'arc' and e.entity_id = l.arc_id "
+            "where l.arc_id is not null and coalesce(e.fetched_at, 0) < ? order by l.arc_id", (cut,))])
+
+    # ---------- changing ----------
+
+    def create(self, name) -> int:
+        name = _name(name)
+        return self._write(lambda c: c.execute("insert into lists (name, created_at) values (?, ?)",
+                                               (name, self.clock())).lastrowid)
+
+    def rename(self, list_id, name) -> None:
+        name, lid = _name(name), _list_id(list_id)
+        self._write(lambda c: (self._row(c, lid), c.execute("update lists set name = ? where list_id = ?",
+                                                             (name, lid))))
+
+    def delete(self, list_id) -> None:
+        lid = _list_id(list_id)
+
+        def w(c):
+            self._row(c, lid)
+            c.execute("delete from list_items where list_id = ?", (lid,))
+            c.execute("delete from lists where list_id = ?", (lid,))
+        self._write(w)
+
+    def keep_arc(self, arc_id) -> int:
+        """Keep a story arc as a reading list (once). It must be known here: open it in Explore first."""
+        aid = str(arc_id)
+        if not _ID.fullmatch(aid):
+            raise ListError(400, "Not a ComicVine id")
+        v = self.cvdb.arc_view(aid)
+        if v is None:
+            raise ListError(404, "That story arc isn't known here yet")
+        name = ((v["arc"] or {}).get("name") or "Story arc %s" % aid)[:NAME_MAX]
+
+        def w(c):
+            r = c.execute("select list_id from lists where arc_id = ?", (aid,)).fetchone()
+            if r:
+                return r[0]
+            return c.execute("insert into lists (name, arc_id, created_at) values (?, ?, ?)",
+                             (name, aid, self.clock())).lastrowid
+        return self._write(w)
+
+    def _hand(self, c, list_id):
+        row = self._row(c, list_id)
+        if row["arc_id"]:
+            raise ListError(400, "A story arc's list follows ComicVine's order and can't be changed by hand")
+        return row
+
+    def add(self, list_id, issue_ids) -> int:
+        """Add catalogue issues at the end, in the order given; one already on the list stays where it is. How
+        many were added."""
+        lid = _list_id(list_id)
+        if not isinstance(issue_ids, list) or not issue_ids:
+            raise ListError(400, "Expected a list of issue ids")
+        ids = list(dict.fromkeys(str(i) for i in issue_ids))
+        if any(not _ISSUE.fullmatch(i) for i in ids):
+            raise ListError(400, "Not an issue id")
+
+        def w(c):
+            self._hand(c, lid)
+            known = {r[0] for r in c.execute("select distinct issue_id from issues where issue_id in (%s)"
+                                             % ",".join("?" * len(ids)), ids)}
+            if len(known) != len(ids):
+                raise ListError(400, "Only issues in the catalogue can go on a list")
+            end = c.execute("select coalesce(max(position), -1) from list_items where list_id = ?", (lid,)).fetchone()[0]
+            added = 0
+            for i in ids:
+                cur = c.execute("insert or ignore into list_items (list_id, position, issue_id) values (?, ?, ?)",
+                                (lid, end + 1 + added, i))
+                added += cur.rowcount
+            return added
+        return self._write(w)
+
+    def remove(self, list_id, issue_id) -> None:
+        lid = _list_id(list_id)
+
+        def w(c):
+            self._hand(c, lid)
+            if not c.execute("delete from list_items where list_id = ? and issue_id = ?", (lid, str(issue_id))).rowcount:
+                raise ListError(400, "That issue isn't on the list")
+            _renumber(c, lid, [r[0] for r in c.execute(
+                "select issue_id from list_items where list_id = ? order by position", (lid,))])
+        self._write(w)
+
+    def move(self, list_id, issue_id, to) -> None:
+        """Move an issue to index to (0 is first; past the end is last)."""
+        lid, iid = _list_id(list_id), str(issue_id)
+        if not isinstance(to, int) or isinstance(to, bool) or to < 0:
+            raise ListError(400, "to must be a position from 0")
+
+        def w(c):
+            self._hand(c, lid)
+            order = [r[0] for r in c.execute("select issue_id from list_items where list_id = ? order by position",
+                                             (lid,))]
+            if iid not in order:
+                raise ListError(400, "That issue isn't on the list")
+            order.remove(iid)
+            order.insert(min(to, len(order)), iid)
+            _renumber(c, lid, order)
+        self._write(w)
+
+
+def _renumber(c, lid, order):
+    # two steps, so no position is ever held twice mid-way
+    c.execute("update list_items set position = -1 - position where list_id = ?", (lid,))
+    c.executemany("update list_items set position = ? where list_id = ? and issue_id = ?",
+                  [(n, lid, i) for n, i in enumerate(order)])
+
+
+def _name(name) -> str:
+    if not isinstance(name, str) or not name.strip():
+        raise ListError(400, "Give the list a name")
+    name = " ".join(name.split())
+    if len(name) > NAME_MAX:
+        raise ListError(400, "A list's name is up to %d characters" % NAME_MAX)
+    return name
+
+
+def _list_id(v) -> int:
+    try:
+        n = int(v)
+    except (TypeError, ValueError):
+        raise ListError(404, "No such reading list") from None
+    if isinstance(v, bool) or n < 1:
+        raise ListError(404, "No such reading list")
+    return n

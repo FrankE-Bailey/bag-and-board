@@ -271,3 +271,17 @@ button.danger:hover:not(:disabled){background:#e5534b;color:#fff}
 
 /* Notifications */
 .notify-fields { display: flex; flex-wrap: wrap; gap: .5em 1em; margin: .4em 0; }
+
+/* Reading lists */
+.rl { display: grid; grid-template-columns: minmax(200px, 280px) 1fr; gap: 1.2em; align-items: start; }
+@media (max-width: 760px) { .rl { grid-template-columns: 1fr; } }
+.rl-lists { list-style: none; padding: 0; margin: .6em 0 0; }
+.rl-lists li { padding: .35em .5em; border-radius: 6px; }
+.rl-lists li.on { background: var(--sel); }
+.rl-main h2 { margin: 0 0 .2em; }
+.rl-items .rl-move { margin-left: .6em; white-space: nowrap; }
+.rl-items .rl-move button { padding: 0 .45em; }
+.rl-menu { position: absolute; z-index: 50; display: flex; flex-direction: column; min-width: 180px; padding: .3em;
+  background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 20px #0004; }
+.rl-menu button { text-align: left; border: 0; background: none; color: inherit; padding: .35em .6em; }
+.rl-menu button:hover, .rl-menu button:focus { background: var(--sel); }

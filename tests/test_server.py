@@ -269,7 +269,7 @@ SOURCES = {"easynews": {"enabled": True, "user": "frank", "password": "PW-easy-1
 class TestServer(unittest.TestCase):
     def start(self, airdc_status="ok", library=None, refresh=None, cv=None, covers=False, sources=False, filer=None,
               journal=None, editing=False, backup=None, details=None, explore=None, vpass=None, releases=None,
-              importer=None, remover=None, allowed_hosts=None, mylar=None, notifier=None):
+              importer=None, remover=None, allowed_hosts=None, mylar=None, notifier=None, lists=None):
         self.tmp = tempfile.TemporaryDirectory()
         db = os.path.join(self.tmp.name, "fixture.db")
         make_fixture_db(db)
@@ -300,7 +300,8 @@ class TestServer(unittest.TestCase):
                                       importer=importer(self) if importer else None,
                                       remover=remover(self) if remover else None, allowed_hosts=allowed_hosts,
                                       mylar=mylar(self) if mylar else None,
-                                      notifier=notifier(self) if notifier else None)
+                                      notifier=notifier(self) if notifier else None,
+                                      lists=lists(self) if lists else None)
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
         self.base = "http://127.0.0.1:%d" % self.srv.server_address[1]
         self.bodies = []
@@ -1490,6 +1491,35 @@ class TestExploreRoutes(unittest.TestCase):
         self.assertEqual(self.call("/api/explore/arc/55")[1]["members"][1]["series"], "Vol 9002")
         self.assertEqual(self.call("/api/explore/firsts")[1], {"firsts": []})
         self.assertEqual(self.call("/api/explore/firsts?kind=person")[1], {"firsts": []})
+
+    def test_reading_list_routes(self):
+        from reading_lists import ReadingLists
+        self.start_server(cv=FakeExploreCV(), editing=True, explore=lambda t: explore_mod.Explore(
+            t.cat, FakeExploreCV(), cvdb.CvStore(t.cat.path), FakeFetcher(), explore_mod.Jobs(inline=True)),
+            lists=lambda t: ReadingLists(t.cat.path, cvdb.CvStore(t.cat.path)))
+        st, b = self.call("/api/lists", {"name": " Mine "})
+        self.assertEqual(st, 200)
+        lid = b["list_id"]
+        self.assertEqual(self.call("/api/lists/%d/items" % lid, {"issue_ids": ["a2"]}), (200, {"added": 1}))
+        self.assertEqual([(l["name"], l["count"]) for l in self.call("/api/lists")[1]["lists"]], [("Mine", 1)])
+        v = self.call("/api/lists/%d" % lid)[1]
+        self.assertEqual([(i["issue_id"], i["group"]) for i in v["items"]], [("a2", "wanted")])
+        self.assertEqual(self.call("/api/lists/holding/a2")[1], {"lists": [{"list_id": lid, "name": "Mine"}]})
+        self.assertEqual(self.call("/api/lists/%d" % lid, {"name": "Ours"})[1]["list"]["name"], "Ours")
+        self.assertEqual(self.call("/api/lists", {"name": ""}), (400, {"error": "Give the list a name"}))
+        self.assertEqual(self.call("/api/lists/999")[0], 404)
+        self.assertEqual(self.call("/api/lists/%d/move" % lid, {"issue_id": "a2", "to": "x"})[0], 400)
+        self.assertEqual(self.call("/api/lists/%d/remove" % lid, {"issue_id": "a2"})[0], 200)
+        self.assertEqual(self.call("/api/lists/%d/delete" % lid, {})[0], 200)
+        self.assertEqual(self.call("/api/lists")[1], {"lists": []})
+        # a story arc: kept as a list, and Want missing
+        self.call("/api/explore/arc/55/fetch", {})
+        lid = self.call("/api/explore/arc/55/keep", {})[1]["list_id"]
+        self.assertEqual([i["issue_id"] for i in self.call("/api/lists/%d" % lid)[1]["items"]], ["a2", "9002"])
+        jid = self.call("/api/explore/arc/55/want", {})[1]["job"]
+        self.assertEqual(self.call("/api/jobs/" + jid)[1]["result"],
+                         {"wanted": 0, "added": [], "no_details": 1, "failed": []})
+        self.assertEqual(self.call("/api/explore/arc/abc/keep", {})[0], 400)
 
     def test_series_strip_route(self):
         self.start()

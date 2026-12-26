@@ -100,7 +100,8 @@ class ApiError(Exception):
 def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed=None, library=None,
                 catalogue=None, refresh=None, covers=None, cv=None, open_file=None, sources=None,
                 filer=None, journal=None, editor=None, backup=None, details=None, explore=None, vpass=None,
-                releases=None, importer=None, remover=None, allowed_hosts=None, mylar=None, notifier=None):
+                releases=None, importer=None, remover=None, allowed_hosts=None, mylar=None, notifier=None,
+                lists=None):
     feed = feed or activity.FEED
     run_id = secrets.token_hex(4)  # changes on every start, so an open page can tell the finder restarted
     health_cache = {"t": 0.0, "v": None}
@@ -633,6 +634,29 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                 post_dict()
                 need_key()
                 return {"job": (explore.fetch_entity if action == "/fetch" else explore.fetch_stubs)(kind, entity_id)}
+        m = re.fullmatch(r"/api/explore/arc/([^/]+)/(keep|want)", path)
+        if m and method == "POST":
+            if not re.fullmatch(r"[0-9]{1,12}", m.group(1)):
+                raise ApiError(400, "Not a ComicVine id")
+            post_dict()
+            if m.group(2) == "keep":
+                if lists is None:
+                    raise ApiError(503, "Reading lists aren't set up")
+                from reading_lists import ListError
+                try:
+                    return {"list_id": lists.keep_arc(m.group(1))}
+                except ListError as e:
+                    raise ApiError(e.status, str(e))
+            if editor is None:
+                raise ApiError(503, "Editing isn't set up")
+
+            def add_series(vid):
+                out = trades.add_from_cv(cv, catalogue, roots(), vid, None, feed, issue_status="Skipped")
+                if library is not None:
+                    library.wake()
+                return out
+            return {"job": explore.want_arc(m.group(1), add_series,
+                                            lambda cid, keys: editor.set_issues(cid, keys, "Wanted")["changed"])}
         m = re.fullmatch(r"/api/explore/arc/([^/]+)(/fetch)?", path)
         if m:
             if not re.fullmatch(r"[0-9]{1,12}", m.group(1)):
@@ -811,7 +835,55 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                 raise ApiError(400, str(e))
         return None
 
+    def route_lists(method, path, q, body):
+        """Reading lists: hand-made lists of catalogue issues, and kept story arcs."""
+        from reading_lists import ListError
+        if not path.startswith("/api/lists"):
+            return None
+        if lists is None:
+            raise ApiError(503, "Reading lists aren't set up")
+        b = body if isinstance(body, dict) else {}
+        try:
+            if path == "/api/lists":
+                if method == "GET":
+                    return {"lists": lists.lists()}
+                if method == "POST":
+                    lid = lists.create(b.get("name"))
+                    feed.add("catalogue", "New reading list: %s" % lists.view(lid)["list"]["name"])
+                    return {"list_id": lid}
+            m = re.fullmatch(r"/api/lists/(holding|next)/([0-9A-Za-z_-]{1,40})", path)
+            if m and method == "GET":
+                return {"lists": lists.holding(m.group(2))} if m.group(1) == "holding" else \
+                    {"next": lists.next_after(m.group(2))}
+            m = re.fullmatch(r"/api/lists/([0-9]{1,9})(/items|/remove|/move|/delete)?", path)
+            if m:
+                lid, action = int(m.group(1)), m.group(2)
+                if method == "GET" and not action:
+                    return lists.view(lid)
+                if method != "POST":
+                    return None
+                if not action:
+                    lists.rename(lid, b.get("name"))
+                    return lists.view(lid)
+                if action == "/items":
+                    return {"added": lists.add(lid, b.get("issue_ids"))}
+                if action == "/remove":
+                    lists.remove(lid, b.get("issue_id"))
+                elif action == "/move":
+                    lists.move(lid, b.get("issue_id"), b.get("to"))
+                else:
+                    name = lists.view(lid)["list"]["name"]
+                    lists.delete(lid)
+                    feed.add("catalogue", "Deleted the reading list %s" % name)
+                return {"ok": True}
+        except ListError as e:
+            raise ApiError(e.status, str(e))
+        return None
+
     def route(method, path, q, body):
+        out = route_lists(method, path, q, body)
+        if out is not None:
+            return out
         out = route_notify(method, path, body)
         if out is not None:
             return out
@@ -1081,6 +1153,20 @@ def setup_logging(folder=os.path.join(HERE, "logs")):
     logging.getLogger("mylar-airdcpp").info("Bag & Board starting (log folder %s)", folder)
 
 
+def start_arc_refresh(lists, exp, cv, every: float = 6 * 3600):
+    """Kept story arcs are fetched again once a month, on ComicVine's background budget (1 request each)."""
+    def loop():
+        while True:
+            time.sleep(every)
+            try:
+                if comicvine.ready(cv):
+                    for aid in lists.stale_arcs():
+                        exp.fetch_arc(aid, priority="bulk")
+            except Exception:  # noqa: BLE001 - the next round tries again
+                logging.getLogger("mylar-airdcpp").exception("story arc refresh failed")
+    threading.Thread(target=loop, daemon=True, name="arc-refresh").start()
+
+
 def build_explore(cat, cv, details, db_path):
     """Explore and the volume pass over one database: (explore, vpass). The pass's loop runs but stays off until Start
     is pressed on the Explore page. Used by main() and the dev server."""
@@ -1152,6 +1238,9 @@ def main():
     backup.start()
     details.start_background()
     exp, vpass = build_explore(cat, cv, details, cfg.app_db)
+    from reading_lists import ReadingLists
+    lists = ReadingLists(cfg.app_db, exp.cvdb)
+    start_arc_refresh(lists, exp, cv)
     import releases as releases_mod
     rel = releases_mod.Releases(cat, cv, activity.FEED, cfg.annuals_on)
     rel.start()
@@ -1184,7 +1273,7 @@ def main():
                       details=details, explore=exp, vpass=vpass, releases=rel, importer=imp,
                       remover=SeriesRemover(cat, lib, journal, lib.roots_now, downloading, activity.FEED),
                       mylar=MylarImport(cat, journal, sources=srcs, library=lib, cv=cv, feed=activity.FEED),
-                      notifier=notifier,
+                      notifier=notifier, lists=lists,
                       **({"host": "0.0.0.0", "allowed_hosts": network_names()} if cfg.listen_network else {}))
     log.info("Serving on http://localhost:%d", cfg.port)
     if cfg.listen_network:

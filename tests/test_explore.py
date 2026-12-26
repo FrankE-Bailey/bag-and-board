@@ -6,6 +6,7 @@ import unittest
 import comicvine
 import cvdb
 import explore
+import trades
 import store
 from catalogue import Catalogue
 
@@ -577,6 +578,58 @@ class TestExplore(ExploreCase):
 def arc_detail(ids, name="Invincible War", count=None):
     return {"name": name, "deck": "A war.", "publisher": "Image", "issue_count": len(ids) if count is None else count,
             "issue_ids": list(ids)}
+
+
+class TestWantArc(ExploreCase):
+    """Want missing: the arc's issues the library lacks become Wanted, adding their series (issues Skipped) first."""
+
+    def setUp(self):
+        super().setUp()
+        self.added, self.wants = [], []
+        self.issue("a1", "A", "Downloaded", location="A 1.cbz", number="1", series="Alpha")
+        self.issue("a2", "A", "Skipped", number="2", series="Alpha")
+        self.issue("a3", "A", "Skipped", number="3", series="Alpha")  # not in the arc: stays Skipped
+        self.db.save_arc(dict(arc_detail(["a1", "b1", "a2", "c9", "zz"]), arc_id="55"), self.now)
+        self.db.save_stubs([{"issue_id": "b1", "volume_id": "77", "volume_name": "Beta", "number": "1",
+                             "int_number": 1},
+                            {"issue_id": "c9", "volume_id": "88", "volume_name": "Gamma", "number": "9",
+                             "int_number": 9}], self.now)  # zz has no details yet
+
+    def add_series(self, vid):
+        self.added.append(vid)
+        if vid == "88":
+            raise trades.AddError(503, "ComicVine is busy until 10:15")
+        self.issue("b1", vid, "Skipped", number="1", series="Beta")
+        self.issue("b2", vid, "Skipped", number="2", series="Beta")
+
+    def want(self, comic_id, keys):
+        self.wants.append((comic_id, sorted(keys)))
+        return len(self.cat.set_issue_status(comic_id, keys, "Wanted"))
+
+    def status(self, iid):
+        return self.sql("select status from issues where issue_id = ?", iid)[0][0]
+
+    def test_wants_the_arc_and_adds_its_series(self):
+        job = self.jobs.get(self.ex.want_arc("55", self.add_series, self.want))
+        self.assertEqual(job["state"], "done")
+        self.assertEqual(job["result"], {"wanted": 2, "added": ["Beta"], "no_details": 1,
+                                         "failed": ["Gamma: ComicVine is busy until 10:15"]})
+        self.assertEqual(self.added, ["77", "88"])
+        self.assertEqual([self.status(i) for i in ("a2", "a3", "b1", "b2")], ["Wanted", "Skipped", "Wanted", "Skipped"])
+        self.assertEqual(self.wants, [("77", [("b1", False)]), ("A", [("a2", False)])])  # in arc order
+
+    def test_a_series_already_here_isnt_added_again(self):
+        self.issue("b1", "77", "Skipped", number="1", series="Beta")
+        self.jobs.get(self.ex.want_arc("55", self.add_series, self.want))
+        self.assertEqual(self.added, ["88"])
+        self.assertEqual(self.status("b1"), "Wanted")
+
+    def test_bad_or_unknown_arc(self):
+        with self.assertRaises(ValueError):
+            self.ex.want_arc("x", self.add_series, self.want)
+        job = self.jobs.get(self.ex.want_arc("66", self.add_series, self.want))
+        self.assertEqual(job["state"], "failed")
+        self.assertIn("isn't known here", job["message"])
 
 
 class TestFillFirsts(ExploreCase):

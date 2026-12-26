@@ -258,6 +258,8 @@ def main():
         dl.recycle = to_bin  # a split pack's leftovers go to the scratch Recycle Bin
         dl.start()
     exp, vpass = server.build_explore(cat, cv, details, copy)  # over the scratch copy; the pass is off until Start
+    from reading_lists import ReadingLists
+    lists = ReadingLists(copy, exp.cvdb)
     import datetime
     import releases as releases_mod
     mine = sorted(cat.catalogue_volume_ids())
@@ -287,7 +289,8 @@ def main():
                                                    lambda cid: False, activity.FEED) if journal is not None else None,
                              # Import from Mylar writes only the copy (keys and sources land in the copy's settings)
                              mylar=MylarImport(cat, journal, sources=srcs, library=lib, cv=None, feed=activity.FEED)
-                             if journal is not None else None)
+                             if journal is not None else None,
+                             lists=lists)
     print("dev server on http://127.0.0.1:%d (catalogue copy %s)" % (port, copy), flush=True)
     srv.serve_forever()
 

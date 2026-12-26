@@ -8,6 +8,7 @@ import {issueKey, pickRange} from "../editing.js";
 import {FORMATS, badge, tradesSummary} from "../trades.js";
 import {tagRows} from "../explore.js";
 import {filesLine, keptLine, doneText} from "../removing.js";
+import {addToList} from "../listpick.js";
 
 const DEFAULT_DISPLAY = {cards: ["number", "year", "group", "height"], list: ["number", "year", "cover_date", "group", "height", "size", "tags"]};
 
@@ -94,6 +95,8 @@ export function render(root, params) {
       out.push(el("a", {class: "button primary", href: href("wanted", {series: i.comic_id, issues: i.issue_id}), text: "Search",
                         onclick: (e) => e.stopPropagation()}));
     }
+    out.push(el("button", {type: "button", text: "+ List", title: "Add to a reading list", "aria-label": "Add #" + (i.number ?? "?") + " to a reading list",
+      onclick: (e) => { e.stopPropagation(); addToList(e.currentTarget, [i.issue_id]); }}));
     if (canToggle(i)) {
       const annualsOff = i.annual && V.detail && V.detail.skip_annuals;
       out.push(editBtn({text: searchable(i) ? "Skip" : "Want", disabled: annualsOff,
@@ -129,6 +132,7 @@ export function render(root, params) {
     pickBar.replaceChildren(el("span", {text: chosen.length + " picked (shift-click picks a range)"}),
       el("button", {type: "button", text: "Skip " + chosen.length, onclick: () => setIssues(chosen, "Skipped")}),
       el("button", {type: "button", text: "Want " + chosen.length, onclick: () => setIssues(chosen, "Wanted")}),
+      el("button", {type: "button", text: "Add " + chosen.length + " to list", onclick: (e) => addToList(e.currentTarget, chosen.map((i) => i.issue_id))}),
       el("button", {type: "button", text: "Clear", onclick: () => { V.picked.clear(); V.last = null; drawPicks(); }}));
   }
   async function setIssues(list, status) {
