@@ -19,7 +19,31 @@ export function el(tag, attrs, ...kids) {
     else if (v !== false && v != null) e.setAttribute(k, v === true ? "" : v);
   }
   for (const k of kids) if (k != null) e.append(k.nodeType ? k : document.createTextNode(String(k)));
+  // text boxes show a clear (×) once they hold something; the CSS keys that off :placeholder-shown
+  if (tag === "input" && CLEARABLE.has(e.type) && !e.hasAttribute("placeholder")) e.setAttribute("placeholder", " ");
   return e;
+}
+
+const CLEARABLE = new Set(["text", "search"]);
+// a click on a text box's × empties it and tells its listeners, as if the person had deleted the text
+export function clearOnX(doc) {
+  const hit = (ev) => {
+    const i = ev.target;
+    if (!(i instanceof HTMLInputElement) || !CLEARABLE.has(i.type) || !i.value || i.disabled || i.readOnly) return false;
+    return ev.clientX > i.getBoundingClientRect().right - 26;
+  };
+  doc.addEventListener("mousedown", (ev) => {
+    if (ev.button !== 0 || !hit(ev)) return;
+    ev.preventDefault();
+    const i = ev.target;
+    i.value = "";
+    i.dispatchEvent(new Event("input", {bubbles: true}));
+    i.dispatchEvent(new Event("change", {bubbles: true}));
+    i.focus();
+  });
+  doc.addEventListener("mousemove", (ev) => {
+    if (ev.target instanceof HTMLInputElement) ev.target.classList.toggle("on-x", hit(ev));
+  });
 }
 
 export async function api(path, body) {

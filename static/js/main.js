@@ -1,5 +1,5 @@
 // The shell: nav, the router that swaps views, health, the queue panel and the activity pane.
-import {$, el, api, store, app, emit, on, agoEl, leave, seriesButton} from "./core.js";
+import {$, el, api, store, app, emit, on, agoEl, leave, seriesButton, clearOnX} from "./core.js";
 import {ago} from "./format.js";
 import {parse, href} from "./route.js";
 
@@ -160,6 +160,7 @@ function actSetOpen(open) {
 }
 
 /* ---------- wiring ---------- */
+clearOnX(document);
 $("#nav").replaceChildren(...NAV.map(([v, text]) => el("a", {href: href(v), "data-view": v, text})));
 $("#act-toggle").addEventListener("click", () => actSetOpen(!A.open));
 $("#act-clear").addEventListener("click", () => { A.all = []; $("#act-list").textContent = ""; });
