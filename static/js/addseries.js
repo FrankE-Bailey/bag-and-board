@@ -35,9 +35,9 @@ export function openAddSeries(prefill = "", volume = null) {
     const pic = pictureUrl(v.cover_url);
     const img = pic ? el("img", {src: pic, alt: "", loading: "lazy", decoding: "async"}) : el("div", {class: "noimg"});
     return el("div", {class: "cv-row"}, img,
-      el("div", {}, el("div", {}, el("strong", {text: v.name || "?"}), " ", el("span", {class: "muted", text: v.start_year ? "(" + v.start_year + ")" : ""})),
-        el("div", {class: "muted small", text: [v.publisher, v.issues != null ? v.issues + " issue" + (v.issues === 1 ? "" : "s") : "", "CV " + v.volume_id].filter(Boolean).join(" · ")})),
-      v.in_catalogue ? act : el("div", {class: "acts-inline"}, fmt, act));
+      el("div", {class: "cv-name"}, el("strong", {text: v.name || "?"}), " ", el("span", {class: "muted", text: v.start_year ? "(" + v.start_year + ")" : ""})),
+      el("div", {class: "muted small", text: [v.publisher, v.issues != null ? v.issues + " issue" + (v.issues === 1 ? "" : "s") : "", "CV " + v.volume_id].filter(Boolean).join(" · ")}),
+      el("div", {class: "acts-inline"}, ...(v.in_catalogue ? [act] : [fmt, act])));
   }
   box.addEventListener("keydown", (e) => { if (e.key === "Enter") search(); });
   dlg.append(
