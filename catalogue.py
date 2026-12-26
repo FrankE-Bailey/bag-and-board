@@ -742,6 +742,14 @@ class Catalogue:
         r = self._read(lambda c: c.execute("select spec from bundle_specs where key = ?", (key,)).fetchone())
         return r[0] if r else None
 
+    def record_auto_download(self, at: float, issue_id: str, source: str, how: str):
+        """One download automatic search ("auto"), the RSS watch ("rss") or a retry ("retry") queued."""
+        self._read(lambda c: c.execute("insert into auto_downloads (at, issue_id, source, how) values (?, ?, ?, ?)",
+                                       (at, issue_id, source, how)))
+
+    def auto_queued_since(self, t: float) -> int:
+        return self._read(lambda c: c.execute("select count(*) from auto_downloads where at >= ?", (t,)).fetchone()[0])
+
     def record_searches(self, comic_id: str, outcomes, now: float):
         """[(issue_id, annual, found)] from one finished search."""
         self._read(lambda c: c.executemany(

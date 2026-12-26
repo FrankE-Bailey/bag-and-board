@@ -120,6 +120,27 @@ class TestDownloads(unittest.TestCase):
         self.air.bundle_list = [Bundle(id=1, name=name, target=os.path.join(self.sub(iid), name), state=state,
                                        progress=1.0 if state == "finished" else 0.1, error=error)]
 
+    def test_queue_hit_without_a_job(self):
+        iss = dict(self.runner.issue, result_name="Series A 002 (2020).cbz")
+        res = self.dm.queue_hit("dc", Hit("dc", "1:R1", "Series A 002 (2020).cbz", 1), iss)
+        self.assertEqual(res, dict(rid="dc:1:R1", issue_id="a2", ok=True, error=None))
+        self.assertEqual(self.air.downloads, [(1, "R1", self.sub() + os.sep)])
+        self.assertEqual((self.dm.items()[0]["job_id"], self.dm.items()[0]["rid"]), (None, "dc:1:R1"))
+
+    def test_rows_remember_their_job_and_result(self):
+        self.dm.queue("j1", ["1:R1"])
+        self.assertEqual((self.dm.items()[0]["job_id"], self.dm.items()[0]["rid"]), ("j1", "1:R1"))
+
+    def test_in_pipeline(self):
+        self.assertFalse(self.dm.in_pipeline("a2"))
+        self.dm.queue("j1", ["1:R1"])
+        self.assertTrue(self.dm.in_pipeline("a2"))
+        self.dm.items_by_issue["a2"]["state"] = "failed"
+        self.assertFalse(self.dm.in_pipeline("a2"))  # failed, and its staging folder is empty
+        open(os.path.join(self.sub(), "x.cbz"), "wb").close()
+        self.assertTrue(self.dm.in_pipeline("a2"))  # but a file waiting in staging (held, or no row yet) is
+        self.assertFalse(self.dm.in_pipeline("a9"))
+
     def test_queue_targets_staging(self):
         res = self.dm.queue("j1", ["1:R1"])
         self.assertEqual(res, [dict(rid="1:R1", issue_id="a2", ok=True, error=None)])

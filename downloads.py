@@ -94,59 +94,75 @@ class DownloadManager:
             except KeyError:
                 out.append(dict(rid=rid, issue_id=None, ok=False, error="Result not found — search this series again."))
                 continue
-            real = iss["issue_id"]
-            variant = iss.get("variant")
-            if getattr(hit, "pack", None) and not variant:
-                out.append(self._queue_pack(job_id, rid, name, hit, iss))
-                continue
-            # a variant cover gets its own folder and row, so it never takes the issue's one download
-            iid = "%s.v%s" % (real, hashlib.sha1(iss.get("result_name", rid).encode("utf-8")).hexdigest()[:8]) \
-                if variant else real
-            with self.lock:
-                cur = self.items_by_issue.get(iid)
-                busy = cur is not None and not cur["filed"] and cur["state"] != "failed"
-            if busy:
-                out.append(dict(rid=rid, issue_id=real, ok=False,
-                                error="#%s%s is already queued — one download per issue." % (iss["number"], " (" + variant + ")" if variant else "")))
-                continue
-            try:
-                os.makedirs(self._sub(iid), exist_ok=True)
-                if variant:
-                    with open(os.path.join(self._sub(iid), filing.VARIANT_MARK), "w", encoding="utf-8") as f:
-                        f.write(variant)
-                if iss.get("upgrade_from"):
-                    with open(os.path.join(self._sub(iid), UPGRADE_MARK), "w", encoding="utf-8") as f:
-                        f.write(iss["upgrade_from"])
-                src = self.sources.get(name)
-                if src is None:
-                    raise SourceError("other", "%s is turned off — turn it on in Settings or pick another result"
-                                      % LABELS.get(name, name))
-                src.download(hit, self._sub(iid) + os.sep)
-            except SourceError as e:
-                msg = "Search expired — search this series again." if e.kind == "expired" else str(e)
-                out.append(dict(rid=rid, issue_id=real, ok=False, error=msg))
-                self.feed.add("download", "Couldn't queue %s: %s" % (iss.get("result_name", rid), msg), level="error")
-                continue
-            except OSError as e:
-                out.append(dict(rid=rid, issue_id=real, ok=False, error="Can't create staging folder: %s" % e))
-                continue
-            with self.lock:
-                self.items_by_issue[iid] = dict(issue_id=iid, comic_id=iss["comic_id"], series=iss["series"],
-                                                number=iss["number"], name=iss.get("result_name", ""),
-                                                state="queued", progress=0.0, error=None, filed=False, msg=None,
-                                                since=self.wall(), upgrade_from=iss.get("upgrade_from"),
-                                                annual=bool(iss.get("annual")), source=LABELS.get(name, name), src=name)
-                if variant:
-                    self.items_by_issue[iid].update(of_issue=real, variant=variant)
-            out.append(dict(rid=rid, issue_id=real, ok=True, error=None))
-            self.feed.add("download", "Queued %s #%s: %s → %s" % (iss["series"], iss["number"],
-                                                                 iss.get("result_name", ""), self._sub(iid)))
-            if self.on_queued is not None and not variant:
-                try:
-                    self.on_queued(iid)
-                except Exception as e:  # noqa: BLE001 - a missing detail never stops a download
-                    log.info("after queueing %s: %s", iid, e)
+            out.append(self.queue_hit(name, hit, iss, job_id, rid))
         return out
+
+    def queue_hit(self, name, hit, iss, job_id=None, rid=None) -> dict:
+        """Queue one result on its source for one issue (iss as a search builds it, plus result_name): the
+        search page's picks, automatic search, the RSS watch and retries all come here."""
+        rid = rid or hit.rid
+        real = iss["issue_id"]
+        variant = iss.get("variant")
+        if getattr(hit, "pack", None) and not variant:
+            return self._queue_pack(job_id, rid, name, hit, iss)
+        # a variant cover gets its own folder and row, so it never takes the issue's one download
+        iid = "%s.v%s" % (real, hashlib.sha1(iss.get("result_name", rid).encode("utf-8")).hexdigest()[:8]) \
+            if variant else real
+        with self.lock:
+            cur = self.items_by_issue.get(iid)
+            busy = cur is not None and not cur["filed"] and cur["state"] != "failed"
+        if busy:
+            return dict(rid=rid, issue_id=real, ok=False,
+                        error="#%s%s is already queued — one download per issue." % (iss["number"], " (" + variant + ")" if variant else ""))
+        try:
+            os.makedirs(self._sub(iid), exist_ok=True)
+            if variant:
+                with open(os.path.join(self._sub(iid), filing.VARIANT_MARK), "w", encoding="utf-8") as f:
+                    f.write(variant)
+            if iss.get("upgrade_from"):
+                with open(os.path.join(self._sub(iid), UPGRADE_MARK), "w", encoding="utf-8") as f:
+                    f.write(iss["upgrade_from"])
+            src = self.sources.get(name)
+            if src is None:
+                raise SourceError("other", "%s is turned off — turn it on in Settings or pick another result"
+                                  % LABELS.get(name, name))
+            src.download(hit, self._sub(iid) + os.sep)
+        except SourceError as e:
+            msg = "Search expired — search this series again." if e.kind == "expired" else str(e)
+            self.feed.add("download", "Couldn't queue %s: %s" % (iss.get("result_name", rid), msg), level="error")
+            return dict(rid=rid, issue_id=real, ok=False, error=msg)
+        except OSError as e:
+            return dict(rid=rid, issue_id=real, ok=False, error="Can't create staging folder: %s" % e)
+        with self.lock:
+            self.items_by_issue[iid] = dict(issue_id=iid, comic_id=iss["comic_id"], series=iss["series"],
+                                            number=iss["number"], name=iss.get("result_name", ""),
+                                            state="queued", progress=0.0, error=None, filed=False, msg=None,
+                                            since=self.wall(), upgrade_from=iss.get("upgrade_from"),
+                                            annual=bool(iss.get("annual")), source=LABELS.get(name, name), src=name,
+                                            job_id=job_id, rid=rid)
+            if variant:
+                self.items_by_issue[iid].update(of_issue=real, variant=variant)
+        self.feed.add("download", "Queued %s #%s: %s → %s" % (iss["series"], iss["number"],
+                                                             iss.get("result_name", ""), self._sub(iid)))
+        if self.on_queued is not None and not variant:
+            try:
+                self.on_queued(iid)
+            except Exception as e:  # noqa: BLE001 - a missing detail never stops a download
+                log.info("after queueing %s: %s", iid, e)
+        return dict(rid=rid, issue_id=real, ok=True, error=None)
+
+    def in_pipeline(self, issue_id: str) -> bool:
+        """The issue is on its way already: a download row that hasn't failed (queued, downloading, finished,
+        filed but still listed, held), or files in its staging folder. Automatic search, the RSS watch and
+        retries never queue such an issue."""
+        with self.lock:
+            cur = self.items_by_issue.get(issue_id)
+            if cur is not None and cur["state"] != "failed":
+                return True
+        try:
+            return bool(os.listdir(self._sub(issue_id)))
+        except OSError:
+            return False
 
     def _queue_pack(self, job_id, rid, name, hit, iss):
         """One download for a pack, into staging\\pack.<hash>\\, and a row for each issue of the search it holds
