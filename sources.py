@@ -35,6 +35,7 @@ class Hit:
     link: str = ""  # where to fetch it: may hold a secret (an indexer key), so never log or return it
     mirrors: tuple = ()  # other links to the same file, tried in order when `link` fails (GetComics)
     pack: tuple | None = None  # (first, last): the hit is one download holding a range of issues (GetComics)
+    origin: tuple | None = None  # DC: (user dict, folder path) — where it's shared, to open that user's folder
 
     @property
     def rid(self) -> str:
@@ -112,9 +113,31 @@ class DCSource:
             self.next_allowed = self.clock() + self.gap
             self.release(inst)
             return None
-        hits = [Hit("dc", "%d:%s" % (inst, r.id), r.name, r.size, r.sources, r.free_slots, r.tth)
+        hits = [Hit("dc", "%d:%s" % (inst, r.id), r.name, r.size, r.sources, r.free_slots, r.tth,
+                    origin=(r.user, r.path.rsplit("/", 1)[0] + "/") if r.user and "/" in (r.path or "") else None)
                 for r in self.airdc.results(inst, limit)]
         return Batch(inst, hits)
+
+    LIST_WAIT = 30  # seconds to wait for a user's folder to arrive
+
+    def folder(self, origin, cancelled) -> list:
+        """The files in one folder of one user's share, as hits downloaded straight from that user: no hub search,
+        so no pacing. [] when the list doesn't arrive in time."""
+        user, path = origin
+        sid, was = self.airdc.open_list(user, path)
+        try:
+            end = self.clock() + self.LIST_WAIT
+            while not self.airdc.list_ready(sid, path):
+                if cancelled() or self.clock() >= end:
+                    return []
+                self.sleep(1.0)
+            return [Hit("dc", "u:%s" % r.tth, r.name, r.size, 1, 1, r.tth, origin=(user, path))
+                    for r in self.airdc.list_items(sid) if r.tth]
+        finally:
+            if was is None:
+                self.airdc.close_list(sid)
+            else:  # someone already had this list open: leave it open, showing what it showed
+                self.airdc.list_go(sid, was)
 
     def release(self, handle):
         try:
@@ -124,6 +147,9 @@ class DCSource:
 
     def download(self, hit, target_dir):
         inst, res = hit.id.split(":", 1)
+        if inst == "u":  # from a user's folder: that user, by TTH
+            self.airdc.download_from(hit.origin[0], hit.key, hit.size, hit.name, target_dir)
+            return
         self.airdc.download(int(inst), res, target_dir)
 
     def progress(self):

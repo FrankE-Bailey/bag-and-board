@@ -24,6 +24,12 @@ class Result:
     tth: str
     sources: int
     free_slots: int
+    path: str = ""  # where the (first) user shares it: "/Marvel/Avengers/West Coast Avengers (1985-1993)/x.cbr"
+    user: dict | None = None  # that user: {cid, hub_url, nicks}
+
+
+def _user(u) -> dict | None:
+    return {"cid": u.get("cid"), "hub_url": u.get("hub_url"), "nicks": u.get("nicks") or ""} if u and u.get("cid") else None
 
 
 @dataclass
@@ -147,8 +153,55 @@ class AirDC:
                 continue
             out.append(Result(id=str(r["id"]), name=str(r.get("name", "")), size=int(r.get("size") or 0),
                               tth=str(r.get("tth") or ""), sources=int((r.get("users") or {}).get("count") or 0),
-                              free_slots=int((r.get("slots") or {}).get("free") or 0)))
+                              free_slots=int((r.get("slots") or {}).get("free") or 0), path=str(r.get("path") or ""),
+                              user=_user((r.get("users") or {}).get("user"))))
         return out
+
+    # --- one folder of a user's filelist (a partial list: just that folder, a few seconds) ---
+    def open_list(self, user: dict, directory: str) -> tuple:
+        """(session id, previous folder): previous is None when this opened the list, else the folder the
+        already-open list was showing, which this moved to directory (put it back with list_go)."""
+        try:
+            out = self._call("POST", "/filelists", {"user": {"cid": user["cid"], "hub_url": user["hub_url"]},
+                                                    "directory": directory})
+            return str(out["id"]), None
+        except AirDCError as e:
+            if "open already" not in str(e):
+                raise
+        sid = user["cid"]  # an open list's session is its user
+        was = ((self._call("GET", "/filelists/%s" % sid) or {}).get("location") or {}).get("path") or "/"
+        self.list_go(sid, directory)
+        return sid, was
+
+    def list_go(self, sid: str, directory: str) -> None:
+        self._call("POST", "/filelists/%s/directory" % sid, {"list_path": directory})
+
+    def list_ready(self, sid: str, directory: str) -> bool:
+        """The list has loaded and shows all of directory."""
+        st = self._call("GET", "/filelists/%s" % sid) or {}
+        loc = st.get("location") or {}
+        return (st.get("state") or {}).get("id") == "loaded" and loc.get("path") == directory and bool(loc.get("complete"))
+
+    def list_items(self, sid: str, count: int = 1000) -> list:
+        """The files of the folder the list was opened at, as Results with no search id."""
+        out = self._call("GET", "/filelists/%s/items/0/%d" % (sid, count)) or {}
+        items = out.get("items", []) if isinstance(out, dict) else out
+        return [Result(id=str(i.get("tth") or i.get("id")), name=str(i.get("name", "")), size=int(i.get("size") or 0),
+                       tth=str(i.get("tth") or ""), sources=1, free_slots=0, path=str(i.get("path") or ""))
+                for i in items if (i.get("type") or {}).get("id") == "file"]
+
+    def close_list(self, sid: str) -> None:
+        try:
+            self._call("DELETE", "/filelists/%s" % sid)
+        except AirDCError as e:
+            if e.kind != "expired":
+                raise
+
+    def download_from(self, user: dict, tth: str, size: int, name: str, target_dir: str) -> None:
+        """Queue one file from one user by its TTH (a file seen in their filelist, not in search results)."""
+        self._call("POST", "/queue/bundles/file", {
+            "target_name": name, "target_directory": target_dir, "size": int(size), "tth": tth, "priority": 3,
+            "user": {"cid": user["cid"], "hub_url": user["hub_url"]}})
 
     def download(self, instance_id: int, result_id: str, target_dir: str) -> None:
         self._call("POST", "/search/%d/results/%s/download" % (instance_id, result_id),

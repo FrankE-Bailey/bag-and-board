@@ -22,7 +22,11 @@ class Router:
         self.authorize_status = 200
         self.hubs = fx("hubs")
 
+    extra = {}
+
     def __call__(self, m, p, q, b):
+        if (m, p) in self.extra:
+            return self.extra[(m, p)]
         if p == "/api/v1/sessions/authorize":
             return (self.authorize_status, fx("authorize") if self.authorize_status == 200 else {"message": "bad"})
         if self.unauth_once:
@@ -83,6 +87,57 @@ class TestAirDC(unittest.TestCase):
         r = res[0]
         self.assertEqual((r.name, r.size, r.tth, r.sources, r.free_slots),
                          ("Hellblazer 001 (1988) (c2c).cbr", 20000000, "TTH1", 3, 2))
+
+    def test_results_carry_the_sharing_user_and_path(self):
+        self.assertIsNone(self.c.results(7)[0].user)  # the fixture's user has no cid: nothing to open
+        row = dict(fx("results")[0], path="/Comics/Hellblazer/Hellblazer 001.cbr",
+                   users={"count": 3, "user": {"cid": "C1", "hub_url": "h:411", "nicks": "a"}})
+        Router.extra = {("GET", "/api/v1/search/7/results/0/200"): (200, [row])}
+        try:
+            r = self.c.results(7)[0]
+        finally:
+            Router.extra = {}
+        self.assertEqual((r.path, r.user), ("/Comics/Hellblazer/Hellblazer 001.cbr",
+                                            {"cid": "C1", "hub_url": "h:411", "nicks": "a"}))
+
+    def test_folder_list_calls(self):
+        Router.extra = {
+            ("POST", "/api/v1/filelists"): (200, {"id": "C1", "state": {"id": "download_pending"}}),
+            ("GET", "/api/v1/filelists/C1"): (200, {"id": "C1", "state": {"id": "loaded"},
+                                                    "location": {"path": "/x/", "complete": True}}),
+            ("GET", "/api/v1/filelists/C1/items/0/1000"): (200, {"items": [
+                {"name": "a 001.cbr", "size": 5, "tth": "T1", "path": "/x/a 001.cbr", "type": {"id": "file"}},
+                {"name": "sub", "path": "/x/sub/", "type": {"id": "directory"}}]}),
+            ("DELETE", "/api/v1/filelists/C1"): (204, ""),
+            ("POST", "/api/v1/queue/bundles/file"): (200, {"id": 1}),
+        }
+        try:
+            sid, was = self.c.open_list({"cid": "C1", "hub_url": "h:411", "nicks": "a"}, "/x/")
+            self.assertEqual((sid, was), ("C1", None))
+            self.assertEqual(self.fake.requests[-1]["body"], {"user": {"cid": "C1", "hub_url": "h:411"}, "directory": "/x/"})
+            self.assertTrue(self.c.list_ready(sid, "/x/"))
+            self.assertFalse(self.c.list_ready(sid, "/y/"))
+            items = self.c.list_items(sid)
+            self.assertEqual([(i.name, i.size, i.tth) for i in items], [("a 001.cbr", 5, "T1")])
+            self.c.close_list(sid)
+            self.c.download_from({"cid": "C1", "hub_url": "h:411"}, "T1", 5, "a 001.cbr", "q:\\s\\")
+            self.assertEqual(self.fake.requests[-1]["body"], {
+                "target_name": "a 001.cbr", "target_directory": "q:\\s\\", "size": 5, "tth": "T1", "priority": 3,
+                "user": {"cid": "C1", "hub_url": "h:411"}})
+        finally:
+            Router.extra = {}
+
+    def test_a_list_open_already_moves_to_the_folder(self):
+        Router.extra = {
+            ("POST", "/api/v1/filelists"): (409, {"message": "Filelist from this user is open already"}),
+            ("GET", "/api/v1/filelists/C1"): (200, {"id": "C1", "location": {"path": "/old/"}}),
+            ("POST", "/api/v1/filelists/C1/directory"): (200, None),
+        }
+        try:
+            self.assertEqual(self.c.open_list({"cid": "C1", "hub_url": "h:411"}, "/x/"), ("C1", "/old/"))
+            self.assertEqual(self.fake.requests[-1]["body"], {"list_path": "/x/"})
+        finally:
+            Router.extra = {}
 
     def test_download_body(self):
         self.c.download(7, "R1", "q:\\Media\\mylar_airdc\\111\\")

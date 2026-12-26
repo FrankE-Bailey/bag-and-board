@@ -562,6 +562,114 @@ class TestSearchJob(unittest.TestCase):
         self.assertIsNone(self.make().get("nope"))
 
 
+U = {"cid": "CID1", "hub_url": "hub:411", "nicks": "Yosephus"}
+RUN = "/Comics/Terra Obscura (2003)/"
+
+
+class FolderAirDC(FakeAirDC):
+    """A hub whose users' partial filelists can be opened: folders = {(cid, path): [Result]}."""
+
+    def __init__(self, clock, folders=None, **kw):
+        super().__init__(clock, **kw)
+        self.folders, self.opened, self.closed, self.fetched, self.went = folders or {}, [], [], [], []
+
+    open_already = False
+
+    def open_list(self, user, directory):
+        self.opened.append((user["cid"], directory))
+        return "L%d" % len(self.opened), ("/was/" if self.open_already else None)
+
+    def list_ready(self, sid, directory):
+        return True
+
+    def list_go(self, sid, directory):
+        self.went.append((sid, directory))
+
+    def list_items(self, sid, count=1000):
+        cid, path = self.opened[int(sid[1:]) - 1]
+        return list(self.folders.get((cid, path), []))
+
+    def close_list(self, sid):
+        self.closed.append(sid)
+
+    def download_from(self, user, tth, size, name, target_dir):
+        self.fetched.append((user["cid"], tth, size, name, target_dir))
+
+
+def RU(id, name, folder=RUN, user=U, size=1000):
+    return Result(id=id, name=name, size=size, tth=id, sources=3, free_slots=1, path=folder + name, user=user)
+
+
+class TestWholeRun(unittest.TestCase):
+    def make(self, folders, answers):
+        self.clock = Clock()
+        self.air = FolderAirDC(self.clock, folders=folders, answers=answers)
+        return JobRunner(self.air, gap=10, collect_wait=5, sleep=self.clock.sleep, clock=self.clock.now)
+
+    def run_job(self, r, smart=True, years=(2003, 2004, 2005, 2006)):
+        jid = r.submit("C1", "Terra Obscura", [issue(n, year=y) for n, y in zip((3, 4, 5, 6), years)], smart=smart)
+        r.run_pending()
+        return r.get(jid)
+
+    FOLDER = [RU("t3", "Terra Obscura 003 (2003).cbr"), RU("t4", "Terra Obscura 004 (2004).cbr"),
+              RU("t5", "Terra Obscura 005 (2005).cbr"), RU("x9", "Top 10 009.cbr")]
+
+    def test_a_pick_from_a_run_folder_fills_the_rest_from_it(self):
+        r = self.make({("CID1", RUN): self.FOLDER}, {"Terra Obscura 003": [RU("t3", "Terra Obscura 003 (2003).cbr")]})
+        j = self.run_job(r)
+        pats = [p for _, _, p in self.air.searches]
+        self.assertEqual(pats[0], "Terra Obscura 003")
+        self.assertFalse(any(p.startswith(("Terra Obscura 004", "Terra Obscura 4", "Terra Obscura 005")) for p in pats))
+        self.assertIn("Terra Obscura 006", pats)  # not in the folder: searched as usual
+        self.assertEqual(self.air.opened, [("CID1", RUN)])  # one folder, opened once
+        self.assertEqual(self.air.closed, ["L1"])
+        four = j["issues"][1]
+        self.assertEqual(four["query"], "from Yosephus's folder \"Terra Obscura (2003)\"")
+        self.assertEqual([x["name"] for x in four["results"]], ["Terra Obscura 004 (2004).cbr"])
+        self.assertTrue(four["results"][0]["best"])
+
+    def test_a_list_already_open_is_left_open_where_it_was(self):
+        r = self.make({("CID1", RUN): self.FOLDER}, {"Terra Obscura 003": [RU("t3", "Terra Obscura 003 (2003).cbr")]})
+        self.air.open_already = True
+        j = self.run_job(r)
+        self.assertEqual(self.air.closed, [])
+        self.assertEqual(self.air.went, [("L1", "/was/")])
+        self.assertEqual(j["issues"][2]["results"][0]["name"], "Terra Obscura 005 (2005).cbr")
+
+    def test_a_seed_pick_opens_its_folder_before_the_next_years_seed(self):
+        run = [RU("s%d" % n, "Terra Obscura %03d (%d) (Digital) (Zone-Empire).cbr" % (n, y))
+               for n, y in ((1, 2003), (2, 2003), (3, 2004), (4, 2004), (5, 2005), (6, 2005))]
+        r = self.make({("CID1", RUN): run}, {"Terra Obscura 2003 digital empire": run[:2]})
+        jid = r.submit("C1", "Terra Obscura", [issue(n, year=y) for n, y in
+                                                ((1, 2003), (2, 2003), (3, 2004), (4, 2004), (5, 2005), (6, 2005))],
+                       smart=True)
+        r.run_pending()
+        self.assertEqual([p for _, _, p in self.air.searches], ["Terra Obscura 2003 digital empire"])  # one search
+        j = r.get(jid)
+        self.assertTrue(all(x["results"] for x in j["issues"]))
+        self.assertEqual(j["issues"][4]["query"], "from Yosephus's folder \"Terra Obscura (2003)\"")
+
+    def test_off_without_smart_search(self):
+        r = self.make({("CID1", RUN): self.FOLDER}, {"Terra Obscura 003": [RU("t3", "Terra Obscura 003 (2003).cbr")]})
+        self.run_job(r, smart=False)
+        self.assertEqual(self.air.opened, [])
+
+    def test_each_folder_opened_once(self):
+        answers = {"Terra Obscura 003": [RU("t3", "Terra Obscura 003 (2003).cbr")],
+                   "Terra Obscura 006": [RU("t6", "Terra Obscura 006 (2006).cbr")]}
+        r = self.make({("CID1", RUN): self.FOLDER[:1]}, answers)  # the folder only holds #3
+        self.run_job(r)
+        self.assertEqual(self.air.opened, [("CID1", RUN)])
+
+    def test_a_folder_file_downloads_from_that_user(self):
+        r = self.make({("CID1", RUN): self.FOLDER}, {"Terra Obscura 003": [RU("t3", "Terra Obscura 003 (2003).cbr")]})
+        j = self.run_job(r)
+        rid = j["issues"][1]["results"][0]["rid"]
+        name, hit, _ = r.lookup(j["id"], rid)
+        r.sources.get(name).download(hit, "q:\\staging\\x")
+        self.assertEqual(self.air.fetched, [("CID1", "t4", 1000, "Terra Obscura 004 (2004).cbr", "q:\\staging\\x")])
+
+
 if __name__ == "__main__":
     unittest.main()
 

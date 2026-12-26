@@ -367,7 +367,7 @@ class JobRunner:
         with self.lock:
             slot.update(query=query, results=ordered, hidden=hidden, rows={x["rid"]: x for x in ordered}, hits=hits)
 
-    def _fill_later(self, job, pairs, pat, siblings_only=False) -> list:
+    def _fill_later(self, job, pairs, pat, siblings_only=False, query=None) -> list:
         """Smart Search: give each issue of this job not yet searched any of these hits that match it. A plain
         search fills only sibling trades, which are never searched on their own."""
         filled = []
@@ -377,9 +377,50 @@ class JobRunner:
             ordered, hits, hidden, _ = self._match(pairs, other["issue"], job.get("upgrade"), job.get("variants"))
             if not ordered:
                 continue
-            self._take(other, 'from "%s"' % pat, ordered, hits, hidden)
+            self._take(other, query or 'from "%s"' % pat, ordered, hits, hidden)
             filled.append("#%s: %d match%s" % (other["issue"]["number"], len(ordered), "" if len(ordered) == 1 else "es"))
         return filled
+
+    MAX_FOLDERS = 5  # users' folders opened per search
+
+    @staticmethod
+    def _picks(job, pairs):
+        """The hits among pairs that are some issue's pick, those from the folder holding most picks first."""
+        rids = {h.rid: h for _, h in pairs}
+        picks = [rids[r["rid"]] for x in job["issues"] for r in x["results"] if r["best"] and r["rid"] in rids]
+        n = {}
+        for h in picks:
+            if getattr(h, "origin", None):
+                key = (h.origin[0]["cid"], h.origin[1])
+                n[key] = n.get(key, 0) + 1
+        return sorted(picks, key=lambda h: -n.get((h.origin[0]["cid"], h.origin[1]), 0) if h.origin else 0)
+
+    def _from_folders(self, job, picks):
+        """Smart Search: a pick shared from a folder (a run like "West Coast Avengers (1985-1993)") opens that
+        folder of that user's filelist, and its files fill the issues not searched yet, which then skip their own
+        searches. Each folder once per search; a few seconds each, with no hub search."""
+        src = self.sources.get("dc")
+        if src is None or not hasattr(src, "folder"):
+            return
+        tried = job.setdefault("folders", set())
+        for h in picks:
+            if job["cancel"] or len(tried) >= self.MAX_FOLDERS:
+                return
+            if not getattr(h, "origin", None) or not any(x["query"] is None for x in job["issues"]):
+                continue
+            user, path = h.origin
+            if (user["cid"], path) in tried:
+                continue
+            tried.add((user["cid"], path))
+            where = "%s's folder \"%s\"" % (user.get("nicks") or "a user", path.rstrip("/").rsplit("/", 1)[-1])
+            try:
+                files = src.folder(h.origin, lambda: job["cancel"])
+            except Exception as e:  # noqa: BLE001 - a folder that can't be opened only means searching as usual
+                self.feed.add("search", "Couldn't open %s: %s" % (where, e))
+                continue
+            filled = self._fill_later(job, [(src, f) for f in files], where, query="from " + where)
+            self.feed.add("search", "Opened %s: %d files, filled %d issue%s — skipping their searches"
+                          % (where, len(files), len(filled), "" if len(filled) == 1 else "s"), filled)
 
     def _keep_or_release(self, job, batches):
         """Free the searches none of whose hits any issue kept (DC search instances); keep the others for the job."""
@@ -413,7 +454,7 @@ class JobRunner:
             if slot["issue"].get("year") and not slot["issue"].get("sibling"):
                 years.setdefault(slot["issue"]["year"], []).append(slot)
         for year in sorted(years):
-            slots = years[year]
+            slots = [s for s in years[year] if s["query"] is None]  # an earlier seed or folder may have filled some
             if len(slots) < 2:
                 continue
             # an upgrade only wants digital releases: the plain-year fallback would only bring scans
@@ -425,6 +466,7 @@ class JobRunner:
                     return
                 pairs = [(s, h) for s, b in batches for h in b.hits]
                 filled = self._fill_later(job, pairs, pat)
+                self._from_folders(job, self._picks(job, pairs))
                 self._keep_or_release(job, batches)
                 covered = sum(1 for x in slots if x["query"] is not None)
                 self.feed.add("search", "Seed %d \"%s\" → %d results, covered %d of %d missing that year"
@@ -503,6 +545,8 @@ class JobRunner:
                 if filled:
                     self.feed.add("search", "Smart Search: \"%s\" also covered %d more issue%s — skipping their searches"
                                   % (pat, len(filled), "" if len(filled) == 1 else "s"), filled)
+            if job.get("smart") and best:
+                self._from_folders(job, [hits[best["rid"]][1]])
             self._keep_or_release(job, batches)
             if ordered:
                 return

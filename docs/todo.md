@@ -4,11 +4,7 @@ Kept up to date as things are built. Last updated 2026-12-26.
 
 ## Next, in this order
 
-1. **Take the whole run from one user's filelist.** When a good hit sits in a folder like
-   `West Coast Avengers (1985-1994) [Digital-Empire]`, open that user's filelist (AirDC++) and take the other
-   wanted issues of the run from that folder, with no issue-by-issue searching. Each hub search costs a fixed
-   ~15 s (AirDC++'s own spacing), so this is the biggest saving left for big searches.
-2. **Automatic search** (core spec, part C), together with the "do the lot" batch mode:
+1. **Automatic search** (core spec, part C), together with the "do the lot" batch mode:
    - works through Wanted, or Upgrade, by itself, nightly or on a schedule, with the usual pacing, year seeds
      and Smart Search; ends with a report of what it got and what it couldn't find (and a notification);
    - watches Usenet indexer RSS feeds for new issues of your series;
@@ -53,6 +49,9 @@ Kept up to date as things are built. Last updated 2026-12-26.
   Import (and from Mylar), remove series, image caching, Settings, backups.
 - Dead ends; foreign-language editions kept out of English runs; notifications; story arcs and reading lists;
   the web reader and OPDS feed; the drop folder; identical-duplicate auto-clean.
+- Whole runs from one user's folder: when a Smart Search pick (from a seed or an issue search) sits in a
+  folder of someone's share, that folder of their filelist is opened (a few seconds, no hub search) and its files
+  fill the issues not searched yet. West Coast Avengers #1-46: one hub search and one folder, 7 seconds.
 - 2026-12-26: clear buttons in text fields; full-width names in results and Add series; variant cards without
   the series name or a repeated label; wraparound covers spanning two columns and a cover size slider; a
   "Variant covers" search mode; the Dashboard (with a start-page setting); bundles (one file counting for
