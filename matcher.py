@@ -263,6 +263,9 @@ def judge(name: str, issue: dict, sources: int, free_slots: int):
     if foreign_edition(name) and not foreign_edition(issue.get("series") or ""):
         return None, None  # a foreign-language edition is never the English issue
     fmt = issue.get("format") or "issues"
+    started, want_year = series_year(name), issue.get("year")
+    if started is not None and want_year is not None and started > want_year + (1 if fmt == "issues" else 0):
+        return None, None  # "Star Trek (2026) 003": a series begun after the issue isn't its series
     if fmt == "issues":
         pts = score(parse_filename(name), issue["series"], issue["number"], issue.get("year"), sources, free_slots,
                     issue.get("volume"), bool(issue.get("volumes")))
@@ -303,6 +306,16 @@ def judge(name: str, issue: dict, sources: int, free_slots: int):
     if len(parts) == 2 and not p.tail and off is not None and _key(p.head) == _key(parts[1]) and p.number in (None, "1"):
         return _points(p.tags, off, sources, free_slots), vol  # the subtitle alone, dated with the trade
     return None, None
+
+
+_SERIES_YEAR = re.compile(r"\(((?:19[3-9]|20[0-3])\d)\)\s*#?\d")
+
+
+def series_year(name: str):
+    """The year a file name says its series began, from "<series> (<year>) <number>" ("Star Trek (2026) 003
+    (2026)"); None when it names none."""
+    m = _SERIES_YEAR.search(name or "")
+    return int(m.group(1)) if m else None
 
 
 def one_issue_book(issue: dict) -> bool:
