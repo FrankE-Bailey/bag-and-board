@@ -63,6 +63,7 @@ class Catalogue:
     def __init__(self, path: str):
         self.path = path
         self.franchise_rules = None  # how series are sorted into franchises; none until sync_franchises
+        self.franchise_error = None  # why the franchise list couldn't be used, for Settings
         self._conn().close()  # create and migrate now, so a bad path fails at start-up
 
     def _conn(self):
@@ -175,6 +176,15 @@ class Catalogue:
         """Take on a franchise list: every series is sorted by it now, and each one added or edited from here on."""
         self._write(lambda c: franchises.sync(c, rules))
         self.franchise_rules = rules
+
+    def start_franchises(self, path: str = franchises.PATH) -> None:
+        """Sort by the shipped list as the app starts. A damaged list doesn't stop it: what was sorted stays."""
+        try:
+            self.sync_franchises(franchises.load(path))
+            self.franchise_error = None
+        except (franchises.FranchiseError, CatalogueError) as e:
+            log.error("Franchises not sorted: %s", e)
+            self.franchise_error = str(e)
 
     def franchise_list(self) -> list:
         return self._read(franchises.listing)

@@ -15,6 +15,7 @@ import comicvine
 import config
 import cvdb
 import explore as explore_mod
+import franchises
 import scoring
 from activity import Activity
 import server
@@ -626,6 +627,46 @@ class TestServer(unittest.TestCase):
         self.assertEqual(b["publishers"], ["Pub A", "Pub B"])
         self.assertEqual(b["index"], "running")
         self.assertEqual(set(b["series"][0]) >= {"total", "have", "digital", "wanted", "scans", "ongoing"}, True)
+
+    def test_franchise_routes(self):
+        self.start(editing=True)
+        self.cat.sync_franchises(franchises.load())
+        self.cat.set_series_fields("A", {"name": "Star Trek"})
+        mine = lambda: self.call("/api/series/A/gallery")[1]["series"]["franchises"]
+        trek = {"id": "star-trek", "name": "Star Trek", "kind": "franchise"}
+        self.assertEqual(self.call("/api/shelf")[1]["franchises"], [dict(trek, count=1)])
+        st, b = self.call("/api/franchises")
+        self.assertEqual((st, len(b["franchises"])), (200, 231))
+        self.assertEqual(mine(), [trek])
+        st, r = self.call("/api/series/A/franchises", {"remove": ["star-trek"]})
+        self.assertEqual((st, r["changed"], mine()), (200, 1, []))
+        self.assertEqual(self.call("/api/journal/%s/undo" % r["batch"], {}), (200, {"problems": []}))
+        self.assertEqual(mine(), [trek])
+
+    def test_franchise_post_errors(self):
+        self.start(editing=True)
+        self.assertEqual(self.call("/api/series/A/franchises", {"add": ["nope"]})[0], 400)
+        self.assertEqual(self.call("/api/series/A/franchises", {})[0], 400)
+        self.assertEqual(self.call("/api/series/nope/franchises", {"add": []})[0], 404)
+
+    def test_franchise_post_without_an_editor(self):
+        self.start()
+        self.assertEqual(self.call("/api/series/A/franchises", {"add": []})[0], 503)
+
+    def test_damaged_franchise_list(self):
+        self.start(editing=True)
+        self.cat.set_series_fields("A", {"name": "Star Trek"})
+        self.cat.start_franchises()
+        self.assertIsNone(self.call("/api/settings")[1]["franchises_error"])
+        bad = os.path.join(self.tmp.name, "list.json")
+        with open(bad, "w") as f:
+            f.write("{")
+        with self.assertLogs("catalogue", "ERROR"):
+            self.cat.start_franchises(bad)
+        self.assertIn("list.json", self.call("/api/settings")[1]["franchises_error"])
+        self.assertEqual(len(self.call("/api/shelf")[1]["franchises"]), 1)
+        self.cat.start_franchises()
+        self.assertIsNone(self.call("/api/settings")[1]["franchises_error"])
 
     def test_pages_before_index(self):
         self.start()  # no library index at all

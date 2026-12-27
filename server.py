@@ -240,6 +240,7 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
         if method == "GET" and path == "/api/shelf":
             rows = cat_call("shelf", today(), cfg.annuals_on)
             return {"series": rows, "publishers": sorted({r["publisher"] for r in rows if r["publisher"]}, key=str.lower),
+                    "franchises": [f for f in cat_call("franchise_list") if f["count"]],
                     "index": library.status()["state"] if library is not None else None, "library": index_state()}
         m = re.fullmatch(r"/api/series/([^/]+)/gallery", path)
         if method == "GET" and m:
@@ -248,6 +249,8 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                 raise ApiError(404, "No such series")
             return {"series": row, "issues": cat_call("gallery", m.group(1), today(), cfg.annuals_on),
                     "detail": cat_call("series_detail", m.group(1)), "library": index_state()}
+        if method == "GET" and path == "/api/franchises":
+            return {"franchises": cat_call("franchise_list")}
         if method == "GET" and path == "/api/dead-ends":
             return {"issues": cat_call("dead_ends", today(), cfg.annuals_on)}
         def cover_out(p, size):
@@ -342,6 +345,7 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                     "variant_sources": variant_sources(),
                     "releases_hidden_publishers": cat_call("settings_get", "releases_hidden_publishers", []),
                     "drop_folder": cat_call("settings_get", "drop_folder", "") or "",
+                    "franchises_error": getattr(catalogue, "franchise_error", None),
                     **{k: cat_call("settings_get", k, d) for k, d in autosearch.DEFAULTS.items()}}
         if method == "POST" and path == "/api/naming/preview":
             return naming_preview(body.get("template") if isinstance(body, dict) else None)
@@ -591,7 +595,7 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                 raise ApiError(409, str(e))
             except CatalogueError as e:
                 raise ApiError(503, "Catalogue unreadable: %s" % e)
-        m = re.fullmatch(r"/api/series/([^/]+)/(issues/status|edit)", path)
+        m = re.fullmatch(r"/api/series/([^/]+)/(issues/status|edit|franchises)", path)
         if method == "POST" and m:
             if editor is None:
                 raise ApiError(503, "Editing isn't set up")
@@ -601,6 +605,8 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                     if not isinstance(body, dict):
                         raise ApiError(400, "Expected {paused, skip_annuals} or {name, year, publisher, location}")
                     return editor.set_series(cid, body)
+                if m.group(2) == "franchises":
+                    return editor.set_franchises(cid, body)
                 return editor.set_issues(cid, issue_keys(body), body["status"])
             except EditError as e:
                 raise ApiError(e.status, str(e))
@@ -1470,6 +1476,7 @@ def main():
     os.makedirs(cfg.staging_dir, exist_ok=True)
     # The app's own catalogue, topped up from ComicVine
     cat = Catalogue(cfg.app_db)
+    cat.start_franchises()
     # one client, always: a key typed in Settings later is set on it, and comicvine.ready() says whether there is one
     cv = ComicVine(cat.settings_get("comicvine_key", "") or cfg.comicvine_key)
     refresh = CatalogueRefresh(cat, cv, activity.FEED, roots=lambda: lib.roots_now())

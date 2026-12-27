@@ -267,6 +267,8 @@ export function library(ctx) {
   return [
     card("Library folders", "Where your comics are: config.ini's library_roots (restart after changing them), plus any folder brought in from Mylar.",
       ...(S.library_roots.length ? S.library_roots.map((r) => el("div", {class: "path", text: r})) : [el("div", {class: "muted small", text: "None yet."})])),
+    ...(S.franchises_error ? [card("Franchises", "The franchise list couldn't be read, so new series aren't being sorted. Everything already sorted is kept.",
+      el("div", {class: "small bad", text: S.franchises_error}))] : []),
     namingCard(ctx),
     card("Import", null,
       checkbox(ctx, D.import_auto !== false, (v) => { D.import_auto = v; },
