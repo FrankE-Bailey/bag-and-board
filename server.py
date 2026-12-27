@@ -1077,7 +1077,20 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                 items = books.shelf.keys_issues([i["issue_id"] for i in v["items"] if i["group"] == "have"])
                 return atom(opds.issues_feed(books.shelf, v["list"]["name"], "/opds/list/" + m.group(1), items,
                                              page_q()), opds.ACQ)
-            if path == "/opds/file":
+            m = re.fullmatch(r"/opds/(file|cover|thumb)/([^/]+)/([^/]+?)(a?)\.[a-z0-9]+", path)
+            if m:  # an issue's best copy, or its cover ("a" after the id: an annual)
+                f = books.shelf.issue_copy(m.group(2), m.group(3), bool(m.group(4)))
+                if f is None:
+                    raise ApiError(404, "No file for that issue")
+                if m.group(1) == "file":
+                    return FileOut(books.path(f["key"]), download=True)
+                thumb = m.group(1) == "thumb"
+                p = covers.file(f["key"], f["path"], "small") if covers is not None else None
+                p = covers.thumb(p) if p and thumb else p
+                if not p:
+                    raise ApiError(404, "No cover")
+                return FileOut(p, cache=COVER_CACHE)
+            if path == "/opds/file":  # the address before this one, which an app may have saved
                 return FileOut(books.path(q.get("key")), download=True)
         except ReadError as e:
             raise ApiError(e.status, str(e))

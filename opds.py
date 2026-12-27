@@ -286,9 +286,13 @@ def _issue_entry(shelf, f, deadline):
     key = urllib.parse.quote(f["key"], safe="")
     ext = f["path"].rpartition(".")[2].lower()
     updated = datetime.datetime.fromtimestamp(f["mtime"] or 0, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    links = [_link("http://opds-spec.org/acquisition", "/opds/file?key=" + key, TYPES.get(ext, "application/octet-stream")),
-             _link("http://opds-spec.org/image", "/api/cover/file?key=" + key, "image/jpeg"),
-             _link("http://opds-spec.org/image/thumbnail", "/api/cover/file?key=%s&size=thumb" % key, "image/jpeg")]
+    # short, and ending in what they are: OpenComic names the files it saves after the whole address, so the comic's path
+    # in it made names too long for Windows, and covers that ended in .cbr and were taken for comics
+    at = "%s/%s%s" % (urllib.parse.quote(f["comic_id"], safe=""), urllib.parse.quote(f["issue_id"], safe=""),
+                      "a" if f["annual"] else "")
+    links = [_link("http://opds-spec.org/acquisition", "/opds/file/%s.%s" % (at, ext), TYPES.get(ext, "application/octet-stream")),
+             _link("http://opds-spec.org/image", "/opds/cover/%s.jpg" % at, "image/jpeg"),
+             _link("http://opds-spec.org/image/thumbnail", "/opds/thumb/%s.jpg" % at, "image/jpeg")]
     count = shelf.page_count(f, count=time.monotonic() < deadline)  # past the budget: only counts already kept
     if count:
         links.append(_link("http://vaemendis.net/opds-pse/stream", "/opds/page?key=%s&n={pageNumber}" % key,

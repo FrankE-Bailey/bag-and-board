@@ -100,9 +100,12 @@ class TestFeeds(OpdsCase):
         self.assertEqual(self.entries(root), ["Saga #1", "Saga #2", "Saga #10", "Saga Annual #1"])
         e = root.find(A + "entry")
         links = {l.get("rel"): l for l in e.findall(A + "link")}
-        self.assertEqual(links["http://opds-spec.org/acquisition"].get("href"), "/opds/file?key=k101")
+        self.assertEqual(links["http://opds-spec.org/acquisition"].get("href"), "/opds/file/10/101.cbz")
         self.assertEqual(links["http://opds-spec.org/acquisition"].get("type"), "application/vnd.comicbook+zip")
-        self.assertEqual(links["http://opds-spec.org/image/thumbnail"].get("href"), "/api/cover/file?key=k101&size=thumb")
+        self.assertEqual(links["http://opds-spec.org/image/thumbnail"].get("href"), "/opds/thumb/10/101.jpg")
+        self.assertEqual(links["http://opds-spec.org/image"].get("href"), "/opds/cover/10/101.jpg")
+        annual = root.findall(A + "entry")[3].findall(A + "link")
+        self.assertRegex(annual[1].get("href"), r"^/opds/cover/10/\d+a\.jpg$")
         pse = links["http://vaemendis.net/opds-pse/stream"]
         self.assertEqual(pse.get("href"), "/opds/page?key=k101&n={pageNumber}")
         self.assertEqual(pse.get(PSE + "count"), "20")

@@ -1,6 +1,7 @@
 import datetime
 import json
 import os
+import re
 import sqlite3
 import tempfile
 import threading
@@ -1405,7 +1406,7 @@ class TestReaderRoutes(unittest.TestCase):
             c.close()
             rdr = reader.Reader(os.path.join(t.tmp.name, "cache"))
             return reader.Books(rdr, reader.ReadState(t.cat.path), opds.Shelf(t.cat.path, count_pages=lambda p: len(rdr.pages(p))))
-        self.start_server(books=build)
+        self.start_server(books=build, covers=True)
 
     def raw(self, path):
         with urllib.request.urlopen(self.base + path, timeout=10) as r:
@@ -1505,6 +1506,20 @@ class TestReaderRoutes(unittest.TestCase):
         self.assertIn(b"/opds/series/A", self.raw("/opds/franchise?id=own-1")[2])
         self.assertEqual(self.call("/opds/franchise?id=nope")[0], 404)
         self.assertEqual(self.call("/opds/file?key=nope")[0], 404)
+
+    def test_opds_covers_and_files_have_short_addresses_ending_in_their_kind(self):
+        # OpenComic saves what it fetches under a name made from the address: its ending says what the file is
+        self.start()
+        links = re.findall(r'href="(/opds/(?:cover|thumb|file)/[^"]+)"', self.raw("/opds/series/A")[2].decode())
+        self.assertEqual(links[:3], ["/opds/file/A/a1.cbz", "/opds/cover/A/a1.jpg", "/opds/thumb/A/a1.jpg"])
+        with open(self.book, "rb") as f:
+            self.assertEqual(self.raw(links[0])[2], f.read())
+        for p in links[1:3]:
+            st, ctype, body = self.raw(p)
+            self.assertTrue(ctype.startswith("image/"), ctype)
+            self.assertTrue(body)
+        for p in ("/opds/cover/A/nope.jpg", "/opds/thumb/A/a1a.jpg", "/opds/file/A/nope.cbz"):
+            self.assertEqual(self.call(p)[0], 404)
 
 
 class FakeDrop:
