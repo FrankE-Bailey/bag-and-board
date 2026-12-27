@@ -88,7 +88,7 @@ def main():
         st, health = app.start()
         app.check("starts", st == 200)
         app.check("searches GetComics alone until more is set up",
-                  health.get("sources") == {"dc": "off", "easynews": "off", "usenet": "off", "getcomics": "ok"}, health)
+                  health.get("sources") == {"dc": "off", "easynews": "off", "usenet": "off", "getcomics": "ok", "torrents": "off"}, health)
         app.stop()
         batman = os.path.join(lib, "DC Comics", "Batman", "V2016")
         c = sqlite3.connect(os.path.join(app_dir, "data", "app.db"))

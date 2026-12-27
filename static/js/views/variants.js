@@ -38,6 +38,8 @@ export function render(root, params) {
     body.classList.toggle("spanwide", spanWide());
     body.style.setProperty("--vcover", coverSize() + "px");
     const cards = [];
+    let gcd = null;  // what the Grand Comics Database calls this issue's covers, when a copy of it was read
+    if (!annual) try { gcd = await api("/api/cover-names/issue?comic_id=" + encodeURIComponent(id) + "&issue_id=" + encodeURIComponent(iid)); } catch (e) { /* the page works without */ }
     const short = (path) => issue ? fromIssue(baseName(path), issue.number) : baseName(path);
     const issueSrc = (sz) => "/api/cover/issue/" + encodeURIComponent(id) + "/" + encodeURIComponent(iid) +
       "?annual=" + (annual ? 1 : 0) + "&size=" + sz;
@@ -45,13 +47,25 @@ export function render(root, params) {
     for (const f of mine) {
       const src = (sz) => "/api/cover/file?key=" + encodeURIComponent(f.key) + "&size=" + sz;
       const title = f.label && f.label !== "variant" ? f.label : "Variant";
-      cards.push({src, title, sub: withoutLabel(short(f.path), title) + (f.size ? " · " + size(f.size) : ""), path: f.path});
+      const called = gcd && gcd.named[f.key];
+      cards.push({src, title, sub: withoutLabel(short(f.path), title) + (f.size ? " · " + size(f.size) : ""), path: f.path, called: called && called.toLowerCase() !== title.toLowerCase() ? called : null});
     }
+    if (gcd && gcd.known) body.after(missingCovers(gcd));
     if (!mine.length) {
       body.replaceChildren(card(cards[0], 0), el("div", {class: "empty", text: "No variant covers of this issue in the library."}));
       return;
     }
     body.replaceChildren(...cards.map(card));
+
+    function missingCovers(g) {
+      const n = g.missing.length;
+      return el("div", {class: "vmissing"},
+        el("strong", {text: n ? "Not in your library (" + n + " of " + g.known + ")" : "You have every variant cover that's listed (" + g.known + ")"}),
+        n ? el("ul", {}, ...g.missing.map((t) => el("li", {text: t}))) : null,
+        n && g.unnamed ? el("div", {class: "muted small", text: (g.unnamed === 1 ? "One of your covers has" : g.unnamed + " of your covers have") +
+          " a name that doesn't say which it is, so it may be one of these."}) : null,
+        el("div", {class: "muted small", text: g.credit}));
+    }
 
     // one of its covers joins up with others in the library: a link to the picture
     async function bigger() {
@@ -74,6 +88,7 @@ export function render(root, params) {
       const box = el("div", {class: "vcard"},
         el("button", {type: "button", class: "vcover", "aria-label": "Zoom " + c.title, onclick: () => zoom(n)}, img),
         el("div", {class: "vtitle", text: c.title}),
+        c.called ? el("div", {class: "small", title: "Its name in the Grand Comics Database", text: c.called}) : null,
         el("div", {class: "muted small path", text: c.sub}),
         c.path ? el("button", {type: "button", text: "Open", onclick: () => open(c.path)}) : null);
       return box;

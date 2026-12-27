@@ -1,5 +1,6 @@
 // The Settings page's six groups. Each builder edits ctx.D (the draft) and calls ctx.changed(); the page's one Save bar
 // sends what changed. Buttons that do something rather than change a setting (Test, Back up now, series credits) act at once.
+import {coverNamesLine} from "../cover-names.js";
 import {el, api} from "../core.js";
 import {FIELD_NAMES} from "../fields.js";
 import {TYPE_NAMES, SOURCE_NAMES, describe, checkRule, EXCLUDE, READY_MADE} from "../rules.js";
@@ -368,6 +369,13 @@ function detailsCard(ctx) {
     state, budget, el("div", {class: "acts-inline"}, passBtn, firstsBtn, firstsLine));
 }
 
+function coverNamesCard(ctx) {
+  const said = el("div", {class: "small muted"});
+  api("/api/cover-names").then((s) => { said.textContent = coverNamesLine(s); }).catch(() => {});
+  return card("Cover names", "What each issue's variant covers are called, from the Grand Comics Database (comics.org). Download its SQLite copy there with a free account and unzip it, then give its full path. The file is only read, and only for the series you have; the names are kept in the app, so it's needed again only for series you add later.",
+    textInput(ctx, "Path of the copy", ctx.D.gcd_dump, (v) => { ctx.D.gcd_dump = v; }, "text", "wide"), said);
+}
+
 export function comicvine(ctx) {
   const D = ctx.D;
   const box = el("textarea", {rows: "5", class: "wide", spellcheck: "false", "aria-label": "Hidden publishers, one per line"});
@@ -376,6 +384,7 @@ export function comicvine(ctx) {
   return [
     detailsCard(ctx),
     card("Releases: publishers left out", "Left out of New on ComicVine, one per line. Your own series always show.", box),
+    coverNamesCard(ctx),
   ];
 }
 

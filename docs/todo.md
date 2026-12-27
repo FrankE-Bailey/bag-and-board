@@ -13,10 +13,11 @@ Nothing in this section: pick the next item from below.
 
 ## Smaller follow-ups
 
-10. **Metron** as a second metadata source alongside ComicVine (chosen at the start, not built).
-    **Grand Comics Database** too, for covers above all: its records list an issue's variants and printings with
-    their artists, which could name the covers on the Extra covers page and in the variants gallery. It has offered
-    whole-database dumps; check first that it still does, and on what terms.
+10. **Metron**, for pictures of the variant covers you don't have (the names come from the Grand Comics Database now).
+    Its published client shows a name, a barcode and a picture for each variant. Needs a free account and its token, and
+    allows about 20 requests a minute. Not known without an account: how many of our issues it covers, and its terms for
+    keeping pictures. Try a sample of issues first.
+
 ## Dropped, with reasons
 
 - **Tagging inside files, and CBR to CBZ conversion:** never alter a downloaded archive (the hubs ban repacks).
@@ -54,9 +55,12 @@ Nothing in this section: pick the next item from below.
   chapters, in series with a gap), read slowly in the background and marked only when you say so; a dashboard line
   for it and for variant covers to collect (counted once a day: the walk takes most of a minute); Continue reading
   goes through a bundle's own issues, then on to the next one after it.
-- 2026-12-28, automatic search: looks for digital copies of your scans too, when you turn it on (off at first): a few a
+- 2026-12-27, automatic search: looks for digital copies of your scans too, when you turn it on (off at first): a few a
   run, never the same one twice in 30 days, with a daily limit of their own. One report when a run is done, in Activity
   and as a notification: what it's downloading and what it couldn't find.
-- 2026-12-28, torrents: Prowlarr or Jackett indexers, downloaded by qBittorrent in a category of its own, off until
+- 2026-12-27, torrents: Prowlarr or Jackett indexers, downloaded by qBittorrent in a category of its own, off until
   turned on. A finished comic is copied into staging; the torrent's data is never moved or deleted, and seeding stays
   qBittorrent's. A torrent of several issues fills the ones wanted. Automatic search leaves torrents out until allowed.
+- 2026-12-27, cover names from the Grand Comics Database: reads your own copy of it (Settings, ComicVine) for the series
+  in the catalogue only. The variants page gives each cover its name there and lists the ones not in the library, and
+  Extra covers offers the issue's names to pick from. Tried on the real catalogue: 1,356 of 1,497 series, 17,864 names.

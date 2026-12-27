@@ -301,6 +301,7 @@ def main():
     from connecting import Connecting
     from extracovers import ExtraCovers
     from bundle_finder import BundleFinder
+    from gcd import CoverNames
     from remover import SeriesRemover
     import drop as drop_mod
     from filing import Outcome
@@ -320,6 +321,10 @@ def main():
     box = drop_mod.DropFolder(cat, filer or NoFiling(), lambda: cat.settings_get("drop_folder", "") or None,
                               activity.FEED)
     box.start()
+    names = CoverNames(cat.path, cat)
+    extra = ExtraCovers(cat, lib, filer or NoFiling(), books.reader, journal)
+    extra.cover_names = names
+    names.start()
     srv = server.make_server(cfg, Air(), runner, dl, port=port, library=lib, catalogue=cat, covers=cov,
                              cv=cv, open_file=lambda p: activity.FEED.add("library", "dev server: would open %s" % p),
                              sources=srcs, filer=filer, journal=journal, editor=editor, backup=backup, details=details,
@@ -332,7 +337,7 @@ def main():
                              mylar=MylarImport(cat, journal, sources=srcs, library=lib, cv=None, feed=activity.FEED)
                              if journal is not None else None,
                              lists=lists, books=books, auto=auto,
-                             extra=ExtraCovers(cat, lib, filer or NoFiling(), books.reader, journal), bundle_finder=BundleFinder(cat.path),
+                             extra=extra, bundle_finder=BundleFinder(cat.path), cover_names=names,
                              connecting=Connecting(cat, lib, runner))
     print("dev server on http://127.0.0.1:%d (catalogue copy %s)" % (port, copy), flush=True)
     srv.serve_forever()

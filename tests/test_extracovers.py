@@ -67,7 +67,13 @@ class TestExtraCovers(FilerCase):
     def test_lists_what_says_it_has_more(self):
         [f] = self.x.files()
         self.assertEqual((f["key"], f["covers"], f["series"], f["number"], f["reviewed"]), ("k", 3, "X", "1", False))
-        self.assertEqual(self.x.pages("k"), {"pages": 8, "likely": [1, 2], "show": 6})
+        self.assertEqual(self.x.pages("k"), {"names": [], "pages": 8, "likely": [1, 2], "show": 6})
+
+        class Names:
+            def names(self, comic_id, number):
+                return ["Alex Ross"]
+        self.x.cover_names = Names()
+        self.assertEqual(self.x.pages("k")["names"], ["Alex Ross"])
         with self.assertRaises(ReadError):
             self.x.pages("o")
 

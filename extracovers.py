@@ -62,6 +62,7 @@ def likely(pages: list, count: int, ad_second: bool = False) -> list:
 class ExtraCovers:
     def __init__(self, cat, lib, filer, rdr, journal):
         self.cat, self.lib, self.filer, self.reader, self.journal = cat, lib, filer, rdr, journal
+        self.cover_names = None  # gcd.CoverNames, when a copy of the Grand Comics Database was read
         self.free = lambda folder: shutil.disk_usage(folder).free
 
     def _row(self, key) -> tuple:
@@ -100,7 +101,11 @@ class ExtraCovers:
         row, n = self._row(key)
         names = self.reader.pages(row["path"])
         dc = (self.cat.comics_info().get(row["comic_id"]) or {}).get("publisher") == "DC Comics"
-        return {"pages": len(names), "likely": likely(names, n, dc and row.get("kind") == "digital"), "show": min(len(names), max(n + SHOW_MORE, 6))}
+        called = []
+        if self.cover_names is not None and not row.get("annual"):
+            i = self.cat.issue_info().get((row["comic_id"], row["issue_id"], row["annual"])) or {}
+            called = self.cover_names.names(row["comic_id"], i.get("number"))
+        return {"names": called, "pages": len(names), "likely": likely(names, n, dc and row.get("kind") == "digital"), "show": min(len(names), max(n + SHOW_MORE, 6))}
 
     def page(self, key, n) -> tuple:
         return self.reader.page(self._row(key)[0]["path"], n)

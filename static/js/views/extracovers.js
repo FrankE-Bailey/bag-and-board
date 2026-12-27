@@ -45,7 +45,7 @@ export function render(root) {
       el("div", {class: "muted small path", text: f.name}), strip, el("div", {class: "xc-foot"}, acts, said));
     let info = null, shown = 0;
     const page = (n) => {
-      const name = el("input", {type: "text", placeholder: "Name (optional)", "aria-label": "Name for page " + (n + 1), maxlength: 60, disabled: true,
+      const name = el("input", {type: "text", placeholder: "Name (optional)", "aria-label": "Name for page " + (n + 1), maxlength: 60, disabled: true, list: info.names && info.names.length ? "xc-names-" + f.key : null,
         oninput: () => ticks.set(n, name.value)});
       const tick = el("input", {type: "checkbox", "aria-label": "Page " + (n + 1) + " is a cover"});
       const cell = el("div", {class: "xc-page"}, el("label", {},
@@ -93,6 +93,8 @@ export function render(root) {
       catch (e) { return strip.replaceChildren(el("span", {class: "err small", text: e.message})); }
       if (gone) return;
       strip.replaceChildren();
+      if (info.names && info.names.length) box.append(el("datalist", {id: "xc-names-" + f.key}, ...info.names.map((t) => el("option", {value: t.slice(0, 60)}))),
+        el("div", {class: "muted small", text: "Click a name box for this issue's cover names, from the Grand Comics Database (comics.org), CC BY-SA 4.0."}));
       acts.append(go, none, more);
       grow(info.show);
     });

@@ -248,6 +248,14 @@ MIGRATIONS = [
     create table upgrade_searches (issue_id text not null, annual integer not null, at real not null,
                                    primary key (issue_id, annual));
     """,
+    # 31: what the Grand Comics Database calls each issue's variant covers, read from a person's copy of it (gcd.py).
+    # gcd_series says which of its series is ours (null: none found) and which copy it was looked for in
+    """
+    create table gcd_series (comic_id text primary key, gcd_id integer, dump text not null, at real not null);
+    create table gcd_covers (id integer not null, comic_id text not null, number text not null, name text not null,
+                             primary key (comic_id, id));
+    create index gcd_covers_issue on gcd_covers (comic_id, number);
+    """,
 ]
 
 

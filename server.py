@@ -27,6 +27,7 @@ import catalogue as catalogue_mod
 import journal as journal_mod
 import trades
 import variant_collect
+import gcd
 import desktop
 import variants
 import volume_pass
@@ -119,7 +120,7 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                 catalogue=None, refresh=None, covers=None, cv=None, open_file=None, sources=None,
                 filer=None, journal=None, editor=None, backup=None, details=None, explore=None, vpass=None,
                 releases=None, importer=None, remover=None, allowed_hosts=None, mylar=None, notifier=None,
-                lists=None, books=None, drop=None, auto=None, extra=None, connecting=None, bundle_finder=None, variant_count=None):
+                lists=None, books=None, drop=None, auto=None, extra=None, connecting=None, bundle_finder=None, variant_count=None, cover_names=None):
     feed = feed or activity.FEED
     run_id = secrets.token_hex(4)  # changes on every start, so an open page can tell the finder restarted
     health_cache = {"t": 0.0, "v": None}
@@ -339,7 +340,7 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                     "import_auto": bool(cat_call("settings_get", "import_auto", True)),
                     "dups_auto": bool(cat_call("settings_get", "dups_auto", True)),
                     "start_dashboard": bool(cat_call("settings_get", "start_dashboard", True)),
-                    "variant_sources": variant_sources(),
+                    "variant_sources": variant_sources(), "gcd_dump": cat_call("settings_get", "gcd_dump", "") or "",
                     "releases_hidden_publishers": cat_call("settings_get", "releases_hidden_publishers", []),
                     "drop_folder": cat_call("settings_get", "drop_folder", "") or "",
                     "franchises_error": getattr(catalogue, "franchise_error", None),
@@ -389,6 +390,17 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                 v = [d.strip() for d in v]
                 cat_call("settings_set", "variant_sources", v)
                 out["variant_sources"] = v
+            if isinstance(body, dict) and "gcd_dump" in body:
+                v = body["gcd_dump"].strip() if isinstance(body["gcd_dump"], str) else None
+                try:
+                    if v != "":
+                        gcd.check(v)
+                except gcd.GcdError as e:
+                    raise ApiError(400, "Grand Comics Database: %s" % e)
+                cat_call("settings_set", gcd.SETTING, v)
+                if cover_names is not None:
+                    cover_names.wake.set()
+                out["gcd_dump"] = v
             if isinstance(body, dict) and "drop_folder" in body:
                 import drop as drop_mod
                 v = body["drop_folder"]
@@ -1283,6 +1295,15 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
             return {"issues": library.duplicates()}
         if method == "GET" and path == "/api/library/variants":
             return {"files": library.variants(q.get("comic_id") or None)}
+        if method == "GET" and path == "/api/cover-names" and cover_names is not None:
+            return cover_names.status()
+        if method == "GET" and path == "/api/cover-names/issue" and cover_names is not None and library is not None:
+            cid, iid = q.get("comic_id") or "", q.get("issue_id") or ""
+            info = cat_call("issue_info").get((cid, iid, 0))
+            if info is None:
+                raise ApiError(404, "No such issue")
+            held = [(f["key"], f["label"]) for f in library.variants(cid) if f["issue_id"] == iid and not f["annual"]]
+            return cover_names.covers(cid, info["number"], held)
         if method == "POST" and path == "/api/library/assign":
             body = body if isinstance(body, dict) else {}
             if not all(isinstance(body.get(k), str) and body.get(k) for k in ("path", "comic_id", "issue_id")):
@@ -1641,6 +1662,9 @@ def main():
         return variant_collect.find(folders, cat, lib)
     vcount = variant_collect.Count(cat, variants_waiting)
     vcount.start()
+    names = gcd.CoverNames(cfg.app_db, cat, activity.FEED)
+    extra.cover_names = names
+    names.start()
     import releases as releases_mod
     rel = releases_mod.Releases(cat, cv, activity.FEED, cfg.annuals_on)
     rel.start()
@@ -1681,7 +1705,7 @@ def main():
                       remover=SeriesRemover(cat, lib, journal, lib.roots_now, downloading, activity.FEED),
                       mylar=MylarImport(cat, journal, sources=srcs, library=lib, cv=cv, feed=activity.FEED),
                       notifier=notifier, lists=lists, books=books, drop=box, auto=auto, extra=extra, connecting=Connecting(cat, lib, runner),
-                      bundle_finder=finder, variant_count=vcount,
+                      bundle_finder=finder, variant_count=vcount, cover_names=names,
                       **({"host": "0.0.0.0", "allowed_hosts": network_names()} if cfg.listen_network else {}))
     log.info("Serving on http://localhost:%d", cfg.port)
     if cfg.listen_network:

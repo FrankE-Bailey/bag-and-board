@@ -41,7 +41,8 @@ runs fill up.
 - **Any name it goes by.** Give a series its other names and Bag & Board searches those too. One file holding
   issues 1 to 4? It knows, and counts all four.
 - **Upgrades.** Swap scans for digital editions when they turn up.
-- **Variant covers.** Hunt down the variants you haven't got and keep them beside the issue they belong to.
+- **Variant covers.** Hunt down the variants you haven't got and keep them beside the issue they belong to. Bag & Board can tell you what
+  each one is called, and which ones you're still missing.
 - **Connecting covers, connected.** Some variants are pieces of one big picture, spread over several issues. Bag & Board
   finds the pieces you have, matches their edges and shows you the whole thing. It can hunt down the pieces you're missing, and save the picture too.
 - **Hidden covers, found.** Some comics come with two, three, even seven covers tucked inside. Bag & Board spots
@@ -135,6 +136,13 @@ GetComics is all you need to get going. These are optional extras, and each has 
   comic and leaves the torrent alone, so seeding carries on as you've set it. Automatic search won't use torrents
   unless you say so.
 
+### Cover names, if you want them
+
+The [Grand Comics Database](https://www.comics.org/) knows what an issue's variant covers are called, and offers its
+whole database as a download with a free account. Get the SQLite one, unzip it (it's big: about 7 GB), and give its path
+in **Settings → ComicVine → Cover names**. Bag & Board reads the names for the series you have, usually in under a
+minute, and keeps them. Then an issue's variants page says what each cover is called and which you haven't got.
+
 ## Keeping things safe
 
 Your catalogue is backed up every night to `data/backups`. To restore one, stop the app, copy the backup over
@@ -156,5 +164,5 @@ macOS and Windows with every push.
 ## Thanks
 
 The list of franchises and hero families was researched with the
-[Grand Comics Database](https://www.comics.org/), shared under
+[Grand Comics Database](https://www.comics.org/), and cover names come from it too. It is shared under
 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
