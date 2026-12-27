@@ -17,7 +17,7 @@ export function render(root, params) {
   const busy = new Set();     // the cards searching, or showing what a search found
   const ask = () => unsaved.size ? "Leave without saving your arrangement?" : null;
   leave.guard = ask;
-  const body = el("div", {class: "work"});
+  const body = el("div", {class: "work cn-page"});
   root.append(el("section", {class: "panel"}, el("div", {class: "bar"}, el("strong", {text: "Connecting covers"}),
     el("span", {class: "muted small", text: "· variants that join into one picture, matched by their edges. Your comics aren't changed."})), body));
   // a set's covers are read when it comes into view, one set after another

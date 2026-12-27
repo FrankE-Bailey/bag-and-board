@@ -130,7 +130,8 @@ class JobRunner:
             self.jobs[jid] = job
         self.feed.add("search", "Queued %s%ssearch %s: %s, %d issue%s" % (
             "automatic " if scheduled else "", "Smart " if smart else "", jid, series, len(issues),
-                                                                       "" if len(issues) == 1 else "s"),
+                                                                       "" if len(issues) == 1 else "s") if not pieces else
+                      "Queued search %s: %s" % (jid, series),
                       ["#%s %s" % (i["number"], i["status"]) for i in issues])
         self.q.put((1 if scheduled else 0, next(self.order), jid))
         return jid

@@ -67,6 +67,10 @@ class DevSource:
         hits = [Hit(self.name, "%d-%d" % (self.n, k), name.format(q=pattern), mb * MB, sources=3 if self.name == "dc" else 0,
                     free_slots=1 if self.name == "dc" else 0, key="%s-%d" % (pattern, k))
                 for k, (name, mb) in enumerate(CANNED[self.name])]
+        if pattern.endswith(" connecting") and self.name == "getcomics":  # pieces of a picture, one of them of no series here
+            who = pattern[:-11].title()
+            hits = [Hit(self.name, "%d-c%d" % (self.n, k), "%s (%s Connecting Variant) (Zone-Empire).cbz" % (n, who), MB, key="%s-c%d" % (pattern, k))
+                    for k, n in enumerate(("Star Trek - Lower Decks 011 (2025)", "Star Trek - Lower Decks 012 (2025)", "Made-Up Comic 001 (2025)"))]
         series = re.sub(r"\s+#?\d+$", "", pattern)
         if self.name == "getcomics" and series != pattern:
             hits.append(Hit(self.name, "%d-pack" % self.n, "%s %03d-%03d (digital) (Zone-Empire).zip" % ((series,) + PACK_RANGE),
