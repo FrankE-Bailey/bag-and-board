@@ -73,13 +73,21 @@ _GUESS = [(re.compile(r"\b(?:trade paperbacks?|tpb|collects|collected editions?|
           (re.compile(r"\b(?:graphic novels?|ogn)\b", re.I), "gn")]
 
 
-def guess_format(name, deck, count) -> str:
-    """A new ComicVine series' format from its name and deck: trade, hc or gn by their words; else one issue is a
-    one-shot and more are issues."""
+_VOLUME_NAME = re.compile(r"^\s*vol(?:ume|\.)?\s*(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)"
+                          r"\b", re.I)
+
+
+def guess_format(name, deck, count, issue_names=()) -> str:
+    """A new ComicVine series' format from its name and deck: trade, hc or gn by their words; else a run whose named
+    issues are all "Volume 1: ...", "Vol. 2" and so on is trades (ComicVine files a trade run under the bare series
+    name, as Star Trek (2023)); else one issue is a one-shot and more are issues."""
     text = " ".join(x for x in (name, deck) if x)
     for rx, fmt in _GUESS:
         if rx.search(text):
             return fmt
+    named = [n for n in issue_names or () if n and n.strip()]
+    if named and all(_VOLUME_NAME.match(n) for n in named):
+        return "trade"
     return "oneshot" if int(count or 0) == 1 else "issues"
 
 
@@ -155,7 +163,7 @@ def add_from_cv(cv, cat, roots, volume_id: str, fmt=None, feed=None, priority: s
     except comicvine.ComicVineError as e:
         raise AddError(502, str(e))
     name = vol.get("name") or volume_id
-    guess = guess_format(name, vol.get("deck"), vol.get("issues") or len(issues))
+    guess = guess_format(name, vol.get("deck"), vol.get("issues") or len(issues), [i.get("name") for i in issues])
     chosen = fmt or guess
     folder = folder or new_folder(cat, rts[0], vol, volume_id, chosen)
     try:

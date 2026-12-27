@@ -55,6 +55,16 @@ class TestGuess(unittest.TestCase):
         self.assertEqual(trades.guess_format("Batman", "", 0), "issues")
         self.assertEqual(trades.guess_format("Torch", "Torchwood", 1), "oneshot")  # whole words only
 
+    def test_guess_format_from_volume_issue_names(self):
+        # Star Trek (2023): ComicVine's trade run, no word of it in its name or deck, its books "Volume 1: Godshock"
+        names = ["Volume 1: Godshock", "Volume Two: The Red Path", "Vol. 3: Glass and Bone", "Volume 4: Pleroma", None]
+        self.assertEqual(trades.guess_format("Star Trek", None, 5, names), "trade")
+        self.assertEqual(trades.guess_format("Providence", None, 1, ["Volume 1"]), "trade")
+        self.assertEqual(trades.guess_format("Batman", None, 3, ["Volume 1: X", "The Court of Owls", None]), "issues")
+        self.assertEqual(trades.guess_format("Batman", None, 3, [None, None, None]), "issues")
+        self.assertEqual(trades.guess_format("Batman", None, 2, ["Volumes of Blood", "Volume Control"]), "issues")
+        self.assertEqual(trades.guess_format("Daredevil HC", None, 2, ["Volume 1", "Volume 2"]), "hc")  # words first
+
     def test_lookup_filter(self):
         parent = dict(name="The Unbelievable Gwenpool", publisher="Marvel", year="2016", last_year=2018)
         vols = [dict(volume_id="1", name="Unbelievable Gwenpool, The: Lost In The Plot", publisher="Marvel", start_year="2018"),
@@ -122,6 +132,19 @@ class TestAddFromCv(unittest.TestCase):
     def test_the_miniseries_added_second(self):
         self.assertEqual(self.folders("trade", "issues"),
                          [P(r"q:\L\Avatar Press\Providence\V2015"), P(r"q:\L\Avatar Press\Providence (2)\V2015")])
+
+    def test_a_run_of_volumes_is_added_as_trades(self):
+        class Volumes(StubCV):
+            def volume(self, vid, priority="user"):
+                return dict(super().volume(vid), name="Star Trek", start_year="2023", issues=2)
+
+            def volume_issues(self, vid, priority="user"):
+                one = super().volume_issues(vid)[0]
+                return [dict(one, issue_id="i%d" % n, number=str(n), name=name)
+                        for n, name in ((1, "Volume 1: Godshock"), (2, "Volume 2: The Red Path"))]
+        msg = trades.add_from_cv(Volumes(), self.cat, (P(r"q:\L"),), "157009")
+        self.assertEqual(self.cat.series_formats()["157009"], "trade")
+        self.assertIn("as a trade", msg)
 
     @same_whatever_the_case
     def test_a_folder_in_use_is_seen_however_it_is_spelled(self):

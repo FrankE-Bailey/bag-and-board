@@ -127,7 +127,8 @@ def preview(vol: dict, issues: list, files: list) -> int:
     """How many of the folder's files match one of the volume's issues, as the library index would match them, and
     carry the volume's name: a folder of several series never matches all its files to one of them."""
     cid = "cv:%s" % vol["volume_id"]
-    fmt = trades.guess_format(vol.get("name"), vol.get("deck"), vol.get("issues") or len(issues))
+    fmt = trades.guess_format(vol.get("name"), vol.get("deck"), vol.get("issues") or len(issues),
+                              [i.get("name") for i in issues])
     rows = [(cid, i["issue_id"], 0, i.get("number"), i.get("cover_date"), i.get("store_date"), None) for i in issues]
     idx = SeriesIndex.build([(cid, vol.get("name"), None, fmt)], rows, {})
     want = _norm(vol.get("name") or "")
