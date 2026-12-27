@@ -1447,7 +1447,8 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                 # logging them would rotate real history out of the log
                 if not (method == "GET" and (path in ("/api/activity", "/api/queue", "/api/health", "/api/explore/status")
                                              or path.startswith(("/api/jobs/", "/api/cover/", "/api/cv-image",
-                                                                 "/api/read/page", "/opds/page", "/api/extra-covers/page")))):
+                                                                 "/api/read/page", "/opds/page", "/opds/cover/",
+                                                                 "/opds/thumb/", "/api/extra-covers/page")))):
                     log.info("%s %s 200", method, path)
             except ConnectionError:  # the browser went away (a cancelled download, a page left): nothing to answer
                 self.close_connection = True
