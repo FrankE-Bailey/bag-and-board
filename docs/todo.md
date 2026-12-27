@@ -1,6 +1,6 @@
 # Bag & Board: to do
 
-Kept up to date as things are built. Last updated 2026-12-26.
+Kept up to date as things are built. Last updated 2026-12-27.
 
 ## Next, in this order
 
@@ -29,8 +29,13 @@ Nothing in this section: pick the next item from below.
 9. **Dashboard:** a "variant covers to collect" chip (needs a cheaper count than a folder walk); after the last
    issue of a bundle, Continue reading should offer the next issue outside it (the reader already does).
 10. **Metron** as a second metadata source alongside ComicVine (chosen at the start, not built).
+    **Grand Comics Database** too, for covers above all: its records list an issue's variants and printings with
+    their artists, which could name the covers on the Extra covers page and in the variants gallery. It has offered
+    whole-database dumps; check first that it still does, and on what terms.
 11. **Automatic search extras:** the Upgrade list on a schedule too (only Wanted is searched by itself now); an
     end-of-run report of what it got and what it couldn't find, sent as a notification.
+12. **Same name, same year:** a collected edition added with its miniseries' title and year gets the same folder, and
+    takes the miniseries' files (seen with Star Trek: Countdown). Give it a folder of its own.
 
 ## Dropped, with reasons
 
