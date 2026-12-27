@@ -22,7 +22,7 @@ runs fill up.
   the title, the creators, the characters, the story arcs, the plot summary, and details about your copy.
 - **Franchises and hero families.** Star Trek from five publishers in one place, and Star Wars apart from the X-Men.
   Series sort themselves, and you can change any of them. Each has its own page in Explore, where you can rename it,
-  switch it off or add series, and the Library can group your covers by franchise.
+  switch it off, add series, or read it all in order as a reading list, and the Library can group your covers by franchise.
 - **Know what you have.** Digital or scan, file size, page quality, and duplicates spotted for you.
 
 ### Fill the gaps, the easy way

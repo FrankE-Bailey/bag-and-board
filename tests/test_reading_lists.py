@@ -134,6 +134,92 @@ class TestArcLists(ListsCase):
         self.assertEqual(self.rl.stale_arcs(), ["55"])
 
 
+class TestFranchiseLists(ListsCase):
+    """A list that follows a franchise: every issue of its series by cover date, worked out each time."""
+
+    def setUp(self):
+        super().setUp()
+        self.sql("insert into franchises (id, name, given_name, kind, source) values ('bkv', 'BKV', 'Vaughan', 'franchise', 'own')")
+        self.sql("insert into franchise_series (franchise_id, comic_id, how) values ('bkv', '10', 'auto')")
+        self.sql("insert into franchise_series (franchise_id, comic_id, how) values ('bkv', '20', 'added')")
+
+    def sql(self, q, *args):
+        c = store.open_db(self.path)
+        try:
+            with c:
+                return c.execute(q, args).fetchall()
+        finally:
+            c.close()
+
+    def issue(self, iid, cid, number, date, release=None, **more):
+        row = dict(dict(issue_id=iid, comic_id=cid, series_name="S" + cid, number=str(number), int_number=number, status="Skipped",
+                   issue_date=date, release_date=release, annual=0, deleted=0, source="app"), **more)
+        self.sql("insert into issues (%s) values (%s)" % (", ".join(row), ", ".join("?" * len(row))), *row.values())
+
+    def ids(self, lid):
+        return [i for i, _ in self.items(lid)]
+
+    def test_every_issue_by_cover_date(self):
+        lid = self.rl.keep_franchise("bkv")
+        self.assertEqual(self.rl.keep_franchise("bkv"), lid)  # once
+        v = self.rl.view(lid)["list"]
+        self.assertEqual((v["name"], v["franchise_id"], v["franchise"], v["arc_id"]), ("Vaughan", "bkv", "on", None))
+        self.assertEqual(self.items(lid), [("101", "have"), ("102", "wanted"), ("103", "skipped"), ("201", "have")])
+        self.assertEqual([(l["name"], l["count"], l["have"]) for l in self.rl.lists()], [("Vaughan", 4, 2)])
+
+    def test_new_issues_and_series_join(self):
+        lid = self.rl.keep_franchise("bkv")
+        self.issue("104", "10", 4, "2015-11-01")
+        self.sql("insert into series (comic_id, name) values ('30', 'Y')")
+        self.issue("301", "30", 1, "2002-09-01")
+        self.assertEqual(self.ids(lid), ["101", "102", "103", "201", "104"])
+        self.sql("insert into franchise_series (franchise_id, comic_id, how) values ('bkv', '30', 'auto')")
+        self.assertEqual(self.ids(lid)[0], "301")
+        self.sql("update franchise_series set how = 'removed' where comic_id = '10'")
+        self.assertEqual(self.ids(lid), ["301", "201"])
+
+    def test_missing_dates_go_last_and_ties_by_series_then_number(self):
+        lid = self.rl.keep_franchise("bkv")
+        self.issue("110", "10", 10, "0000-00-00", "0000-00-00")
+        self.issue("111", "10", 11, None)
+        self.issue("112", "10", 12, "0000-00-00", "2012-03-15")  # no cover date: the day it came out
+        self.issue("202", "20", 2, "2012-03-01")
+        self.issue("100", "10", 0, "2012-03-01")
+        self.assertEqual(self.ids(lid), ["202", "100", "101", "112", "102", "103", "201", "110", "111"])
+
+    def test_annuals_are_in_unless_deleted(self):
+        lid = self.rl.keep_franchise("bkv")
+        self.issue("190", "10", 1, "2012-03-02", annual=1)
+        self.assertEqual(self.ids(lid), ["101", "190", "102", "103", "201"])
+        self.sql("update issues set deleted = 1 where issue_id = '190'")  # an annual taken out of its series
+        self.assertEqual(self.ids(lid), ["101", "102", "103", "201"])
+
+    def test_switched_off_or_gone(self):
+        lid = self.rl.keep_franchise("bkv")
+        self.sql("update franchises set switched = 0")
+        self.assertEqual((self.rl.view(lid)["list"]["franchise"], self.items(lid)), ("off", []))
+        self.assertEqual(self.rl.next_after("101"), [])
+        self.sql("delete from franchises")
+        self.assertEqual((self.rl.view(lid)["list"]["franchise"], self.items(lid)), ("gone", []))
+        self.assertEqual(self.rl.lists()[0]["count"], 0)
+        self.rl.delete(lid)
+        with self.assertRaises(ListError) as e:
+            self.rl.keep_franchise("bkv")
+        self.assertEqual(e.exception.status, 404)
+
+    def test_not_edited_by_hand_but_can_be_renamed(self):
+        lid = self.rl.keep_franchise("bkv")
+        for f in (lambda: self.rl.add(lid, ["102"]), lambda: self.rl.move(lid, "101", 0), lambda: self.rl.remove(lid, "101")):
+            with self.assertRaises(ListError):
+                f()
+        self.rl.rename(lid, "Brian K.")
+        self.assertEqual(self.rl.view(lid)["list"]["name"], "Brian K.")
+
+    def test_next_held_issue(self):
+        lid = self.rl.keep_franchise("bkv")
+        self.assertEqual([(n["list_id"], n["next"]["issue_id"]) for n in self.rl.next_after("101")], [(lid, "201")])
+
+
 class TestNextInList(ListsCase):
     def test_next_held_issue_after_this_one(self):
         lid = self.rl.create("Order")

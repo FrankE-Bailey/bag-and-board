@@ -222,6 +222,12 @@ MIGRATIONS = [
     alter table franchises add column words text not null default '[]';
     alter table franchises add column edits text not null default '{}';
     """,
+    # 26: a reading list that follows a franchise: its issues are those of the franchise's series, by cover date. No
+    # foreign key: a franchise can go and come back with a list update, and the list waits.
+    """
+    alter table lists add column franchise_id text;
+    create unique index lists_by_franchise on lists(franchise_id);
+    """,
 ]
 
 

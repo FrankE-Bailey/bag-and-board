@@ -1,5 +1,6 @@
 // "Add to list": a small menu under the button, with your reading lists (ticked when the issue is on one already)
 // and a new list. Story arcs aren't offered: they follow ComicVine's order.
+import {followed} from "./lists-model.js";
 import {el, api, notice} from "./core.js";
 
 let open = null;
@@ -12,7 +13,7 @@ export async function addToList(button, issueIds) {
   if (open) return close();
   let lists, holding = [];
   try {
-    lists = (await api("/api/lists")).lists.filter((l) => !l.arc_id);
+    lists = (await api("/api/lists")).lists.filter((l) => !followed(l));
     if (issueIds.length === 1) holding = (await api("/api/lists/holding/" + encodeURIComponent(issueIds[0]))).lists.map((l) => l.list_id);
   } catch (e) { return notice(e.message); }
   const put = async (lid, name) => {

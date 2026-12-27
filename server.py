@@ -935,7 +935,7 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
         return None
 
     def route_lists(method, path, q, body):
-        """Reading lists: hand-made lists of catalogue issues, and kept story arcs."""
+        """Reading lists: hand-made lists of catalogue issues, kept story arcs, and franchises' lists."""
         from reading_lists import ListError
         if not path.startswith("/api/lists"):
             return None
@@ -947,6 +947,8 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                 if method == "GET":
                     return {"lists": lists.lists()}
                 if method == "POST":
+                    if "franchise_id" in b:  # the list that follows it, made once
+                        return {"list_id": lists.keep_franchise(b["franchise_id"])}
                     lid = lists.create(b.get("name"))
                     feed.add("catalogue", "New reading list: %s" % lists.view(lid)["list"]["name"])
                     return {"list_id": lid}

@@ -359,6 +359,11 @@ Small groups: the menu shows the count beside each name, and franchises with non
 Left out on purpose: finding franchise series Frank *doesn't* have (many ComicVine requests), franchises inside
 franchises (Next Generation under Star Trek), and moving folders on disk by franchise.
 
+**A franchise's reading list** (Frank's choices, 2026-12-27): every issue of its series, had or not, by cover date, with
+new issues and series added by themselves. So it is worked out each time it's opened, as a kept story arc is, and not
+edited by hand; it can be renamed or deleted. An issue without a cover date goes by its release date, and last without
+either. Collected editions are in too. One list per franchise.
+
 ### If something goes wrong
 
 - Starter list missing or damaged: the app starts, keeps the last result, and says so in Settings.

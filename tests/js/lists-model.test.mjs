@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {itemLabel, countsText, summaryText, wantResult} from "../../static/js/lists-model.js";
+import {itemLabel, countsText, summaryText, wantResult, followed, dateText, orderText} from "../../static/js/lists-model.js";
 
 test("an item's label", () => {
   assert.equal(itemLabel({series: "Saga", number: "3"}), "Saga #3");
@@ -17,6 +17,21 @@ test("counts by group, in order, leaving out empty groups", () => {
 test("a list's one-line summary", () => {
   assert.equal(summaryText({count: 5, have: 2, arc_id: null}), "5 issues · 2 in the library");
   assert.equal(summaryText({count: 1, have: 1, arc_id: "55"}), "Story arc · 1 issue · 1 in the library");
+  assert.equal(summaryText({count: 0, have: 0, franchise_id: "batman"}), "Franchise · 0 issues · 0 in the library");
+});
+
+test("lists that follow something else aren't edited by hand", () => {
+  assert.deepEqual([{arc_id: "55"}, {franchise_id: "batman"}, {arc_id: null, franchise_id: null}].map(followed), [true, true, false]);
+});
+
+test("a list's order, in words", () => {
+  assert.equal(orderText({arc_id: "55"}), "ComicVine's reading order, refreshed monthly");
+  assert.equal(orderText({franchise_id: "batman"}), "every issue by cover date, new ones added by themselves");
+  assert.equal(orderText({}), "your order");
+});
+
+test("a cover date, unless there isn't a real one", () => {
+  assert.deepEqual(["2012-03-01", "0000-00-00", "", null].map(dateText), ["2012-03-01", "", "", ""]);
 });
 
 test("what Want missing did, in words", () => {

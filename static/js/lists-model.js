@@ -14,8 +14,19 @@ export function countsText(items) {
   return parts.length ? parts.join(" · ") : "Empty";
 }
 
+// whether a list follows a story arc or a franchise, so it isn't edited by hand
+export const followed = (l) => !!(l.arc_id || l.franchise_id);
+
+export function orderText(l) {
+  if (l.arc_id) return "ComicVine's reading order, refreshed monthly";
+  return l.franchise_id ? "every issue by cover date, new ones added by themselves" : "your order";
+}
+
+// ComicVine writes an unknown date as 0000-00-00
+export const dateText = (d) => (d && !d.startsWith("0000") ? d : "");
+
 export function summaryText(l) {
-  return (l.arc_id ? "Story arc · " : "") + plural(l.count, "issue") + " · " + l.have + " in the library";
+  return (l.arc_id ? "Story arc · " : l.franchise_id ? "Franchise · " : "") + plural(l.count, "issue") + " · " + l.have + " in the library";
 }
 
 export function wantResult(r) {

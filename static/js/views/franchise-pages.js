@@ -59,6 +59,12 @@ export async function franchisePage(body, id, gone) {
       switchOn.disabled = true;
       change({on: true}).catch((e) => { switchOn.disabled = false; notice(e.message); });
     }});
+    const listBtn = el("button", {type: "button", text: "Reading list", title: "Every issue by cover date, with new ones added by themselves",
+      onclick: async () => {
+        listBtn.disabled = true;
+        try { location.hash = href("lists", {id: String((await api("/api/lists", {franchise_id: id})).list_id)}); }
+        catch (e) { listBtn.disabled = false; notice(e.message); }
+      }});
     const parts = [...damaged(error),
       el("div", {class: "ex-head"}, el("div", {}, el("h2", {text: f.name}), el("span", {class: "badge", text: kind}),
         s.series ? el("div", {class: "muted small", text: [seriesCount(s.series), s.have + " of " + plural(s.total, "issue"),
@@ -66,6 +72,7 @@ export async function franchisePage(body, id, gone) {
         s.publishers.length ? el("div", {class: "muted small", text: s.publishers.map(([p, n]) => p + " " + n).join(" · ")}) : null)),
       el("div", {class: "acts-inline"},
         s.series ? el("a", {class: "button", href: href("library", {franchise: id}), text: "Show in Library"}) : null,
+        s.series ? listBtn : null,
         el("button", {type: "button", text: "Edit", onclick: () => edit(f, change)})),
       f.on ? null : el("p", {class: "muted"}, f.hidden ? "You switched this off, so it isn't shown anywhere else. "
         : "This one starts switched off: series don't join it by themselves. ", switchOn),

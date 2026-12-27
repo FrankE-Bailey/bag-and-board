@@ -1,7 +1,9 @@
-"""Reading lists: hand-made ordered lists of catalogue issues, and kept story arcs.
+"""Reading lists: hand-made ordered lists of catalogue issues, kept story arcs, and lists that follow a franchise.
 
 A hand list holds ComicVine issue ids in the order Frank puts them. A kept arc is a list with an arc_id: its issues
-are the arc's own (cvdb.arc_view), in ComicVine's reading order, so it isn't edited by hand. Each item is sorted
+are the arc's own (cvdb.arc_view), in ComicVine's reading order, so it isn't edited by hand. Nor is
+one with a franchise_id: it is every issue of the franchise's series by cover date, worked out each time, so new issues
+and new series are on it at once. Each item is sorted
 against the catalogue the way Explore sorts an arc (have, wanted, skipped, not in catalogue)."""
 import re
 import time
@@ -12,6 +14,16 @@ _ID = re.compile(r"[0-9]{1,12}")
 _ISSUE = re.compile(r"[0-9A-Za-z_-]{1,40}")  # catalogue issue ids are ComicVine's, checked against the catalogue
 ARC_REFRESH = 30 * 86400  # a kept arc is fetched again once its copy is this old
 NAME_MAX = 100
+_LIST = "select list_id, name, arc_id, created_at, franchise_id from lists "
+_DATE = "nullif(nullif(%s, ''), '0000-00-00')"
+# a franchise's issues in reading order: by cover date (or the day it came out), then series and number; undated last
+_FRANCHISE = """select issue_id, row_number() over (order by day is null, day, series, annual, int_number, issue_id) as position
+    from (select i.issue_id, min(coalesce(%s, %s)) as day, min(lower(s.name)) as series, min(i.annual) as annual,
+                 min(i.int_number) as int_number
+          from franchises f join franchise_series fs on fs.franchise_id = f.id and fs.how <> 'removed'
+          join series s on s.comic_id = fs.comic_id join issues i on i.comic_id = s.comic_id
+          where f.id = ? and f.switched is not 0 and not (i.annual = 1 and i.deleted = 1) group by i.issue_id)
+    """ % (_DATE % "i.issue_date", _DATE % "i.release_date")
 
 
 class ListError(Exception):
@@ -42,27 +54,34 @@ class ReadingLists:
     # ---------- reading ----------
 
     def _row(self, c, list_id):
-        r = c.execute("select list_id, name, arc_id, created_at from lists where list_id = ?", (list_id,)).fetchone()
+        r = c.execute(_LIST + "where list_id = ?", (list_id,)).fetchone()
         if r is None:
             raise ListError(404, "No such reading list")
-        return {"list_id": r[0], "name": r[1], "arc_id": r[2], "created_at": r[3]}
+        return _as_list(r)
 
     def _items(self, row) -> list:
         if row["arc_id"]:
             v = self.cvdb.arc_view(row["arc_id"])
             return v["members"] if v else []
+        if row["franchise_id"]:
+            return self.cvdb.list_members(_FRANCHISE, (row["franchise_id"],))
         return self.cvdb.list_members("select issue_id, position from list_items where list_id = ?",
                                       (row["list_id"],))
 
     def view(self, list_id) -> dict:
-        row = self._read(lambda c: self._row(c, _list_id(list_id)))
+        """A list and its items. A franchise's list also says whether the franchise is on, off or gone (franchise)."""
+        def q(c):
+            row = self._row(c, _list_id(list_id))
+            if row["franchise_id"]:
+                f = c.execute("select switched from franchises where id = ?", (row["franchise_id"],)).fetchone()
+                row["franchise"] = "gone" if f is None else "off" if f[0] == 0 else "on"
+            return row
+        row = self._read(q)
         return {"list": row, "items": self._items(row)}
 
     def lists(self) -> list:
         """Every list, by name: its size and how many of its issues the library has."""
-        rows = self._read(lambda c: [{"list_id": r[0], "name": r[1], "arc_id": r[2], "created_at": r[3]} for r in
-                                     c.execute("select list_id, name, arc_id, created_at from lists "
-                                               "order by lower(name), list_id")])
+        rows = self._read(lambda c: [_as_list(r) for r in c.execute(_LIST + "order by lower(name), list_id")])
         for r in rows:
             items = self._items(r)
             r["count"] = len(items)
@@ -76,12 +95,14 @@ class ReadingLists:
             "where i.issue_id = ? order by lower(l.name)", (str(issue_id),))])
 
     def next_after(self, issue_id) -> list:
-        """For each list the issue is on (hand lists and kept arcs), the next issue after it that the library has:
+        """For each list the issue is on (hand lists, kept arcs and franchises), the next issue after it that the library has:
         the reader's "next in list"."""
         iid = str(issue_id)
-        rows = self._read(lambda c: [{"list_id": r[0], "name": r[1], "arc_id": r[2]} for r in c.execute(
-            "select list_id, name, arc_id from lists where list_id in (select list_id from list_items where issue_id = ?)"
-            " or arc_id in (select arc_id from cv_arc_issue where issue_id = ?) order by lower(name)", (iid, iid))])
+        rows = self._read(lambda c: [_as_list(r) for r in c.execute(
+            _LIST + "where list_id in (select list_id from list_items where issue_id = ?)"
+            " or arc_id in (select arc_id from cv_arc_issue where issue_id = ?)"
+            " or franchise_id in (select fs.franchise_id from issues i join franchise_series fs on fs.comic_id = i.comic_id"
+            " and fs.how <> 'removed' where i.issue_id = ?) order by lower(name)", (iid, iid, iid))])
         out = []
         for r in rows:
             items = self._items(r)
@@ -139,10 +160,24 @@ class ReadingLists:
                              (name, aid, self.clock())).lastrowid
         return self._write(w)
 
+    def keep_franchise(self, franchise_id) -> int:
+        """The list that follows a franchise, made the first time it's asked for."""
+        def w(c):
+            f = c.execute("select id, coalesce(given_name, name) from franchises where id = ?",
+                          (str(franchise_id),)).fetchone()
+            if f is None:
+                raise ListError(404, "No such franchise")
+            r = c.execute("select list_id from lists where franchise_id = ?", (f[0],)).fetchone()
+            return r[0] if r else c.execute("insert into lists (name, franchise_id, created_at) values (?, ?, ?)",
+                                            (f[1][:NAME_MAX], f[0], self.clock())).lastrowid
+        return self._write(w)
+
     def _hand(self, c, list_id):
         row = self._row(c, list_id)
         if row["arc_id"]:
             raise ListError(400, "A story arc's list follows ComicVine's order and can't be changed by hand")
+        if row["franchise_id"]:
+            raise ListError(400, "This list follows its franchise and can't be changed by hand")
         return row
 
     def add(self, list_id, issue_ids) -> int:
@@ -197,6 +232,10 @@ class ReadingLists:
             order.insert(min(to, len(order)), iid)
             _renumber(c, lid, order)
         self._write(w)
+
+
+def _as_list(r) -> dict:
+    return dict(zip(("list_id", "name", "arc_id", "created_at", "franchise_id"), r))
 
 
 def _renumber(c, lid, order):
