@@ -6,6 +6,7 @@ import json
 import os
 import re
 import unicodedata
+import uuid
 
 PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "franchises.json")
 KINDS = ("franchise", "hero")
@@ -124,3 +125,76 @@ def by_series(c) -> dict:
     for fs in out.values():
         fs.sort(key=lambda f: _the(norm(f["name"])))
     return out
+
+
+def listing(c) -> list:
+    """Every franchise, {id, name, kind, count}, by name; count is how many series in the catalogue are in it."""
+    out = [dict(id=i, name=name, kind=kind, count=n) for i, name, kind, n in c.execute(
+        "select f.id, f.name, f.kind, count(s.comic_id) from franchises f left join franchise_series fs "
+        "on fs.franchise_id = f.id and fs.how <> 'removed' left join series s on s.comic_id = fs.comic_id group by f.id")]
+    return sorted(out, key=lambda f: _the(norm(f["name"])))
+
+
+# ---------- corrections by hand ----------
+
+def _same(name: str) -> str:
+    return norm(name) or name.casefold()  # a name with no Latin letters has nothing left after norm
+
+
+def _how(c, franchise_id, comic_id):
+    r = c.execute("select how from franchise_series where franchise_id = ? and comic_id = ?",
+                  (franchise_id, comic_id)).fetchone()
+    return r[0] if r else None
+
+
+def _set_how(c, franchise_id, comic_id, how) -> None:
+    if how is None:
+        c.execute("delete from franchise_series where franchise_id = ? and comic_id = ?", (franchise_id, comic_id))
+    else:
+        c.execute("insert into franchise_series (franchise_id, comic_id, how) values (?, ?, ?) "
+                  "on conflict(franchise_id, comic_id) do update set how = excluded.how", (franchise_id, comic_id, how))
+
+
+def correct(c, comic_id: str, label: str, add: list, remove: list, create) -> list:
+    """Put a series in franchises (by id, or a new one: create is {name, kind}) and take it out of others. A new name
+    that exists already means that one. Returns the changes, as the journal keeps them; a new franchise comes first,
+    since undo runs newest first."""
+    names = {r[0]: r[1] for r in c.execute("select id, name from franchises")}
+    for i in add + remove:
+        if i not in names:
+            raise FranchiseError("There's no franchise %s" % i)
+    changes, add = [], list(add)
+    if create:
+        found = next((i for i, n in names.items() if _same(n) == _same(create["name"])), None)
+        if found is None:
+            found = "own-" + uuid.uuid4().hex[:12]
+            names[found] = create["name"]
+            c.execute("insert into franchises (id, name, kind, source) values (?, ?, ?, 'own')",
+                      (found, create["name"], create["kind"]))
+            changes.append(dict(kind="franchise_new", franchise_id=found, name=create["name"], label=label))
+        add.append(found)
+    if set(add) & set(remove):
+        raise FranchiseError("A franchise can't be both added and removed")
+    for how, ids in (("added", add), ("removed", remove)):
+        for i in dict.fromkeys(ids):
+            old = _how(c, i, comic_id)
+            if (old in ("auto", "added")) == (how == "added"):  # in it already, or not in it anyway
+                continue
+            _set_how(c, i, comic_id, how)
+            changes.append(dict(kind="franchise", comic_id=comic_id, franchise_id=i, name=names[i], label=label,
+                                old=old, new=how))
+    return changes
+
+
+def revert(c, change: dict):
+    """Undo one change that correct made; None, or why it was left as it is."""
+    fid = change["franchise_id"]
+    if change["kind"] == "franchise_new":
+        if c.execute("select 1 from franchise_series where franchise_id = ?", (fid,)).fetchone():
+            return "%s is used by another series now; kept" % change["name"]
+        c.execute("delete from franchises where id = ?", (fid,))
+        return None
+    if _how(c, fid, change["comic_id"]) != change["new"]:
+        return "%s on %s has changed since; left as it is" % (change["name"], change["label"])
+    _set_how(c, fid, change["comic_id"], change["old"])
+    return None

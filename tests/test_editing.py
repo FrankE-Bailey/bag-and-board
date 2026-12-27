@@ -5,6 +5,7 @@ import unittest
 import catalogue
 import editing
 from editing import EditError, Editor
+from franchises import load
 from journal import Journal
 import store
 from tests.fakes import make_fixture_db
@@ -183,3 +184,96 @@ class TestFormatAndTrades(EditorCase):
         self.assertIn("Format must be one of", self.refused(400, self.ed.set_series, "A", {"format": "comic"}))
         self.refused(400, self.ed.set_series, "A", {"trades": "maybe"})
         self.refused(400, self.ed.set_series, "A", {"trades": True})
+
+
+class TestFranchises(EditorCase):
+    def setUp(self):
+        super().setUp()
+        self.cat.set_series_fields("A", {"name": "Star Trek", "publisher": "IDW Publishing"})
+        self.cat.sync_franchises(load())
+        self.label = self.cat.series_label("A")
+
+    def ids(self, cid):
+        row = next(r for r in self.cat.shelf("2026-12-27", True) if r["comic_id"] == cid)
+        return {f["id"] for f in row["franchises"]}
+
+    def how(self, cid, fid):
+        r = self.sql("select how from franchise_series where comic_id = ? and franchise_id = ?", cid, fid)
+        return r[0][0] if r else None
+
+    def edit(self, cid="A", **body):
+        return self.ed.set_franchises(cid, body)
+
+    def test_franchise_add_remove_undo(self):
+        r = self.edit(remove=["star-trek"], add=["batman"])
+        self.assertEqual((self.ids("A"), r["changed"]), ({"batman"}, 2))
+        b = self.journal.batches()[0]
+        self.assertEqual((b["id"], b["title"]),
+                         (r["batch"], "Edited franchises of %s: added Batman, removed Star Trek" % self.label))
+        self.assertEqual(self.journal.undo(r["batch"]), [])
+        self.assertEqual((self.ids("A"), self.how("A", "star-trek"), self.how("A", "batman")), ({"star-trek"}, "auto", None))
+
+    def test_nothing_to_change(self):
+        self.assertEqual(self.edit(add=["star-trek"], remove=["batman"]), {"changed": 0, "batch": None})
+        self.assertEqual((self.how("A", "star-trek"), self.how("A", "batman")), ("auto", None))
+
+    def test_readding_a_removed_one(self):
+        self.edit(remove=["star-trek"])
+        self.edit(add=["star-trek"])
+        self.assertEqual(self.how("A", "star-trek"), "added")
+
+    def test_new_franchise(self):
+        r = self.edit(create={"name": "  Moomin ", "kind": "franchise"})
+        own = self.sql("select id, name, kind, source from franchises where source = 'own'")
+        self.assertEqual([o[1:] for o in own], [("Moomin", "franchise", "own")])
+        self.assertTrue(own[0][0].startswith("own-"))
+        self.assertEqual(self.ids("A"), {"star-trek", own[0][0]})
+        listed = {f["id"]: f for f in self.cat.franchise_list()}
+        self.assertEqual((len(listed), listed[own[0][0]]["count"], listed["batman"]["count"]), (232, 1, 0))
+        self.assertEqual(self.journal.undo(r["batch"]), [])
+        self.assertEqual(self.ids("A"), {"star-trek"})
+        self.assertEqual(self.sql("select 1 from franchises where source = 'own'"), [])
+
+    def test_new_name_that_exists(self):
+        self.edit("B", create={"name": "star trek", "kind": "hero"})
+        self.edit("B", create={"name": "Dracula", "kind": "franchise"})  # it ships switched off
+        self.assertEqual(self.ids("B"), {"star-trek", "dracula"})
+        self.assertEqual(self.sql("select 1 from franchises where source = 'own'"), [])
+
+    def test_new_names_in_another_script_stay_apart(self):
+        self.edit(create={"name": "ドラゴンボール", "kind": "franchise"})
+        self.edit(create={"name": "ワンピース", "kind": "franchise"})
+        self.assertEqual(len(self.ids("A")), 3)
+
+    def test_undo_new_still_used(self):
+        r = self.edit(create={"name": "Moomin", "kind": "franchise"})
+        own = self.sql("select id from franchises where source = 'own'")[0][0]
+        self.edit("B", add=[own])
+        self.assertEqual(self.journal.undo(r["batch"]), ["Moomin is used by another series now; kept"])
+        self.assertEqual((self.ids("A"), self.ids("B")), ({"star-trek"}, {own}))
+
+    def test_undo_after_a_later_change(self):
+        first = self.edit(remove=["star-trek"])
+        self.edit(add=["star-trek"])
+        self.assertEqual(self.journal.undo(first["batch"]),
+                         ["Star Trek on %s has changed since; left as it is" % self.label])
+        self.assertEqual(self.ids("A"), {"star-trek"})
+
+    def test_undo_when_the_list_dropped_it(self):
+        r = self.edit(remove=["star-trek"])
+        self.sql("delete from franchises where id = 'star-trek'")
+        self.assertEqual(len(self.journal.undo(r["batch"])), 1)
+
+    def test_refusals(self):
+        new = lambda name, kind="franchise": {"create": {"name": name, "kind": kind}}
+        for body in ({}, [], {"odd": []}, {"add": ["nope"]}, {"remove": ["nope"]}, {"add": "batman"}, {"add": [3]},
+                     {"add": ["batman"], "remove": ["batman"]}, new("  "), new("x" * 61), new("X", "brand"), new(3),
+                     {"create": {"name": "X"}}, {"create": "X"},
+                     dict(new("Star Trek"), remove=["star-trek"])):
+            with self.subTest(body=body), self.assertRaises(EditError) as e:
+                self.ed.set_franchises("A", body)
+            self.assertEqual(e.exception.status, 400)
+        with self.assertRaises(EditError) as e:
+            self.edit("nope", add=["batman"])
+        self.assertEqual(e.exception.status, 404)
+        self.assertEqual((self.ids("A"), self.journal.batches()), ({"star-trek"}, []))

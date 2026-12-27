@@ -8,6 +8,7 @@ import re
 import threading
 
 from catalogue import FORMATS, PAUSED, TRADES_SETTINGS, CatalogueError
+from franchises import KINDS
 from library_index import _key
 
 FLAGS = ("paused", "skip_annuals", "trades")
@@ -66,6 +67,41 @@ class Editor:
             if any(ch["field"] in ("location", "name") for ch in changes):
                 self.wake()  # the index re-matches files to the series' new folder or name
             return {"series": self.cat.series_detail(comic_id), "batch": batch[0] if batch else None}
+
+    # --- franchises ------------------------------------------------------
+    def set_franchises(self, comic_id: str, body: dict) -> dict:
+        """body: {add: [id], remove: [id], create: {name, kind}}, each optional."""
+        if not isinstance(body, dict) or not body or set(body) - {"add", "remove", "create"}:
+            raise EditError(400, "Expected {add, remove, create}")
+        add, remove = body.get("add", []), body.get("remove", [])
+        if not all(isinstance(ids, list) and all(isinstance(i, str) for i in ids) for ids in (add, remove)):
+            raise EditError(400, "add and remove must list franchise ids")
+        create = self._new_franchise(body["create"]) if body.get("create") is not None else None
+        with self.lock:
+            label = self._open(comic_id)
+            batch = []
+            try:
+                changes = self.cat.set_franchises(comic_id, add, remove, create, journal=self._journal(
+                    batch, lambda ch: self._franchise_title(label, ch)))
+            except CatalogueError as e:
+                raise EditError(400, str(e)) from e
+            return {"changed": sum(ch["kind"] == "franchise" for ch in changes), "batch": batch[0] if batch else None}
+
+    @staticmethod
+    def _new_franchise(v) -> dict:
+        name = v.get("name") if isinstance(v, dict) else None
+        name = " ".join(name.split()) if isinstance(name, str) else ""
+        if not 1 <= len(name) <= 60:
+            raise EditError(400, "The name must be 1 to 60 characters")
+        if v.get("kind") not in KINDS:
+            raise EditError(400, "It must be a franchise or a hero family")
+        return {"name": name, "kind": v["kind"]}
+
+    @staticmethod
+    def _franchise_title(label, changes):
+        parts = ["%s %s" % (how, ", ".join(names)) for how in ("added", "removed")
+                 if (names := [ch["name"] for ch in changes if ch.get("new") == how])]
+        return "Edited franchises of %s: %s" % (label, ", ".join(parts))
 
     def revert(self, changes: list) -> list:
         """Journal.undo's revert: puts a batch's changes back in one transaction, and re-matches the library after

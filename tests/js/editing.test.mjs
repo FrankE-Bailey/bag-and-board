@@ -31,3 +31,9 @@ test("describeEdit says what a history entry changed", () => {
   assert.equal(describeEdit({kind: "series", label: "X", field: "status", old: "Paused", new: "Active"}), "resumed");
   assert.equal(describeEdit({kind: "series", label: "X", field: "skip_annuals", old: 0, new: 1}), "skipping annuals");
 });
+
+test("describeEdit for franchises", () => {
+  assert.equal(describeEdit({kind: "franchise", name: "Batman", old: null, new: "added"}), "added to Batman");
+  assert.equal(describeEdit({kind: "franchise", name: "Star Trek", old: "auto", new: "removed"}), "taken out of Star Trek");
+  assert.equal(describeEdit({kind: "franchise_new", name: "Moomin"}), "new franchise: Moomin");
+});

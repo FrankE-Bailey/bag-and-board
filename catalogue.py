@@ -176,6 +176,26 @@ class Catalogue:
         self._write(lambda c: franchises.sync(c, rules))
         self.franchise_rules = rules
 
+    def franchise_list(self) -> list:
+        return self._read(franchises.listing)
+
+    def set_franchises(self, comic_id: str, add: list, remove: list, create, journal=None) -> list:
+        """Correct which franchises a series is in, by hand (franchises.correct). Returns one change per row written."""
+        def q(c):
+            r = c.execute("select name, year from series where comic_id = ?", (comic_id,)).fetchone()
+            if r is None:
+                raise CatalogueError("No such series")
+            try:
+                changes = franchises.correct(c, comic_id, "%s (%s)" % r if r[1] else r[0], add, remove, create)
+            except franchises.FranchiseError as e:
+                raise CatalogueError(str(e)) from e
+            if changes:
+                _mark_edited(c)
+                if journal is not None:
+                    journal(c, changes)
+            return changes
+        return self._write(q)
+
     def revert_edit(self, change: dict):
         """Put one change's old value back, if the value is still the one the edit wrote. Otherwise leave it and
         say so. None when reverted."""
@@ -1180,6 +1200,8 @@ def _set_series_field(c, comic_id, field, old, new):
 
 
 def _revert_one(c, change):
+    if change["kind"] in ("franchise", "franchise_new"):
+        return franchises.revert(c, change)
     if change["kind"] == "issue":
         key = (change["comic_id"], change["issue_id"], change["annual"])
         r = c.execute("select status from issues where comic_id = ? and issue_id = ? and annual = ?", key).fetchone()
