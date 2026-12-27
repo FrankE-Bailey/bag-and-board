@@ -56,9 +56,14 @@ class TestClues(unittest.TestCase):
     def test_the_file_name_says_it_when_the_label_does_not(self):
         for name, want in [("X-Men Blue 013 Arthur Adams B&W Connecting Variant (2017) (Digital) (cover only) (P-Novus).cbz",
                             "Arthur Adams B&W Connecting Variant"),
+                           ("X-Men - Blue 013 Arthur Adams B&W Connecting Variant (2017) (cover only) (P-Novus).cbz",
+                            "Arthur Adams B&W Connecting Variant"),
                            ("Generations 001 (2017) (Ross Connecting) (digital) (cover only) (P-Novus).cbz", "Ross Connecting"),
                            ("The Connecting Room 001 (2017) (Artgerm Variant).cbz", "cover only")]:
             self.assertEqual(connecting.wording({"label": "cover only", "path": "Q:\\c\\" + name}), want)
+        # the label the app reads from this one is cut short at the "&"
+        self.assertEqual(connecting.wording({"label": "W Connecting Variant", "path": "/c/X-Men Blue 013 Arthur Adams B&W Connecting Variant (2017).cbz"}),
+                         "Arthur Adams B&W Connecting Variant")
 
 
 class TestSets(unittest.TestCase):
@@ -158,14 +163,19 @@ class TestSaved(unittest.TestCase):
         self.c.save([self.piece(1, 0), self.piece(2, 1), self.piece(3, 2)])
         self.c.save([self.piece(3, 0), self.piece(4, 1)])
         self.assertEqual(sorted([p["issue_id"] for p in pic["pieces"]] for pic in self.c.page()["pictures"]), [["i1", "i2"], ["i3", "i4"]])
+        self.c.save([self.piece(1, 0), self.piece(2, 1), self.piece(4, 2)])
+        self.c.save([self.piece(1, 0), self.piece(3, 1)])  # what's left of the other moves up to the left
+        self.assertEqual([[(p["issue_id"], p["col"]) for p in pic["pieces"]] for pic in self.c.page()["pictures"]],
+                         [[("i2", 0), ("i4", 1)], [("i1", 0), ("i3", 1)]])
         self.c.save([self.piece(2, 0), self.piece(3, 1)])  # one piece left is no picture
         self.assertEqual([[p["issue_id"] for p in pic["pieces"]] for pic in self.c.page()["pictures"]], [["i2", "i3"]])
 
     def test_bad_pieces_are_refused(self):
-        for bad in ([], None, "x", [self.piece(1, 0)], [self.piece(1, 0), self.piece(2, 0)], [self.piece(1, 0), self.piece(1, 1)],
+        for bad in ([], None, "x", [self.piece(1, 0), self.piece(2, 0)], [self.piece(1, 0), self.piece(1, 1)],
                     [self.piece(1, 0), self.piece(2, 100)], [self.piece(1, 0), self.piece(2, -1)], [self.piece(1, 0), self.piece(2, True)],
                     [self.piece(1, 0), self.piece(2, "1")], [self.piece(1, 0), self.piece(9, 1)], [self.piece(1, 0), "x"],
-                    [self.piece(1, 0), {"col": 1, "row": 0}]):
+                    [self.piece(1, 0), {"col": 1, "row": 0}], [self.piece(1, 0), dict(self.piece(2, 1), label=5)],
+                    [self.piece(1, 0), dict(self.piece(2, 1), label=["x"])], [self.piece(1, 0), dict(self.piece(2, 1), issue_id={})]):
             with self.assertRaises(ValueError, msg=bad):
                 self.c.save(bad)
         with self.assertRaises(ValueError):
@@ -176,8 +186,24 @@ class TestSaved(unittest.TestCase):
         a = self.c.save([self.piece(1, 0), self.piece(2, 1)])["id"]
         self.c.forget(a)
         self.assertEqual(self.c.page()["pictures"], [])
-        with self.assertRaises(KeyError):
-            self.c.forget(a)
+        for gone in (a, 10 ** 30, "1", None, True):
+            with self.assertRaises(KeyError):
+                self.c.forget(gone)
+
+    def test_a_cover_can_be_kept_apart(self):  # by itself: the app then never joins it to another
+        self.c.save([self.piece(1, 4)])
+        self.assertEqual(self.picture(), [("i1", 0, 0)])
+
+    def test_a_cover_only_file_of_the_same_issue_is_not_its_piece(self):
+        d = "/c/Generations 001 (2017) %s (digital) (cover only) (P-Novus).cbz"
+        ross = dict(row("cover only", comic="9", issue="g1", key="ross", size=5), path=d % "(Ross Connecting)")
+        other = dict(row("cover only", comic="9", issue="g1", key="artgerm", size=999), path=d % "(Artgerm Variant)")
+        two = dict(row("cover only", comic="9", issue="g2", key="ross2", size=5), path=d.replace("001", "002") % "(Ross Connecting)")
+        self.lib.rows = [ross, other, two]
+        covers = self.c.page()["sets"][0]["covers"]
+        self.assertEqual([c["key"] for c in covers], ["ross", "ross2"])
+        self.c.save([dict(comic_id=c["comic_id"], issue_id=c["issue_id"], annual=0, label=c["label"], col=n, row=0) for n, c in enumerate(covers)])
+        self.assertEqual([p["key"] for p in self.c.page()["pictures"][0]["pieces"]], ["ross", "ross2"])
 
 
 if __name__ == "__main__":

@@ -37,23 +37,26 @@ def clues(label):
 
 
 def wording(row) -> str:
-    """The words that make a file a connecting cover: its label's, or its file name's when the label is only
-    "cover only": "(Ross Connecting) (cover only)", "013 Arthur Adams B&W Connecting Variant (2017)"."""
-    label = row.get("label") or ""
-    if WORDS.search(label):
-        return label
+    """The words that make a file a connecting cover, from its name where it has them: "(Ross Connecting) (cover only)",
+    "013 Arthur Adams B&W Connecting Variant (2017)". The app's own label can be just "cover only", or cut short at an "&"."""
     stem = re.split(r"[\\/]", row.get("path") or "")[-1].rpartition(".")[0]
     for g in re.findall(r"\(([^()]*)\)", stem):
         if WORDS.search(g):
-            return g
-    m = re.match(r".*?\s#?\d{1,4}\s+([^()]*)", stem)
-    return m.group(1).strip() if m and WORDS.search(m.group(1)) else label
+            return g.strip()
+    m = re.match(r"[^()]*?\s#?\d{1,4}\s+([^()]*)", stem)
+    return m.group(1).strip() if m and WORDS.search(m.group(1)) else row.get("label") or ""
 
 
 def _surnames(words) -> set:
     """The likely surname: the last word that isn't a shop or an event."""
     names = [w for w in words if w not in _NOT_NAMES]
     return {names[-1]} if names else set()
+
+
+def _from_corner(pieces) -> list:
+    """The pieces moved so the picture starts at column 0 and row 0, in reading order."""
+    left, top = min(p["col"] for p in pieces), min(p["row"] for p in pieces)
+    return sorted((dict(p, col=p["col"] - left, row=p["row"] - top) for p in pieces), key=lambda p: (p["row"], p["col"]))
 
 
 def _related(a, b) -> bool:
@@ -84,7 +87,7 @@ def _number(n):
 
 def ident(row) -> tuple:
     """A cover by its issue and label: the same after its file is renamed or moved."""
-    return str(row["comic_id"]), str(row["issue_id"]), 1 if row.get("annual") else 0, (row.get("label") or "").lower()
+    return str(row["comic_id"]), str(row["issue_id"]), 1 if row.get("annual") else 0, wording(row).lower()
 
 
 def sets(rows) -> list:
@@ -108,11 +111,11 @@ def sets(rows) -> list:
         groups += [g for g in _by_years(group) if len(g) > 1]
     out = []
     for g in groups:
-        g.sort(key=lambda c: ((c["row"].get("series") or "").lower(), c["row"].get("year") or 0, _number(c["row"].get("number"))))
+        g.sort(key=lambda c: ((c["row"].get("series") or "").lower(), c["row"].get("year") or 0, _number(c["row"].get("number")), ident(c["row"])))
         named = min((c["artist"] for c in g if c["artist"]), key=len, default=[])
         out.append({"key": ":".join(map(str, ident(g[0]["row"]))), "artist": " ".join(w.title() for w in named),
                     "parts": max((c["parts"] for c in g if c["parts"]), default=None),
-                    "covers": [dict(c["row"], wording=wording(c["row"]), place=c["place"], joined=c["joined"]) for c in g]})
+                    "covers": [dict(c["row"], label=wording(c["row"]), place=c["place"], joined=c["joined"]) for c in g]})
     return sorted(out, key=lambda s: (s["artist"].lower(), (s["covers"][0].get("series") or "").lower(), s["key"]))
 
 
@@ -151,9 +154,10 @@ class Connecting:
         return {"sets": found, "pictures": pictures}
 
     def save(self, pieces, replaces=()) -> dict:
-        """Keep a picture put together by hand, in place of the ones it replaces. ValueError says what's wrong."""
-        if not isinstance(pieces, list) or len(pieces) < 2:
-            raise ValueError("A picture needs at least two covers")
+        """Keep a picture put together by hand, in place of the ones it replaces. One cover by itself is kept apart: the
+        app won't join it to another. ValueError says what's wrong."""
+        if not isinstance(pieces, list) or not pieces:
+            raise ValueError("A picture needs a cover")
         if not isinstance(replaces, (list, tuple)) or any(type(i) is not int for i in replaces):
             raise ValueError("replaces must be a list of picture ids")
         known = {ident(r) for r in self.lib.variants()}
@@ -161,7 +165,7 @@ class Connecting:
         known |= {ident(x) for i in replaces for x in old.get(i, [])}  # a gap in the picture being changed can stay
         out, places, seen = [], set(), set()
         for p in pieces:
-            if not isinstance(p, dict) or any(p.get(k) is None for k in ("comic_id", "issue_id", "label")):
+            if not isinstance(p, dict) or any(not isinstance(p.get(k), str) for k in ("comic_id", "issue_id", "label")):
                 raise ValueError("Each piece needs its series, issue and label")
             at = p.get("col"), p.get("row")
             if any(type(v) is not int or not 0 <= v < self.MAX_SIDE for v in at):
@@ -174,18 +178,17 @@ class Connecting:
             places.add(at)
             seen.add(who)
             out.append(dict(comic_id=who[0], issue_id=who[1], annual=who[2], label=p["label"], col=at[0], row=at[1]))
-        left, top = min(p["col"] for p in out), min(p["row"] for p in out)
-        out = sorted((dict(p, col=p["col"] - left, row=p["row"] - top) for p in out), key=lambda p: (p["row"], p["col"]))
+        out = _from_corner(out)
         drop, change = [i for i in replaces if i in old], {}
         for i, was in old.items():  # a cover is in one saved picture only
             if i not in drop and any(ident(x) in seen for x in was):
                 rest = [x for x in was if ident(x) not in seen]
                 if len(rest) > 1:
-                    change[i] = rest
+                    change[i] = _from_corner(rest)
                 else:
                     drop.append(i)
         return {"id": self.cat.connecting_write(out, drop, change)}
 
     def forget(self, pid) -> None:
-        if type(pid) is not int or not self.cat.connecting_forget(pid):
+        if type(pid) is not int or not 0 < pid < 1 << 63 or not self.cat.connecting_forget(pid):
             raise KeyError(pid)

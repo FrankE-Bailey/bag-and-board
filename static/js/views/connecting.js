@@ -1,17 +1,20 @@
 // Connecting covers: variants whose name says they join up, put together edge to edge. The covers are matched here, in
 // the browser; only a picture arranged by hand is kept. No comic file is ever changed.
-import {el, api, notice} from "../core.js";
+import {el, api, notice, leave} from "../core.js";
 import {href} from "../route.js";
-import {edges, join, layout, piecesLine} from "../connecting.js";
+import {edges, join, layout, piecesLine, tidy} from "../connecting.js";
 
 const SAVE_PIXELS = 16e6;  // the biggest picture an iPhone's canvas holds
 const idOf = (c) => [c.comic_id, c.issue_id, c.annual ? 1 : 0, (c.label || "").toLowerCase()].join("|");
-const srcOf = (c) => "/api/cover/file?key=" + encodeURIComponent(c.key) + "&size=large";
+const srcOf = (c, size = "large") => "/api/cover/file?key=" + encodeURIComponent(c.key) + "&size=" + size;
 const numberOf = (c) => c.number ? (c.annual ? "Annual #" : "#") + c.number : "?";
 const nameOf = (c) => (c.series ? c.series + " " : "") + numberOf(c);
 
 export function render(root, params) {
   let gone = false, queue = Promise.resolve(), dialog = null;
+  const unsaved = new Set();  // the cards with an arrangement changed and not saved
+  const ask = () => unsaved.size ? "Leave without saving your arrangement?" : null;
+  leave.guard = ask;
   const body = el("div", {class: "work"});
   root.append(el("section", {class: "panel"}, el("div", {class: "bar"}, el("strong", {text: "Connecting covers"}),
     el("span", {class: "muted small", text: "· variants that join into one picture, matched by their edges. Your comics aren't changed."})), body));
@@ -20,7 +23,7 @@ export function render(root, params) {
     if (e.isIntersecting) { seen.unobserve(e.target); e.target.dispatchEvent(new Event("seen")); }
   }), {rootMargin: "300px"});
   load();
-  return () => { gone = true; seen.disconnect(); if (dialog) dialog.close(); };
+  return () => { gone = true; if (leave.guard === ask) leave.guard = null; seen.disconnect(); if (dialog) dialog.close(); };
 
   async function load() {
     body.replaceChildren(el("div", {class: "empty", text: "Loading…"}));
@@ -28,13 +31,24 @@ export function render(root, params) {
     try { got = await api("/api/connecting"); }
     catch (e) { return body.replaceChildren(el("div", {class: "empty", text: e.message})); }
     if (gone) return;
-    const sets = got.sets.map((s) => ({...s, saved: []}));
-    for (const p of got.pictures) {  // a saved picture goes with the set its covers are in, or stands by itself
-      const ids = new Set(p.pieces.map(idOf));
-      const home = sets.find((s) => s.covers.some((c) => ids.has(idOf(c))));
-      if (home) home.saved.push(p);
-      else sets.push({key: "saved" + p.id, artist: "", parts: null, saved: [p], covers: p.pieces.filter((x) => x.key).map((x) => ({...x, place: null, joined: false}))});
+    unsaved.clear();
+    let sets = got.sets.map((s) => ({...s, saved: []}));
+    for (const p of got.pictures) {
+      // a saved picture goes with the set most of its covers are in, or stands by itself. Its other covers come along
+      // from their own sets, which can happen when a cover between two sets has left the library
+      const ids = new Set(p.pieces.map(idOf)), shared = (s) => s.covers.filter((c) => ids.has(idOf(c))).length;
+      let home = sets.reduce((best, s) => shared(s) > (best ? shared(best) : 0) ? s : best, null);
+      if (!home) sets.push(home = {key: "saved" + p.id, artist: "", parts: null, saved: [], covers: []});
+      home.saved.push(p);
+      const here = new Set(home.covers.map(idOf));
+      const guests = p.pieces.filter((x) => x.key && !here.has(idOf(x)));
+      if (guests.length) {
+        home.mixed = true;
+        for (const s of sets) if (s !== home) s.covers = s.covers.filter((c) => !ids.has(idOf(c)));
+        home.covers = home.covers.concat(guests.map((x) => ({...x, place: null, joined: false})));
+      }
     }
+    sets = sets.filter((s) => s.covers.length || s.saved.length);
     if (!sets.length) return body.replaceChildren(el("div", {class: "empty",
       text: "No connecting covers yet. Variants named “connecting”, “interlocking”, “puzzle piece” or “triptych” show up here once you have two that go together."}));
     const cards = sets.map(card);
@@ -45,7 +59,7 @@ export function render(root, params) {
 
   function card(s) {
     const byId = new Map(s.covers.map((c) => [idOf(c), c]));
-    const sizes = {}, edge = new Map(), failed = new Set();
+    const sizes = {}, edge = new Map(), failed = new Set(), worked = {};
     const inside = el("div", {class: "fcards"}, el("div", {class: "muted small", text: "Reading the covers…"}));
     const named = [...new Set(s.covers.map((c) => c.series).filter(Boolean))];
     const count = el("span", {class: "muted small"});
@@ -80,24 +94,34 @@ export function render(root, params) {
       return {w, h, data: g.getImageData(0, 0, w, h).data};
     }
 
+    // after saving or forgetting: a card holding another set's covers may give them back, so everything is read again
+    function changed() {
+      unsaved.delete(s);
+      if (gone) return;
+      if (s.mixed) load(); else draw();
+    }
+
     function draw() {
+      unsaved.delete(s);
       const held = new Set(s.saved.flatMap((p) => p.pieces.map(idOf)));
       const free = s.covers.filter((c) => !c.joined && !held.has(idOf(c)) && edge.has(idOf(c)));
-      const got = join(free.map((c) => ({id: idOf(c), edges: edge.get(idOf(c)), place: c.place})));
+      const asked = free.map(idOf).join("\n");  // Cancel shouldn't match every edge again
+      if (worked.asked !== asked) Object.assign(worked, {asked, got: join(free.map((c) => ({id: idOf(c), edges: edge.get(idOf(c)), place: c.place})))});
+      const got = worked.got, spare = free.map(idOf);
       const loose = [...got.loose, ...s.covers.map(idOf).filter((id) => failed.has(id) && !held.has(id))];
       const out = [];
       for (const p of s.saved) {
         const pieces = p.pieces.map((x) => { const id = idOf(x); if (!byId.has(id)) byId.set(id, x); return {id, col: x.col, row: x.row}; });
-        out.push(picture(pieces, loose, p.id));
+        out.push(picture(pieces, spare, p.id));
       }
-      for (const p of got.pictures) out.push(picture(p, loose, null));
+      for (const p of got.pictures) out.push(picture(p, spare, null));
       for (const c of s.covers) if (c.joined && !failed.has(idOf(c))) out.push(picture([{id: idOf(c), col: 0, row: 0}], [], null, true));
       if (loose.length) {
         const rest = el("div", {}), can = loose.filter((id) => sizes[id]).length > 1;
         rest.append(el("div", {class: "muted small", text: out.length ? "Not joined:" : can ? "No edges matched. You can put these together by hand." : "Nothing to join yet."}),
           el("div", {class: "cn-loose"}, ...loose.map((id) => el("a", {class: "cn-piece", href: seriesOf(id), title: byId.get(id).label},
             thumb(id), el("span", {class: "small", text: nameOf(byId.get(id))})))));
-        if (can) rest.append(el("div", {class: "acts-inline small"}, el("button", {type: "button", text: out.length ? "Arrange these" : "Arrange", onclick: () => arrange(rest, [], loose, null)})));
+        if (can) rest.append(el("div", {class: "acts-inline small"}, el("button", {type: "button", text: out.length ? "Arrange these" : "Arrange", onclick: () => arrange(rest, [], spare, null)})));
         out.push(rest);
       }
       inside.replaceChildren(...out);
@@ -107,13 +131,13 @@ export function render(root, params) {
     function gap(id) { return el("div", {class: "cn-gone", text: nameOf(byId.get(id)) + " can't be shown"}); }
     function thumb(id) {
       if (!sizes[id]) return gap(id);
-      return el("img", {src: srcOf(byId.get(id)), alt: nameOf(byId.get(id)), draggable: "false"});
+      return el("img", {src: srcOf(byId.get(id), "thumb"), loading: "lazy", alt: nameOf(byId.get(id)), draggable: "false"});
     }
 
-    function picture(pieces, loose, savedId, ready) {
+    function picture(pieces, spare, savedId, ready) {
       const l = layout(pieces, sizes, 1e12);
       const order = pieces.map((p) => numberOf(byId.get(p.id))).join(", ");
-      const say = el("span", {class: "muted small", text: (ready ? "Already joined" : order) + (savedId ? " · arranged by you" : "")});
+      const say = el("span", {class: "muted small", text: (ready ? "Already joined" : order) + (savedId ? pieces.length > 1 ? " · arranged by you" : " · kept apart by you" : "")});
       const box2 = el("div", {});
       const pic = el("button", {type: "button", class: "cn-pic", "aria-label": "See " + order + " full size", onclick: () => full(pieces, l, order)});
       if (l.w) pic.style.aspectRatio = l.w + " / " + l.h;
@@ -126,10 +150,10 @@ export function render(root, params) {
       }
       const saveBtn = el("button", {type: "button", text: "Save picture", title: "Download the joined picture", onclick: () => download(pieces, saveBtn)});
       box2.append(l.w ? pic : gap(pieces[0].id), el("div", {class: "acts-inline small"}, l.w ? saveBtn : null,
-        ready ? null : el("button", {type: "button", text: "Arrange", onclick: () => arrange(box2, pieces, loose, savedId)}),
+        ready ? null : el("button", {type: "button", text: "Arrange", onclick: () => arrange(box2, pieces, spare, savedId)}),
         savedId ? el("button", {type: "button", text: "Let the app work it out", onclick: async (e) => {
           e.target.disabled = true;
-          try { await api("/api/connecting/forget", {id: savedId}); s.saved = s.saved.filter((p) => p.id !== savedId); if (!gone) draw(); }
+          try { await api("/api/connecting/forget", {id: savedId}); s.saved = s.saved.filter((p) => p.id !== savedId); changed(); }
           catch (x) { notice(x.message); e.target.disabled = false; }
         }}) : null, say));
       return box2;
@@ -192,21 +216,24 @@ export function render(root, params) {
     }
 
     /* ---------- arranging by hand: pieces on a grid, and a tray for the rest ---------- */
-    function arrange(where, pieces, loose, savedId) {
-      const at = new Map(pieces.map((p) => [p.id, [p.col + 1, p.row + 1]]));  // a free row and column all round
-      const all = [...pieces.map((p) => p.id), ...loose.filter((id) => sizes[id])];
+    // spare: the set's covers that aren't in a saved picture, so two of the app's pictures can be put together too
+    function arrange(where, pieces, spare, savedId) {
+      let at = new Map(pieces.map((p) => [p.id, [p.col + 1, p.row + 1]]));  // a free row and column all round
+      const all = [...new Set([...pieces.map((p) => p.id), ...spare.filter((id) => sizes[id])])];
+      const edited = () => { if (at.size) at = tidy(at, 1); unsaved.add(s); };
+      // one arrangement at a time in a card: finishing one draws the card again
+      for (const b of inside.querySelectorAll(".acts-inline button")) b.disabled = true;
       let picked = null;
-      const grid = el("div", {class: "cn-grid"}), tray = el("div", {class: "cn-loose cn-tray"}), said = el("span", {class: "small"});
+      const grid = el("div", {class: "cn-grid"}), tray = el("div", {class: "cn-loose cn-tray"}), said = el("span", {class: "small", role: "status"});
       const holder = (x, y) => all.find((id) => at.has(id) && at.get(id)[0] === x && at.get(id)[1] === y);
       const put = (id, x, y) => {  // onto a taken place: the two swap
         const was = at.get(id), there = holder(x, y);
         if (there === id) return;
         if (there !== undefined) { if (was) at.set(there, was); else at.delete(there); }
         at.set(id, [x, y]);
-        const xs = [...at.values()].map((p) => p[0]), ys = [...at.values()].map((p) => p[1]);
-        const dx = 1 - Math.min(...xs), dy = 1 - Math.min(...ys);
-        for (const [k, [a, b]] of at) at.set(k, [a + dx, b + dy]);
+        edited();
       };
+      const take = (id) => { if (at.delete(id)) edited(); };
       const drops = (node, fn) => {
         node.addEventListener("dragover", (e) => { e.preventDefault(); node.classList.add("over"); });
         node.addEventListener("dragleave", () => node.classList.remove("over"));
@@ -224,7 +251,7 @@ export function render(root, params) {
           const p = at.get(id);
           if (p) put(id, p[0] + MOVES[e.key][0], p[1] + MOVES[e.key][1]);
           else put(id, at.size ? Math.max(...[...at.values()].map((v) => v[0])) + 1 : 1, 1);
-        } else if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); at.delete(id); }
+        } else if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); take(id); }
         else return;
         picked = null;
         show(id);
@@ -243,7 +270,7 @@ export function render(root, params) {
         try {
           const r = await api("/api/connecting/save", {pieces: out, replaces: savedId ? [savedId] : []});
           s.saved = s.saved.filter((p) => p.id !== savedId).concat({id: r.id, pieces: out.map((p) => ({...byId.get(idOf(p)), ...p}))});
-          if (!gone) draw();
+          changed();
         } catch (e) { said.textContent = e.message; go.disabled = false; }
       }});
       function show(focus) {
@@ -254,6 +281,7 @@ export function render(root, params) {
           const id = holder(x, y);
           const cell = el("button", {type: "button", class: "cn-cell" + (id !== undefined ? " full" : "") + (id !== undefined && id === picked ? " on" : ""),
             tabindex: id === undefined && picked === null ? "-1" : "0",
+            "aria-pressed": id !== undefined ? String(id === picked) : null,
             "aria-label": id !== undefined ? nameOf(byId.get(id)) + ", column " + x + ", row " + y : "Empty place, column " + x + ", row " + y,
             onclick: () => { if (picked !== null && picked !== id) { const p = picked; put(p, x, y); picked = null; show(p); } else if (id !== undefined) pick(id); }});
           if (id !== undefined) { cell.append(thumb(id), el("span", {text: numberOf(byId.get(id))})); drags(cell, id); }
@@ -263,17 +291,24 @@ export function render(root, params) {
         grid.replaceChildren(...cells);
         const rest = all.filter((id) => !at.has(id));
         tray.replaceChildren(...(rest.length ? rest.map((id) => {
-          const b = el("button", {type: "button", class: "cn-piece" + (id === picked ? " on" : ""), title: byId.get(id).label, onclick: () => pick(id)},
+          const b = el("button", {type: "button", class: "cn-piece" + (id === picked ? " on" : ""), title: byId.get(id).label, "aria-pressed": String(id === picked), onclick: () => pick(id)},
             thumb(id), el("span", {class: "small", text: nameOf(byId.get(id))}));
           drags(b, id);
           return b;
-        }) : [el("span", {class: "muted small", text: "Drag a piece here to take it out of the picture."})]));
-        go.disabled = at.size < 2;
+        }) : [el("span", {class: "muted small", text: "Drag or tap a piece here to take it out of the picture."})]));
+        go.disabled = !at.size;
         if (focus !== undefined) { const f = [...grid.children, ...tray.children].find((n) => n.dataset.id === focus); if (f) f.focus(); }
       }
-      drops(tray, (id) => at.delete(id));
+      drops(tray, take);
+      tray.addEventListener("click", (e) => {  // tapping the tray with a piece picked takes it out: there's no dragging on a phone
+        if (picked === null || !at.has(picked) || e.target.closest("button")) return;
+        const id = picked;
+        picked = null;
+        take(id);
+        show(id);
+      });
       show();
-      where.replaceChildren(el("div", {class: "muted small", text: "Drag a piece to its place, or click it and then the place. The arrow keys move a piece; Delete takes it out."}),
+      where.replaceChildren(el("div", {class: "muted small", text: "Drag a piece to its place, or click it and then the place. The arrow keys move a piece; Delete takes it out. A cover saved by itself is kept apart."}),
         el("div", {class: "cn-scroll"}, grid), tray, el("div", {class: "acts-inline small"}, go, el("button", {type: "button", text: "Cancel", onclick: draw}), said));
     }
   }

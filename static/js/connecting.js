@@ -16,9 +16,8 @@ function strips(img, n, at) {
     }
     out.push(s);
   }
-  const mean = [0, 0, 0];
-  for (let i = 0; i < n * 3; i++) mean[i % 3] += out[0][i] / n;
-  return {n, lines: out, mean, plain: out.every((s) => spread(s, 0, n) < PLAIN)};
+  const means = out.map((s) => { const m = [0, 0, 0]; for (let i = 0; i < n * 3; i++) m[i % 3] += s[i] / n; return m; });
+  return {n, lines: out, means, plain: out.every((s) => spread(s, 0, n) < PLAIN)};
 }
 
 function spread(s, from, to) {
@@ -60,16 +59,29 @@ function likeness(a, b, n, slip) {
 // How well two edges meet, at the best trim and slip: {diff, like}, or null when either is too plain to tell.
 export function seam(a, b) {
   if (a.plain || b.plain) return null;
-  if (a.mean.some((v, c) => Math.abs(v - b.mean[c]) > FAR)) return {diff: Infinity, like: 0};
   let best = {diff: Infinity, like: 0}, at = null;
-  for (const x of a.lines) for (const y of b.lines) for (let s = -SLIP; s <= SLIP; s++) {
-    const diff = difference(x, y, a.n, s, Math.min(best.diff, 4 * MAX_DIFF));
-    if (diff < best.diff) { best = {diff, like: 0}; at = [x, y, s]; }
-  }
+  a.lines.forEach((x, i) => b.lines.forEach((y, j) => {  // each line by itself: the outermost may be a thin border
+    if (a.means[i].some((v, c) => Math.abs(v - b.means[j][c]) > FAR)) return;
+    for (let s = -SLIP; s <= SLIP; s++) {
+      const diff = difference(x, y, a.n, s, Math.min(best.diff, 4 * MAX_DIFF));
+      if (diff < best.diff) { best = {diff, like: 0}; at = [x, y, s]; }
+    }
+  }));
   if (at) best.like = likeness(at[0], at[1], a.n, at[2]);
   return best;
 }
 const joins = (s) => !!s && s.diff <= MAX_DIFF && s.like >= MIN_LIKE;
+
+// Whether two covers are one: another release, or one with a logo over an edge. The same sides look alike.
+function same(a, b) {
+  let alike = 0, unlike = 0;
+  for (const side of ["left", "right", "top", "bottom"]) {
+    const s = seam(a.edges[side], b.edges[side]);
+    if (joins(s)) alike++;
+    else if (s) unlike++;
+  }
+  return alike > 1 && unlike < 2;
+}
 
 // a cover's place in a row, from its name: "b" 2, "3" 3, "left" 1
 const NAMED = {left: 1, middle: 2, right: 3};
@@ -80,7 +92,10 @@ function ordinal(place) {
 }
 
 // covers: [{id, edges, place}] -> {pictures: [[{id, col, row}]], loose: [id]}, the biggest picture first.
-export function join(covers) {
+// Of several versions of one cover, the first is used and the others are left loose.
+export function join(given) {
+  const covers = [], extra = [];
+  for (const c of given) (covers.some((o) => same(o, c)) ? extra : covers).push(c);
   const WAYS = [["right", "left", 1, 0], ["bottom", "top", 0, 1]], found = [];
   for (let i = 0; i < covers.length; i++) for (let j = i + 1; j < covers.length; j++) for (const [out, into, dx, dy] of WAYS) {
     const ab = seam(covers[i].edges[out], covers[j].edges[into]), ba = seam(covers[j].edges[out], covers[i].edges[into]);
@@ -115,7 +130,15 @@ export function join(covers) {
       .sort((p, q) => p.row - q.row || p.col - q.col));
   }
   pictures.sort((p, q) => q.length - p.length);
-  return {pictures, loose: loose.sort((a, b) => a - b).map((k) => covers[k].id)};
+  const left = new Set([...loose.map((k) => covers[k].id), ...extra.map((c) => c.id)]);
+  return {pictures, loose: given.map((c) => c.id).filter((id) => left.has(id))};
+}
+
+// at: id -> [col, row], moved so that the first column and row are `first`
+export function tidy(at, first) {
+  const xs = [...at.values()].map((p) => p[0]), ys = [...at.values()].map((p) => p[1]);
+  const dx = first - Math.min(...xs), dy = first - Math.min(...ys);
+  return new Map([...at].map(([id, [x, y]]) => [id, [x + dx, y + dy]]));
 }
 
 // Where each cover goes in the joined picture, in px: rows as tall as the shortest cover, each column one width, all of

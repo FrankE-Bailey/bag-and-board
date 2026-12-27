@@ -66,7 +66,8 @@ Covers left over are listed under the picture as loose pieces.
   below. Sets are worked out as they come into view.
 - "4 of 5 pieces" when the names say how many there are.
 - Click a picture: the whole of it on the screen with a zoom button, or for a single row, full height, scrolling sideways, with the issue numbers under the pieces. Click a piece: its series page.
-- **Arrange:** drag a piece to another place or to the loose pieces, or use the arrow keys. **Save** keeps it. **Let the
+- **Arrange:** drag a piece to another place or to the loose pieces, or use the arrow keys. All the set's covers that
+  aren't in a saved picture can be added. A cover saved by itself is kept apart: the app won't join it to another. **Save** keeps it. **Let the
   app work it out** forgets the saved arrangement.
 - **Save picture:** downloads the joined image as a JPEG, at the smallest piece's height, scaled down if the browser
   can't hold it. Nothing is added to the library.

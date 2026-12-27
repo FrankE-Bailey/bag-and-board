@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {edges, seam, join, layout, piecesLine, connects} from "../../static/js/connecting.js";
+import {edges, seam, join, layout, piecesLine, connects, tidy} from "../../static/js/connecting.js";
 
 /* ---------- pictures to cut up: soft noise under solid shapes, the same every run ---------- */
 function rng(seed) { let a = seed; return () => { a = (a * 1664525 + 1013904223) >>> 0; return a / 4294967296; }; }
@@ -108,6 +108,35 @@ test("no two covers share a place", () => {
   assert.equal(got.pictures.length, 1);
   assert.equal(new Set(got.pictures[0].map((p) => p.col + "," + p.row)).size, got.pictures[0].length);
   assert.deepEqual(got.loose, ["b again"]);
+});
+
+const noisy = (img, seed) => {
+  const r = rng(seed), data = img.data.slice();
+  for (let i = 0; i < data.length; i++) if (i % 4 < 3) data[i] += (r() - .5) * 8;
+  return {...img, data};
+};
+test("another release of a cover, slightly different, doesn't break the picture", () => {
+  for (let s = 0; s < 12; s++) {
+    const [a, b, c] = row(200 + s, 3), copy = noisy([a, b, c][s % 3], s);
+    const got = join([cover("copy", copy), cover("a", noisy(a, 50 + s)), cover("b", noisy(b, 70 + s)), cover("c", noisy(c, 90 + s))]);
+    assert.equal(got.pictures.length, 1, "picture " + s);
+    assert.equal(got.pictures[0].length, 3, "picture " + s);
+    assert.equal(got.loose.length, 1);
+  }
+});
+
+test("a thin line down a cover's edge is trimmed away", () => {
+  for (const v of [0, 255]) for (const px of [1, 2]) {
+    const [a, b] = row(14, 2);
+    for (let y = 0; y < H; y++) for (let x = 0; x < px; x++) for (let c = 0; c < 3; c++) b.data[(y * W + x) * 4 + c] = v;
+    assert.deepEqual(join([cover("b", b), cover("a", a)]).pictures.map(places), ["a@0,0 b@1,0"], v + " " + px);
+  }
+});
+
+test("tidy brings a picture back to the top left", () => {
+  assert.deepEqual([...tidy(new Map([["a", [2, 3]], ["b", [4, 1]]]), 1)], [["a", [1, 3]], ["b", [3, 1]]]);
+  assert.deepEqual([...tidy(new Map([["a", [2, 3]]]), 0)], [["a", [0, 0]]]);
+  assert.deepEqual([...tidy(new Map(), 1)], []);
 });
 
 test("40 covers join in under 5 seconds", () => {
