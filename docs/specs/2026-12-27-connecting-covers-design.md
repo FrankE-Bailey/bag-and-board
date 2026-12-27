@@ -1,6 +1,6 @@
 # Connecting covers: design
 
-2026-12-27. **Status: Frank approved the design in chat; this spec is for Frank to check before building.**
+2026-12-27. **Status: approved by Frank.**
 
 ## What Frank asked for
 
@@ -75,7 +75,7 @@ Covers left over are listed under the picture as loose pieces.
 
 Only arrangements saved by hand; the app's own are worked out afresh, so new covers join by themselves.
 
-`connecting_pictures (id, set_key, pieces, at)`: pieces are JSON `{comic_id, issue_id, annual, label, col, row}`. A piece
+`connecting_pictures (id, pieces, at)`: pieces are JSON `{comic_id, issue_id, annual, label, col, row}`. A piece
 is known by its issue and label, not its path, so renaming and moving files doesn't lose it. A piece no longer in the
 library leaves a gap. Pieces in a saved picture aren't joined again automatically.
 
