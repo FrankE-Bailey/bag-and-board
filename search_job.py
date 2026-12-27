@@ -113,7 +113,7 @@ class JobRunner:
         self.prune()
         jid = "j%d-%s" % (next(self.ids), self.run)
         job = dict(id=jid, comic_id=comic_id, series=series, state="queued", error=None, cancel=False, auto=auto,
-                   scheduled=scheduled, pieces=pieces, others=[],
+                   scheduled=scheduled, pieces=pieces, others=[], settled=False,
                    smart=smart, upgrade=upgrade, variants=variants, errored=False, pooled=0, stopped=False,
                    progress=dict(done=0, total=sum(1 for i in issues if not i.get("sibling")), current=None), batches=[],
                    issues=[dict(issue=i, query=None, results=[], hidden=0, rows={}, hits={}) for i in issues])
@@ -253,6 +253,7 @@ class JobRunner:
             job = self.jobs[jid]
             if job["cancel"]:
                 job.setdefault("finished_at", self.clock())
+                job["settled"] = True
                 return
             job["state"] = "running"
         try:
@@ -295,6 +296,8 @@ class JobRunner:
                 job["finished_at"] = self.clock()
             self._release_all(job)
             self.feed.add("search", "Search %s failed: %s" % (jid, job["error"]), level="error")
+        finally:
+            job["settled"] = True  # done, and its picks queued
 
     def _report(self, job):
         # nothing found means nothing to find only if every source was there to ask: after an error, record nothing

@@ -19,9 +19,6 @@ Nothing in this section: pick the next item from below.
     **Grand Comics Database** too, for covers above all: its records list an issue's variants and printings with
     their artists, which could name the covers on the Extra covers page and in the variants gallery. It has offered
     whole-database dumps; check first that it still does, and on what terms.
-11. **Automatic search extras:** the Upgrade list on a schedule too (only Wanted is searched by itself now); an
-    end-of-run report of what it got and what it couldn't find, sent as a notification.
-
 ## Dropped, with reasons
 
 - **Tagging inside files, and CBR to CBZ conversion:** never alter a downloaded archive (the hubs ban repacks).
@@ -59,3 +56,6 @@ Nothing in this section: pick the next item from below.
   chapters, in series with a gap), read slowly in the background and marked only when you say so; a dashboard line
   for it and for variant covers to collect (counted once a day: the walk takes most of a minute); Continue reading
   goes through a bundle's own issues, then on to the next one after it.
+- 2026-12-28, automatic search: looks for digital copies of your scans too, when you turn it on (off at first): a few a
+  run, never the same one twice in 30 days, with a daily limit of their own. One report when a run is done, in Activity
+  and as a notification: what it's downloading and what it couldn't find.

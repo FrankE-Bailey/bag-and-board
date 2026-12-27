@@ -5,7 +5,7 @@ import unittest
 
 import catalogue
 from activity import Activity
-from autosearch import AutoSearch, Gate, Retrier, choose, release_fault
+from autosearch import DEFAULTS, AutoSearch, Gate, Retrier, choose, release_fault
 from sources import Hit
 
 
@@ -319,6 +319,106 @@ class TestRetrier(GateCase):
         r = self.retrier(nxt)
         r.failed(dict(self.ITEM, job_id=None), "x is damaged")
         self.assertEqual((self.nxt.asked, self.again), ([], [("A", "i1", False)]))
+
+
+def scan(cid, n, year=2010, path=None):
+    return dict(issue_id="%s%d" % (cid, n), comic_id=cid, series="Series " + cid, number=str(n), year=year, annual=False,
+                status="Downloaded", path=path or "Q:\\c\\%s %03d.cbr" % (cid, n), height=1500)
+
+
+class TestUpgrades(GateCase):
+    def setUp(self):
+        super().setUp()
+        self.jobs, self.has = FakeJobs(), [scan("A", 1, 1990), scan("A", 2, 1991), scan("B", 1, 2024), scan("C", 1, 2005)]
+        self.cat.settings_set("auto_upgrade", True)
+        self.fc = FakeCat(self.cat, [cand("Z", 1)])
+        self.fc.series_volume = lambda cid: None
+        self.fc.series_shape = lambda cid: {"format": "issues", "count": 9, "name": None}
+        self.fc.not_to_upgrade = lambda: ({"C"}, set())
+        self.auto = AutoSearch(self.fc, self.jobs, self.feed, wall=lambda: self.now,
+                               scans=lambda cid=None: [s for s in self.has if cid in (None, s["comic_id"])])
+
+    def picked(self):
+        return [(cid, [i["issue_id"] for i in g]) for cid, g in self.auto.pick_upgrades()]
+
+    def test_off_until_turned_on(self):
+        self.assertIs(DEFAULTS["auto_upgrade"], False)
+        self.cat.settings_set("auto_upgrade", False)
+        self.auto.run_once()
+        self.assertEqual([s[0] for s in self.jobs.submitted], ["Z"])
+
+    def test_newest_series_first_paused_and_bundles_left_alone(self):
+        self.assertEqual(self.picked(), [("B", ["B1"]), ("A", ["A1", "A2"])])
+        import library_index
+        self.fc.not_to_upgrade = lambda: (set(), {library_index._key(self.has[0]["path"])})
+        self.assertEqual(self.picked(), [("B", ["B1"]), ("C", ["C1"]), ("A", ["A2"])])
+
+    def test_batch_wait_and_daily_limit(self):
+        self.cat.settings_set("auto_upgrade_batch", 1)
+        self.assertEqual(self.picked(), [("B", ["B1"])])
+        self.cat.record_upgrade_searches([("B1", False)], self.now)
+        self.assertEqual(self.picked(), [("A", ["A1"])])
+        self.now += 31 * 86400
+        self.cat.settings_set("auto_upgrade_batch", 9)
+        self.assertEqual(self.picked(), [("A", ["A1", "A2"]), ("B", ["B1"])])
+        self.cat.settings_set("auto_upgrade_daily", 1)
+        self.cat.record_auto_download(self.now, "A1", "dc", "upgrade")
+        self.assertEqual(self.picked(), [])
+
+    def test_upgrades_alone(self):
+        self.cat.settings_set("auto_search", False)
+        self.assertTrue(self.auto.on())
+        self.auto.run_once()
+        self.assertEqual([(s[0], s[3].get("upgrade")) for s in self.jobs.submitted], [("B", True), ("A", True)])
+        self.assertEqual(self.auto.status()["preview"], [])
+
+    def test_a_failed_upgrade_is_looked_for_again_as_one(self):
+        self.auto.search_one("A", "A2", False)
+        [(cid, _, ids, kw)] = self.jobs.submitted
+        self.assertEqual((cid, ids, kw["upgrade"]), ("A", ["A2"], True))
+
+    def test_the_gate_counts_them_by_themselves(self):
+        self.cat.settings_set("auto_upgrade_daily", 1)
+        self.cat.settings_set("auto_daily_downloads", 1)
+        for r in ("r1", "r2"):
+            self.runner.issues[r]["upgrade_from"] = "Q:\\old.cbr"
+        self.assertEqual([x["ok"] for x in self.gate.queue("j", ["r1", "r2", "r3", "r4"])], [True, False, True, False])
+        self.assertEqual((self.gate.upgrades_today(), self.gate.today_count()), (1, 1))
+
+    # --- the report
+    def finish(self, results, **kw):
+        """Every job done: results is issue_id -> rows."""
+        for (cid, name, ids, opts), j in zip(self.jobs.submitted, self.jobs.jobs.values()):
+            j.update(state="done", settled=True, upgrade=opts.get("upgrade", False), issues=[
+                dict(issue=dict(issue_id=i, series=name, number=i[1:], annual=False), results=results.get(i, [])) for i in ids])
+            j.update(kw)
+
+    def test_one_report_when_everything_is_done(self):
+        self.auto.run_once()
+        self.assertIsNone(self.auto.report())
+        self.finish({"A1": [{"best": True}]}, settled=False)
+        self.assertIsNone(self.auto.report())  # done, but its picks aren't queued yet
+        self.finish({"A1": [{"best": True}]})
+        self.cat.record_auto_download(self.now, "Z1", "dc", "auto")
+        self.cat.record_auto_download(self.now, "B1", "dc", "upgrade")
+        self.assertEqual(self.auto.report(), "Automatic search is done. Downloading 1: Series Z #1. Digital copies for 1 scan: "
+                         "Series B #1. Found but not downloaded (already on its way, or a limit was reached): Series A #1. "
+                         "Not found: Series A #2 (digital).")
+        self.assertEqual(self.feed.since(0)[-1]["event"], "auto_report")
+        self.assertIsNone(self.auto.report())
+        self.assertEqual(self.picked(), [])  # all three were looked for just now
+
+    def test_a_failed_search_says_nothing_about_what_exists(self):
+        self.auto.run_once()
+        self.finish({}, errored=True)
+        self.assertEqual(self.auto.report(), "Automatic search is done. Nothing new to download. 4 couldn't be searched properly.")
+        self.assertEqual(len(self.picked()), 2)
+
+    def test_a_restart_mid_run_says_nothing(self):
+        self.auto.run_once()
+        self.jobs.jobs.clear()
+        self.assertIsNone(self.auto.report())
+        self.assertIsNone(self.auto.report())
 
 
 if __name__ == "__main__":

@@ -20,10 +20,13 @@ export function autoLine(st, nowMs) {
   else parts.push("Automatic search: next run " + (st.next_at * 1000 <= nowMs ? "in a minute" : when(st.next_at, nowMs)));
   if (st.last) {
     parts.push("last run " + when(st.last.at, nowMs) + " searched " + plural(st.last.searched, "issue") +
-      (st.last.series ? " in " + plural(st.last.series, "series", "series") : "") + ", queued " + st.last.queued);
+      (st.last.series ? " in " + plural(st.last.series, "series", "series") : "") + ", queued " + st.last.queued +
+      (st.last.upgrades ? "; looked for digital copies of " + plural(st.last.upgrades, "scan") + ", queued " + (st.last.upgraded || 0) : ""));
   }
   return parts.join(" · ");
 }
 
 // "Series A: #2, #Annual 1" per series the next run would search
-export const previewLines = (st) => (st && st.preview ? st.preview.map((p) => p.series + ": " + p.numbers.map((n) => "#" + n).join(", ")) : []);
+const line = (p) => p.series + ": " + p.numbers.map((n) => "#" + n).join(", ");
+export const previewLines = (st) => [...((st && st.preview) || []).map(line),
+  ...((st && st.upgrades) || []).map((p) => "Digital copies of scans, " + line(p))];

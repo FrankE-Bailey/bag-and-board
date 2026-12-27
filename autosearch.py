@@ -6,12 +6,14 @@ import shutil
 import time
 
 import activity
-from catalogue import CatalogueError
+import library_index
+from catalogue import CatalogueError, _with_shape
 
 log = logging.getLogger(__name__)
 
 DEFAULTS = {"auto_search": True, "auto_every_hours": 6, "auto_batch": 40, "auto_daily_downloads": 60,
-            "min_free_gb": 5, "rss_every_minutes": 15, "rss_digital_only": True, "stall_hours": 12}
+            "min_free_gb": 5, "rss_every_minutes": 15, "rss_digital_only": True, "stall_hours": 12,
+            "auto_upgrade": False, "auto_upgrade_batch": 10, "auto_upgrade_daily": 10}
 
 
 def setting(cat, key):
@@ -30,7 +32,8 @@ def midnight(t: float) -> float:
 class Gate:
     """Every download automatic search or the RSS watch queues comes through here: never an issue already on its
     way, never past the day's limit (checked before each one, counted in the database so a restart keeps it),
-    never when the staging drive is short of space. Variant covers are left for a person to fetch."""
+    never when the staging drive is short of space. Digital copies of scans (issues with upgrade_from) have a daily limit
+    of their own. Variant covers are left for a person to fetch."""
 
     def __init__(self, cat, dm, staging, feed=None, wall=time.time, free_bytes=None):
         self.cat, self.dm, self.staging = cat, dm, staging
@@ -40,7 +43,12 @@ class Gate:
         self._said = {}  # what -> the day it was last said, so each stop is said once a day
 
     def today_count(self) -> int:
-        return self.cat.auto_queued_since(midnight(self.wall()))
+        """Today's automatic downloads of missing issues; upgrades are counted by themselves."""
+        t = midnight(self.wall())
+        return self.cat.auto_queued_since(t) - self.cat.auto_queued_since(t, "upgrade")
+
+    def upgrades_today(self) -> int:
+        return self.cat.auto_queued_since(midnight(self.wall()), "upgrade")
 
     def _say_once(self, what, msg):
         day = midnight(self.wall())
@@ -48,12 +56,14 @@ class Gate:
             self._said[what] = day
             self.feed.add("auto", msg, level="warn")
 
-    def check(self, issue_id):
+    def check(self, issue_id, upgrade=False):
         """None when one more automatic download may go, else why not."""
         if self.dm.in_pipeline(issue_id):
             return "already on its way"
-        cap = int(setting(self.cat, "auto_daily_downloads"))
-        if self.today_count() >= cap:
+        cap = int(setting(self.cat, "auto_upgrade_daily" if upgrade else "auto_daily_downloads"))
+        if upgrade and self.upgrades_today() >= cap:
+            return "today's limit of %d automatic upgrades is reached" % cap
+        if not upgrade and self.today_count() >= cap:
             self._say_once("cap", "Automatic downloads: today's limit of %d is reached — they start again after "
                                   "midnight (Settings → Searching)" % cap)
             return "today's limit of %d automatic downloads is reached" % cap
@@ -85,24 +95,28 @@ class Gate:
             if iss.get("variant"):
                 out.append(dict(rid=rid, issue_id=iss["issue_id"], ok=False, error="variant covers are left for you"))
                 continue
-            why = self.check(iss["issue_id"])
+            why = self.check(iss["issue_id"], bool(iss.get("upgrade_from")))
             if why:
                 out.append(dict(rid=rid, issue_id=iss["issue_id"], ok=False, error=why))
                 continue
-            out.append(self._record(self.dm.queue(job_id, [rid])[0], iss["issue_id"], name, how))
+            out.append(self._record(self.dm.queue(job_id, [rid])[0], iss["issue_id"], name,
+                                    "upgrade" if iss.get("upgrade_from") else how))
         return out
 
     def queue_hit(self, name, hit, iss, how) -> dict:
         """One result found without a search job (the RSS watch, a retry)."""
-        why = self.check(iss["issue_id"])
+        up = bool(iss.get("upgrade_from"))
+        why = self.check(iss["issue_id"], up)
         if why:
             return dict(rid=hit.rid, issue_id=iss["issue_id"], ok=False, error=why)
-        return self._record(self.dm.queue_hit(name, hit, iss), iss["issue_id"], name, how)
+        return self._record(self.dm.queue_hit(name, hit, iss), iss["issue_id"], name, "upgrade" if up else how)
 
 
 FIRST_RUN_AFTER = 600  # seconds after startup before the first run
 MAX_SERIES = 8  # series per run: one scheduled job each
 CHECK_EVERY = 60
+MAX_UPGRADE_SERIES = 3
+UPGRADE_WAIT = 30 * 86400  # seconds before the same scan is looked for again
 
 
 def choose(cands, batch, max_series=MAX_SERIES) -> list:
@@ -122,6 +136,18 @@ def choose(cands, batch, max_series=MAX_SERIES) -> list:
     return list(groups.items())
 
 
+def upgrade_issues(scans, volume, shape) -> list:
+    """A series' scans (library.scans) as issues to search for a digital copy of."""
+    return [_with_shape(dict(issue_id=i["issue_id"], comic_id=i["comic_id"], series=i["series"], number=i["number"],
+                             year=i["year"], annual=i["annual"], volume=None if i["annual"] else volume,
+                             status="Scan · %d px" % i["height"], height=i["height"], upgrade_from=i["path"]), shape)
+            for i in scans]
+
+
+def names(labels, most=12) -> str:
+    return ", ".join(labels[:most]) + (" and %d more" % (len(labels) - most) if len(labels) > most else "")
+
+
 def _label(i):
     return ("Annual " if i.get("annual") else "") + str(i["number"])
 
@@ -129,10 +155,13 @@ def _label(i):
 class AutoSearch:
     """Every auto_every_hours (from the last run's start, kept in meta so a restart neither resets the schedule nor
     runs at once; never sooner than FIRST_RUN_AFTER after startup): pick the issues most worth a search and submit
-    one scheduled Smart Search per series, whose best picks download through the Gate."""
+    one scheduled Smart Search per series, whose best picks download through the Gate. With auto_upgrade on, a few of
+    the issues had only as scans are searched too, for a digital copy. When a run's searches are done, one report says
+    what it got and what it couldn't find."""
 
-    def __init__(self, cat, runner, feed=None, today=None, annuals_on=True, wall=time.time, can_search=None):
-        self.cat, self.runner = cat, runner
+    def __init__(self, cat, runner, feed=None, today=None, annuals_on=True, wall=time.time, can_search=None,
+                 scans=None):
+        self.cat, self.runner, self.scans = cat, runner, scans
         self.feed = feed or activity.FEED
         self.today = today or (lambda: datetime.date.today().isoformat())
         self.annuals_on, self.wall = annuals_on, wall
@@ -159,8 +188,14 @@ class AutoSearch:
         ids = set((self._last() or {}).get("jobs") or [])
         return any(j.get("state") in ("queued", "running") for jid, j in list(self.runner.jobs.items()) if jid in ids)
 
+    def on(self) -> bool:
+        return bool(setting(self.cat, "auto_search")) or self.upgrading()
+
+    def upgrading(self) -> bool:
+        return self.scans is not None and bool(setting(self.cat, "auto_upgrade"))
+
     def due(self) -> bool:
-        return bool(setting(self.cat, "auto_search")) and self.wall() >= self.next_at() and not self.busy()
+        return self.on() and self.wall() >= self.next_at() and not self.busy()
 
     # --- a run -----------------------------------------------------------
     def pick(self):
@@ -168,37 +203,119 @@ class AutoSearch:
         cands = self.cat.auto_candidates(self.today(), self.annuals_on, self.wall(), batch * 5)
         return choose(cands, batch)
 
+    def pick_upgrades(self) -> list:
+        """[(comic_id, [issues])]: the scans to look for a digital copy of, never looked for first (series still coming
+        out lately before old ones, whose digital copies are rarer), then the longest since. Not a paused series', nor a
+        bundle's: its file holds other issues. None once today's limit is reached."""
+        if not self.upgrading():
+            return []
+        now = self.wall()
+        if self.cat.auto_queued_since(midnight(now), "upgrade") >= int(setting(self.cat, "auto_upgrade_daily")):
+            return []
+        paused, bundled = self.cat.not_to_upgrade()
+        done, newest, cands = self.cat.upgrade_searched(), {}, []
+        for i in self.scans():
+            newest[i["comic_id"]] = max(newest.get(i["comic_id"], 0), i["year"] or 0)
+            at = done.get((i["issue_id"], 1 if i["annual"] else 0))
+            if i["comic_id"] in paused or (at is not None and now - at < UPGRADE_WAIT) or library_index._key(i["path"]) in bundled:
+                continue
+            cands.append((at or 0, i))
+        cands.sort(key=lambda x: (x[0], -newest[x[1]["comic_id"]], x[1]["comic_id"], x[1]["annual"], x[1]["path"].lower()))
+        groups = choose([i for _, i in cands], int(setting(self.cat, "auto_upgrade_batch")), MAX_UPGRADE_SERIES)
+        return [(cid, upgrade_issues(g, self.cat.series_volume(cid), self.cat.series_shape(cid))) for cid, g in groups]
+
     def search_one(self, comic_id, issue_id, annual):
         """A retry: search one issue now, as a scheduled job (after any manual search) that downloads its pick."""
         issues = [i for i in self.cat.search_issues(comic_id, [issue_id], self.annuals_on, self.today())
                   if bool(i["annual"]) == bool(annual)]
         if issues:
             self.runner.submit(comic_id, issues[0]["series"], issues, auto=True, smart=False, scheduled=True)
+        elif self.scans is not None:  # not missing: it was a digital copy for a scan
+            ups = [i for i in self.scans(comic_id) if i["issue_id"] == issue_id and bool(i["annual"]) == bool(annual)]
+            if ups:
+                self.runner.submit(comic_id, ups[0]["series"], upgrade_issues(
+                    ups, self.cat.series_volume(comic_id), self.cat.series_shape(comic_id)),
+                    auto=True, smart=False, scheduled=True, upgrade=True)
 
     def run_once(self) -> dict:
         """One run now: what it searched. The schedule counts from here."""
         now = self.wall()
-        groups = self.pick()
+        ups = self.pick_upgrades()
+        groups = self.pick() if setting(self.cat, "auto_search") or not ups else []
         jobs = []
         for cid, issues in groups:
             main = [i for i in issues if not i["annual"]] or issues
             jobs.append(self.runner.submit(cid, main[0]["series"], issues, auto=True, smart=True, scheduled=True))
         n = sum(len(g[1]) for g in groups)
-        last = dict(at=now, searched=n, series=len(groups), jobs=jobs)
+        for cid, issues in ups:
+            jobs.append(self.runner.submit(cid, issues[0]["series"], issues, auto=True, smart=True, scheduled=True, upgrade=True))
+        last = dict(at=now, searched=n, series=len(groups), jobs=jobs, upgrades=sum(len(g[1]) for g in ups), reported=not jobs)
         self.cat.settings_set("auto_last", last)
         self.feed.add("auto", "Automatic search: %s" % (
             "%d issue%s in %d series" % (n, "" if n == 1 else "s", len(groups)) if groups else "nothing to search for now"),
-            ["%s: %s" % (issues[0]["series"], ", ".join("#" + _label(i) for i in issues)) for _, issues in groups])
+            ["%s: %s" % (issues[0]["series"], ", ".join("#" + _label(i) for i in issues)) for _, issues in groups] +
+            ["Digital copies of scans, %s: %s" % (issues[0]["series"], ", ".join("#" + _label(i) for i in issues)) for _, issues in ups])
         return last
+
+    def report(self):
+        """Once the last run's searches are done and their picks queued: say what it got and what it couldn't find, and
+        note which scans were looked for. After a restart mid-run its searches are gone: nothing is said."""
+        last = self._last()
+        if not last or last.get("reported", True):
+            return None
+        jobs = [j for j in (self.runner.jobs.get(x) for x in last["jobs"]) if j is not None]
+        if any(j.get("state") in ("queued", "running") or not j.get("settled", True) for j in jobs):
+            return None
+        self.cat.settings_set("auto_last", dict(last, reported=True))
+        if not jobs:
+            return None
+        queued = self.cat.auto_ids_since(last["at"])
+        got, upgraded, left, none, unsure = [], [], [], [], 0
+        for j in jobs:
+            sound = j["state"] == "done" and not j.get("errored")
+            for x in j["issues"]:
+                i = x["issue"]
+                if i.get("sibling"):
+                    continue
+                name = "%s #%s" % (i["series"], i["number"])
+                if i["issue_id"] in queued:
+                    (upgraded if j.get("upgrade") else got).append(name)
+                elif any(r.get("best") for r in x["results"]):
+                    left.append(name)
+                elif not sound:
+                    unsure += 1
+                else:
+                    none.append(name + (" (digital)" if j.get("upgrade") else ""))
+            if j.get("upgrade") and sound:
+                self.cat.record_upgrade_searches([(x["issue"]["issue_id"], x["issue"]["annual"]) for x in j["issues"]], self.wall())
+        parts = []
+        if got:
+            parts.append("Downloading %d: %s" % (len(got), names(got)))
+        if upgraded:
+            parts.append("Digital copies for %d scan%s: %s" % (len(upgraded), "" if len(upgraded) == 1 else "s", names(upgraded)))
+        if not got and not upgraded:
+            parts.append("Nothing new to download")
+        if left:
+            parts.append("Found but not downloaded (already on its way, or a limit was reached): %s" % names(left))
+        if none:
+            parts.append("Not found: %s" % names(none))
+        if unsure:
+            parts.append("%d couldn't be searched properly" % unsure)
+        msg = "Automatic search is done. " + ". ".join(parts) + "."
+        self.feed.add("auto", msg, event="auto_report")
+        return msg
 
     def status(self) -> dict:
         last = self._last()
         if last:
-            last = dict(last, queued=self.cat.auto_queued_since(last["at"], "auto"))
-        return dict(on=bool(setting(self.cat, "auto_search")), every_hours=setting(self.cat, "auto_every_hours"),
+            last = dict(last, queued=self.cat.auto_queued_since(last["at"], "auto"),
+                        upgraded=self.cat.auto_queued_since(last["at"], "upgrade"))
+        return dict(on=self.on(), every_hours=setting(self.cat, "auto_every_hours"),
                     next_at=self.next_at(), busy=self.busy(), last=last,
                     preview=[dict(comic_id=cid, series=issues[0]["series"], numbers=[_label(i) for i in issues])
-                             for cid, issues in self.pick()])
+                             for cid, issues in (self.pick() if setting(self.cat, "auto_search") or not self.upgrading() else [])],
+                    upgrades=[dict(comic_id=cid, series=issues[0]["series"], numbers=[_label(i) for i in issues])
+                              for cid, issues in self.pick_upgrades()])
 
     # --- the thread ------------------------------------------------------
     def start(self):
@@ -210,6 +327,7 @@ class AutoSearch:
         while True:
             time.sleep(CHECK_EVERY)
             try:
+                self.report()
                 if self.due() and self.can_search():
                     self.run_once()
                 self._failed = None

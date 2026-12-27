@@ -30,7 +30,8 @@ runs fill up.
   from the start, with no account needed. Add Usenet, DC++ hubs or Easynews if you have them, and it checks them all
   and picks the best copy.
 - **Automatic search.** Every few hours it quietly looks for the issues you want most, new releases first, and
-  downloads the best copies it finds. You set a daily limit, and it keeps an eye on your disk space.
+  downloads the best copies it finds. You set a daily limit, and it keeps an eye on your disk space. It can swap your
+  old scans for digital copies too, and tells you after each run what it got and what it couldn't find.
 - **New releases, caught as they land.** With Usenet switched on, new digital releases of your Wanted issues
   are picked up within minutes of appearing.
 - **Whole runs in one go.** When someone is sharing a complete run, Bag & Board takes the lot from them: one

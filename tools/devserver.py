@@ -274,7 +274,7 @@ def main():
     # automatic search over the copy: never on its own (no thread), only Run now; its picks go nowhere
     import autosearch
     runner.autogate = autosearch.Gate(cat, dl, staging if filing_mode else scratch).queue
-    auto = autosearch.AutoSearch(cat, runner, annuals_on=cfg.annuals_on, can_search=lambda: True)
+    auto = autosearch.AutoSearch(cat, runner, annuals_on=cfg.annuals_on, can_search=lambda: True, scans=lib.scans)
     exp, vpass = server.build_explore(cat, cv, details, copy)  # over the scratch copy; the pass is off until Start
     from reading_lists import ReadingLists
     lists = ReadingLists(copy, exp.cvdb)

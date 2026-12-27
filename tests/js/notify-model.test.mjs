@@ -12,7 +12,7 @@ const raw = {digest: false, providers: {
 
 test("the five services and five events, in order", () => {
   assert.deepEqual(PROVIDERS.map((p) => p.id), ["pushover", "telegram", "discord", "ntfy", "email"]);
-  assert.deepEqual(EVENTS.map((e) => e.id), ["filed", "failed", "new_issues", "backup_failed", "source_down"]);
+  assert.deepEqual(EVENTS.map((e) => e.id), ["filed", "failed", "new_issues", "backup_failed", "auto_report", "source_down"]);
 });
 
 test("untouched secrets aren't sent; typed ones are; cleared ones go as empty", () => {

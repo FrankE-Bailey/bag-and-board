@@ -584,6 +584,9 @@ class Filer:
             except Exception as e:  # noqa: BLE001 - the file is filed: the range can be given by hand
                 log.exception("bundle range of %s not recorded", target)
                 extra = "; which issues it holds couldn't be recorded (%s)" % e + extra
+        if action == "upgrade" and old and self.cat.bundle_of(library_index._key(old)):
+            return "filed", "filed as %s; the scan %s stays, as it holds other issues too%s" % (
+                new_name, os.path.basename(old), extra), target
         if action == "upgrade" and old and os.path.exists(old):
             h = next((x["height"] for x in have if x["path"] == old), None)
             old_desc = "%s (scan%s)" % (os.path.basename(old), ", %d px" % h if h else "")

@@ -19,8 +19,9 @@ from email.message import EmailMessage
 
 log = logging.getLogger("mylar-airdcpp")
 
-EVENTS = ("filed", "failed", "new_issues", "backup_failed", "source_down")
+EVENTS = ("filed", "failed", "new_issues", "auto_report", "backup_failed", "source_down")
 EVENT_NAMES = {"filed": "Filed", "failed": "Download failed", "new_issues": "New issues",
+               "auto_report": "Automatic search",
                "backup_failed": "Backup failed", "source_down": "Source down"}
 # per provider: its label and fields, each (name, label, secret, default)
 PROVIDERS = {

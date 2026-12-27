@@ -390,6 +390,15 @@ class TestFiler(FilerCase):
         self.assertTrue(any("upgraded: replaced X 001 (2011).cbr (scan, 1450 px) with X 001 (2011) (digital).cbz" in m
                             for m in self.said()))
 
+    def test_upgrade_keeps_a_scan_that_holds_other_issues(self):
+        old = cbz(os.path.join(self.folder, "X 001-003 (2011).cbz"), 1450)
+        self.lib.have[("X", "i1", 0)] = [{"path": old, "kind": "scan", "height": 1450}]
+        self.filer.cat.bundle_of = lambda key: "1-3" if key == filing.library_index._key(old) else None
+        self.stage("X 001 (2011) (digital).cbz")
+        out = self.file()
+        self.assertEqual((out.state, self.binned, os.path.isfile(old)), ("filed", [], True))
+        self.assertIn("holds other issues", out.message)
+
     def test_not_better_is_binned(self):
         have = cbz(os.path.join(self.folder, "X 001 (2011) (digital).cbz"), 3056)
         self.lib.have[("X", "i1", 0)] = [{"path": have, "kind": "digital", "height": 3056}]

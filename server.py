@@ -110,8 +110,9 @@ class ApiError(Exception):
 # automatic search settings: (lowest, highest); auto_search is on/off
 AUTO_LIMITS = {"auto_search": (0, 0), "auto_every_hours": (1, 168), "auto_batch": (1, 500),
                "auto_daily_downloads": (0, 1000), "min_free_gb": (0, 100000), "rss_every_minutes": (0, 1440),
-               "rss_digital_only": (0, 0), "stall_hours": (1, 720)}
-AUTO_BOOLS = ("auto_search", "rss_digital_only")
+               "rss_digital_only": (0, 0), "stall_hours": (1, 720), "auto_upgrade": (0, 0),
+               "auto_upgrade_batch": (1, 200), "auto_upgrade_daily": (0, 500)}
+AUTO_BOOLS = ("auto_search", "rss_digital_only", "auto_upgrade")
 
 
 def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed=None, library=None,
@@ -159,13 +160,8 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
         return [dict(info[cid], missing=n, wanted=n) for cid, n in counts.items() if cid in info]
 
     def upgrade_issues(comic_id):
-        vol = cat_call("series_volume", comic_id)
-        shape = cat_call("series_shape", comic_id)
-        return [catalogue_mod._with_shape(
-                    dict(issue_id=i["issue_id"], comic_id=i["comic_id"], series=i["series"], number=i["number"],
-                         year=i["year"], annual=i["annual"], volume=None if i["annual"] else vol,
-                         status="Scan · %d px" % i["height"], height=i["height"], upgrade_from=i["path"]), shape)
-                for i in library.scans(comic_id)]
+        return autosearch.upgrade_issues(library.scans(comic_id), cat_call("series_volume", comic_id),
+                                         cat_call("series_shape", comic_id))
 
     def variant_series():
         info = cat_call("comics_info")
@@ -1602,7 +1598,7 @@ def main():
 
     def can_search():
         return any(s.status() == "ok" for s in srcs.enabled())
-    auto = autosearch.AutoSearch(cat, runner, annuals_on=cfg.annuals_on, can_search=can_search)
+    auto = autosearch.AutoSearch(cat, runner, annuals_on=cfg.annuals_on, can_search=can_search, scans=lib.scans)
     # a download that fails through the release's fault, or stalls, is set aside and the next result tried
     runner.bad_names = cat.bad_releases
     dl.on_failed = autosearch.Retrier(cat, dl, runner, gate, search_again=auto.search_one).failed

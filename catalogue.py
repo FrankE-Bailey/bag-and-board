@@ -817,7 +817,8 @@ class Catalogue:
         return r[0] if r else None
 
     def record_auto_download(self, at: float, issue_id: str, source: str, how: str):
-        """One download automatic search ("auto"), the RSS watch ("rss") or a retry ("retry") queued."""
+        """One download automatic search ("auto", or "upgrade" for a scan's digital copy), the RSS watch ("rss") or a
+        retry ("retry") queued."""
         self._read(lambda c: c.execute("insert into auto_downloads (at, issue_id, source, how) values (?, ?, ?, ?)",
                                        (at, issue_id, source, how)))
 
@@ -827,6 +828,25 @@ class Catalogue:
             return self._read(lambda c: c.execute("select count(*) from auto_downloads where at >= ?", (t,)).fetchone()[0])
         return self._read(lambda c: c.execute("select count(*) from auto_downloads where at >= ? and how = ?",
                                               (t, how)).fetchone()[0])
+
+    def auto_ids_since(self, t: float) -> set:
+        """The issues something was queued for automatically since t."""
+        return {r[0] for r in self._read(lambda c: c.execute("select issue_id from auto_downloads where at >= ?", (t,)).fetchall())}
+
+    def upgrade_searched(self) -> dict:
+        """(issue_id, annual) -> when automatic search last looked for a digital copy of it."""
+        return {(r[0], r[1]): r[2] for r in self._read(
+            lambda c: c.execute("select issue_id, annual, at from upgrade_searches").fetchall())}
+
+    def record_upgrade_searches(self, issues, now: float):
+        """issues: [(issue_id, annual)] just looked for."""
+        self._write(lambda c: c.executemany("insert or replace into upgrade_searches (issue_id, annual, at) values (?, ?, ?)",
+                                            [(i, 1 if a else 0, now) for i, a in issues]))
+
+    def not_to_upgrade(self) -> tuple:
+        """(paused series' ids, bundle files' keys): what an automatic upgrade leaves alone."""
+        return self._read(lambda c: ({r[0] for r in c.execute("select comic_id from series where status = ?", (PAUSED,))},
+                                     {r[0] for r in c.execute("select key from bundle_specs")}))
 
     # ---------- the RSS watch and failed releases ----------
 

@@ -13,6 +13,7 @@ export const EVENTS = [
   {id: "failed", label: "A download fails or is held"},
   {id: "new_issues", label: "New issues are found"},
   {id: "backup_failed", label: "A backup fails"},
+  {id: "auto_report", label: "What each automatic search got, and what it couldn't find"},
   {id: "source_down", label: "A source is down for over an hour"},
 ];
 

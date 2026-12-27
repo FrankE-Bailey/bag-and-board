@@ -26,3 +26,9 @@ test("previewLines", () => {
   assert.deepEqual(previewLines({preview: [{series: "Series A", numbers: ["2", "Annual 1"]}]}), ["Series A: #2, #Annual 1"]);
   assert.deepEqual(previewLines({}), []);
 });
+
+test("digital copies of scans", () => {
+  const st = {on: true, busy: true, last: {at: now / 1000, searched: 2, series: 1, queued: 1, upgrades: 3, upgraded: 2}};
+  assert.ok(autoLine(st, now).endsWith("queued 1; looked for digital copies of 3 scans, queued 2"));
+  assert.deepEqual(previewLines({preview: [], upgrades: [{series: "B", numbers: ["1"]}]}), ["Digital copies of scans, B: #1"]);
+});

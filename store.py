@@ -243,6 +243,11 @@ MIGRATIONS = [
     create table bundle_guesses (key text primary key, size integer not null, mtime integer not null, spec text not null,
                                  dismissed integer not null default 0);
     """,
+    # 30: when automatic search last looked for a digital copy of an issue had as a scan
+    """
+    create table upgrade_searches (issue_id text not null, annual integer not null, at real not null,
+                                   primary key (issue_id, annual));
+    """,
 ]
 
 
