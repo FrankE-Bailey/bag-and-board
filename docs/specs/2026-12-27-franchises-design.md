@@ -16,7 +16,7 @@ a wrong guess can be corrected once and stays corrected.
 - **Source:** the Grand Comics Database (GCD) was the best title source found, and Frank downloaded its dump.
 - **Method:** rules on a series' title, publisher and start year, from a starter list shipped with the app. The
   database was used to research the list; the app doesn't need it.
-- **Draft list:** 231 entries in `2026-12-27-franchises-starter.json`: 187 franchises and 44 hero families.
+- **Draft list:** 231 entries in `franchises.json`: 187 franchises and 44 hero families.
 - **On Frank's 1,487 series:** 873 find a place. Star Trek 77 series from 5 publishers, Star Wars 55 from 5, Batman 45,
   X-Men 32.
 - **Two headings:** *Franchises* (outside brands and self-contained worlds) and *Hero families* (Batman, X-Men,
@@ -340,7 +340,7 @@ A text file in the repository, updated with the app like any other file. Each fr
 renaming one keeps Frank's corrections. If an update drops a franchise, his own additions to it are kept.
 
 Rules per franchise: `words` (anywhere in the title), `starts`, `exact` (each can be limited to publishers), `never`, and
-`from_year`. The draft JSON shows all of them; it still needs the ids and the on/off setting.
+`from_year`. Each entry in `franchises.json` also has its id, and `"on": false` for the six classics.
 
 ### Where it shows
 
