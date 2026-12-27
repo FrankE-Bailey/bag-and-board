@@ -63,28 +63,55 @@ runs fill up.
 
 ## Getting started
 
-Bag & Board runs on Windows, Linux and macOS. You'll need Python 3.10 or newer, and a free
-[ComicVine](https://comicvine.gamespot.com/api/) API key. To download from the DC++ hubs you'll also want
-[AirDC++](https://airdcpp.net/) with its Web Server turned on, or its
-[web client](https://airdcpp-web.github.io/) on Linux and macOS. Reading `.cbr` comics needs `unrar`: WinRAR on
-Windows, the `unrar` package on Linux (not `unrar-free`), or RARLAB's `unrar` on macOS.
+Bag & Board runs on **Windows, Linux and macOS**. Wherever you are, you'll need Python 3.10 or newer and a free
+[ComicVine](https://comicvine.gamespot.com/api/) API key. Set up your system first, then follow the four steps below.
 
-1. Copy `config.ini.example` to `config.ini` and fill in your AirDC++ web login, your ComicVine key and the
-   folders where your comics live. Everything else can be set from the Settings page later.
-2. On Windows, double-click **`start.bat`** (if Python lives somewhere else on your PC, change its path in that
-   file). On Linux and macOS, run **`./start.sh`**. Then open <http://localhost:8095>.
+### On Windows
+- Install [Python](https://www.python.org/downloads/) and [WinRAR](https://www.win-rar.com/), which opens `.cbr` comics.
+- For the DC++ hubs, install [AirDC++](https://airdcpp.net/) and turn on its Web Server.
+- Start Bag & Board by double-clicking **`start.bat`**. To start it with Windows, put a shortcut to `start.bat` in
+  the folder that opens when you run `shell:startup`.
+
+### On Linux
+- Install Python and `unrar`, which opens `.cbr` comics. On Ubuntu or Debian: `sudo apt install python3 unrar`.
+  It has to be the real `unrar`, not `unrar-free`; Debian keeps it in its non-free section.
+- For the DC++ hubs, install the Linux version of [AirDC++](https://airdcpp.net/), which has its Web Server built in.
+- Start Bag & Board with **`./start.sh`**. To keep it running and start it when you log in, save this as
+  `~/.config/systemd/user/bagandboard.service`, with your own folder in it, then run
+  `systemctl --user enable --now bagandboard`:
+
+  ```ini
+  [Service]
+  ExecStart=/home/you/bag-and-board/start.sh
+  Restart=on-failure
+
+  [Install]
+  WantedBy=default.target
+  ```
+
+### On macOS
+- Install [Python](https://www.python.org/downloads/macos/). For `.cbr` comics, get "RAR for macOS" from
+  [RARLAB](https://www.rarlab.com/download.htm) and copy its `unrar` into `/usr/local/bin`.
+- There's no AirDC++ for macOS yet. For the DC++ hubs, run it on a Windows or Linux computer at home (see below).
+  Easynews, Usenet and GetComics work without it.
+- Start Bag & Board by double-clicking **`start.command`**, or with `./start.sh` in the Terminal. The first time,
+  macOS may ask you to allow it: right-click the file and choose Open. To start it when you log in, add
+  `start.command` under System Settings → General → Login Items.
+
+### Then, everywhere
+1. Copy `config.ini.example` to `config.ini` and fill in your AirDC++ web login, your ComicVine key, a folder for
+   downloads and the folders where your comics live (`~/Comics` is fine on Linux and macOS). Everything else can be
+   set from the Settings page later.
+2. Start it, and open <http://localhost:8095>.
 3. Add your series from **Library**, or use **Settings → Library → Import from Mylar** to bring everything over.
 4. Mark what you want, and let the fun begin.
 
-Want it on your phone or tablet too? Add `listen = network` under `[app]` in `config.ini` and open
-`http://<your PC's name or address>:8095` from any device at home. There's no login, so only do this on a
+**On your phone or tablet too?** Add `listen = network` under `[app]` in `config.ini` and open
+`http://<your computer's name or address>:8095` from any device at home. There's no login, so only do this on a
 network you trust.
 
-To start Bag & Board with Windows, put a shortcut to `start.bat` in the folder that opens when you run
-`shell:startup`.
-
-If AirDC++ runs on another computer, share your downloads folder between the two and put the name AirDC++ knows it
-by in `config.ini`: `staging_dir` under `[airdcpp]`.
+**AirDC++ on another computer?** Share your downloads folder between the two, and put the name AirDC++ knows it by
+in `config.ini`: `staging_dir` under `[airdcpp]`.
 
 ## Keeping things safe
 
