@@ -108,11 +108,11 @@ export function render(root, params) {
         if (!rows.length) return null;
         return el("details", {class: "ex-group " + g, open: g !== "skipped"},
           el("summary", {text: GROUP_NAMES[g] + " (" + rows.length + ")"}),
-          ...rows.map((f) => el("div", {class: "ex-row"},
+          el("div", {class: "ex-cols"}, ...rows.map((f) => el("div", {class: "ex-row"},
             entityLink(f), " ", el("span", {class: "badge", text: KIND_NAMES[f.kind] || f.kind}),
             el("span", {class: "muted small", text: " first appeared in "}),
             f.comic_id ? el("a", {href: href("series", {id: f.comic_id}), text: (f.series || "?") + " #" + (f.number == null ? "?" : f.number)})
-                       : el("span", {text: (f.series || "?") + " #" + (f.number == null ? "?" : f.number)}))));
+                       : el("span", {text: (f.series || "?") + " #" + (f.number == null ? "?" : f.number)})))));
       }).filter((x) => x != null));
     }
     load("");
@@ -195,7 +195,7 @@ export function render(root, params) {
       const parts = ["have", "wanted", "skipped"].map((g) => el("details", {class: "ex-group " + g, open: VS.open[g],
         ontoggle: (ev) => setOpen(VS, g, ev.target.open)},
         el("summary", {text: GROUP_NAMES[g] + " (" + shown[g].length + ")"}),
-        ...(shown[g].length ? bySeries(shown[g]).map(seriesBlock) : [el("div", {class: "muted small", text: "None."})])));
+        shown[g].length ? el("div", {class: "ex-cols"}, ...bySeries(shown[g]).map(seriesBlock)) : el("div", {class: "muted small", text: "None."})));
       parts.push(missingGroup());
       groupsBox.replaceChildren(...parts.flat().filter((x) => x != null));
     }
@@ -218,11 +218,11 @@ export function render(root, params) {
       }
       open.open = true;
       const moreBtn = m.unfetched ? el("button", {type: "button", class: "small", text: MORE_TEXT, onclick: () => { moreBtn.disabled = true; stubs(); }}) : null;
-      open.append(mline, ...m.series.map((s) => el("div", {class: "ex-sgroup"},
+      open.append(mline, el("div", {class: "ex-cols"}, ...m.series.map((s) => el("div", {class: "ex-sgroup"},
         el("strong", {text: s.name || "?"}), el("span", {class: "muted small", text: " · " + plural(s.rows.length, "issue") + " "}),
         s.volume_id != null ? el("button", {type: "button", class: "small", text: "Add series", onclick: () => openAddSeries(s.name || "", {volume_id: s.volume_id, name: s.name || ""})}) : null,
         el("div", {class: "ex-nums"}, ...s.rows.map((r) => el("span", {class: "badge", title: stubLabel(r.stub),
-          text: r.stub.number != null ? "#" + r.stub.number : "no number"}))))));
+          text: r.stub.number != null ? "#" + r.stub.number : "no number"})))))));
       if (m.unknown && !m.unfetched) open.append(el("div", {class: "muted small", text: plural(m.unknown, "issue") + " ComicVine gave no details for"}));
       if (moreBtn) open.append(el("div", {class: "muted small"}, plural(m.unfetched, "issue") + " not fetched yet · ", moreBtn));
       return open;

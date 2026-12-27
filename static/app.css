@@ -254,6 +254,9 @@ dialog.popover .field input{width:100%;box-sizing:border-box}
 .ex-group>summary{cursor:pointer;font-weight:600}
 .ex-group.wanted{border-color:var(--accent)}
 .ex-sgroup{padding:4px 0}
+.ex-cols{columns:17rem;column-gap:24px}  /* as many columns as fit; one on a phone */
+.ex-cols>*{break-inside:avoid}
+.ex-cols .ex-row{flex-wrap:wrap;gap:2px 8px}
 .ex-arc{padding-left:24px}
 .ex-member{padding:2px 0}
 .ex-foot{border-top:1px solid var(--line)}
