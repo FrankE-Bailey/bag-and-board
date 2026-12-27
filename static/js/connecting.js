@@ -139,6 +139,10 @@ export function layout(picture, sizes, maxPixels) {
     boxes: known.map((p) => ({id: p.id, x: x[p.col], y: p.row * h, w: widths[p.col], h}))};
 }
 
+// Whether a variant's name says it joins up with others: the same words as connecting.py's
+const WORDS = /\b(?:inter)?connect(?:ing|ed)\b|\binterlocking\b|\bpuzzle\s+(?:piece|variant)\b|\btriptych\b/i;
+export const connects = (text) => WORDS.test(text || "");
+
 export function piecesLine(have, parts) {
   return parts && have <= parts ? have + " of " + parts + " pieces" : have + " piece" + (have === 1 ? "" : "s");
 }

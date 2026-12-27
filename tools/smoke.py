@@ -116,6 +116,7 @@ def main():
         key = files[0]["key"]
         st, page = app.call("/api/read/page?key=%s&n=0" % urllib.parse.quote(key, safe=""), raw=True)
         app.check("reads a page", st == 200 and page[:4] == b"\x89PNG", page)
+        app.check("answers for connecting covers", app.call("/api/connecting")[0] == 200)
         st, saved = app.call("/api/extra-covers/save", {"key": key, "picks": [{"n": 2, "name": "Smoke Test"}]})
         app.check("saves an extra cover", st == 200 and saved["saved"] == 1, saved)
         folder = os.path.join(batman, "Variants")

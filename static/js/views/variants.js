@@ -3,6 +3,7 @@ import {el, api, notice, store} from "../core.js";
 import {href} from "../route.js";
 import {size, fromIssue, withoutLabel} from "../format.js";
 import {baseName} from "../work.js";
+import {connects} from "../connecting.js";
 
 const coverSize = () => Number(store.get("mad.vsize", "200")) || 200;
 const spanWide = () => store.get("mad.vwide", "1") === "1";
@@ -33,6 +34,7 @@ export function render(root, params) {
         el("input", {type: "checkbox", checked: spanWide(), onchange: (e) => {
           store.set("mad.vwide", e.target.checked ? "1" : "0"); body.classList.toggle("spanwide", e.target.checked);
         }}), " Wraparounds span two"));
+    if (mine.some(f => connects(f.label) || connects(baseName(f.path)))) bigger();
     body.classList.toggle("spanwide", spanWide());
     body.style.setProperty("--vcover", coverSize() + "px");
     const cards = [];
@@ -50,6 +52,15 @@ export function render(root, params) {
       return;
     }
     body.replaceChildren(...cards.map(card));
+
+    // one of its covers joins up with others in the library: a link to the picture
+    async function bigger() {
+      let sets;
+      try { sets = (await api("/api/connecting")).sets; } catch (e) { return; }
+      if (!sets.some(s => s.covers.some(c => c.comic_id === id && c.issue_id === iid))) return;
+      head.append(el("a", {class: "button small", href: href("connecting", {comic: id, issue: iid}), text: "Part of a bigger picture",
+        title: "One of these covers joins up with others: see them together"}));
+    }
 
     function card(c, n) {
       const img = el("img", {src: c.src("thumb"), alt: c.title, loading: "lazy", decoding: "async"});

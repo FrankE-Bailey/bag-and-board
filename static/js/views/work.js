@@ -665,7 +665,10 @@ export function render(root, params) {
     note.textContent = "· " + files.length + " variant cover files, kept apart from the issues they belong to";
     const inside = el("div", {class: "group"}, el("div", {class: "group-head"}, el("strong", {text: "Extra covers"}),
       el("span", {class: "muted small", text: " · comics whose name says they hold more than one cover "}),
-      el("a", {class: "button", href: href("extra-covers"), text: "Review them"})));
+      el("a", {class: "button", href: href("extra-covers"), text: "Review them"})),
+      el("div", {class: "group-head"}, el("strong", {text: "Connecting covers"}),
+        el("span", {class: "muted small", text: " · variants that join edge to edge into one picture "}),
+        el("a", {class: "button", href: href("connecting"), text: "See the pictures"})));
     const collect = el("div", {}, inside, collectPanel());
     if (!files.length) return show(collect, el("div", {class: "empty", text: "No variant covers found in the library."}));
     const rows = files.map(f => ({...f, series: names.get(f.comic_id)}));

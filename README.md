@@ -39,6 +39,8 @@ runs fill up.
   single issues, and never tries a broken download twice.
 - **Upgrades.** Swap scans for digital editions when they turn up.
 - **Variant covers.** Hunt down the variants you haven't got and keep them beside the issue they belong to.
+- **Connecting covers, connected.** Some variants are pieces of one big picture, spread over several issues. Bag & Board
+  finds the pieces you have, matches their edges and shows you the whole thing. You can save it as a picture too.
 - **Hidden covers, found.** Some comics come with two, three, even seven covers tucked inside. Bag & Board spots
   them, you pick your favourites, and they join your variants. The comic itself stays exactly as it was.
 

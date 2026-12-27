@@ -24,9 +24,10 @@ to put right, and stays right; no comic file is ever changed.
 - Artists' sets often appear to span series (Jeff Spokes on three Absolute titles; McKone on the Age of ... books).
 - 14 names are covers somebody already joined ("Covers Joined", "Poster Join", "Connecting variants join").
 - **Trial on Frank's covers:** Fenoglio's Lower Decks #13-18 join as 15-13-14-16 and 17-18, not in issue order. All
-  four seams scored a difference of 0.9 to 7.4 with a likeness of 0.90 or more; the wrong pairs were at 24 or more.
+  four side seams scored a difference of 0.9 to 7.4 with a likeness of 0.90 or more; the wrong pairs were at 24 or more.
 - **Accidents:** 258 other variants, 66,306 pairings: 5 passed the same test. Four of those were versions of one cover.
-- Not tried yet: joins top to bottom, covers with white borders, logos over the edge, other artists.
+- **Found while building:** those are one picture, not two. #17-18 sit above #13-14, and both seams run on without a break.
+- Not tried yet: covers with white borders, logos over the edge, other artists.
 
 ## 1. Which covers, and which belong together
 
@@ -64,7 +65,7 @@ Covers left over are listed under the picture as loose pieces.
 - One card per set: artist, series and issues, then each joined picture as wide as the page allows, with loose pieces
   below. Sets are worked out as they come into view.
 - "4 of 5 pieces" when the names say how many there are.
-- Click a picture: full size, scrolling sideways, with the issue numbers under the pieces. Click a piece: its series page.
+- Click a picture: the whole of it on the screen with a zoom button, or for a single row, full height, scrolling sideways, with the issue numbers under the pieces. Click a piece: its series page.
 - **Arrange:** drag a piece to another place or to the loose pieces, or use the arrow keys. **Save** keeps it. **Let the
   app work it out** forgets the saved arrangement.
 - **Save picture:** downloads the joined image as a JPEG, at the smallest piece's height, scaled down if the browser
@@ -94,7 +95,7 @@ Routes: `GET /api/connecting` (sets, covers, saved pictures), `POST /api/connect
 - Joining: pictures made in the test and cut into rows, columns and grids; shuffled; with a slip, a trimmed edge, plain
   edges, two versions of one cover, and an unrelated cover mixed in.
 - Routes and the migration. A cover file is never written to.
-- By hand, in a dev copy: Frank's six Lower Decks covers must give 15-13-14-16 and 17-18.
+- By hand, in a dev copy: Frank's six Lower Decks covers must give one picture: 17-18 above 15-13-14-16.
 
 No comic art goes into the public repo.
 

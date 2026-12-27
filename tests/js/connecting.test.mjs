@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {edges, seam, join, layout, piecesLine} from "../../static/js/connecting.js";
+import {edges, seam, join, layout, piecesLine, connects} from "../../static/js/connecting.js";
 
 /* ---------- pictures to cut up: soft noise under solid shapes, the same every run ---------- */
 function rng(seed) { let a = seed; return () => { a = (a * 1664525 + 1013904223) >>> 0; return a / 4294967296; }; }
@@ -134,6 +134,11 @@ test("layout: a grid's columns line up, and a missing cover leaves its space", (
   const l = layout(pic, {a: {w: 100, h: 150}, c: {w: 100, h: 150}, d: {w: 104, h: 150}}, 1e9);
   assert.deepEqual([l.w, l.h], [300, 300]);
   assert.deepEqual(l.boxes.map((b) => [b.id, b.x, b.y, b.w]), [["a", 0, 0, 100], ["c", 200, 0, 100], ["d", 0, 150, 100]]);
+});
+
+test("the words that make a connecting cover", () => {
+  for (const t of ["Fenoglio Connecting Variant", "Interlocking Battle Variant", "McKone Puzzle Piece Variant", "Browne Interconnected Variant", "Beals Triptych Variant"]) assert.ok(connects(t), t);
+  for (const t of ["Artgerm Variant", "Disconnected Variant", "Puzzle Man Variant", "", null]) assert.ok(!connects(t), t);
 });
 
 test("pieces line", () => {

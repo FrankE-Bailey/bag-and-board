@@ -137,7 +137,7 @@ export function render(root, params) {
 
     function full(pieces, l, order) {
       const inner = el("div", {class: "cn-in"});
-      const rows = Math.max(...pieces.map((p) => p.row)) + 1;
+      let zoomed = Math.max(...pieces.map((p) => p.row)) === 0;  // one row fills the height and scrolls; a grid opens whole
       for (const b of l.boxes) {
         const a = el("a", {href: seriesOf(b.id), title: "Open the series", onclick: () => dlg.close()},
           el("img", {src: srcOf(byId.get(b.id)), alt: nameOf(byId.get(b.id))}), el("span", {text: nameOf(byId.get(b.id))}));
@@ -145,15 +145,19 @@ export function render(root, params) {
         inner.append(a);
       }
       const fit = () => {
-        const h = Math.min(l.h, Math.max(200, window.innerHeight - 90) * (rows > 1 ? 1.4 : 1)), w = h * l.w / l.h;
+        const tall = Math.max(200, window.innerHeight - 90), whole = Math.min(l.h, tall, (window.innerWidth - 44) * l.h / l.w);
+        const near = Math.min(l.h, Math.max(tall, whole * 2)), h = zoomed ? near : whole, w = h * l.w / l.h;
+        zoom.hidden = near <= whole * 1.05;
+        zoom.textContent = zoomed ? "See it all" : "Zoom in";
         Object.assign(inner.style, {width: w + "px", height: h + "px"});
         for (const a of inner.children) {
           const [x, y, bw, bh] = a.dataset.box.split(" ").map(Number);
           Object.assign(a.style, {left: x * w + "px", top: y * h + "px", width: bw * w + .5 + "px", height: bh * h + .5 + "px"});
         }
       };
+      const zoom = el("button", {type: "button", class: "small", onclick: () => { zoomed = !zoomed; fit(); }});
       const dlg = el("dialog", {class: "cn-full", "aria-label": "Joined picture"}, el("div", {class: "cn-top"},
-        el("strong", {text: s.artist || named[0] || ""}), el("span", {class: "small", text: order})),
+        el("strong", {text: s.artist || named[0] || ""}), el("span", {class: "small", text: order}), zoom),
         el("button", {type: "button", class: "lb-close", "aria-label": "Close", text: "×", onclick: () => dlg.close()}),
         el("div", {class: "cn-wide", tabindex: "0", "aria-label": "The picture: scroll sideways to see it all"}, inner));
       window.addEventListener("resize", fit);
@@ -234,7 +238,8 @@ export function render(root, params) {
       const pick = (id) => { picked = picked === id ? null : id; show(id); };
       const go = el("button", {type: "button", class: "primary", text: "Save", onclick: async () => {
         go.disabled = true;
-        const out = [...at].map(([id, [x, y]]) => { const c = byId.get(id); return {comic_id: c.comic_id, issue_id: c.issue_id, annual: c.annual ? 1 : 0, label: c.label, col: x - 1, row: y - 1}; });
+        const out = [...at].map(([id, [x, y]]) => { const c = byId.get(id); return {comic_id: c.comic_id, issue_id: c.issue_id, annual: c.annual ? 1 : 0, label: c.label, col: x - 1, row: y - 1}; })
+          .sort((a, b) => a.row - b.row || a.col - b.col);
         try {
           const r = await api("/api/connecting/save", {pieces: out, replaces: savedId ? [savedId] : []});
           s.saved = s.saved.filter((p) => p.id !== savedId).concat({id: r.id, pieces: out.map((p) => ({...byId.get(idOf(p)), ...p}))});
