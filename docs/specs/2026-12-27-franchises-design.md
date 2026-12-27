@@ -313,7 +313,7 @@ The six classics ship **switched off**; Frank can turn any on.
 | Work it out each time, store nothing | Can't remember corrections |
 | **Two small tables (recommended)** | Handles both |
 
-- `franchises`: name, kind (franchise or hero family), where it came from (starter list or Frank), on or off, and optional title words for ones he makes.
+- `franchises`: name, kind (franchise or hero family), where it came from (starter list or Frank), on or off. Title words for ones he makes come with the franchise page in step 2.
 - `franchise_series`: franchise, series, and how: `auto`, `added` by Frank, or `removed` by Frank.
 
 ### Sorting series automatically
@@ -321,8 +321,8 @@ The six classics ship **switched off**; Frank can turn any on.
 One new module, `franchises.py`, matches a title, publisher and year against the rules. It needs no internet and no
 ComicVine requests; a trial run over all 1,487 series took under a second.
 
-It runs when a series is added or imported by any route, when a name, publisher or year is edited, and when the starter
-list has a new version. It rewrites only `auto` rows. **Frank's `added` and `removed` always win.**
+It runs when a series is added or imported by any route, when a name, publisher or year is edited, and each time the
+app starts, so a new starter list takes effect by itself. It rewrites only `auto` rows. **Frank's `added` and `removed` always win.**
 
 Rejected: asking ComicVine for each series' concepts (slow, and patchy), and using GCD live (it needs a login, and a
 7.4 GB file).
@@ -330,7 +330,7 @@ Rejected: asking ComicVine for each series' concepts (slow, and patchy), and usi
 ### Correcting by hand
 
 - **Series page:** franchises show as small labels, with an Edit button to add or remove one, or make a new one.
-- **Franchise page:** rename it, switch it off, add series, or give a hand-made one title words so future series join.
+- **Franchise page** (step 2): rename it, switch it off, add series, or give a hand-made one title words so future series join.
 - Changes go into Filing history and can be undone, like other edits. That needs a new kind of change there, since undo
   today covers series and issue fields.
 
@@ -362,7 +362,7 @@ franchises (Next Generation under Star Trek), and moving folders on disk by fran
 
 - Starter list missing or damaged: the app starts, keeps the last result, and says so in Settings.
 - No match: the series simply has no franchise. Nothing is guessed at.
-- Removing a series removes its franchise rows; undoing the removal sorts it again and restores his corrections.
+- Removing a series removes its automatic rows. His corrections wait, and return if he adds the series again.
 
 ### Testing
 
