@@ -1056,6 +1056,13 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                 return atom(opds.publishers_feed(books.shelf))
             if path == "/opds/publisher":
                 return atom(opds.publisher_feed(books.shelf, q.get("name") or ""))
+            if path in ("/opds/franchises", "/opds/heroes"):
+                return atom(opds.franchises_feed(books.shelf, "hero" if path == "/opds/heroes" else "franchise"))
+            if path == "/opds/franchise":
+                feed = opds.franchise_feed(books.shelf, q.get("id") or "")
+                if feed is None:
+                    raise ApiError(404, "No such franchise with files")
+                return atom(feed)
             if path == "/opds/lists":
                 return atom(opds.lists_feed(lists))
             m = re.fullmatch(r"/opds/list/([0-9]{1,9})", path)

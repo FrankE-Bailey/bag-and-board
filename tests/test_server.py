@@ -1492,8 +1492,9 @@ class TestReaderRoutes(unittest.TestCase):
         with open(self.book, "rb") as f:
             self.assertEqual(body, f.read())
         for p in ("/opds/recent", "/opds/series", "/opds/series?letter=S", "/opds/publishers",
-                  "/opds/publisher?name=Pub%20A", "/opds/lists"):
+                  "/opds/publisher?name=Pub%20A", "/opds/franchises", "/opds/heroes", "/opds/lists"):
             ET.fromstring(self.raw(p)[2])
+        self.assertEqual(self.call("/opds/franchise?id=nope")[0], 404)
         self.assertEqual(self.call("/opds/file?key=nope")[0], 404)
 
 

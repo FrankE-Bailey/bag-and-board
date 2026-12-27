@@ -82,7 +82,8 @@ class TestShelf(OpdsCase):
 class TestFeeds(OpdsCase):
     def test_root_is_navigation(self):
         root = self.feed(opds.root_feed())
-        self.assertEqual(self.entries(root), ["Recently added", "Series A–Z", "Publishers", "Reading lists"])
+        self.assertEqual(self.entries(root), ["Recently added", "Series A–Z", "Publishers", "Franchises", "Hero families",
+                                              "Reading lists"])
         start = [l for l in root.findall(A + "link") if l.get("rel") == "start"]
         self.assertEqual(start[0].get("href"), "/opds")
 
@@ -126,6 +127,32 @@ class TestFeeds(OpdsCase):
         root = self.feed(opds.issues_feed(self.shelf, "Batman", "/opds/series/30", self.shelf.series_issues("30"), 1))
         acq = [l for l in root.find(A + "entry").findall(A + "link") if l.get("rel").endswith("acquisition")][0]
         self.assertEqual(acq.get("type"), "application/vnd.comicbook-rar")
+
+    def franchises(self):
+        c = store.open_db(self.path)
+        with c:
+            c.executemany("insert into franchises (id, name, given_name, kind, source, switched) values (?, ?, ?, ?, 'own', ?)",
+                          [("saga", "Saga", "Saga & co", "franchise", None), ("girls", "Girls", None, "franchise", None),
+                           ("batman", "Batman", None, "hero", None), ("off", "Off", None, "franchise", 0)])
+            c.executemany("insert into franchise_series (franchise_id, comic_id, how) values (?, ?, ?)",
+                          [("saga", "10", "auto"), ("saga", "40", "added"), ("saga", "20", "removed"), ("girls", "40", "auto"),
+                           ("batman", "30", "auto"), ("off", "10", "added")])
+        c.close()
+
+    def test_franchise_folders(self):
+        self.franchises()
+        root = self.feed(opds.franchises_feed(self.shelf, "franchise"))
+        self.assertEqual(self.entries(root), ["Saga & co (1)"])  # only ones with files, and not one switched off
+        self.assertEqual(root.find(A + "entry").find(A + "link").get("href"), "/opds/franchise?id=saga")
+        self.assertEqual(self.entries(self.feed(opds.franchises_feed(self.shelf, "hero"))), ["Batman (1)"])
+
+    def test_a_franchise(self):
+        self.franchises()
+        root = self.feed(opds.franchise_feed(self.shelf, "saga"))
+        self.assertEqual((root.find(A + "title").text, self.entries(root)), ("Saga & co", ["Saga (2012)"]))
+        for i in ("girls", "off", "nope", ""):
+            self.assertIsNone(opds.franchise_feed(self.shelf, i))
+
 
 
 if __name__ == "__main__":

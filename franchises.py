@@ -27,6 +27,11 @@ def _the(s: str) -> str:
     return s[4:] if s.startswith("the ") else s
 
 
+def sort_name(name: str) -> str:
+    """Where a franchise goes in a list by name: The Flash under F."""
+    return _the(norm(name))
+
+
 def same_name(name: str) -> str:
     """What two spellings of one franchise's name share: Spiderman and Spider-Man, Flash and The Flash. A name with
     letters norm would drop (another script) is compared as it is."""
@@ -156,7 +161,7 @@ def by_series(c) -> dict:
                                         "where s.how <> 'removed' and f.switched is not 0"):
         out.setdefault(cid, []).append(dict(id=i, name=name, kind=kind))
     for fs in out.values():
-        fs.sort(key=lambda f: _the(norm(f["name"])))
+        fs.sort(key=lambda f: sort_name(f["name"]))
     return out
 
 
@@ -169,7 +174,7 @@ def listing(c) -> list:
         "select f.id, f.name, f.given_name, f.kind, f.source, f.enabled, f.switched, f.words, count(s.comic_id) "
         "from franchises f left join franchise_series fs on fs.franchise_id = f.id and fs.how <> 'removed' "
         "left join series s on s.comic_id = fs.comic_id group by f.id")]
-    return sorted(out, key=lambda f: _the(norm(f["name"])))
+    return sorted(out, key=lambda f: sort_name(f["name"]))
 
 
 # ---------- corrections by hand ----------

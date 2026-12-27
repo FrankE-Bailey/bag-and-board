@@ -21,7 +21,8 @@ runs fill up.
 - **Click any cover for the full story.** A big cover view with everything about the issue right beside it:
   the title, the creators, the characters, the story arcs, the plot summary, and details about your copy.
 - **Franchises and hero families.** Star Trek from five publishers in one place, and Star Wars apart from the X-Men.
-  Series sort themselves, and you can change any of them.
+  Series sort themselves, and you can change any of them. Each has its own page in Explore, where you can rename it,
+  switch it off or add series, and the Library can group your covers by franchise.
 - **Know what you have.** Digital or scan, file size, page quality, and duplicates spotted for you.
 
 ### Fill the gaps, the easy way
@@ -53,7 +54,7 @@ runs fill up.
 - **Read right in your browser,** on your computer, tablet or phone. Pick up where you left off, even when one
   file holds several issues.
 - **Bring your favourite reader app.** Bag & Board serves your collection over OPDS, which most comic reader
-  apps understand.
+  apps understand, with folders for publishers, franchises and hero families.
 - **Releases.** A weekly look at what's coming out for the series you collect.
 
 ### Peace of mind

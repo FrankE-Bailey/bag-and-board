@@ -1,6 +1,6 @@
 """OPDS 1.2: the library as a catalogue tablet apps (Chunky, Panels, KyBook...) can browse, download from and stream
-pages from (the Page Streaming Extension). Navigation: recently added, series A-Z, publishers, reading lists; each
-issue is an entry with its best copy to download, its cover, and a page-stream link. Open on the home network, like
+pages from (the Page Streaming Extension). Navigation: recently added, series A-Z, publishers, franchises, hero
+families, reading lists; each issue is an entry with its best copy to download, its cover, and a page-stream link. Open on the home network, like
 the app itself."""
 import datetime
 import re
@@ -8,6 +8,7 @@ import time
 import urllib.parse
 from xml.sax.saxutils import escape, quoteattr
 
+import franchises
 import store
 
 PER_PAGE = 50
@@ -19,6 +20,8 @@ TYPES = {"cbz": "application/vnd.comicbook+zip", "zip": "application/vnd.comicbo
 ROOT = [("recent", "Recently added", "The newest files in the library"),
         ("series", "Series A–Z", "Every series you have files for"),
         ("publishers", "Publishers", "Series by publisher"),
+        ("franchises", "Franchises", "Star Trek, Star Wars and the like, whoever published them"),
+        ("heroes", "Hero families", "Batman, X-Men and the like"),
         ("lists", "Reading lists", "Your lists and kept story arcs")]
 
 
@@ -123,6 +126,19 @@ class Shelf:
             "from series s join files f on f.comic_id = s.comic_id where f.variant is null "
             "group by s.comic_id order by lower(s.name), s.year")]
 
+    def franchise_folders(self) -> dict:
+        """Franchises with series that have files: id -> {id, name, kind, series}, its series A to Z."""
+        c = store.open_db(self.db_path)
+        try:
+            grouped = franchises.by_series(c)
+        finally:
+            c.close()
+        out = {}
+        for r in self.series_with_files():
+            for f in grouped.get(r["comic_id"], []):
+                out.setdefault(f["id"], dict(f, series=[]))["series"].append(r)
+        return out
+
     def keys_issues(self, issue_ids) -> list:
         """Best copies for catalogue issue ids (a reading list's), in the order given; issues without a file are
         left out."""
@@ -226,6 +242,23 @@ def publisher_feed(shelf, name) -> bytes:
     mine = [r for r in shelf.series_with_files() if (r["publisher"] or "Unknown publisher") == name]
     return _feed("publisher:" + name, name, "/opds/publisher?name=" + urllib.parse.quote(name), NAV,
                  [_series_entry(r) for r in mine])
+
+
+def franchises_feed(shelf, kind) -> bytes:
+    """The folders of one kind: franchise or hero."""
+    key, title = ("heroes", "Hero families") if kind == "hero" else ("franchises", "Franchises")
+    mine = [f for f in shelf.franchise_folders().values() if f["kind"] == kind]
+    return _feed(key, title, "/opds/" + key, NAV,
+                 [_nav_entry("franchise:" + f["id"], "%s (%d)" % (f["name"], len(f["series"])),
+                             "/opds/franchise?id=" + urllib.parse.quote(f["id"]))
+                  for f in sorted(mine, key=lambda f: franchises.sort_name(f["name"]))])
+
+
+def franchise_feed(shelf, fid):
+    """One franchise's series, or None when it has none with files."""
+    f = shelf.franchise_folders().get(fid)
+    return f and _feed("franchise:" + fid, f["name"], "/opds/franchise?id=" + urllib.parse.quote(fid), NAV,
+                       [_series_entry(r) for r in f["series"]])
 
 
 def lists_feed(lists) -> bytes:
