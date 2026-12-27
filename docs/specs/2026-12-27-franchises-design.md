@@ -1,6 +1,7 @@
 # Franchises — research and design proposal
 
-2026-12-27. **Status: proposal, waiting for Frank's decision. No app code written.**
+2026-12-27. **Status: proposal, waiting for Frank's go-ahead. No app code written.**
+Hero families (X-Men, Batman and the like) were added at Frank's request.
 
 ## What Frank asked for
 
@@ -15,10 +16,11 @@ a wrong guess can be corrected once and stays corrected.
 - **Source:** the Grand Comics Database (GCD) was the best title source found, and Frank downloaded its dump.
 - **Method:** rules on a series' title, publisher and start year, from a starter list shipped with the app. The
   database was used to research the list; the app doesn't need it.
-- **Draft list:** 187 franchises, in `2026-12-27-franchises-starter.json`.
-- **On Frank's 1,487 series:** 554 fall into 105 franchises. Star Trek 77 series from 5 publishers, Star Wars 55 from 5.
-- **Recommended:** outside brands and self-contained worlds are franchises. X-Men, Batman and the rest of the shared
-  Marvel and DC universes are not.
+- **Draft list:** 231 entries in `2026-12-27-franchises-starter.json`: 187 franchises and 44 hero families.
+- **On Frank's 1,487 series:** 873 find a place. Star Trek 77 series from 5 publishers, Star Wars 55 from 5, Batman 45,
+  X-Men 32.
+- **Two headings:** *Franchises* (outside brands and self-contained worlds) and *Hero families* (Batman, X-Men,
+  Avengers...), kept apart so superheroes don't bury Star Trek and Star Wars.
 
 ## 1. Data sources
 
@@ -154,11 +156,60 @@ roughly (by the first word of the name). "Yours" is Frank's catalogue.
 
 These six are a theme more than a brand: 57 publishers have used Dracula, with nothing else in common.
 
+**Hero families**: all 44
+
+| # | Hero family | Series | Yours |
+|---|---|---|---|
+| 1 | Batman | 2604 | 45 |
+| 2 | X-Men | 2242 | 32 |
+| 3 | Spider-Man | 1758 | 12 |
+| 4 | Superman | 1292 | 29 |
+| 5 | Avengers | 1049 | 25 |
+| 6 | Fantastic Four | 574 | 6 |
+| 7 | Hulk | 509 | 13 |
+| 8 | Justice League | 483 | 12 |
+| 9 | Captain America | 423 | 3 |
+| 10 | Green Lantern | 348 | 10 |
+| 11 | Iron Man | 317 | 4 |
+| 12 | Wonder Woman | 313 | 13 |
+| 13 | Daredevil | 288 | 3 |
+| 14 | Teen Titans | 269 | 10 |
+| 15 | Deadpool | 260 | 3 |
+| 16 | Thor | 253 | 4 |
+| 17 | Punisher | 253 | 3 |
+| 18 | Guardians of the Galaxy | 170 | 3 |
+| 19 | The Flash | 142 | 6 |
+| 20 | Black Panther | 130 | 1 |
+| 21 | Doctor Strange | 127 | 1 |
+| 22 | Green Arrow | 125 | 16 |
+| 23 | Shazam | 122 | 1 |
+| 24 | Legion of Super-Heroes | 115 | 2 |
+| 25 | Captain Marvel / Ms. Marvel | 114 | 14 |
+| 26 | Ghost Rider | 109 | 2 |
+| 27 | Iron Fist & Luke Cage | 102 | 3 |
+| 28 | Thanos | 101 | 6 |
+| 29 | Aquaman | 95 | 4 |
+| 30 | Hellblazer | 88 | 6 |
+| 31 | Suicide Squad | 87 | 3 |
+| 32 | Justice Society | 83 | 2 |
+| 33 | Swamp Thing | 78 | 6 |
+| 34 | Inhumans | 48 | 2 |
+| 35 | Doom Patrol | 37 | 5 |
+| 36 | Eternals | 32 | 1 |
+| 37 | Runaways | 26 | 4 |
+| 38 | Jessica Jones | 25 | 3 |
+| 39 | Blade | 25 | 1 |
+| 40 | Doctor Fate | 20 | 4 |
+| 41 | Cloak and Dagger | 19 | 2 |
+| 42 | Agents of Atlas | 18 | 4 |
+| 43 | Peacemaker | 12 | 6 |
+| 44 | Gwenpool | 10 | 11 |
+
 ### Hard cases
 
 | Case | Answer |
 |---|---|
-| *Aliens vs. Predator vs. The Terminator* | A series can be in several franchises. 16 of Frank's are. |
+| *Aliens vs. Predator vs. The Terminator* | A series can be in several franchises. 42 of Frank's are, counting hero families. |
 | Alien / Aliens | One franchise, "Alien". The bare word counts only at the start of a title from Dark Horse, Marvel, Titan and the like; *Alien Worlds*, *Alien Legion*, *Resident Alien* are ruled out. |
 | G.I. Joe / A Real American Hero / Action Force | One franchise, from 1964 on. An unrelated G.I. Joe comic ran in the 1950s. |
 | TMNT, Ninja Turtles, The Last Ronin | Alternative names for one franchise. |
@@ -166,6 +217,10 @@ These six are a theme more than a brand: 57 publishers have used Dracula, with n
 | *Deathstroke the Terminator* | "Never" words stop it joining Terminator. |
 | *The Sandman* (DC, 1974) | A different Sandman; the rule starts at 1988. |
 | *Dark Horse Presents*, *Marvel Super Special* | Anthologies stay out: one Star Wars story doesn't make a Star Wars series. |
+| *Detective Comics*, *Nightwing*, *Excalibur* | Hero families list the titles that don't name the hero. |
+| *Justice League* | Its own family, not Batman's: guest stars and team members don't count. |
+| *Flashpoint: Batman Knight of Vengeance* | Batman only. A crossover's tie-ins go to the hero in the title; just the main *Flashpoint* series goes under The Flash. |
+| Captain Marvel | Marvel's and the Shazam one are told apart by publisher. |
 | Energon Universe | Its own entry; Transformers and G.I. Joe titles keep theirs. |
 
 ## 3. How well the rules work
@@ -189,6 +244,18 @@ Read these with care:
 Wrong hits found and fixed: *Deathstroke the Terminator*, *Gunslinger Girl* (Dark Tower), *Wolverine: Weapon X Files*,
 *Tales of the Batman: Archie Goodwin*, *Penguin Dreams and Stranger Things*, *Angel Catbird* (Buffy).
 
+**Hero families, same test:**
+
+| | First scoring | After fixes |
+|---|---|---|
+| Matched titles the labels confirm | 96.0% | 96.3% |
+| Labelled series the rules find | 86.0% | 86.8% |
+
+Finding is weaker because superhero titles hide the hero more often (*Journey into Mystery* became Thor's comic part-way
+through, so it's left for a person to decide). The true figure is a little better: the test's own label matching wrongly
+counts Flash Gordon as a missed Flash, for example. A first draft tried on Frank's catalogue put 20 *Flashpoint* series
+under The Flash; that led to the crossover rule above.
+
 **On Frank's catalogue** (1,487 series):
 
 | | Series | Franchises |
@@ -196,32 +263,45 @@ Wrong hits found and fixed: *Deathstroke the Terminator*, *Gunslinger Girl* (Dar
 | Outside brands | 313 | 57 |
 | Self-contained worlds | 224 | 43 |
 | Public-domain classics | 22 | 5 |
-| **Any of them** | **554** | **105** |
+| **Franchises, any kind** | **554** | **105** |
+| Hero families | 334 | 44 |
+| **Everything** | **873** | **149** |
 
-- Marvel's 247 series split into 55 from outside brands and 192 others.
+- Marvel's 247 series: 57 in brands or worlds, 159 in hero families, 32 in neither (one can be in both).
+- DC's 322: 45 in brands or worlds, 161 in hero families, 124 in neither, mostly Vertigo-style books and lesser-known heroes.
 - 38 of the 105 franchises have just one series of his.
-- **Wrong hits:** none clear on reading the matches. Judgement calls: *Baker Street* and *The Baker Street Peculiars*
-  under Sherlock Holmes, *Sandman Mystery Theatre* under The Sandman, *Gentleman Cthulhu* under Lovecraft.
+- **Wrong hits:** none clear on reading the final matches. Judgement calls: *Baker Street* and *The Baker Street Peculiars*
+  under Sherlock Holmes, *Sandman Mystery Theatre* under The Sandman, *Gentleman Cthulhu* under Lovecraft, *Arrow* and
+  *Arsenal* under Green Arrow, *Cyborg* under Teen Titans.
 - **Misses fixed:** *Wonderland* (Grimm Fairy Tales), the two *Locke & Key/The Sandman* crossovers (Sandman), and
   *The X-Files/30 Days of Night* (30 Days of Night).
 - **Still missed:** families not on the list, such as *Elementals* (11 titles), *Clean Room* (4), *True Swamp*,
   *Strange Attractors*, *Haunted Mansion* (Disney).
-- The other 933 are mostly DC (275), Marvel (190) and one-off titles, which is right.
+- Not in any hero family: *Starman*, *Animal Man*, *Seven Soldiers*, *Secret Wars*, *Marvel Team-Up* and other one-hero,
+  no-hero or many-hero titles.
 
 I had read his series names before writing the list, so this shows the list fits his shelf, not how it does on a stranger's.
 
-## 4. The main question: is X-Men or Batman a franchise?
+## 4. What counts
 
-| Option | Effect |
-|---|---|
-| **A. Outside brands only** | Cleanest meaning. 313 series. Hellboy, Strontium Dog and Locke & Key stay ungrouped. |
-| **B. Brands and self-contained worlds (recommended)** | 534 series. Hellboy's 43 series and Strontium Dog's 11 come together too. X-Men and Batman stay out. |
-| **C. Everything, X-Men and Batman included** | Most complete, least useful: superheroes share books constantly, so nearly every DC or Marvel series would need a judgement call. GCD's labels put X-Men in 469 series that don't have it in the title, and Batman in 702. |
+Frank asked for hero families to be included, so everything has a home but under two headings:
 
-B answers the original complaint: Star Wars comes out of the Marvel pile, and what's left is Marvel's own. Explore already
-covers superheroes and teams better, issue by issue. Anyone who wants an X-Men franchise can make one by hand.
+| Heading | What goes in | Example |
+|---|---|---|
+| **Franchises** | Outside brands, and worlds that stand alone | Star Trek, Transformers, Hellboy, Locke & Key |
+| **Hero families** | Heroes and teams from the shared Marvel and DC universes | Batman, X-Men, Spider-Man, Avengers |
 
-The classics ship **switched off**; Frank can turn any on.
+**The rule for hero families:** a series belongs when it is *mainly about* that hero or team, or has its name in the title.
+
+- Close family counts: *Nightwing*, *Batgirl* and *Harley Quinn* are Batman; *Wolverine* and *Magneto* are X-Men;
+  *Hawkeye* and *Black Widow* are Avengers.
+- Guest stars and team members don't: *Justice League* is not Batman.
+- Named meetings count for both: *Avengers vs. X-Men*, *Star Trek/Green Lantern*.
+- Crossover events: tie-ins go to the hero named in the title, the main series to its lead hero, if it has one.
+
+Frank can disagree with any of these on the series itself, and the correction sticks.
+
+The six classics ship **switched off**; Frank can turn any on.
 
 ## 5. Design
 
@@ -233,13 +313,13 @@ The classics ship **switched off**; Frank can turn any on.
 | Work it out each time, store nothing | Can't remember corrections |
 | **Two small tables (recommended)** | Handles both |
 
-- `franchises`: name, where it came from (starter list or Frank), on or off, and optional title words for ones he makes.
+- `franchises`: name, kind (franchise or hero family), where it came from (starter list or Frank), on or off, and optional title words for ones he makes.
 - `franchise_series`: franchise, series, and how: `auto`, `added` by Frank, or `removed` by Frank.
 
 ### Sorting series automatically
 
 One new module, `franchises.py`, matches a title, publisher and year against the rules. It needs no internet and no
-ComicVine requests; a trial run over all 1,487 series took 0.4 seconds.
+ComicVine requests; a trial run over all 1,487 series took under a second.
 
 It runs when a series is added or imported by any route, when a name, publisher or year is edited, and when the starter
 list has a new version. It rewrites only `auto` rows. **Frank's `added` and `removed` always win.**
@@ -266,7 +346,7 @@ Rules per franchise: `words` (anywhere in the title), `starts`, `exact` (each ca
 
 | Place | What | When |
 |---|---|---|
-| **Library** | "All franchises" menu beside publisher, including "No franchise"; search finds franchise names | Step 1 |
+| **Library** | "All franchises" menu beside publisher, with *Franchises* and *Hero families* as separate headings, and "None"; search finds franchise names | Step 1 |
 | **Series page** | Labels, and editing | Step 1 |
 | **Explore** | Franchise list, and a page for each: its series by year, publishers, have and wanted | Step 2 |
 | **Library** | "Group by franchise" view | Step 2 |
@@ -286,14 +366,13 @@ franchises (Next Generation under Star Trek), and moving folders on disk by fran
 
 ### Testing
 
-- Matcher: every hard case above, plus the wrong hits already found, as fixed examples.
+- Matcher: every hard case above, for brands and hero families, plus the wrong hits already found, as fixed examples.
 - Corrections survive a rename, a list update and a re-sort; undo puts them back.
 - Crossovers appear under each franchise, but count once in totals.
 - Library filter, series page and OPDS checked against a copy of the catalogue, never the live one.
 
-## 6. Decisions for Frank
+## 6. Decision for Frank
 
-1. **What counts:** option B (recommended), A or C?
-2. **Go-ahead** for step 1, with steps 2 and 3 to follow.
+**Go-ahead** for step 1 (both headings from the start), with steps 2 and 3 to follow.
 
 After that comes a written build plan, then the code.
