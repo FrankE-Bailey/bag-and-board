@@ -1,6 +1,6 @@
 # Bag & Board
 
-![Bag & Board](static/logo.png)
+<img src="static/logo.png" alt="Bag &amp; Board" width="600">
 
 **Your comic collection, finally having as much fun as you are.**
 
