@@ -12,8 +12,9 @@ to put right, and stays right; no comic file is ever changed.
 
 ## What was found (2026-12-27)
 
-- 14 searches of the DC hubs gave 583 different names; 578 contain one of the words below. A few of those are not
-  connecting covers at all (stories or collections), so the app's own variant rule (named and sized like one) applies too.
+- 14 searches of the DC hubs gave 583 different names; 578 contain one of the words below. The app already takes 568 of
+  the 583 for variant covers. The other 15 are whole comics sold with a connecting cover, covers already joined, and one
+  "Connecting Cover B" without the word "variant". Only files the app takes for variants are used, at first.
 - The words: *connecting, connected, interlocking, interconnecting, interconnected, puzzle piece, puzzle variant,
   triptych*.
 - Clues in some names: "5-Part"; "Part A" to "Part D"; "Left", "Middle", "Right". "Cover B" is not a clue: it is the
@@ -21,7 +22,7 @@ to put right, and stays right; no comic file is ever changed.
 - An artist's name is spelled several ways across one set ("McKone", "Mike McKone", "Mike McKone & Guru-eFX"), and one
   artist can have several unrelated sets years apart. About 33 names give no artist.
 - Artists' sets often appear to span series (Jeff Spokes on three Absolute titles; McKone on the Age of ... books).
-- 7 names are covers somebody already joined ("Covers Joined", "Poster Join", "Connecting Complete").
+- 14 names are covers somebody already joined ("Covers Joined", "Poster Join", "Connecting variants join").
 - **Trial on Frank's covers:** Fenoglio's Lower Decks #13-18 join as 15-13-14-16 and 17-18, not in issue order. All
   four seams scored a difference of 0.9 to 7.4 with a likeness of 0.90 or more; the wrong pairs were at 24 or more.
 - **Accidents:** 258 other variants, 66,306 pairings: 5 passed the same test. Four of those were versions of one cover.
