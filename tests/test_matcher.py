@@ -210,6 +210,21 @@ class TestTrades(unittest.TestCase):
         self.assertIsNone(self.j("The Walking Dead 005 (2004).cbr", self.TWD5)[0])
         self.assertIsNone(self.j("The Walking Dead 005.cbr", self.TWD5)[0])  # no year: can't tell
 
+    def test_a_later_series_is_not_the_trade(self):
+        # Star Trek (2023)'s Vol. 5 is dated 2025; "Star Trek (2026) 005" is an issue of the series begun in 2026
+        st5 = dict(series="Star Trek", number="5", year=2025, format="trade", count=5)
+        self.assertIsNone(self.j("Star Trek (2026) 005 (2026) (digital) (The Seeker-Empire).cbr", st5)[0])
+        self.assertIsNone(self.j("Star Trek 005 (2023) (digital) (The Seeker-Empire).cbr", st5)[0])
+        self.assertIsNotNone(self.j("Star Trek v05 - When the Walls Fell (2025) (digital) (The Seeker-Empire).cbr", st5)[0])
+
+    def test_a_later_series_is_not_the_issue(self):
+        st3 = dict(series="Star Trek", number="3", year=2024, format="issues", volume=None)
+        self.assertIsNone(self.j("Star Trek (2026) 003 (2026) (digital) (The Seeker-Empire).cbr", st3)[0])
+        self.assertIsNotNone(self.j("Star Trek (2024) 003 (2024) (digital).cbr", st3)[0])
+        # a series begun in a January is often sold the December before: one year's grace
+        jan = dict(series="Star Trek", number="1", year=2025, format="issues", volume=None)
+        self.assertIsNotNone(self.j("Star Trek (2026) 001 (2026) (digital).cbr", jan)[0])
+
     def test_mislabelled_run_still_matches_its_issues(self):  # Review Focus 1
         nm = dict(series="The New Mutants", number="5", year=1983, format="trade", count=107)
         self.assertIsNotNone(self.j("The New Mutants 005 (1983).cbr", nm)[0])
