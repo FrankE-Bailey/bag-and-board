@@ -910,6 +910,24 @@ class Catalogue:
     def extra_covers_unmark(self, key: str):
         self._write(lambda c: c.execute("delete from extra_covers where key = ?", (key,)))
 
+    def connecting_list(self) -> list:
+        """The connecting covers' pictures saved by hand, oldest first."""
+        return self._read(lambda c: [{"id": i, "pieces": json.loads(p)} for i, p in c.execute(
+            "select id, pieces from connecting_pictures order by id")])
+
+    def connecting_write(self, pieces: list, drop: list, change: dict) -> int:
+        """In one go: remove the pictures in drop, give those in change (id -> pieces) their new pieces, add one."""
+        def q(c):
+            c.executemany("delete from connecting_pictures where id = ?", [(i,) for i in drop])
+            c.executemany("update connecting_pictures set pieces = ? where id = ?",
+                          [(json.dumps(p), i) for i, p in change.items()])
+            return c.execute("insert into connecting_pictures (pieces, at) values (?, ?)",
+                             (json.dumps(pieces), time.time())).lastrowid
+        return self._write(q)
+
+    def connecting_forget(self, pid: int) -> bool:
+        return self._write(lambda c: c.execute("delete from connecting_pictures where id = ?", (pid,)).rowcount) > 0
+
     def replace_files(self, rows: list, finished_at: float):
         """The whole index, swapped in at once: readers see the old one or the new one, never half."""
         def q(c):

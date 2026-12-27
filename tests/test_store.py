@@ -98,6 +98,22 @@ class TestStore(unittest.TestCase):
         finally:
             c.close()
 
+    def test_migration_27(self):
+        import sqlite3
+        p = os.path.join(self.tmp.name, "v26.db")
+        c = sqlite3.connect(p)
+        for i, m in enumerate(store.MIGRATIONS[:26]):
+            c.executescript("begin;" + m + "pragma user_version = %d; commit;" % (i + 1))
+        c.execute("insert into extra_covers (key, at) values ('k', 1)")
+        c.commit()
+        c.close()
+        c = store.open_db(p)
+        try:
+            self.assertEqual(c.execute("select count(*) from connecting_pictures").fetchone()[0], 0)
+            self.assertEqual(c.execute("select key from extra_covers").fetchall(), [("k",)])
+        finally:
+            c.close()
+
     def test_migration_11(self):
         import sqlite3
         p = os.path.join(self.tmp.name, "v10.db")

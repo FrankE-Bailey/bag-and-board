@@ -293,6 +293,7 @@ def main():
         journal.unimport, journal.check_undo = imp.unimport, imp.check_undo
     imp.after_pass()
     imp.start()
+    from connecting import Connecting
     from extracovers import ExtraCovers
     from remover import SeriesRemover
     import drop as drop_mod
@@ -325,7 +326,8 @@ def main():
                              mylar=MylarImport(cat, journal, sources=srcs, library=lib, cv=None, feed=activity.FEED)
                              if journal is not None else None,
                              lists=lists, books=books, auto=auto,
-                             extra=ExtraCovers(cat, lib, filer or NoFiling(), books.reader, journal))
+                             extra=ExtraCovers(cat, lib, filer or NoFiling(), books.reader, journal),
+                             connecting=Connecting(cat, lib))
     print("dev server on http://127.0.0.1:%d (catalogue copy %s)" % (port, copy), flush=True)
     srv.serve_forever()
 

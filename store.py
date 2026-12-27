@@ -228,6 +228,12 @@ MIGRATIONS = [
     alter table lists add column franchise_id text;
     create unique index lists_by_franchise on lists(franchise_id);
     """,
+    # 27: connecting covers put together by hand: pieces is a JSON list of {comic_id, issue_id, annual, label, col, row}.
+    # A cover is known by its issue and label, not its path, so a renamed file is still its piece. The pictures the app
+    # joins by itself aren't kept.
+    """
+    create table connecting_pictures (id integer primary key, pieces text not null, at real not null);
+    """,
 ]
 
 

@@ -118,7 +118,7 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                 catalogue=None, refresh=None, covers=None, cv=None, open_file=None, sources=None,
                 filer=None, journal=None, editor=None, backup=None, details=None, explore=None, vpass=None,
                 releases=None, importer=None, remover=None, allowed_hosts=None, mylar=None, notifier=None,
-                lists=None, books=None, drop=None, auto=None, extra=None):
+                lists=None, books=None, drop=None, auto=None, extra=None, connecting=None):
     feed = feed or activity.FEED
     run_id = secrets.token_hex(4)  # changes on every start, so an open page can tell the finder restarted
     health_cache = {"t": 0.0, "v": None}
@@ -1083,6 +1083,29 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
             raise ApiError(e.status, str(e))
         return None
 
+    def route_connecting(method, path, body):
+        """Connecting covers: the sets that may join into pictures, and the pictures put together by hand."""
+        if path != "/api/connecting" and not path.startswith("/api/connecting/"):
+            return None
+        if connecting is None:
+            raise ApiError(503, "Connecting covers aren't set up")
+        b = body if isinstance(body, dict) else {}
+        try:
+            if method == "GET" and path == "/api/connecting":
+                return connecting.page()
+            if method == "POST" and path == "/api/connecting/save":
+                return connecting.save(b.get("pieces"), b.get("replaces") or [])
+            if method == "POST" and path == "/api/connecting/forget":
+                connecting.forget(b.get("id"))
+                return {"ok": True}
+        except KeyError:
+            raise ApiError(404, "No such picture")
+        except ValueError as e:
+            raise ApiError(400, str(e))
+        except CatalogueError as e:
+            raise ApiError(503, "Catalogue unreadable: %s" % e)
+        return None
+
     def route_extra(method, path, q, body):
         """Extra covers: the comics that say they hold more than one, their pages, and saving the ticked ones."""
         if not path.startswith("/api/extra-covers"):
@@ -1150,6 +1173,9 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
 
     def route(method, path, q, body):
         out = route_drop(method, path, body)
+        if out is not None:
+            return out
+        out = route_connecting(method, path, body)
         if out is not None:
             return out
         out = route_extra(method, path, q, body)
@@ -1561,6 +1587,7 @@ def main():
     box.start()
     from extracovers import ExtraCovers
     extra = ExtraCovers(cat, lib, filer, books.reader, journal)
+    from connecting import Connecting
     import releases as releases_mod
     rel = releases_mod.Releases(cat, cv, activity.FEED, cfg.annuals_on)
     rel.start()
@@ -1600,7 +1627,7 @@ def main():
                       details=details, explore=exp, vpass=vpass, releases=rel, importer=imp,
                       remover=SeriesRemover(cat, lib, journal, lib.roots_now, downloading, activity.FEED),
                       mylar=MylarImport(cat, journal, sources=srcs, library=lib, cv=cv, feed=activity.FEED),
-                      notifier=notifier, lists=lists, books=books, drop=box, auto=auto, extra=extra,
+                      notifier=notifier, lists=lists, books=books, drop=box, auto=auto, extra=extra, connecting=Connecting(cat, lib),
                       **({"host": "0.0.0.0", "allowed_hosts": network_names()} if cfg.listen_network else {}))
     log.info("Serving on http://localhost:%d", cfg.port)
     if cfg.listen_network:

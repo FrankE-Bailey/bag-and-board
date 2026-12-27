@@ -283,7 +283,7 @@ class TestServer(unittest.TestCase):
     def start(self, airdc_status="ok", library=None, refresh=None, cv=None, covers=False, sources=False, filer=None,
               journal=None, editing=False, backup=None, details=None, explore=None, vpass=None, releases=None,
               importer=None, remover=None, allowed_hosts=None, mylar=None, notifier=None, lists=None, books=None,
-              drop=None, auto=None, extra=None):
+              drop=None, auto=None, extra=None, connecting=None):
         self.tmp = tempfile.TemporaryDirectory()
         db = os.path.join(self.tmp.name, "fixture.db")
         make_fixture_db(db)
@@ -319,7 +319,7 @@ class TestServer(unittest.TestCase):
                                       books=books(self) if books else None,
                                       drop=drop(self) if drop else None,
                                       auto=auto(self) if auto else None,
-                                      extra=extra)
+                                      extra=extra, connecting=connecting)
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
         self.base = "http://127.0.0.1:%d" % self.srv.server_address[1]
         self.bodies = []
@@ -1619,6 +1619,38 @@ class TestExtraCoverRoutes(unittest.TestCase):
         self.assertEqual(self.call("/api/extra-covers/reviewed", {"key": "k", "reviewed": True})[0], 200)
         self.assertEqual(x.done, ("k", True))
         self.assertEqual(self.call("/api/extra-covers/reviewed", {"key": "k"})[0], 400)
+
+
+class FakeConnecting:
+    def page(self):
+        return {"sets": [], "pictures": []}
+
+    def save(self, pieces, replaces=()):
+        if not pieces:
+            raise ValueError("A picture needs at least two covers")
+        return {"id": 7, "replaced": replaces}
+
+    def forget(self, pid):
+        if pid != 7:
+            raise KeyError(pid)
+
+
+class TestConnectingRoutes(unittest.TestCase):
+    start_server, call, tearDown = TestServer.start, TestServer.call, TestServer.tearDown
+
+    def test_routes(self):
+        self.start_server(connecting=FakeConnecting())
+        self.assertEqual(self.call("/api/connecting"), (200, {"sets": [], "pictures": []}))
+        self.assertEqual(self.call("/api/connecting/save", {"pieces": [1], "replaces": [3]}), (200, {"id": 7, "replaced": [3]}))
+        self.assertEqual(self.call("/api/connecting/save", {"pieces": []})[0], 400)
+        self.assertEqual(self.call("/api/connecting/save", ["x"])[0], 400)
+        self.assertEqual(self.call("/api/connecting/forget", {"id": 7})[0], 200)
+        self.assertEqual(self.call("/api/connecting/forget", {"id": 8})[0], 404)
+        self.assertEqual(self.call("/api/connecting/nope")[0], 404)
+
+    def test_not_set_up(self):
+        self.start_server()
+        self.assertEqual(self.call("/api/connecting")[0], 503)
 
 
 class TestNotificationRoutes(unittest.TestCase):
