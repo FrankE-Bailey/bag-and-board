@@ -5,7 +5,7 @@ const n = (v) => Number(v).toLocaleString("en-US");
 const plural = (k, one, many) => n(k) + " " + (k === 1 ? one : many);
 
 // one entry per thing waiting on you: {text, view (the page that sorts it out), bad (a failure), hint}
-export function needsYou({queue, library, deadEnds, drop} = {}) {
+export function needsYou({queue, library, deadEnds, drop, waiting: more} = {}) {
   const out = [];
   const items = (queue && queue.items) || [];
   const held = items.filter((i) => i.held).length;
@@ -18,6 +18,9 @@ export function needsYou({queue, library, deadEnds, drop} = {}) {
   if (dead) out.push({text: plural(dead, "dead end", "dead ends"), view: "dead-ends"});
   const waiting = drop && drop.waiting ? drop.waiting.length : 0;
   if (waiting) out.push({text: waiting + " waiting in the drop folder", view: "unmatched"});
+  if (more && more.variants) out.push({text: plural(more.variants, "variant cover to collect", "variant covers to collect"), view: "variants"});
+  if (more && more.bundles) out.push({text: plural(more.bundles, "possible bundle", "possible bundles"), view: "bundles",
+    hint: "Files that look like they hold several issues"});
   return out;
 }
 

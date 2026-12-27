@@ -272,5 +272,32 @@ class TestOneBookTrade(CollectCase):
         self.assertEqual(len(r["unmatched"]), 1)
 
 
+class TestCount(unittest.TestCase):
+    def test_counted_once_a_day_and_kept(self):
+        from variant_collect import Count
+
+        class Cat(dict):
+            def settings_get(self, k, d=None):
+                return self.get(k, d)
+
+            def settings_set(self, k, v):
+                self[k] = v
+        now, walks, cat = [1000.0], [], Cat()
+
+        def find_all():
+            walks.append(1)
+            return {"matched": [1, 2, 3], "unmatched": [4]}
+        c = Count(cat, find_all, wall=lambda: now[0])
+        self.assertIsNone(c.get())
+        c.run_if_due()
+        c.run_if_due()
+        self.assertEqual((c.get(), len(walks)), ({"count": 3, "at": 1000.0}, 1))
+        c.saw(1)
+        self.assertEqual(Count(cat, find_all).get()["count"], 1)
+        now[0] += 86401
+        c.run_if_due()
+        self.assertEqual((c.get()["count"], len(walks)), (3, 2))
+
+
 if __name__ == "__main__":
     unittest.main()

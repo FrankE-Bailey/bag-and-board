@@ -37,8 +37,8 @@ export function render(root) {
   const numbers = part("Library", href("library"), "Library");
 
   const got = (path) => api(path).catch(() => null);
-  Promise.all([got("/api/queue"), got("/api/library"), got("/api/dead-ends"), got("/api/drop")]).then(([q, lib, dead, drop]) => {
-    const chips = needsYou({queue: q, library: lib, deadEnds: dead, drop});
+  Promise.all([got("/api/queue"), got("/api/library"), got("/api/dead-ends"), got("/api/drop"), got("/api/dashboard/waiting")]).then(([q, lib, dead, drop, waiting]) => {
+    const chips = needsYou({queue: q, library: lib, deadEnds: dead, drop, waiting});
     needs(chips.length
       ? el("div", {class: "dash-needs"}, ...chips.map((c) => c.view
           ? el("a", {class: "dash-chip" + (c.bad ? " bad" : ""), href: href(c.view), text: c.text})

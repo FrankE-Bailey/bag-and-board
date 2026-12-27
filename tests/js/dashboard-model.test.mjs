@@ -51,3 +51,9 @@ test("library numbers", () => {
   assert.deepEqual(old.map((t) => [t.label, t.value]), [["Last backup", "3 days ago"]]);
   assert.deepEqual(libraryNumbers({backups: {newest: null}, now}).map((t) => t.value), ["none yet"]);
 });
+
+test("needsYou lists variant covers to collect and possible bundles", () => {
+  assert.deepEqual(needsYou({waiting: {variants: 10, bundles: 1}}).map((c) => [c.text, c.view]),
+    [["10 variant covers to collect", "variants"], ["1 possible bundle", "bundles"]]);
+  assert.deepEqual(needsYou({waiting: {variants: 0, bundles: 0}}), []);
+});

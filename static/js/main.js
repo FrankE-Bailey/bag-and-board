@@ -11,6 +11,7 @@ const VIEWS = {
   series: () => import("./views/series.js"),
   "variants-of": () => import("./views/variants.js"),
   "extra-covers": () => import("./views/extracovers.js"),
+  bundles: () => import("./views/bundles.js"),
   connecting: () => import("./views/connecting.js"),
   wanted: finder, all: finder, upgrade: finder, "find-variants": finder,
   "dead-ends": work, unmatched: work, duplicates: work, variants: work, rename: work, history: work,

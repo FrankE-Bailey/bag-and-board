@@ -319,12 +319,8 @@ class Books:
         if part["next"] is not None:
             nxt = {"key": b["key"], "issue": part["next"]["issue_id"], "label": part["next"]["label"]}
         else:  # after the bundle: the series' next issue with a file that the bundle doesn't hold
-            inside = {(h["issue_id"], h["annual"]) for h in held}
-            items = self.shelf.series_issues(b["comic_id"])
-            at = next((k for k, f in enumerate(items) if f["key"] == b["key"]
-                       or (f["issue_id"], bool(f["annual"])) == (b["issue_id"], bool(b["annual"]))), None)
-            later = [f for f in items[at + 1:] if (f["issue_id"], bool(f["annual"])) not in inside] if at is not None else []
-            nxt = {"key": later[0]["key"], "label": later[0]["label"]} if later else None
+            later = self.shelf.after_bundle(b["key"])
+            nxt = {"key": later["key"], "label": later["label"]} if later else None
         return {"key": b["key"], "label": part["label"], "comic_id": b["comic_id"], "issue_id": part["issue_id"],
                 "annual": part["annual"], "pages": end - start, "part": [start, end],
                 "state": self.state.get(b["comic_id"], part["issue_id"], part["annual"]),

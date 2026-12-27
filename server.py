@@ -118,7 +118,7 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                 catalogue=None, refresh=None, covers=None, cv=None, open_file=None, sources=None,
                 filer=None, journal=None, editor=None, backup=None, details=None, explore=None, vpass=None,
                 releases=None, importer=None, remover=None, allowed_hosts=None, mylar=None, notifier=None,
-                lists=None, books=None, drop=None, auto=None, extra=None, connecting=None):
+                lists=None, books=None, drop=None, auto=None, extra=None, connecting=None, bundle_finder=None, variant_count=None):
     feed = feed or activity.FEED
     run_id = secrets.token_hex(4)  # changes on every start, so an open page can tell the finder restarted
     health_cache = {"t": 0.0, "v": None}
@@ -560,6 +560,8 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                     raise ApiError(400, "Expected {keys: [\"<file key>\", ...]}")
             found = variant_collect.find(variant_sources(), catalogue, library)
             if method == "GET":
+                if variant_count is not None:
+                    variant_count.saw(len(found["matched"]))
                 return found
             want = set(keys)
             out = filer.collect_variants([m for m in found["matched"] if m["key"] in want])
@@ -567,6 +569,8 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
             still = {m["key"] for m in found["matched"]}
             out["skipped"] = list(out["skipped"]) + [dict(path=k, reason="no longer there") for k in keys
                                                      if k not in still]
+            if variant_count is not None:
+                variant_count.saw(len(found["matched"]) - len(want & still))
             library.wake()
             return out
         if method == "POST" and path == "/api/duplicates/identical":
@@ -1107,6 +1111,25 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
             raise ApiError(409, "No source can search: " + (", ".join(
                 "%s %s" % (source_set.LABELS[n], v) for n, v in src.items() if v != "off") or "none is turned on in Settings"))
 
+    def route_bundles(method, path, body):
+        """Possible bundles: files that look like they hold several issues, to confirm or not. Confirming one is
+        POST /api/read/bundle with its range."""
+        if method == "GET" and path == "/api/dashboard/waiting":
+            return dict(bundles=len(bundle_finder.waiting()) if bundle_finder is not None else 0,
+                        variants=(variant_count.get() or {}).get("count", 0) if variant_count is not None else 0)
+        if path not in ("/api/bundles", "/api/bundles/dismiss"):
+            return None
+        if bundle_finder is None:
+            raise ApiError(503, "The look for bundles isn't set up")
+        if method == "GET" and path == "/api/bundles":
+            return dict(bundle_finder.progress(), files=bundle_finder.waiting())
+        if method == "POST" and path == "/api/bundles/dismiss":
+            key = body.get("key") if isinstance(body, dict) else None
+            if not isinstance(key, str) or not bundle_finder.dismiss(key):
+                raise ApiError(404, "That file isn't on the list")
+            return {"ok": True}
+        return None
+
     def route_connecting(method, path, body):
         """Connecting covers: the sets that may join into pictures, and the pictures put together by hand."""
         if path != "/api/connecting" and not path.startswith("/api/connecting/"):
@@ -1206,6 +1229,9 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
         if out is not None:
             return out
         out = route_extra(method, path, q, body)
+        if out is not None:
+            return out
+        out = route_bundles(method, path, body)
         if out is not None:
             return out
         out = route_books(method, path, q, body)
@@ -1609,6 +1635,15 @@ def main():
     from extracovers import ExtraCovers
     extra = ExtraCovers(cat, lib, filer, books.reader, journal)
     from connecting import Connecting
+    from bundle_finder import BundleFinder
+    finder = BundleFinder(cfg.app_db)
+    finder.start()
+
+    def variants_waiting():
+        folders = cat.settings_get("variant_sources", None) or list(dict.fromkeys(lib.roots_now() + list(VARIANT_SOURCES_DEFAULT)))
+        return variant_collect.find(folders, cat, lib)
+    vcount = variant_collect.Count(cat, variants_waiting)
+    vcount.start()
     import releases as releases_mod
     rel = releases_mod.Releases(cat, cv, activity.FEED, cfg.annuals_on)
     rel.start()
@@ -1649,6 +1684,7 @@ def main():
                       remover=SeriesRemover(cat, lib, journal, lib.roots_now, downloading, activity.FEED),
                       mylar=MylarImport(cat, journal, sources=srcs, library=lib, cv=cv, feed=activity.FEED),
                       notifier=notifier, lists=lists, books=books, drop=box, auto=auto, extra=extra, connecting=Connecting(cat, lib, runner),
+                      bundle_finder=finder, variant_count=vcount,
                       **({"host": "0.0.0.0", "allowed_hosts": network_names()} if cfg.listen_network else {}))
     log.info("Serving on http://localhost:%d", cfg.port)
     if cfg.listen_network:

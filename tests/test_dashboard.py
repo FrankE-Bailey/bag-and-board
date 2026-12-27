@@ -88,5 +88,34 @@ class TestRecentlyAdded(OpdsCase):
         self.assertEqual(set(out[0]), {"key", "label", "series", "comic_id", "issue_id", "annual", "added", "count"})
 
 
+class TestContinueInABundle(TestContinueReading):
+    def setUp(self):
+        super().setUp()
+        import sqlite3
+        c = sqlite3.connect(self.path)
+        with c:  # #2's file holds #2 and #3; #4 is a file of its own
+            for iid, n in (("103", 3), ("104", 4)):
+                c.execute("insert into issues (issue_id, comic_id, series_name, number, int_number, status, annual, deleted, "
+                          "source) values (?, '10', 'Saga', ?, ?, 'Wanted', 0, 0, 'app')", (iid, str(n), n))
+            c.execute("insert into bundles (key, comic_id, issue_id, annual) values ('k102', '10', '103', 0)")
+            row = dict(zip([d[0] for d in c.execute("select * from files where key = 'k102'").description],
+                           c.execute("select * from files where key = 'k102'").fetchone()), key="k104", issue_id="104")
+            c.execute("insert into files (%s) values (%s)" % (",".join(row), ",".join("?" * len(row))), list(row.values()))
+        c.close()
+
+    def after(self, issue_id):
+        self.at(self.now[0] + 1)
+        self.state.save("10", issue_id, 0, 19, 20)
+        return [(x["kind"], x["key"], x["issue_id"], x["label"]) for x in
+                dashboard.continue_reading(self.state, self.shelf, FakeLists())]
+
+    def test_the_next_issue_inside_it_then_the_one_after_it(self):
+        self.assertEqual(self.after("102"), [("series", "k102", "103", "Saga #3")])
+        self.assertEqual(self.after("103"), [("series", "k104", "104", "Saga #4")])
+
+    # these are about a series without a bundle
+    test_part_read_issue_inside_a_bundle = test_next_already_read_is_skipped = None
+
+
 if __name__ == "__main__":
     unittest.main()

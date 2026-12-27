@@ -17,7 +17,7 @@ def _finished(state, f):
 
 def continue_reading(state, shelf, lists, limit: int = 8) -> list:
     """Most recent first, one entry per series: an issue left part-way ("progress", with how far as 0-1), or after
-    a finished one the next unread issue of its series ("series") or of a reading list it's on ("list")."""
+    a finished one the next unread issue of its series ("series"; a bundle's own issues first) or of a reading list it's on ("list")."""
     out, series, keys = [], set(), set()
     for r in state.recent(limit * 8):
         if len(out) >= limit:
@@ -31,7 +31,7 @@ def continue_reading(state, shelf, lists, limit: int = 8) -> list:
         if not r["finished"]:
             pick = _item(f, "progress", round((r["page"] + 1) / r["pages"], 2) if r["pages"] else None)
         else:
-            nxt = shelf.next_in_series(f["key"])
+            nxt = shelf.next_read(f)
             if nxt is not None and not _finished(state, nxt):
                 pick = _item(nxt, "series")
             elif lists is not None and not r["annual"]:

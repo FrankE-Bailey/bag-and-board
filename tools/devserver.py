@@ -299,6 +299,7 @@ def main():
     imp.start()
     from connecting import Connecting
     from extracovers import ExtraCovers
+    from bundle_finder import BundleFinder
     from remover import SeriesRemover
     import drop as drop_mod
     from filing import Outcome
@@ -330,7 +331,7 @@ def main():
                              mylar=MylarImport(cat, journal, sources=srcs, library=lib, cv=None, feed=activity.FEED)
                              if journal is not None else None,
                              lists=lists, books=books, auto=auto,
-                             extra=ExtraCovers(cat, lib, filer or NoFiling(), books.reader, journal),
+                             extra=ExtraCovers(cat, lib, filer or NoFiling(), books.reader, journal), bundle_finder=BundleFinder(cat.path),
                              connecting=Connecting(cat, lib, runner))
     print("dev server on http://127.0.0.1:%d (catalogue copy %s)" % (port, copy), flush=True)
     srv.serve_forever()

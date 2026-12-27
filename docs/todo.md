@@ -15,11 +15,6 @@ Nothing in this section: pick the next item from below.
 
 ## Smaller follow-ups
 
-6. **Find existing bundles:** after a library scan, flag files that look like a release group's bundle (chapters
-   c001-c004 in the page names, or a range like 001-004 in the name) as a "Possible bundles" chip on the
-   dashboard, to confirm. For now a bundle is marked by hand with "Covers issues…" on the series page.
-9. **Dashboard:** a "variant covers to collect" chip (needs a cheaper count than a folder walk); after the last
-   issue of a bundle, Continue reading should offer the next issue outside it (the reader already does).
 10. **Metron** as a second metadata source alongside ComicVine (chosen at the start, not built).
     **Grand Comics Database** too, for covers above all: its records list an issue's variants and printings with
     their artists, which could name the covers on the Extra covers page and in the variants gallery. It has offered
@@ -60,3 +55,7 @@ Nothing in this section: pick the next item from below.
   itself, still yours to tick); a file named for a range ("001-004") offered for each issue in it, picked only
   when no single issue turns up, and filed as a bundle; a hub search ends 1.5 s after the last result came in
   (measured: they arrive within about 3.5 s) instead of always waiting 5 s; Easynews request times are logged.
+- 2026-12-27, library and dashboard: a Possible bundles list (files whose page names run through several issues'
+  chapters, in series with a gap), read slowly in the background and marked only when you say so; a dashboard line
+  for it and for variant covers to collect (counted once a day: the walk takes most of a minute); Continue reading
+  goes through a bundle's own issues, then on to the next one after it.

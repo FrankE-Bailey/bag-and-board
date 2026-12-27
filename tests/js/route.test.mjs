@@ -5,7 +5,7 @@ import {parse, href, VIEWS} from "../../static/js/route.js";
 test("every route round-trips", () => {
   const cases = [
     ["home", {}], ["library", {}], ["library", {add: "Saga"}], ["series", {id: "796"}], ["wanted", {}], ["all", {}], ["upgrade", {}], ["dead-ends", {}],
-    ["unmatched", {}], ["duplicates", {}], ["variants", {}], ["extra-covers", {}], ["connecting", {}], ["connecting", {comic: "796", issue: "a2"}], ["rename", {}], ["rename", {comic_id: "796"}],
+    ["unmatched", {}], ["duplicates", {}], ["variants", {}], ["extra-covers", {}], ["connecting", {}], ["bundles", {}], ["connecting", {comic: "796", issue: "a2"}], ["rename", {}], ["rename", {comic_id: "796"}],
     ["history", {}], ["settings", {}],
     ["releases", {}], ["releases", {week: "2026-12-21"}],
     ["explore", {}], ["explore", {tab: "arcs"}], ["explore", {kind: "person", id: "1234"}], ["explore", {kind: "franchise", id: "star-trek"}],

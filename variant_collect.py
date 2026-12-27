@@ -4,14 +4,18 @@ Read-only: this walks folders and reads names and sizes, never a file's contents
 Filer's job (Filer.collect_variants), so the moves are journalled and can be undone.
 """
 import contextlib
+import logging
 import os
 import re
+import threading
+import time
 
 import filing
 import library_index
 import matcher
 import variants
 
+log = logging.getLogger(__name__)
 COMIC_EXTS = (".cbz", ".cbr", ".cb7", ".zip", ".rar")
 _YEAR_AT_END = re.compile(r"\s*\((\d{4})\)\s*$")
 _VOLUME_FOLDER = re.compile(r"^v\d{4}$", re.I)
@@ -139,3 +143,39 @@ def find(folders, cat, lib) -> dict:
                             series=info[cid]["name"], number=number.get((cid, iid, annual)),
                             label=variants.label(name) or "variant", target=target))
     return dict(matched=matched, unmatched=unmatched)
+
+
+class Count:
+    """How many variant covers are waiting to be collected, for the dashboard. Finding them walks every variant folder
+    (most of a minute on a big collection), so the last count is kept, and taken again once a day."""
+    KEY, EVERY, START_AFTER = "variants_to_collect", 86400, 600
+
+    def __init__(self, cat, find_all, wall=time.time, sleep=time.sleep):
+        self.cat, self.find_all, self.wall, self.sleep = cat, find_all, wall, sleep
+
+    def get(self):
+        """{count, at}, or None before the first look."""
+        return self.cat.settings_get(self.KEY, None)
+
+    def saw(self, n: int):
+        self.cat.settings_set(self.KEY, {"count": max(0, int(n)), "at": self.wall()})
+
+    def due(self) -> bool:
+        was = self.get()
+        return was is None or self.wall() - was["at"] >= self.EVERY
+
+    def run_if_due(self):
+        if self.due():
+            self.saw(len(self.find_all()["matched"]))
+
+    def start(self):
+        threading.Thread(target=self._loop, daemon=True, name="variant-count").start()
+
+    def _loop(self):
+        self.sleep(self.START_AFTER)
+        while True:
+            try:
+                self.run_if_due()
+            except Exception:  # noqa: BLE001 - never stop the thread
+                log.exception("counting the variant covers to collect failed")
+            self.sleep(3600)

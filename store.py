@@ -238,6 +238,11 @@ MIGRATIONS = [
     """
     alter table series add column alt_names text not null default '[]';
     """,
+    # 29: possible bundles - the range each file's name and page names suggest ('' for none), and "it isn't one"
+    """
+    create table bundle_guesses (key text primary key, size integer not null, mtime integer not null, spec text not null,
+                                 dismissed integer not null default 0);
+    """,
 ]
 
 

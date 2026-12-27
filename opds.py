@@ -106,6 +106,28 @@ class Shelf:
         return [{"issue_id": r[0], "annual": bool(r[1]), "number": r[2],
                  "label": "%s%s #%s" % (r[4], " Annual" if r[1] else "", r[2])} for r in rows]
 
+    def after_bundle(self, key):
+        """The series' next issue with a file that the bundle doesn't hold, or None."""
+        b = self.book(key)
+        if b is None:
+            return None
+        inside = {(h["issue_id"], h["annual"]) for h in self.bundle_issues(key)}
+        items = self.series_issues(b["comic_id"])
+        at = next((k for k, f in enumerate(items) if f["key"] == key
+                   or (f["issue_id"], bool(f["annual"])) == (b["issue_id"], bool(b["annual"]))), None)
+        return next((f for f in items[at + 1:] if (f["issue_id"], bool(f["annual"])) not in inside), None) \
+            if at is not None else None
+
+    def next_read(self, f):
+        """What to read after issue copy f (issue_copy's): the next issue in its bundle, else in the series."""
+        held = self.bundle_issues(f["key"])
+        if not held:
+            return self.next_in_series(f["key"])
+        at = next((k for k, h in enumerate(held) if (h["issue_id"], h["annual"]) == (f["issue_id"], bool(f["annual"]))), None)
+        if at is not None and at + 1 < len(held):
+            return self.issue_copy(f["comic_id"], held[at + 1]["issue_id"], held[at + 1]["annual"])
+        return self.after_bundle(f["key"])
+
     def next_in_series(self, key):
         """The next issue of the same series (issues, then annuals) that has a file, from any copy of this one."""
         rows = self._q("select comic_id, issue_id, annual from files where key = ?", (key,))

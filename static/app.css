@@ -384,6 +384,7 @@ a.dash-tile:hover{border-color:var(--accent)} .dash-tile strong{font-size:20px;f
 .xc-page img{width:150px;height:230px;object-fit:contain;background:#0006;border:2px solid transparent;border-radius:4px}
 .xc-page.on img{border-color:var(--accent)}
 .xc-page input[type=text]{width:100%;box-sizing:border-box}
+.fcard .acts-inline a{color:var(--accent)}
 .xc-foot{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 
 /* connecting covers: joined pictures, and the grid they're arranged in */
