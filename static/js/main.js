@@ -65,7 +65,7 @@ async function health() {
   const msgs = [];
   if (h.catalogue !== "ok") msgs.push(h.catalogue);
   if (src.dc !== "off" && h.airdcpp !== "ok") msgs.push(AIRDC_MSG[h.airdcpp] || ("AirDC++: " + h.airdcpp));
-  if (!Object.values(src).some(v => v === "ok")) msgs.push("No source can search right now — check Settings → Sources.");
+  if (!Object.values(src).some(v => v === "ok")) msgs.push("No source can search right now — check Settings → Connections.");
   $("#banner").textContent = msgs.join("  ·  ");
   $("#banner").style.display = msgs.length ? "block" : "none";
   // searching and downloading need one working source, not AirDC++ in particular

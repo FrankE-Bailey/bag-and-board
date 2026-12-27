@@ -15,6 +15,7 @@ class FakeAir:
 
 class Cfg:
     search_gap, collect_wait = 10, 5
+    airdc_user, airdc_pass = "u", "p"
 
 
 class Fake:
@@ -37,20 +38,34 @@ class TestSourceSet(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def make(self, fake=True):
+    def make(self, fake=True, cfg=None):
         def build(name, settings):
             s = Fake(name, settings)
             self.built.append(s)
             return s
-        return SourceSet(self.cat, FakeAir(), Cfg(), build=build if fake else None)
+        return SourceSet(self.cat, FakeAir(), cfg or Cfg(), build=build if fake else None)
 
-    def test_defaults(self):
-        ss = self.make()
-        self.assertEqual([s.name for s in ss.enabled()], ["dc"])
-        self.assertEqual(ss.statuses(), {"dc": "ok", "easynews": "off", "usenet": "off", "getcomics": "off"})
+    def test_a_new_install_searches_getcomics_alone(self):
+        for user, password in (("", ""), ("me", ""), ("", "p"), ("mylar-airdcpp", "CHANGE-ME")):  # the last: the old example's
+            cfg = Cfg()
+            cfg.airdc_user, cfg.airdc_pass = user, password
+            ss = self.make(cfg=cfg)
+            self.assertEqual([s.name for s in ss.enabled()], ["getcomics"], (user, password))
+            self.assertEqual(ss.statuses(), {"dc": "off", "easynews": "off", "usenet": "off", "getcomics": "ok"})
         self.assertEqual(ss.rules(), scoring.DEFAULT_RULES)
-        self.assertFalse(DEFAULTS["easynews"]["enabled"])
-        self.assertEqual(DEFAULTS["getcomics"], {"enabled": False})
+        self.assertEqual({n: DEFAULTS[n]["enabled"] for n in DEFAULTS},
+                         {"dc": False, "easynews": False, "usenet": False, "getcomics": True})
+
+    def test_an_airdc_login_in_config_turns_the_hubs_on_until_settings_says_otherwise(self):
+        self.assertEqual([s.name for s in self.make().enabled()], ["dc", "getcomics"])
+        self.cat.settings_set("sources", {"easynews": {"enabled": False}})  # saved, but nothing about the hubs
+        self.assertEqual([s.name for s in self.make().enabled()], ["dc", "getcomics"])
+        self.cat.settings_set("sources", {"dc": {"enabled": False}})
+        self.assertEqual([s.name for s in self.make().enabled()], ["getcomics"])
+        self.cat.settings_set("sources", {"dc": {"enabled": True}, "getcomics": {"enabled": False}})
+        cfg = Cfg()
+        cfg.airdc_user = cfg.airdc_pass = ""
+        self.assertEqual([s.name for s in self.make(cfg=cfg).enabled()], ["dc"])  # what's saved wins
 
     def test_getcomics_turned_on_builds_the_real_source(self):
         self.cat.settings_set("sources", {"getcomics": {"enabled": True}})
@@ -63,13 +78,13 @@ class TestSourceSet(unittest.TestCase):
         ss = self.make()
         self.cat.settings_set("sources", {"easynews": {"enabled": True, "user": "u", "password": "p"}})
         ss.reload()
-        self.assertEqual([s.name for s in ss.enabled()], ["dc", "easynews"])
+        self.assertEqual([s.name for s in ss.enabled()], ["dc", "easynews", "getcomics"])
         en = ss.get("easynews")
         self.assertEqual(en.settings["user"], "u")
         self.assertIs(ss.enabled()[1], en)  # unchanged settings keep the same instance
         self.cat.settings_set("sources", {"easynews": {"enabled": False, "user": "u", "password": "p"}})
         ss.reload()
-        self.assertEqual([s.name for s in ss.enabled()], ["dc"])
+        self.assertEqual([s.name for s in ss.enabled()], ["dc", "getcomics"])
         self.assertIs(ss.get("easynews"), en)  # its downloads in flight can still finish
         self.assertEqual(ss.statuses()["easynews"], "off")
 
@@ -94,7 +109,7 @@ class TestSourceSet(unittest.TestCase):
                                               {"name": "AltHub", "url": "https://api.althub.example", "key": "k", "enabled": True}],
                                               "sab": {"url": "http://localhost:1", "key": "s", "category": "comics"}}})
         ss = self.make(fake=False)
-        self.assertEqual([type(s).__name__ for s in ss.enabled()], ["DCSource", "EasynewsSource", "UsenetSource"])
+        self.assertEqual([type(s).__name__ for s in ss.enabled()], ["DCSource", "EasynewsSource", "UsenetSource", "GetComicsSource"])
         self.assertEqual(ss.statuses()["usenet"], "unreachable")  # nothing listens on port 1
 
     def test_rules_from_settings(self):

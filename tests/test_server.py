@@ -1197,7 +1197,7 @@ class TestSourceSettings(unittest.TestCase):
         self.call("/api/settings/sources")
         self.call("/api/settings")
         st, h = self.call("/api/health")
-        self.assertEqual(h["sources"], {"dc": "ok", "easynews": "ok", "usenet": "ok", "getcomics": "off"})
+        self.assertEqual(h["sources"], {"dc": "ok", "easynews": "ok", "usenet": "ok", "getcomics": "ok"})
         for name in ("easynews", "usenet"):
             st, t = self.call("/api/sources/%s/test" % name, {})
             self.assertEqual((st, t["ok"]), (200, False))
@@ -1215,6 +1215,7 @@ class TestSourceSettings(unittest.TestCase):
         self.call("/api/settings/sources", SOURCES)
         self.call("/api/settings/sources", {"easynews": {"user": "frank2"}})
         self.assertEqual((self.stored()["easynews"]["user"], self.stored()["easynews"]["password"]), ("frank2", "PW-easy-123"))
+        self.assertTrue(self.stored()["dc"]["enabled"])  # on by its login in config.ini: saving something else keeps it on
         self.call("/api/settings/sources", {"easynews": {"password": {"set": True}}})
         self.assertEqual(self.stored()["easynews"]["password"], "PW-easy-123")
         idx = [{"name": "AltHub", "url": "https://a.example/v2", "key": {"set": True}, "enabled": True},
@@ -1264,12 +1265,13 @@ class TestSourceSettings(unittest.TestCase):
 
     def test_search_needs_one_working_source_not_airdc(self):
         self.start(airdc_status="unreachable", sources=True)
-        self.cat.settings_set("sources", {"dc": {"enabled": True}, "easynews": {"enabled": True, "user": "u", "password": "p"}})
+        self.cat.settings_set("sources", {"dc": {"enabled": True}, "easynews": {"enabled": True, "user": "u", "password": "p"},
+                                          "getcomics": {"enabled": False}})
         self.sources.reload()
         self.sources.get("dc").status = lambda: "unreachable"
         st, b = self.call("/api/series/A/search", {})
         self.assertEqual(st, 200, b)
-        self.cat.settings_set("sources", {"easynews": {"enabled": False}})
+        self.cat.settings_set("sources", {"easynews": {"enabled": False}, "getcomics": {"enabled": False}})
         self.sources.reload()
         st, b = self.call("/api/series/A/search", {})
         self.assertEqual(st, 409)

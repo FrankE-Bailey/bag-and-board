@@ -120,17 +120,17 @@ export function connections(ctx) {
   return [
     el("div", {class: "cards"},
       cvKeyCard(ctx),
-      sourceCard(ctx, "dc", "DC hubs", "Through AirDC++ (its address and login are in config.ini)."),
-      sourceCard(ctx, "easynews", "Easynews", "Searches Easynews and downloads over HTTPS, two at a time, resuming if cut off.",
-        textInput(ctx, "Username", d.easynews.user, v => { d.easynews.user = v; }),
-        field("Password", secret(ctx, "Easynews password", d.easynews.pwState))),
+      sourceCard(ctx, "getcomics", "GetComics", "Searches getcomics.org and downloads directly from its servers (Pixeldrain as the last mirror). A pack fills every wanted issue of the search it covers. No account needed."),
       sourceCard(ctx, "usenet", "Usenet indexers", "Newznab indexers to search; SABnzbd (next) downloads what they find.",
         indexerRows(ctx)),
       card("SABnzbd", "Downloads usenet results. Give the app a SABnzbd category of its own.",
         textInput(ctx, "Address", d.usenet.sab.url, v => { d.usenet.sab.url = v; }, "url"),
         field("API key", secret(ctx, "SABnzbd API key", d.usenet.sab.keyState)),
         textInput(ctx, "Category", d.usenet.sab.category, v => { d.usenet.sab.category = v; })),
-      sourceCard(ctx, "getcomics", "GetComics", "Searches getcomics.org and downloads directly from its servers (Pixeldrain as the last mirror). A pack fills every wanted issue of the search it covers. No login.")),
+      sourceCard(ctx, "dc", "DC hubs", "Through AirDC++ (its address and login are in config.ini)."),
+      sourceCard(ctx, "easynews", "Easynews", "Searches Easynews and downloads over HTTPS, two at a time, resuming if cut off.",
+        textInput(ctx, "Username", d.easynews.user, v => { d.easynews.user = v; }),
+        field("Password", secret(ctx, "Easynews password", d.easynews.pwState)))),
   ];
 }
 

@@ -85,7 +85,10 @@ def main():
         f.write("[app]\nport = %d\nstaging_dir = %s\n[airdcpp]\nurl = http://127.0.0.1:9\n[library]\nroots = %s\n"
                 % (app.port, os.path.join(scratch, "staging"), lib))
     try:
-        app.check("starts", app.start()[0] == 200)
+        st, health = app.start()
+        app.check("starts", st == 200)
+        app.check("searches GetComics alone until more is set up",
+                  health.get("sources") == {"dc": "off", "easynews": "off", "usenet": "off", "getcomics": "ok"}, health)
         app.stop()
         batman = os.path.join(lib, "DC Comics", "Batman", "V2016")
         c = sqlite3.connect(os.path.join(app_dir, "data", "app.db"))

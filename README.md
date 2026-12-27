@@ -26,8 +26,9 @@ runs fill up.
 - **Know what you have.** Digital or scan, file size, page quality, and duplicates spotted for you.
 
 ### Fill the gaps, the easy way
-- **Wanted lists that work for you.** Mark what you're after and Bag & Board goes hunting across the places
-  comics are shared: DC++ hubs, Easynews, Usenet and GetComics.
+- **Wanted lists that work for you.** Mark what you're after and Bag & Board goes hunting. It searches GetComics
+  from the start, with no account needed. Add Usenet, DC++ hubs or Easynews if you have them, and it checks them all
+  and picks the best copy.
 - **Automatic search.** Every few hours it quietly looks for the issues you want most, new releases first, and
   downloads the best copies it finds. You set a daily limit, and it keeps an eye on your disk space.
 - **New releases, caught as they land.** With Usenet switched on, new digital releases of your Wanted issues
@@ -66,19 +67,21 @@ runs fill up.
 
 ## Getting started
 
-Bag & Board runs on **Windows, Linux and macOS**. Wherever you are, you'll need Python 3.10 or newer and a free
-[ComicVine](https://comicvine.gamespot.com/api/) API key. Set up your system first, then follow the four steps below.
+**All you need to sign up for is a free [ComicVine](https://comicvine.gamespot.com/api/) API key.** That's where the
+series, issues and covers come from, so it's the one account Bag & Board can't do without. Downloads work straight
+away through GetComics, with no other accounts, subscriptions or download programs.
+
+Bag & Board runs on **Windows, Linux and macOS** with Python 3.10 or newer, plus a small tool for opening `.cbr`
+comics. Set up your system first, then follow the four steps below.
 
 ### On Windows
 - Install [Python](https://www.python.org/downloads/) and [WinRAR](https://www.win-rar.com/), which opens `.cbr` comics.
-- For the DC++ hubs, install [AirDC++](https://airdcpp.net/) and turn on its Web Server.
 - Start Bag & Board by double-clicking **`start.bat`**. To start it with Windows, put a shortcut to `start.bat` in
   the folder that opens when you run `shell:startup`.
 
 ### On Linux
 - Install Python and `unrar`, which opens `.cbr` comics. On Ubuntu or Debian: `sudo apt install python3 unrar`.
   It has to be the real `unrar`, not `unrar-free`; Debian keeps it in its non-free section.
-- For the DC++ hubs, install the Linux version of [AirDC++](https://airdcpp.net/), which has its Web Server built in.
 - Start Bag & Board with **`./start.sh`**. To keep it running and start it when you log in, save this as
   `~/.config/systemd/user/bagandboard.service`, with your own folder in it, then run
   `systemctl --user enable --now bagandboard`:
@@ -95,16 +98,13 @@ Bag & Board runs on **Windows, Linux and macOS**. Wherever you are, you'll need 
 ### On macOS
 - Install [Python](https://www.python.org/downloads/macos/). For `.cbr` comics, get "RAR for macOS" from
   [RARLAB](https://www.rarlab.com/download.htm) and copy its `unrar` into `/usr/local/bin`.
-- There's no AirDC++ for macOS yet. For the DC++ hubs, run it on a Windows or Linux computer at home (see below).
-  Easynews, Usenet and GetComics work without it.
 - Start Bag & Board by double-clicking **`start.command`**, or with `./start.sh` in the Terminal. The first time,
   macOS may ask you to allow it: right-click the file and choose Open. To start it when you log in, add
   `start.command` under System Settings → General → Login Items.
 
 ### Then, everywhere
-1. Copy `config.ini.example` to `config.ini` and fill in your AirDC++ web login, your ComicVine key, a folder for
-   downloads and the folders where your comics live (`~/Comics` is fine on Linux and macOS). Everything else can be
-   set from the Settings page later.
+1. Copy `config.ini.example` to `config.ini` and fill in your ComicVine key and the folders where your comics live
+   (`~/Comics` is fine on Linux and macOS). You can leave the rest as it is.
 2. Start it, and open <http://localhost:8095>.
 3. Add your series from **Library**, or use **Settings → Library → Import from Mylar** to bring everything over.
 4. Mark what you want, and let the fun begin.
@@ -113,8 +113,18 @@ Bag & Board runs on **Windows, Linux and macOS**. Wherever you are, you'll need 
 `http://<your computer's name or address>:8095` from any device at home. There's no login, so only do this on a
 network you trust.
 
-**AirDC++ on another computer?** Share your downloads folder between the two, and put the name AirDC++ knows it by
-in `config.ini`: `staging_dir` under `[airdcpp]`.
+### More places to search, if you want them
+
+GetComics is all you need to get going. These are optional extras, and each has its own switch in
+**Settings → Connections**:
+
+- **Usenet** is the best one to add first. You'll need an account with a Usenet provider, an indexer that speaks
+  Newznab, and [SABnzbd](https://sabnzbd.org/) to do the downloading.
+- **DC++ hubs** are great for older comics and whole runs. Install [AirDC++](https://airdcpp.net/), turn on its Web
+  Server and put its login under `[airdcpp]` in `config.ini`. There's no macOS version yet, but it can run on another
+  computer at home: share your downloads folder between the two, and put the name AirDC++ knows it by in
+  `staging_dir` under `[airdcpp]`.
+- **Easynews** needs an Easynews account, and nothing else.
 
 ## Keeping things safe
 

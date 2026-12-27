@@ -815,7 +815,7 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
             return sources_answer()
         if method == "POST" and path == "/api/settings/sources":
             try:
-                new = source_set.apply(cat_call("settings_get", "sources", {}), body)
+                new = source_set.apply(sources.settings(), body)
             except ValueError as e:
                 raise ApiError(400, str(e))
             cat_call("settings_set", "sources", new)

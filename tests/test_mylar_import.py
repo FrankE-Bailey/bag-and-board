@@ -5,6 +5,7 @@ import unittest
 
 import catalogue
 import mylar_import
+import source_set
 from activity import Activity
 from journal import Journal
 
@@ -51,8 +52,13 @@ def make_mylar(folder, config=None, db=True):
 
 
 class FakeSources:
-    def __init__(self):
-        self.reloaded = 0
+    def __init__(self, cat):
+        self.cat, self.reloaded = cat, 0
+
+    def settings(self):  # the hubs on by their login in config.ini, as SourceSet answers
+        out = source_set.merged(self.cat.settings_get("sources", {}))
+        out["dc"]["enabled"] = True
+        return out
 
     def reload(self):
         self.reloaded += 1
@@ -72,7 +78,7 @@ class Base(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.cat = catalogue.Catalogue(os.path.join(self.tmp.name, "app.db"))
         self.journal = Journal(self.cat.path)
-        self.sources, self.library, self.feed = FakeSources(), FakeLibrary(), Activity()
+        self.sources, self.library, self.feed = FakeSources(self.cat), FakeLibrary(), Activity()
         self.mi = mylar_import.MylarImport(self.cat, self.journal, sources=self.sources, library=self.library,
                                            feed=self.feed)
         self.mylar = make_mylar(os.path.join(self.tmp.name, "Mylar3"))
@@ -172,6 +178,7 @@ class TestImport(Base):
         self.assertEqual(self.cat.settings_get("comicvine_key", ""), CV)
         us = self.cat.settings_get("sources", {})["usenet"]
         self.assertTrue(us["enabled"])
+        self.assertTrue(self.cat.settings_get("sources", {})["dc"]["enabled"])  # the hubs stay as they were
         self.assertEqual(us["sab"], {"url": "http://localhost:8085", "key": SAB, "category": "comics"})
         self.assertEqual([(i["name"], i["enabled"]) for i in us["indexers"]], [("nzb.life", True), ("Old One", False)])
         self.assertEqual(self.sources.reloaded, 1)

@@ -2,8 +2,8 @@
 port = 8095
 ; Want annuals alongside each series's issues
 annuals_on = true
-; Where downloads land before they are filed. Linux and macOS: a path like /home/you/comics-staging or ~/comics-staging
-staging_dir = q:\Media\mylar_airdc
+; Where downloads land before they are filed, such as D:\Comics-staging or ~/comics-staging. Blank: data/staging in the app's folder
+staging_dir =
 search_gap_seconds = 10
 collect_wait_seconds = 5
 
@@ -15,16 +15,17 @@ empire = 10
 largest = 10
 
 [airdcpp]
+; Optional, for the DC++ hubs: AirDC++'s Web Server and a login for it. With a login here the hubs are searched too
 url = http://127.0.0.1:5600
-user = mylar-airdcpp
-password = CHANGE-ME
+user =
+password =
 ; Only when AirDC++ runs on another computer or in a container: the staging folder above, as AirDC++ sees it
 ; staging_dir = D:\Shared\comics-staging
 
 [comicvine]
-; Your ComicVine API key (or set it in Settings). Searching ComicVine and adding series need one.
+; The one thing you need: your free ComicVine API key (or set it in Settings). Searching ComicVine and adding series use it.
 api_key =
 
 [library]
-; Folders holding your comics, separated by ";". Leave blank to use the deepest folder that holds every series.
-; roots = q:\Comics\! --- ! Mylar ! --- !
+; Folders holding your comics, such as D:\Comics or ~/Comics, separated by ";". Blank: the deepest folder that holds every series.
+roots =

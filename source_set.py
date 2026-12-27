@@ -16,11 +16,12 @@ from sabnzbd import SAB
 from sources import LABELS, DCSource
 
 NAMES = ("dc", "easynews", "usenet", "getcomics")
+# A new install searches GetComics alone: it's the one source that needs no account and no other program
 DEFAULTS = {
-    "dc": {"enabled": True},
+    "dc": {"enabled": False},  # on when config.ini holds an AirDC++ login: see SourceSet.settings
     "easynews": {"enabled": False, "user": "", "password": ""},
     "usenet": {"enabled": False, "indexers": [], "sab": {"url": "http://localhost:8085", "key": "", "category": ""}},
-    "getcomics": {"enabled": False},  # no login: nothing secret
+    "getcomics": {"enabled": True},  # no login: nothing secret
 }
 
 
@@ -166,7 +167,14 @@ class SourceSet:
                             staging=getattr(self.cfg, "staging_dir", None))
 
     def settings(self) -> dict:
-        return merged(self.cat.settings_get("sources", {}))
+        """The stored settings over the defaults. Until Settings has saved a choice, the DC hubs are on if config.ini
+        holds an AirDC++ login."""
+        stored = self.cat.settings_get("sources", {})
+        out = merged(stored)
+        dc = stored.get("dc") if isinstance(stored, dict) else None
+        if not (isinstance(dc, dict) and "enabled" in dc):
+            out["dc"]["enabled"] = bool(self.cfg.airdc_user and self.cfg.airdc_pass and self.cfg.airdc_pass != "CHANGE-ME")
+        return out
 
     def reload(self):
         with self.lock:

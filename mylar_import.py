@@ -225,7 +225,7 @@ class MylarImport:
     def _usenet(self, cfg) -> dict:
         if not cfg["sab"] and not cfg["indexers"]:
             return dict(usenet="none", sab=False, indexers=0)
-        stored = self.cat.settings_get("sources", {})
+        stored = self.sources.settings() if self.sources is not None else self.cat.settings_get("sources", {})
         cur = source_set.merged(stored)["usenet"]
         if cur["indexers"] or cur["sab"]["key"]:
             return dict(usenet="kept", sab=False, indexers=0)
