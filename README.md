@@ -63,13 +63,16 @@ runs fill up.
 
 ## Getting started
 
-You'll need Windows, Python 3.10 or newer, and a free [ComicVine](https://comicvine.gamespot.com/api/) API key.
-To download from the DC++ hubs you'll also want [AirDC++](https://airdcpp.net/) with its Web Server turned on.
+Bag & Board runs on Windows, Linux and macOS. You'll need Python 3.10 or newer, and a free
+[ComicVine](https://comicvine.gamespot.com/api/) API key. To download from the DC++ hubs you'll also want
+[AirDC++](https://airdcpp.net/) with its Web Server turned on, or its
+[web client](https://airdcpp-web.github.io/) on Linux and macOS. Reading `.cbr` comics needs `unrar`: WinRAR on
+Windows, the `unrar` package on Linux (not `unrar-free`), or RARLAB's `unrar` on macOS.
 
 1. Copy `config.ini.example` to `config.ini` and fill in your AirDC++ web login, your ComicVine key and the
    folders where your comics live. Everything else can be set from the Settings page later.
-2. Double-click **`start.bat`** (if Python lives somewhere else on your PC, change its path in that file) and
-   open <http://localhost:8095>.
+2. On Windows, double-click **`start.bat`** (if Python lives somewhere else on your PC, change its path in that
+   file). On Linux and macOS, run **`./start.sh`**. Then open <http://localhost:8095>.
 3. Add your series from **Library**, or use **Settings → Library → Import from Mylar** to bring everything over.
 4. Mark what you want, and let the fun begin.
 
@@ -80,6 +83,9 @@ network you trust.
 To start Bag & Board with Windows, put a shortcut to `start.bat` in the folder that opens when you run
 `shell:startup`.
 
+If AirDC++ runs on another computer, share your downloads folder between the two and put the name AirDC++ knows it
+by in `config.ini`: `staging_dir` under `[airdcpp]`.
+
 ## Keeping things safe
 
 Your catalogue is backed up every night to `data/backups`. To restore one, stop the app, copy the backup over
@@ -88,8 +94,12 @@ so keep that folder private.
 
 ## For tinkerers
 
-Bag & Board is plain Python with no extra packages to install. Run the tests with:
+Bag & Board is plain Python with no extra packages to install. (With [Pillow](https://pypi.org/project/pillow/)
+installed, it makes small cover thumbnails so pages load faster.) Run the tests with:
 
 ```
-python -m unittest discover -s tests
+python tools/run_tests.py
 ```
+
+`python tools/smoke.py` starts the app with made-up comics and tries its main features. GitHub runs both on Linux,
+macOS and Windows with every push.

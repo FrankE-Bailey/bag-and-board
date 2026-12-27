@@ -1,8 +1,18 @@
 import os
 import tempfile
 import unittest
+from unittest import mock
 
 import store
+
+
+class TestUnreadable(unittest.TestCase):
+    def test_a_database_that_cant_be_read_is_closed_again(self):
+        c = mock.Mock()
+        c.execute.side_effect = sqlite3.DatabaseError("file is not a database")
+        with mock.patch.object(store.sqlite3, "connect", return_value=c), self.assertRaises(store.StoreError):
+            store.open_db("x.db")
+        c.close.assert_called_once_with()
 
 
 class TestStore(unittest.TestCase):

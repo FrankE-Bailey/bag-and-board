@@ -210,6 +210,7 @@ class StoreError(Exception):
 
 def open_db(path: str) -> sqlite3.Connection:
     """A connection to the app database at path, created and migrated as needed."""
+    c = None
     try:
         folder = os.path.dirname(os.path.abspath(path))
         os.makedirs(folder, exist_ok=True)
@@ -223,4 +224,6 @@ def open_db(path: str) -> sqlite3.Connection:
             c.executescript("begin;" + MIGRATIONS[i] + "pragma user_version = %d; commit;" % (i + 1))
         return c
     except (sqlite3.Error, OSError) as e:
+        if c is not None:
+            c.close()  # Windows keeps an open file from being replaced by a good one
         raise StoreError(str(e)) from e
