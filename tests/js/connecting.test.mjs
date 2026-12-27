@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {edges, seam, join, layout, piecesLine, connects, tidy} from "../../static/js/connecting.js";
+import {edges, seam, join, layout, piecesLine, connects, tidy, foundLine} from "../../static/js/connecting.js";
 
 /* ---------- pictures to cut up: soft noise under solid shapes, the same every run ---------- */
 function rng(seed) { let a = seed; return () => { a = (a * 1664525 + 1013904223) >>> 0; return a / 4294967296; }; }
@@ -168,6 +168,14 @@ test("layout: a grid's columns line up, and a missing cover leaves its space", (
 test("the words that make a connecting cover", () => {
   for (const t of ["Fenoglio Connecting Variant", "Interlocking Battle Variant", "McKone Puzzle Piece Variant", "Browne Interconnected Variant", "Beals Triptych Variant"]) assert.ok(connects(t), t);
   for (const t of ["Artgerm Variant", "Disconnected Variant", "Puzzle Man Variant", "", null]) assert.ok(!connects(t), t);
+});
+
+test("what a search for missing pieces says", () => {
+  assert.equal(foundLine(1, 0), "Found 1 piece you don't have.");
+  assert.equal(foundLine(3, 1), "Found 3 pieces you don't have. 1 piece is for issues that aren't in your library.");
+  assert.equal(foundLine(0, 2), "Nothing to add to the series you have. 2 pieces are for issues that aren't in your library.");
+  assert.match(foundLine(0, 0), /^No other pieces found/);
+  assert.equal(foundLine(0, 0, true), "Search stopped.");
 });
 
 test("pieces line", () => {

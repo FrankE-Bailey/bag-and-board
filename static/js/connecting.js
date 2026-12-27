@@ -166,6 +166,15 @@ export function layout(picture, sizes, maxPixels) {
 const WORDS = /\b(?:inter)?connect(?:ing|ed)\b|\binterlocking\b|\bpuzzle\s+(?:piece|variant)\b|\btriptych\b/i;
 export const connects = (text) => WORDS.test(text || "");
 
+// what a finished search for the missing pieces says; found and others: how many
+export function foundLine(found, others, stopped) {
+  const some = (n) => n + (n === 1 ? " piece" : " pieces");
+  if (stopped && !found && !others) return "Search stopped.";
+  if (!found && !others) return "No other pieces found this time. People come and go on the hubs, so it's worth trying again another day.";
+  return (found ? "Found " + some(found) + " you don't have." : "Nothing to add to the series you have.")
+    + (others ? " " + some(others) + (others === 1 ? " is" : " are") + " for issues that aren't in your library." : "");
+}
+
 export function piecesLine(have, parts) {
   return parts && have <= parts ? have + " of " + parts + " pieces" : have + " piece" + (have === 1 ? "" : "s");
 }

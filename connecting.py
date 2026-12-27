@@ -3,6 +3,10 @@
 This side reads the clues in their names and groups the covers worth comparing, across series. The page joins them
 (static/js/connecting.js): the browser can read any cover, so the app needs no image package for it."""
 import re
+from collections import Counter
+
+import matcher
+import variants
 
 WORDS = re.compile(r"\b(?:inter)?connect(?:ing|ed)\b|\binterlocking\b|\bpuzzle\s+(?:piece|variant)\b|\btriptych\b", re.I)
 _JOINED = re.compile(r"\bjoin(?:ed)?\b|\bposter\b|\bconnecting\s+complete\b|\bvariants?\s+connected\b", re.I)
@@ -90,9 +94,9 @@ def ident(row) -> tuple:
     return str(row["comic_id"]), str(row["issue_id"]), 1 if row.get("annual") else 0, wording(row).lower()
 
 
-def sets(rows) -> list:
+def sets(rows, alone=False) -> list:
     """The connecting covers among the library's variants, in sets worth comparing. A cover by itself is left out,
-    unless somebody already joined it."""
+    unless somebody already joined it; with alone, it is listed too, after the others."""
     best = {}
     for r in rows:
         c = clues(wording(r))
@@ -108,7 +112,7 @@ def sets(rows) -> list:
             near = [o for o in loose if _related(c, o)]
             loose = [o for o in loose if not any(o is n for n in near)]
             todo += near
-        groups += [g for g in _by_years(group) if len(g) > 1]
+        groups += [g for g in _by_years(group) if len(g) > 1 or alone]
     out = []
     for g in groups:
         g.sort(key=lambda c: ((c["row"].get("series") or "").lower(), c["row"].get("year") or 0, _number(c["row"].get("number")), ident(c["row"])))
@@ -116,15 +120,104 @@ def sets(rows) -> list:
         out.append({"key": ":".join(map(str, ident(g[0]["row"]))), "artist": " ".join(w.title() for w in named),
                     "parts": max((c["parts"] for c in g if c["parts"]), default=None),
                     "covers": [dict(c["row"], label=wording(c["row"]), place=c["place"], joined=c["joined"]) for c in g]})
-    return sorted(out, key=lambda s: (s["artist"].lower(), (s["covers"][0].get("series") or "").lower(), s["key"]))
+    return sorted(out, key=lambda s: (len(s["covers"]) == 1 and not s["covers"][0]["joined"], s["artist"].lower(), (s["covers"][0].get("series") or "").lower(), s["key"]))
+
+
+_KIND = re.compile(r"connect|interlock|puzzle|triptych", re.I)
+_SAID = {"connect": "connecting", "interlock": "interlocking"}
+
+
+def patterns(covers) -> list:
+    """What to search for to find a set's other covers, wherever they are: the artist's surname and the word their
+    names use, the commonest first. With no artist named, the series and the word."""
+    told = [clues(wording(c)) for c in covers]
+    names = Counter(n for t in told if t for n in _surnames(t["artist"]))
+    who = min(names, key=lambda n: (-names[n], n)) if names else matcher.query_name(covers[0].get("series") or "")
+    words = Counter(_KIND.search(WORDS.search(wording(c)).group(0)).group(0).lower() for c in covers)
+    return ["%s %s" % (who, _SAID.get(w, w)) for w, _ in words.most_common(3)]
+
+
+def _letter(label):
+    m = _COVER_LETTER.search(label or "")
+    return m.group(0)[-1].lower() if m else None
+
+
+def _is_held(label, told, key, held) -> bool:
+    """Whether one of the held covers is this piece: same issue, artist and style, and nothing in the names saying they
+    are two different covers of that issue (Cover B and Cover C, Left and Right)."""
+    for h in held:
+        if ident(h)[:3] != key:
+            continue
+        words = wording(h)
+        t = clues(words)
+        if words.lower() == label.lower():
+            return True
+        if t and _related(dict(t, row=h), dict(told, row=h)) and t["place"] == told["place"] \
+                and (_letter(words) == _letter(label) or not _letter(words) or not _letter(label)):
+            return True
+    return False
+
+
+def place(pairs, covers, held, info, is_trade):
+    """Search results sorted out: ([(issue, source, hit)], others). The first are pieces of this set the library lacks,
+    each with the issue it belongs to; others are pieces of issues that aren't in the library. covers: the set's;
+    held: every variant in the library; info: Catalogue.issue_info(); is_trade(comic_id): a collected series."""
+    by_name = {}
+    for (cid, iid, annual), i in info.items():
+        by_name.setdefault((matcher.normalise_series(i["series"] or ""), matcher.normalise_issue(str(i["number"]))), []).append(
+            dict(issue_id=iid, comic_id=cid, annual=bool(annual), series=i["series"], number=str(i["number"]), year=i["year"],
+                 status=i.get("status") or "", format="issues"))
+    ours = [dict(clues(wording(c)), row=c) for c in covers]
+    years = [c["year"] for c in covers if c.get("year")]
+    found, others = [], {}
+    for src, h in pairs:
+        name = matcher.as_comic(h.name)
+        if getattr(h, "pack", None) or not variants.is_variant(name, h.size) or matcher.foreign_edition(name):
+            continue
+        label = wording({"path": name, "label": variants.label(name)})
+        told, p = clues(label), matcher.parse_filename(name)
+        if not told or told["joined"] or p is None or p.issue is None:
+            continue
+        if p.year and years and not min(years) - YEARS <= p.year <= max(years) + YEARS:
+            continue
+        near = [i for i in by_name.get((matcher.normalise_series(p.series), p.issue), [])
+                if p.year is None or i["year"] is None or abs(p.year - i["year"]) <= 1]
+        if len(near) > 1:
+            near = [i for i in near if not is_trade(i["comic_id"])]
+        issue = near[0] if len(near) == 1 else None
+        row = {"comic_id": issue["comic_id"] if issue else None}
+        if not any(_related(o, dict(told, row=row)) for o in ours):
+            continue
+        if issue is None:
+            others.setdefault((matcher.normalise_series(p.series), p.issue), dict(name=h.name, series=p.series, number=p.issue, year=p.year))
+        elif not _is_held(label, told, (issue["comic_id"], issue["issue_id"], int(issue["annual"])), held):
+            found.append((dict(issue, piece=label.lower()), src, h))
+    return found, sorted(others.values(), key=lambda o: (o["series"].lower(), _number(o["number"])))
 
 
 class Connecting:
     """The Connecting covers page: the sets in the library, and the pictures put together by hand."""
     MAX_SIDE = 100
 
-    def __init__(self, cat, lib):
-        self.cat, self.lib = cat, lib
+    def __init__(self, cat, lib, runner=None):
+        self.cat, self.lib, self.runner = cat, lib, runner
+
+    def _info(self) -> dict:
+        return {k: i for k, i in self.cat.issue_info().items() if not i.get("deleted")}
+
+    def _is_trade(self, comic_id) -> bool:
+        return ((self.cat.series_shape(comic_id) or {}).get("format") or "issues") != "issues"
+
+    def find(self, key) -> str:
+        """Search for the pieces a set lacks: the id of a search job, whose results are downloaded as any other's.
+        KeyError when there's no such set."""
+        s = next((s for s in sets(self._rows(), alone=True) if s["key"] == key), None)
+        if s is None or self.runner is None:
+            raise KeyError(key)
+        # what the library holds is read when the results are in: something may have been filed meanwhile
+        sort = lambda pairs: place(pairs, s["covers"], self._rows(), self._info(), self._is_trade)  # noqa: E731
+        title = "%s connecting covers" % (s["artist"] or s["covers"][0].get("series") or "")
+        return self.runner.submit("connecting:" + key, title.strip(), [], variants=True, pieces=(patterns(s["covers"]), sort))
 
     def _rows(self) -> list:
         info, series = self.cat.issue_info(), self.cat.comics_info()
@@ -148,7 +241,7 @@ class Connecting:
                 r = here.get(ident(x)) or {}
                 pieces.append(dict(x, key=r.get("key"), number=r.get("number"), series=r.get("series")))
             pictures.append({"id": p["id"], "pieces": pieces})
-        found = sets(rows)
+        found = sets(rows, alone=True)
         for s in found:
             s["covers"] = [{k: v for k, v in c.items() if k not in ("path", "size")} for c in s["covers"]]
         return {"sets": found, "pictures": pictures}

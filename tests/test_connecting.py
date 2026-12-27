@@ -4,6 +4,8 @@ import unittest
 
 import catalogue
 import connecting
+from sources import SourceError
+from tests.test_search_sources import FakeSource, runner
 import variants
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -100,6 +102,9 @@ class TestSets(unittest.TestCase):
 
     def test_one_cover_alone_is_no_set(self):
         self.assertEqual(connecting.sets([row("Fenoglio Connecting Variant"), row("Artgerm Variant", number="2")]), [])
+        got = connecting.sets([row("Artist Connecting Variant", "A"), row("Zed Connecting Variant", "B", "1"),
+                               row("Zed Connecting Variant", "B", "2")], alone=True)  # unless asked for: then it's last
+        self.assertEqual([len(s["covers"]) for s in got], [2, 1])
         got = connecting.sets([row("Alexander Lozano Interlocking Variant Covers Joined")])
         self.assertTrue(got[0]["covers"][0]["joined"])
 
@@ -204,6 +209,104 @@ class TestSaved(unittest.TestCase):
         self.assertEqual([c["key"] for c in covers], ["ross", "ross2"])
         self.c.save([dict(comic_id=c["comic_id"], issue_id=c["issue_id"], annual=0, label=c["label"], col=n, row=0) for n, c in enumerate(covers)])
         self.assertEqual([p["key"] for p in self.c.page()["pictures"][0]["pieces"]], ["ross", "ross2"])
+
+
+MB = 1 << 20
+FEN = "Star Trek - Lower Decks %03d (%d) (Fenoglio Connecting Variant) (%s).cbz"
+
+
+class TestPieces(unittest.TestCase):
+    """Finding the covers a picture lacks."""
+
+    def setUp(self):
+        self.covers = [dict(row("Fenoglio Connecting Variant", "Star Trek: Lower Decks", str(n), 2025, comic="77", issue="i%d" % n))
+                       for n in (13, 14)]
+        self.info = {("77", "i%d" % n, 0): dict(series="Star Trek: Lower Decks", number=str(n), year=2025) for n in range(11, 17)}
+        self.info[("88", "t1", 0)] = dict(series="Defiant", number="1", year=2025)
+        self.info[("99", "t9", 0)] = dict(series="Defiant", number="1", year=2025)
+
+    def place(self, *names, size=MB, trades=()):
+        class H:
+            def __init__(self, name):
+                self.name, self.size, self.pack = name, size, None
+        got, others = connecting.place([("dc", H(n)) for n in names], self.covers, self.covers, self.info, lambda cid: cid in trades)
+        return [(i["comic_id"], i["issue_id"], h.name) for i, _, h in got], others
+
+    def test_patterns(self):
+        self.assertEqual(connecting.patterns(self.covers), ["fenoglio connecting"])
+        mckone = [row("Mike McKone & Guru-eFX Puzzle Piece variant"), row("McKone Connecting Variant"), row("Mike McKone Puzzle Variant")]
+        self.assertEqual(connecting.patterns(mckone), ["mckone puzzle", "mckone connecting"])
+        self.assertEqual(connecting.patterns([row("Connecting Variant", "The Amazing: Spider-Man")] * 2), ["Amazing Spider Man connecting"])
+
+    def test_finds_the_issue_and_skips_what_is_held(self):
+        got, others = self.place(FEN % (13, 2025, "MikeNY76-Empire"), FEN % (15, 2025, "MikeNY76-Empire"), FEN % (16, 2026, "Other"))
+        self.assertEqual([g[1] for g in got], ["i15", "i16"])
+        self.assertEqual(others, [])
+
+    def test_leaves_out_what_is_not_a_piece(self):
+        for name in ("Star Trek - Lower Decks 015 (2025) (Artgerm Variant) (E).cbz", "Star Trek - Lower Decks 015 (2025) (digital) (E).cbz",
+                     "Star Trek - Lower Decks 015 (2025) (Fenoglio Connecting Virgin Variant) (E).cbz",
+                     "Star Trek - Lower Decks 015 (2025) (Campbell Connecting Variant) (E).cbz",
+                     "Star Trek - Lower Decks 015 (2019) (Fenoglio Connecting Variant) (E).cbz",
+                     "Star Trek - Lower Decks 013-018 (2025) (Fenoglio Connecting Variants Joined) (E).cbz"):
+            self.assertEqual(self.place(name), ([], []), name)
+        self.assertEqual(self.place(FEN % (15, 2025, "E"), size=60 * MB), ([], []))  # the whole comic, not a cover
+
+    def test_a_series_not_in_the_library_is_told_once(self):
+        a, b = ("X-Men 025 (2025) (Fenoglio Connecting Variant) (%s).cbz" % r for r in "AB")
+        self.assertEqual(self.place(a, b), ([], [dict(name=a, series="X-Men", number="25", year=2025)]))
+        # an issue the series doesn't have here is no better
+        self.assertEqual([o["number"] for o in self.place(FEN % (40, 2025, "E"))[1]], ["40"])
+
+    def test_one_of_each_cover_the_best_of_its_releases(self):
+        n = "Star Trek - Lower Decks 015 (2025) (Fenoglio Connecting Variant%s) (%s).cbz"
+        got, _ = self.place(n % ("", "A"), n % ("", "B"), n % (" Cover B", "A"), n % (" Cover C", "A"))
+        self.assertEqual(len(got), 4)  # all are offered to the job, which keeps the best release of each
+
+    def test_a_trade_of_the_same_name_is_not_the_issue(self):
+        name = "Defiant 001 (2025) (Fenoglio Connecting Variant) (E).cbz"
+        self.assertEqual(self.place(name, trades={"99"})[0], [("88", "t1", name)])
+        self.assertEqual([o["series"] for o in self.place(name)[1]], ["Defiant"])  # two it could be: not guessed
+
+    def job(self, answers, fail=None):
+        src = FakeSource("dc", answers, fail)
+        r, feed = runner(src)
+        c = connecting.Connecting(None, FakeLib(self.covers), r)
+        c._rows = lambda: self.covers
+        c._info = lambda: self.info
+        c._is_trade = lambda cid: False
+        return c, r, src
+
+    def test_a_search_ends_as_a_job_whose_results_can_be_downloaded(self):
+        big, small, other = FEN % (15, 2025, "Big"), FEN % (15, 2025, "Small"), "X-Men 025 (2025) (Fenoglio Connecting Variant) (E).cbz"
+        c, r, src = self.job({"fenoglio connecting": [(small, MB), (big, 2 * MB), (FEN % (13, 2025, "E"), MB), (other, MB)]})
+        jid = c.find(connecting.sets(self.covers)[0]["key"])
+        r.run_pending()
+        j = r.get(jid)
+        self.assertEqual((j["state"], j["pieces"], src.searched), ("done", True, ["fenoglio connecting"]))
+        self.assertEqual([(i["issue_id"], i["series"], [x["name"] for x in i["results"]]) for i in j["issues"]],
+                         [("i15", "Star Trek: Lower Decks", [big])])
+        self.assertEqual([o["name"] for o in j["others"]], [other])
+        name, hit, iss = r.lookup(jid, j["issues"][0]["results"][0]["rid"])
+        self.assertEqual((name, hit.name, iss["comic_id"], iss["variant"]), ("dc", big, "77", "Fenoglio Connecting Variant"))
+        self.assertEqual(src.released, [])  # kept: a download needs it
+
+    def test_nothing_found_lets_the_search_go(self):
+        c, r, src = self.job({})
+        jid = c.find(connecting.sets(self.covers)[0]["key"])
+        r.run_pending()
+        self.assertEqual((r.get(jid)["state"], r.get(jid)["issues"], len(src.released)), ("done", [], 1))
+
+    def test_every_source_failing_is_said(self):
+        c, r, _ = self.job({}, fail=SourceError("other", "no hubs"))
+        jid = c.find(connecting.sets(self.covers)[0]["key"])
+        r.run_pending()
+        self.assertEqual(r.get(jid)["state"], "error")
+
+    def test_an_unknown_set(self):
+        c, _, _ = self.job({})
+        with self.assertRaises(KeyError):
+            c.find("nope")
 
 
 if __name__ == "__main__":

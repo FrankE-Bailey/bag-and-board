@@ -1,8 +1,9 @@
 // Connecting covers: variants whose name says they join up, put together edge to edge. The covers are matched here, in
 // the browser; only a picture arranged by hand is kept. No comic file is ever changed.
-import {el, api, notice, leave} from "../core.js";
+import {el, api, notice, leave, on} from "../core.js";
 import {href} from "../route.js";
-import {edges, join, layout, piecesLine, tidy} from "../connecting.js";
+import {size} from "../format.js";
+import {edges, join, layout, piecesLine, tidy, foundLine} from "../connecting.js";
 
 const SAVE_PIXELS = 16e6;  // the biggest picture an iPhone's canvas holds
 const idOf = (c) => [c.comic_id, c.issue_id, c.annual ? 1 : 0, (c.label || "").toLowerCase()].join("|");
@@ -13,6 +14,7 @@ const nameOf = (c) => (c.series ? c.series + " " : "") + numberOf(c);
 export function render(root, params) {
   let gone = false, queue = Promise.resolve(), dialog = null;
   const unsaved = new Set();  // the cards with an arrangement changed and not saved
+  const busy = new Set();     // the cards searching, or showing what a search found
   const ask = () => unsaved.size ? "Leave without saving your arrangement?" : null;
   leave.guard = ask;
   const body = el("div", {class: "work"});
@@ -23,7 +25,10 @@ export function render(root, params) {
     if (e.isIntersecting) { seen.unobserve(e.target); e.target.dispatchEvent(new Event("seen")); }
   }), {rootMargin: "300px"});
   load();
-  return () => { gone = true; if (leave.guard === ask) leave.guard = null; seen.disconnect(); if (dialog) dialog.close(); };
+  // a piece just filed joins its picture once the library index has seen it, unless something here would be lost
+  let again = null;
+  const off = on("filed", () => { clearTimeout(again); again = setTimeout(() => { if (!gone && !unsaved.size && !busy.size) load(); }, 25000); });
+  return () => { gone = true; off(); clearTimeout(again); if (leave.guard === ask) leave.guard = null; seen.disconnect(); if (dialog) dialog.close(); };
 
   async function load() {
     body.replaceChildren(el("div", {class: "empty", text: "Loading…"}));
@@ -32,6 +37,7 @@ export function render(root, params) {
     catch (e) { return body.replaceChildren(el("div", {class: "empty", text: e.message})); }
     if (gone) return;
     unsaved.clear();
+    busy.clear();
     let sets = got.sets.map((s) => ({...s, saved: []}));
     for (const p of got.pictures) {
       // a saved picture goes with the set most of its covers are in, or stands by itself. Its other covers come along
@@ -50,7 +56,7 @@ export function render(root, params) {
     }
     sets = sets.filter((s) => s.covers.length || s.saved.length);
     if (!sets.length) return body.replaceChildren(el("div", {class: "empty",
-      text: "No connecting covers yet. Variants named “connecting”, “interlocking”, “puzzle piece” or “triptych” show up here once you have two that go together."}));
+      text: "No connecting covers yet. Variants named “connecting”, “interlocking”, “puzzle piece” or “triptych” show up here."}));
     const cards = sets.map(card);
     body.replaceChildren(...cards.map((c) => c.box));
     const at = params.issue && cards.find((c) => c.has(params.comic, params.issue));
@@ -66,10 +72,72 @@ export function render(root, params) {
     const box = el("div", {class: "fcard cn-card"}, el("div", {class: "bar"},
       el("strong", {text: s.artist || named[0] || "Saved picture"}),
       el("span", {class: "muted small", text: named.slice(0, 4).join(", ") + (named.length > 4 ? " and " + (named.length - 4) + " more" : "")}), count), inside);
+    const hunt = el("div", {class: "cn-hunt"});
+    if (!s.key.startsWith("saved") && s.covers.some((c) => !c.joined)) {
+      const find = el("button", {type: "button", class: "small right", text: "Find missing pieces",
+        title: "Search for this artist's connecting covers that you don't have", onclick: () => search(find)});
+      box.firstChild.append(find);
+      inside.before(hunt);
+    }
     count.textContent = piecesLine(s.covers.length, s.parts);
     box.addEventListener("seen", () => { queue = queue.then(work).catch((e) => inside.replaceChildren(el("div", {class: "err small", text: e.message}))); });
     seen.observe(box);
     return {box, has: (comic, issue) => s.covers.some((c) => c.comic_id === comic && c.issue_id === issue)};
+
+    async function search(find) {
+      const said = el("span", {class: "small", role: "status", text: "Searching…"});
+      const stop = el("button", {type: "button", class: "small", text: "Stop"});
+      find.disabled = true;
+      busy.add(s);
+      hunt.replaceChildren(said, " ", stop);
+      const over = (text) => { said.textContent = text; stop.remove(); find.disabled = false; busy.delete(s); };
+      let j;
+      try {
+        const {job} = await api("/api/connecting/find", {key: s.key});
+        stop.onclick = async () => { stop.disabled = true; try { await api("/api/jobs/" + encodeURIComponent(job) + "/stop", {}); } catch (e) { notice(e.message); } };
+        for (;;) {
+          j = await api("/api/jobs/" + encodeURIComponent(job));
+          if (gone) return;
+          if (j.state !== "queued" && j.state !== "running") break;
+          if (j.progress.held) said.textContent = "Searching… the hubs ask us to wait " + j.progress.held + " s";
+          await new Promise((ok) => setTimeout(ok, 1500));
+          if (gone) return;
+        }
+      } catch (e) { return over(e.message); }
+      if (j.state === "error") return over(j.error);
+      const got = j.issues.flatMap((i) => i.results.map((r) => ({...r, issue: i})));
+      if (j.state === "cancelled" && !j.stopped) return over("Another search took over. Try again when it's done.");
+      over(foundLine(got.length, j.others.length, j.stopped));
+      if (!got.length && !j.others.length) return;
+      busy.add(s);  // what was found stays until it's closed
+      const get = async (picks) => {
+        for (const p of picks) p.btn.disabled = true;
+        const no = (p, why) => { p.btn.disabled = false; p.say.textContent = why; };
+        try {
+          const {results} = await api("/api/download", {job: j.id, picks: picks.map((p) => p.rid)});
+          for (const p of picks) {
+            const r = results.find((x) => x.rid === p.rid);
+            if (r && r.ok) { p.queued = true; p.btn.replaceWith(el("span", {class: "small st-finished", text: "Queued"})); p.say.textContent = ""; }
+            else no(p, r ? r.error : "Not queued");
+          }
+        } catch (e) { for (const p of picks) no(p, e.message); }
+        if (got.every((p) => p.queued)) { all.remove(); busy.delete(s); }
+      };
+      const line = (p) => {
+        p.say = el("span", {class: "small err"});
+        p.btn = el("button", {type: "button", class: "small", text: "Get", "aria-label": "Get " + p.name, onclick: () => get([p])});
+        return el("tr", {}, el("td", {text: p.issue.series + " " + (p.issue.annual ? "Annual #" : "#") + p.issue.number}),
+          el("td", {class: "muted small path", text: p.name}), el("td", {class: "n muted small", text: size(p.size) + " · " + p.label}), el("td", {class: "n"}, p.btn, p.say));
+      };
+      const all = el("button", {type: "button", class: "small primary", text: "Get all " + got.length, onclick: () => get(got.filter((p) => !p.queued))});
+      if (got.length < 2) all.hidden = true;
+      hunt.replaceChildren(said, " ", all, " ", el("button", {type: "button", class: "small", text: "Close", onclick: () => { busy.delete(s); hunt.replaceChildren(); }}),
+        el("table", {}, el("tbody", {}, ...got.map(line), ...j.others.map((o) => el("tr", {},
+          el("td", {text: o.series + " #" + o.number + (o.year ? " (" + o.year + ")" : "")}), el("td", {class: "muted small path", text: o.name}),
+          el("td", {class: "n muted small", text: "not in your library"}),
+          el("td", {class: "n"}, el("a", {class: "button small", href: href("library", {add: o.series}), text: "Add series"})))))),
+        el("div", {class: "muted small", text: got.length ? "Pieces are filed in their series' Variants folder and join the picture by themselves." : ""}));
+    }
 
     async function work() {
       for (const c of s.covers) {
@@ -118,7 +186,7 @@ export function render(root, params) {
       for (const c of s.covers) if (c.joined && !failed.has(idOf(c))) out.push(picture([{id: idOf(c), col: 0, row: 0}], [], null, true));
       if (loose.length) {
         const rest = el("div", {}), can = loose.filter((id) => sizes[id]).length > 1;
-        rest.append(el("div", {class: "muted small", text: out.length ? "Not joined:" : can ? "No edges matched. You can put these together by hand." : "Nothing to join yet."}),
+        rest.append(el("div", {class: "muted small", text: out.length ? "Not joined:" : can ? "No edges matched. You can put these together by hand." : "This piece has nothing to join yet. Its others may be out there: try Find missing pieces."}),
           el("div", {class: "cn-loose"}, ...loose.map((id) => el("a", {class: "cn-piece", href: seriesOf(id), title: byId.get(id).label},
             thumb(id), el("span", {class: "small", text: nameOf(byId.get(id))})))));
         if (can) rest.append(el("div", {class: "acts-inline small"}, el("button", {type: "button", text: out.length ? "Arrange these" : "Arrange", onclick: () => arrange(rest, [], spare, null)})));

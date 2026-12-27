@@ -1634,6 +1634,11 @@ class FakeConnecting:
         if pid != 7:
             raise KeyError(pid)
 
+    def find(self, key):
+        if key != "s":
+            raise KeyError(key)
+        return "j1-x"
+
 
 class TestConnectingRoutes(unittest.TestCase):
     start_server, call, tearDown = TestServer.start, TestServer.call, TestServer.tearDown
@@ -1647,6 +1652,12 @@ class TestConnectingRoutes(unittest.TestCase):
         self.assertEqual(self.call("/api/connecting/forget", {"id": 7})[0], 200)
         self.assertEqual(self.call("/api/connecting/forget", {"id": 8})[0], 404)
         self.assertEqual(self.call("/api/connecting/nope")[0], 404)
+        self.assertEqual(self.call("/api/connecting/find", {"key": "s"}), (200, {"job": "j1-x"}))
+        self.assertEqual(self.call("/api/connecting/find", {"key": "z"})[0], 404)
+
+    def test_finding_needs_a_working_source(self):
+        self.start_server(airdc_status="unreachable", connecting=FakeConnecting())
+        self.assertEqual(self.call("/api/connecting/find", {"key": "s"})[0], 409)
 
     def test_not_set_up(self):
         self.start_server()

@@ -57,7 +57,7 @@ export function render(root, params) {
     async function bigger() {
       let sets;
       try { sets = (await api("/api/connecting")).sets; } catch (e) { return; }
-      if (!sets.some(s => s.covers.some(c => c.comic_id === id && c.issue_id === iid))) return;
+      if (!sets.some(s => s.covers.length > 1 && s.covers.some(c => c.comic_id === id && c.issue_id === iid))) return;
       head.append(el("a", {class: "button small", href: href("connecting", {comic: id, issue: iid}), text: "Part of a bigger picture",
         title: "One of these covers joins up with others: see them together"}));
     }

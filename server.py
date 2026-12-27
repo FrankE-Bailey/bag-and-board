@@ -1083,6 +1083,17 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
             raise ApiError(e.status, str(e))
         return None
 
+    def need_source():
+        """409, saying why, when nothing can search."""
+        h = health(force=True)
+        src = h.get("sources") or {"dc": h["airdcpp"]}
+        if not any(v == "ok" for v in src.values()):
+            # nothing can search: say why, AirDC++ first when DC is on (its message says what to fix)
+            if src.get("dc", "off") != "off" and h["airdcpp"] != "ok":
+                raise ApiError(409, AIRDC_MESSAGES.get(h["airdcpp"], "AirDC++: %s" % h["airdcpp"]).format(url=cfg.airdc_url))
+            raise ApiError(409, "No source can search: " + (", ".join(
+                "%s %s" % (source_set.LABELS[n], v) for n, v in src.items() if v != "off") or "none is turned on in Settings"))
+
     def route_connecting(method, path, body):
         """Connecting covers: the sets that may join into pictures, and the pictures put together by hand."""
         if path != "/api/connecting" and not path.startswith("/api/connecting/"):
@@ -1098,8 +1109,11 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
             if method == "POST" and path == "/api/connecting/forget":
                 connecting.forget(b.get("id"))
                 return {"ok": True}
+            if method == "POST" and path == "/api/connecting/find":
+                need_source()
+                return {"job": connecting.find(b.get("key"))}
         except KeyError:
-            raise ApiError(404, "No such picture")
+            raise ApiError(404, "No such picture: refresh the page")
         except ValueError as e:
             raise ApiError(400, str(e))
         except CatalogueError as e:
@@ -1267,14 +1281,7 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
         m = re.fullmatch(r"/api/series/([^/]+)/search", path)
         if method == "POST" and m:
             body = body if isinstance(body, dict) else {}
-            h = health(force=True)
-            src = h.get("sources") or {"dc": h["airdcpp"]}
-            if not any(v == "ok" for v in src.values()):
-                # nothing can search: say why, AirDC++ first when DC is on (its message says what to fix)
-                if src.get("dc", "off") != "off" and h["airdcpp"] != "ok":
-                    raise ApiError(409, AIRDC_MESSAGES.get(h["airdcpp"], "AirDC++: %s" % h["airdcpp"]).format(url=cfg.airdc_url))
-                raise ApiError(409, "No source can search: " + (", ".join(
-                    "%s %s" % (source_set.LABELS[n], v) for n, v in src.items() if v != "off") or "none is turned on in Settings"))
+            need_source()
             mode = mode_of(body)
             issues = issues_for(m.group(1), mode)
             ids = body.get("issue_ids")
@@ -1627,7 +1634,7 @@ def main():
                       details=details, explore=exp, vpass=vpass, releases=rel, importer=imp,
                       remover=SeriesRemover(cat, lib, journal, lib.roots_now, downloading, activity.FEED),
                       mylar=MylarImport(cat, journal, sources=srcs, library=lib, cv=cv, feed=activity.FEED),
-                      notifier=notifier, lists=lists, books=books, drop=box, auto=auto, extra=extra, connecting=Connecting(cat, lib),
+                      notifier=notifier, lists=lists, books=books, drop=box, auto=auto, extra=extra, connecting=Connecting(cat, lib, runner),
                       **({"host": "0.0.0.0", "allowed_hosts": network_names()} if cfg.listen_network else {}))
     log.info("Serving on http://localhost:%d", cfg.port)
     if cfg.listen_network:

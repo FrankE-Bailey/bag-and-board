@@ -327,7 +327,7 @@ def main():
                              if journal is not None else None,
                              lists=lists, books=books, auto=auto,
                              extra=ExtraCovers(cat, lib, filer or NoFiling(), books.reader, journal),
-                             connecting=Connecting(cat, lib))
+                             connecting=Connecting(cat, lib, runner))
     print("dev server on http://127.0.0.1:%d (catalogue copy %s)" % (port, copy), flush=True)
     srv.serve_forever()
 

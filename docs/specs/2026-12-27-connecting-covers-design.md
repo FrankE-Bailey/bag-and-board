@@ -100,7 +100,16 @@ Routes: `GET /api/connecting` (sets, covers, saved pictures), `POST /api/connect
 
 No comic art goes into the public repo.
 
-## Later: missing pieces
+## Missing pieces (built 2026-12-27)
+
+"Find missing pieces" searches every source that is on for the artist's surname and the word the set's names use
+("fenoglio connecting"), so one search finds covers in every series. Each result is put with its issue by series name,
+number and year. Covers already held, other styles, joined pictures and whole comics are left out, and the best release
+of each cover is offered. They download and file like any variant. Pieces of issues that aren't in the library are listed
+with Add series: nothing is added by itself. A connecting cover with nothing to join is on the page too, so its others can
+be searched for.
+
+## The first idea for missing pieces
 
 A button that searches for the pieces a set lacks. It waits until joining has proved itself on more sets. Open question
 for then: what to do with a piece belonging to a series Frank doesn't have.

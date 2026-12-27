@@ -97,16 +97,18 @@ class JobRunner:
     KEEP_FINISHED = 24 * 3600.0  # a finished job's results stay downloadable this long
 
     def submit(self, comic_id: str, series: str, issues: list, auto: bool = False, smart: bool = False,
-               upgrade: bool = False, variants: bool = False, scheduled: bool = False) -> str:
+               upgrade: bool = False, variants: bool = False, scheduled: bool = False, pieces=None) -> str:
         """smart: Smart Search — results that also match a later issue of this job fill that issue in,
         and it skips its own search. upgrade: Upgrade mode — only digital releases count as matches.
         variants: a variant search of issues already had — only variant covers not yet in the library count.
         scheduled: automatic search's job — it cancels no other job, waits behind people's searches, and only a
-        person's search of the same series cancels it."""
+        person's search of the same series cancels it.
+        pieces: (patterns, sort) — search these patterns, then sort(pairs) says which issue each hit belongs to:
+        ([(issue, source, hit)], others). The job starts with no issues and ends with the ones found."""
         self.prune()
         jid = "j%d-%s" % (next(self.ids), self.run)
         job = dict(id=jid, comic_id=comic_id, series=series, state="queued", error=None, cancel=False, auto=auto,
-                   scheduled=scheduled,
+                   scheduled=scheduled, pieces=pieces, others=[],
                    smart=smart, upgrade=upgrade, variants=variants, errored=False, pooled=0, stopped=False,
                    progress=dict(done=0, total=sum(1 for i in issues if not i.get("sibling")), current=None), batches=[],
                    issues=[dict(issue=i, query=None, results=[], hidden=0, rows={}, hits={}) for i in issues])
@@ -170,7 +172,7 @@ class JobRunner:
             return dict(
                 id=j["id"], comic_id=j["comic_id"], state=j["state"], error=j["error"], progress=progress,
                 upgrade=bool(j.get("upgrade")), variants=bool(j.get("variants")), stopped=bool(j.get("stopped")),
-                scheduled=bool(j.get("scheduled")),
+                scheduled=bool(j.get("scheduled")), pieces=bool(j.get("pieces")), others=[dict(o) for o in j.get("others") or []],
                 issues=[dict(issue_id=x["issue"]["issue_id"], number=x["issue"]["number"],
                              status=x["issue"]["status"], annual=x["issue"]["annual"], query=x["query"],
                              format=x["issue"].get("format") or "issues", count=x["issue"].get("count"),
@@ -247,6 +249,8 @@ class JobRunner:
                 return
             job["state"] = "running"
         try:
+            if job.get("pieces"):
+                self._pieces(job)
             if job.get("smart"):
                 self._seed(job)
             asked = [s for s in job["issues"] if not s["issue"].get("sibling")]  # siblings only take what's found
@@ -570,6 +574,41 @@ class JobRunner:
                 src.release(b.handle)
             return None
         return batches
+
+    def _pieces(self, job):
+        """Connecting covers: every pattern searched, the results sorted onto their issues, and the best release of each
+        cover kept."""
+        pats, sort = job["pieces"]
+        batches = []
+        with self.lock:
+            job["progress"]["total"] = len(pats)
+        for n, pat in enumerate(pats):
+            got = None if job["cancel"] else self._pool(job, pat, "Connecting covers", SEED_RESULTS)
+            if got is None:
+                self._keep_or_release(job, batches)
+                return
+            batches += got
+            with self.lock:
+                job["progress"]["done"] = n + 1
+        found, others = sort([(s, h) for s, b in batches for h in b.hits])
+        slots = {}
+        rules = self.rules()
+        for iss, src, h in found:
+            pick, why = scoring.evaluate(rules, h.name, h.size, src.name)
+            row = dict(rid=h.rid, name=h.name, size=h.size, sources=h.sources, free_slots=h.free_slots, score=0,
+                       source=src.name, label=LABELS.get(src.name, src.name), pick=pick, why=why, trade_volume=None, how="",
+                       variant=variants.label(matcher.as_comic(h.name)) or "variant", pack=None, best=False)
+            piece = iss.pop("piece")
+            at = slots.setdefault((iss["comic_id"], iss["issue_id"], iss["annual"]), (iss, {}))[1]
+            was = at.get(piece)
+            if was is None or (pick, h.size or 0) > (was[0]["pick"], was[0]["size"] or 0):
+                at[piece] = (row, src.name, h)
+        with self.lock:
+            job["others"] = others
+            job["issues"] = [dict(issue=iss, query=pats[0], hidden=0, results=[r for r, _, _ in at.values()],
+                                  rows={r["rid"]: r for r, _, _ in at.values()}, hits={r["rid"]: (s, h) for r, s, h in at.values()})
+                             for iss, at in slots.values()]
+        self._keep_or_release(job, batches)
 
     def _search_issue(self, job, slot):
         iss = slot["issue"]

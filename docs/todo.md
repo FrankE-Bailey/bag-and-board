@@ -18,8 +18,6 @@ Nothing in this section: pick the next item from below.
 
 ## Smaller follow-ups
 
-- **Connecting covers, the missing pieces:** a button that searches for the covers a picture lacks. Waits until joining
-  has proved itself on more sets. To settle first: what to do with a piece of a series that isn't in the library.
 6. **Find existing bundles:** after a library scan, flag files that look like a release group's bundle (chapters
    c001-c004 in the page names, or a range like 001-004 in the name) as a "Possible bundles" chip on the
    dashboard, to confirm. For now a bundle is marked by hand with "Covers issues…" on the series page.
