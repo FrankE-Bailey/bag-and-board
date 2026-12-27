@@ -1,5 +1,6 @@
 import os
 import tempfile
+import threading
 import unittest
 import zipfile
 
@@ -106,6 +107,55 @@ class TestRar(ReaderCase):
         self.assertEqual(len(os.listdir(self.cache)), 2)  # max_books
         self.r.page(books[0], 0)  # unpacked again
         self.assertEqual(self.extracted, books + [books[0]])
+
+    def packed(self, name, pages=1):
+        files = [("p%d.jpg" % (n + 1), jpeg(n + 1, 1)) for n in range(pages)]
+        p = self.write(name, rar4([(a, d, False) for a, d in files]))
+        self.contents = dict(getattr(self, "contents", {}), **{p: files})
+        return p
+
+    def test_a_book_still_being_unpacked_is_never_trimmed(self):
+        slow, others = self.packed("slow.cbr", 2), [self.packed("%d.cbr" % n) for n in range(4)]
+        half, go = threading.Event(), threading.Event()
+
+        def extract(path, dest):
+            if path != slow:
+                return self.extract(path, dest)
+            for name, data in self.contents[path]:
+                with open(os.path.join(dest, name), "wb") as f:
+                    f.write(data)
+                if name == "p1.jpg":  # halfway: other books finish, and trim, now
+                    half.set()
+                    go.wait(10)
+        self.r.extract = extract
+        got = []
+        t = threading.Thread(target=lambda: got.append(self.r.page(slow, 0)))
+        t.start()
+        self.assertTrue(half.wait(10))
+        for p in others:
+            self.r.page(p, 0)
+        go.set()
+        t.join(10)
+        self.assertEqual(got, [(jpeg(1, 1), "image/jpeg")])
+        self.assertEqual(self.r.page(slow, 1), (jpeg(2, 1), "image/jpeg"))
+
+    def test_a_book_missing_pages_is_unpacked_again(self):
+        p = self.packed("a.cbr", 3)
+        self.r.page(p, 0)
+        folder = os.path.join(self.cache, os.listdir(self.cache)[0])
+        os.remove(os.path.join(folder, "p2.jpg"))
+        self.assertEqual(self.r.page(p, 1), (jpeg(2, 1), "image/jpeg"))
+        self.assertEqual(self.extracted, [p, p])
+
+    def test_a_page_unrar_never_gives_is_only_tried_twice(self):
+        p = self.packed("a.cbr", 2)
+        self.contents[p] = self.contents[p][:1]
+        for _ in range(3):
+            with self.assertRaises(reader.ReadError) as e:
+                self.r.page(p, 1)
+            self.assertEqual(e.exception.status, 415)
+        self.assertEqual(self.r.page(p, 0), (jpeg(1, 1), "image/jpeg"))
+        self.assertEqual(self.extracted, [p, p])
 
     def test_the_archive_itself_is_never_changed(self):
         data = rar4([("p1.jpg", jpeg(1, 1), False)])

@@ -63,6 +63,7 @@ class Reader:
         self.lock = threading.Lock()
         self._books = {}  # (path, size, mtime) -> {"kind", "pages", "where"}
         self._unpacking = {}  # folder -> lock, so one book is unpacked once even when pages are asked for together
+        self._again = set()  # folders unpacked a second time because a page was missing: once is enough
 
     def _stamp(self, path):
         try:
@@ -135,14 +136,17 @@ class Reader:
             with open(path, "rb") as f:
                 f.seek(e[2])
                 return f.read(e[3]), ctype(name)
-        folder = self._unpacked(path)
-        try:
-            with open(os.path.join(folder, *name.split("/")), "rb") as f:
-                return f.read(), ctype(name)
-        except OSError:
-            raise ReadError(415, "unrar didn't give page %d" % (n + 1)) from None
+        for _ in range(2):  # twice: a book can be trimmed between unpacking it and opening its page
+            folder = self._unpacked(path, name)
+            try:
+                with open(os.path.join(folder, *name.split("/")), "rb") as f:
+                    return f.read(), ctype(name)
+            except OSError:
+                pass
+        raise ReadError(415, "unrar didn't give page %d" % (n + 1))
 
-    def _unpacked(self, path) -> str:
+    def _unpacked(self, path, name) -> str:
+        """The folder the book is unpacked in; unpacked again, once, when it's there but the page isn't."""
         p, size, mtime = self._stamp(path)
         folder = os.path.join(self.cache_dir, hashlib.sha1(("%s|%d|%d" % (os.path.normcase(p), size, mtime))
                                                            .encode("utf-8")).hexdigest()[:20])
@@ -150,7 +154,11 @@ class Reader:
             lock = self._unpacking.setdefault(folder, threading.Lock())
         with lock:
             done = os.path.join(folder, ".done")
-            if not os.path.exists(done):
+            ready = os.path.exists(done)
+            if ready and folder not in self._again and not os.path.exists(os.path.join(folder, *name.split("/"))):
+                self._again.add(folder)
+                ready = False
+            if not ready:
                 shutil.rmtree(folder, ignore_errors=True)  # a half-finished unpack of ours
                 os.makedirs(folder)
                 self.extract(path, folder)
@@ -161,7 +169,8 @@ class Reader:
         return folder
 
     def _trim(self, keep):
-        """Keep only the newest max_books unpacked books in the app's cache folder."""
+        """Keep only the newest max_books unpacked books in the app's cache folder. A book being unpacked right now
+        has no .done yet, so it looks like the oldest: its lock is held, and it's left alone."""
         try:
             dirs = [os.path.join(self.cache_dir, d) for d in os.listdir(self.cache_dir)]
         except OSError:
@@ -173,8 +182,20 @@ class Reader:
                 return 0
         dirs.sort(key=used, reverse=True)
         for d in dirs[self.max_books:]:
-            if d != keep:
+            if d == keep:
+                continue
+            with self.lock:
+                lock = self._unpacking.setdefault(d, threading.Lock())
+            if not lock.acquire(blocking=False):
+                continue
+            try:
+                try:
+                    os.remove(os.path.join(d, ".done"))  # first, so a half-deleted book never passes for a whole one
+                except OSError:
+                    pass
                 shutil.rmtree(d, ignore_errors=True)
+            finally:
+                lock.release()
 
 
 class ReadState:
