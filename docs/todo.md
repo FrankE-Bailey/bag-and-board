@@ -8,9 +8,6 @@ Nothing in this section: pick the next item from below.
 
 ## Specced, to plan
 
-3. **Search extras** (extras spec, F): alternate names per series (each searched, any accepted by the matcher);
-   hard filters — a pick rule that excludes a result, with "ignore words" (`c2c, webrip, fan edit`) and a size
-   range ready-made and off by default. Excluded results stay listed, greyed, and can still be downloaded by hand.
 4. **Torrents** (extras spec, K): Prowlarr or Jackett indexers, downloaded by qBittorrent into staging under its
    own category; filed only once complete; the torrent's data is never touched, so seeding stays qBittorrent's.
 5. **Remote access, part two** (extras spec, H; optional): a login and API keys (read or full). Only needed for
@@ -21,11 +18,6 @@ Nothing in this section: pick the next item from below.
 6. **Find existing bundles:** after a library scan, flag files that look like a release group's bundle (chapters
    c001-c004 in the page names, or a range like 001-004 in the name) as a "Possible bundles" chip on the
    dashboard, to confirm. For now a bundle is marked by hand with "Covers issues…" on the series page.
-7. **Bundles in search results:** a hit named like "001-004" offered as covering those issues (GetComics packs
-   already work this way).
-8. **Search timing:** end the 5 s results wait early once hub results stop coming in (measure first); log
-   Easynews request times (they aren't logged, so its share is only inferred). Leave AirDC++'s 15 s spacing
-   alone: hubs kick clients that search too fast.
 9. **Dashboard:** a "variant covers to collect" chip (needs a cheaper count than a folder walk); after the last
    issue of a bundle, Continue reading should offer the next issue outside it (the reader already does).
 10. **Metron** as a second metadata source alongside ComicVine (chosen at the start, not built).
@@ -63,3 +55,8 @@ Nothing in this section: pick the next item from below.
   Usenet RSS watch queues digital matches for Wanted issues as they appear. A download that fails or arrives
   damaged is never picked again for that issue and the next result is tried (3 a day); one with no progress
   for 12 hours is given up on. Usenet release titles now match at all.
+- 2026-12-27, search extras: other names for a series (Edit details), each searched and matched; rules that leave
+  a result out, with "Leave out words" and "Leave out sizes" ready-made (greyed in the list, never picked by
+  itself, still yours to tick); a file named for a range ("001-004") offered for each issue in it, picked only
+  when no single issue turns up, and filed as a bundle; a hub search ends 1.5 s after the last result came in
+  (measured: they arrive within about 3.5 s) instead of always waiting 5 s; Easynews request times are logged.

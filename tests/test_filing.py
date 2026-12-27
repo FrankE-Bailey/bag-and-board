@@ -920,3 +920,36 @@ class TestVariantDownloads(FilerCase):
         out = self.file()
         self.assertEqual(out.state, "filed", out.message)
         self.assertEqual(os.listdir(loc), ["X 001 (2011).cbz"])
+
+
+class TestFileBundle(FilerCase):
+    def setUp(self):
+        super().setUp()
+        c = store.open_db(self.cat.path)
+        with c:
+            for n in (2, 3, 9):
+                c.execute("insert into issues (issue_id, comic_id, series_name, number, int_number, status, issue_date, annual, "
+                          "deleted, source) values (?, 'X', 'X', ?, ?, 'Wanted', '2011-07-01', 0, 0, 'mylar')", ("i%d" % n, str(n), n))
+        c.close()
+        note = self.lib.note
+
+        def noted(issue_id, path, *a):  # the real index writes the file's row, which a bundle hangs on
+            note(issue_id, path, *a)
+            c = store.open_db(self.cat.path)
+            with c:
+                c.execute("insert into files (key, path, comic_id, issue_id, annual, size, mtime, kind, how, seen_at) values "
+                          "(?, ?, 'X', ?, 0, 1, 1, 'digital', 'assigned', 1)", (library_index._key(path), path, issue_id))
+            c.close()
+        self.lib.note = noted
+
+    def test_a_bundle_is_filed_by_its_range_and_marked(self):
+        self.stage("X 001-003 (2011) (digital).cbz", extra={"ComicInfo.xml": "<ComicInfo><Series>X</Series><Number>1-3</Number></ComicInfo>"})
+        out = self.file()
+        target = os.path.join(self.folder, "X 001-003 (2011) (digital).cbz")
+        self.assertEqual((out.state, out.paths), ("filed", [target]), out.message)
+        self.assertIn("a bundle: #1, #2, #3", out.message)
+        self.assertEqual(self.cat.bundle_of(library_index._key(target)), "1-3")
+
+    def test_a_range_without_the_issue_is_held(self):
+        self.stage("X 002-003 (2011).cbz")
+        self.assertEqual(self.file().state, "held")

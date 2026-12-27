@@ -200,7 +200,7 @@ class DownloadManager:
             os.makedirs(pdir, exist_ok=True)
             old = packs.read_manifest(pdir) if started else None
             have = {i["issue_id"] for i in (old or {}).get("issues", [])}
-            keep = ("issue_id", "number", "annual", "series", "year", "volume", "format", "comic_id")
+            keep = ("issue_id", "number", "annual", "series", "aliases", "year", "volume", "format", "comic_id")
             packs.write_manifest(pdir, {"comic_id": iss["comic_id"], "name": hit.name, "source": name,
                                         "issues": (old or {}).get("issues", []) +
                                         [{k: i.get(k) for k in keep} for i in new if i["issue_id"] not in have]})

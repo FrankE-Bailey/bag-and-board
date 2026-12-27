@@ -28,3 +28,9 @@ export function candidateLabel(v) {
   if (v.in_catalogue) parts.push("in your catalogue");
   return parts.join(" · ");
 }
+
+// the folder's own name when it isn't the volume's (case, punctuation and "the" aside), else null
+export function otherName(guess, volume) {
+  const flat = (s) => String(s || "").normalize("NFKD").toLowerCase().replace(/&/g, " and ").replace(/[^\p{L}\p{N}]+/gu, " ").replace(/\bthe\b/g, " ").replace(/\s+/g, " ").trim();
+  return flat(guess) && flat(volume) && flat(guess) !== flat(volume) ? String(guess).trim() : null;
+}

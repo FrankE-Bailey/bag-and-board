@@ -217,5 +217,55 @@ class TestPacks(unittest.TestCase):
             r.pack_cover(jid, "getcomics:nope")
 
 
+class TestExcludedAndBundles(unittest.TestCase):
+    NO_C2C = [{"label": "ignore words", "type": "words", "value": "c2c", "score": "exclude"}]
+    BOOK = "Terra Obscura 001-004 (2003) (digital).cbz"
+
+    def run_job(self, answers, issues, rules=None, **kw):
+        r, _ = runner(PackSource("easynews", answers=answers))
+        if rules is not None:
+            r.rules = lambda: rules
+        r.autopick = kw.pop("autopick", None)
+        jid = r.submit("C1", "Terra Obscura", issues, **kw)
+        r.run_pending()
+        return r.get(jid)["issues"]
+
+    def test_excluded_is_listed_but_never_the_pick(self):
+        got = []
+        [i] = self.run_job({"Terra Obscura 003": [("Terra Obscura 003 (2003) (c2c).cbr", 90), ("Terra Obscura 003 (2003).cbr", 20)]},
+                           [issue(3)], self.NO_C2C, auto=True, autopick=lambda j, rids: got.extend(rids))
+        by = {x["name"]: x for x in i["results"]}
+        self.assertEqual([n for n, x in by.items() if x["best"]], ["Terra Obscura 003 (2003).cbr"])
+        bad = by["Terra Obscura 003 (2003) (c2c).cbr"]
+        self.assertEqual(bad["excluded"], "ignore words")
+        self.assertIn("excluded: ignore words", bad["why"])
+        self.assertEqual(got, [by["Terra Obscura 003 (2003).cbr"]["rid"]])
+
+    def test_only_excluded_results_keep_the_search_going(self):
+        [i] = self.run_job({"Terra Obscura 003": [("Terra Obscura 003 (2003) (c2c).cbr", 90)],
+                            "Terra Obscura 3": [("Terra Obscura 003 (2003).cbr", 20)]}, [issue(3)], self.NO_C2C)
+        self.assertEqual([x["name"] for x in i["results"] if x["best"]], ["Terra Obscura 003 (2003).cbr"])
+        [i] = self.run_job({"Terra Obscura 003": [("Terra Obscura 003 (2003) (c2c).cbr", 90)]}, [issue(3)], self.NO_C2C)
+        self.assertEqual([(x["name"], x["best"]) for x in i["results"]], [("Terra Obscura 003 (2003) (c2c).cbr", False)])
+
+    def test_a_bundle_is_offered_and_downloaded_once(self):
+        got = []
+        three, four = self.run_job({"Terra Obscura 003": [(self.BOOK, 90)], "Terra Obscura 004": [(self.BOOK, 90)]},
+                                   [issue(3), issue(4)], auto=True, autopick=lambda j, rids: got.extend(rids))
+        self.assertEqual((three["results"][0]["bundle"], three["results"][0]["best"]), ("#1-4", True))
+        self.assertEqual(four["results"][0]["bundle"], "#1-4")
+        self.assertEqual(got, [three["results"][0]["rid"]])
+
+    def test_a_single_issue_beats_a_bundle(self):
+        [i] = self.run_job({"Terra Obscura 003": [(self.BOOK, 900), ("Terra Obscura 003 (2003).cbr", 20)]}, [issue(3)])
+        self.assertEqual([x["name"] for x in i["results"] if x["best"]], ["Terra Obscura 003 (2003).cbr"])
+        self.assertEqual(len(i["results"]), 2)
+
+    def test_other_names_are_searched_when_the_first_finds_nothing(self):
+        iss = dict(issue(3), aliases=["Hidden Earth"])
+        [i] = self.run_job({"Hidden Earth 003": [("Hidden Earth 003 (2003).cbr", 20)]}, [iss])
+        self.assertEqual([(x["name"], x["best"]) for x in i["results"]], [("Hidden Earth 003 (2003).cbr", True)])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -474,12 +474,13 @@ class Catalogue:
     def series_detail(self, comic_id: str):
         """What the edit controls show: the series' details and its pause and skip-annuals flags."""
         def q(c):
-            r = c.execute("select comic_id, name, year, publisher, location, status, skip_annuals, format, trades "
+            r = c.execute("select comic_id, name, year, publisher, location, status, skip_annuals, format, trades, alt_names "
                           "from series where comic_id = ?", (comic_id,)).fetchone()
             if r is None:
                 return None
             return dict(comic_id=r[0], name=r[1], year=r[2], publisher=r[3], location=r[4],
-                        paused=r[5] == PAUSED, skip_annuals=bool(r[6]), format=r[7], trades=r[8])
+                        paused=r[5] == PAUSED, skip_annuals=bool(r[6]), format=r[7], trades=r[8],
+                        alt_names=json.loads(r[9]))
         return self._read(q)
 
     def series_label(self, comic_id: str) -> str:
@@ -1210,10 +1211,11 @@ class Catalogue:
 
 
 EDITED = "setting:catalogue_edited"  # set by the first edit made here
-SERIES_FIELDS = ("name", "year", "publisher", "location", "status", "skip_annuals", "format", "format_source", "trades")
+SERIES_FIELDS = ("name", "year", "publisher", "location", "status", "skip_annuals", "format", "format_source", "trades",
+                 "alt_names")
 FIELD_NAMES = dict(name="name", year="start year", publisher="publisher", location="folder", status="pause",
                    skip_annuals="skip annuals setting", format="format", format_source="format source",
-                   trades="trades setting")
+                   trades="trades setting", alt_names="other names")
 
 
 def _write_credits(c, issue_id, details):
@@ -1494,11 +1496,11 @@ def manga_publisher(publisher) -> bool:
 
 
 def _shape(c, comic_id) -> dict:
-    r = c.execute("select format, name, publisher from series where comic_id = ?", (comic_id,)).fetchone()
+    r = c.execute("select format, name, publisher, alt_names from series where comic_id = ?", (comic_id,)).fetchone()
     dates = [rd if _valid(rd) else idate for rd, idate in c.execute(
         "select release_date, issue_date from issues where comic_id = ? and annual = 0", (comic_id,))]
     fmt = r[0] if r else "issues"
-    return dict(format=fmt, count=len(dates), name=r[1] if r else None,
+    return dict(format=fmt, count=len(dates), name=r[1] if r else None, aliases=json.loads(r[3]) if r else [],
                 volumes=fmt == "issues" and manga_publisher(r[2] if r else None) and by_volume(dates))
 
 
@@ -1509,6 +1511,8 @@ def _with_shape(i: dict, shape: dict) -> dict:
     i["format"] = "issues" if annual else shape["format"]
     i["count"] = shape["count"]
     i["volumes"] = not annual and shape.get("volumes", False)
+    if shape.get("aliases"):
+        i["aliases"] = [n + " Annual" if annual else n for n in shape["aliases"]]
     if not annual and shape["format"] != "issues" and shape["name"]:
         i["series"] = shape["name"]
     return i

@@ -270,7 +270,7 @@ export function render(root, params) {
             dlBtn.textContent = "Download ticked (" + S.picks.size + ")"; dlBtn.disabled = !S.picks.size || !app.airdcOk;
           }});
           const dc = (r.source || "dc") === "dc";
-          grid.append(cb, el("span", {class: "name" + (r.best ? " best" : ""), title: r.best ? "best pick — auto-download takes this one" : null,
+          grid.append(cb, el("span", {class: "name" + (r.best ? " best" : "") + (r.excluded ? " muted" : ""), title: r.best ? "best pick — auto-download takes this one" : null,
               text: (r.best ? "★ " : "") + r.name}),
             el("span", {class: "badge src-" + (r.source || "dc"), text: r.label || "DC"}),
             el("span", {class: "num", text: size(r.size)}),
@@ -279,6 +279,7 @@ export function render(root, params) {
             el("span", {class: "num", title: "points: " + formatWhy(r.why), text: r.pick + " pts"}),
             el("span", {class: "num", title: "match score", text: r.score}));
           if (r.best) grid.append(el("span", {class: "why small muted", text: "↳ picked for " + formatWhy(r.why)}));
+          if (r.excluded) grid.append(el("span", {class: "why small muted", text: "↳ excluded: " + r.excluded + " — never picked by itself, but you can tick it"}));
           if (r.how) grid.append(el("span", {class: "why small muted", text: "↳ " + r.how}));
           if (r.variant) grid.append(el("span", {class: "why small muted", text: "↳ variant cover (" + r.variant + "): filed in the series' Variants folder" + (S.auto ? ", and auto-download takes it" : "")}));
         }

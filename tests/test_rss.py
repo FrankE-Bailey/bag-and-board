@@ -98,6 +98,15 @@ class TestRss(unittest.TestCase):
         self.w.run_once()
         self.assertEqual(self.gate.queued, [])
 
+    def test_a_rule_that_leaves_it_out_and_another_name(self):
+        self.src.hits.append(nzb("g9", "The Dark Knight 005 (2026) (Digital)"))
+        self.issues[0]["aliases"] = ["The Dark Knight"]
+        self.real.settings_set("rules", [{"label": "no Zone", "type": "words", "value": "Zone-Empire", "score": "exclude"}])
+        self.w.run_once()
+        self.assertEqual([q[1] for q in self.gate.queued], ["The Dark Knight 005 (2026) (Digital)"])
+        self.assertTrue(any("excluded: no Zone" in x for e in self.feed.since(0) for x in e.get("lines") or [])
+                        or "excluded: no Zone" in str(self.feed.since(0)))
+
     def test_off_without_usenet(self):
         w = RssWatch(self.cat, Sources(None), self.gate, self.feed, today=lambda: "2026-12-26", wall=lambda: self.now)
         self.assertFalse(w.due())

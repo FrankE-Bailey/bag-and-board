@@ -256,7 +256,21 @@ def foreign_edition(name: str):
     return None
 
 
+def series_names(issue: dict) -> list:
+    """The names an issue's series goes by: its own, then the other names given to it."""
+    return [issue["series"], *(issue.get("aliases") or ())]
+
+
 def judge(name: str, issue: dict, sources: int, free_slots: int):
+    """_judge by the series' name, or by the first of its other names the file matches."""
+    for n in series_names(issue):
+        got = _judge(name, dict(issue, series=n), sources, free_slots)
+        if got[0] is not None:
+            return got
+    return None, None
+
+
+def _judge(name: str, issue: dict, sources: int, free_slots: int):
     """(score or None, trade volume or None) for a file name against a wanted issue, read the way the issue's
     series format needs: single issues as score() reads them; trades, graphic novels, hardcovers and one-shots by
     their volume marker and name. The trade volume is a one-book trade's own number ("Vol. 05 - Lost In The Plot")."""
@@ -272,7 +286,7 @@ def judge(name: str, issue: dict, sources: int, free_slots: int):
         if pts is None and one_issue_book(issue):
             # a one-issue volume is usually a collected book, released under its book name ("Supergirl v09 -
             # Bizarrogirl"): read it as one, and still name it as the #1 it is in the catalogue
-            pts = judge(name, dict(issue, format="trade"), sources, free_slots)[0]
+            pts = _judge(name, dict(issue, format="trade"), sources, free_slots)[0]
         return pts, None
     p = parse_trade(name)
     if p is None:
@@ -414,7 +428,7 @@ def pack_covers(name: str, issue: dict):
     if p is None or not re.fullmatch(r"\d+", str(issue.get("number") or "")):
         return None
     if not ({normalise_series(p.series), normalise_series(p.series, False)}
-            & {normalise_series(issue["series"]), normalise_series(issue["series"], False)}):
+            & {normalise_series(n, turn) for n in series_names(issue) for turn in (True, False)}):
         return None
     if not p.first <= int(issue["number"]) <= p.last:
         return None
@@ -426,3 +440,18 @@ def pack_covers(name: str, issue: dict):
             return None
         off = 0 if want_year >= p.year else p.year - want_year
     return _points([t.lower() for t in p.tags], off, 0, 0)
+
+
+def bundle_covers(name: str, issue: dict):
+    """(match score, (first, last)) when the comic file named `name` is a bundle, one book of several issues
+    ("Saga 001-004 (2012).cbz"), holding the wanted single issue; else (None, None). A name with no comic extension
+    (a Usenet title) could be several files, so it's never read as one."""
+    if issue.get("annual") or name.rpartition(".")[2].lower() not in EXTENSIONS or is_trade(name):
+        return None, None
+    if foreign_edition(name) and not foreign_edition(issue.get("series") or ""):
+        return None, None
+    pts = pack_covers(name, issue)
+    if pts is None:
+        return None, None
+    p = parse_pack(name)
+    return pts, (p.first, p.last)

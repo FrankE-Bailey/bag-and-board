@@ -216,6 +216,7 @@ export function render(root, params) {
       return [box, el("label", {class: "field"}, el("span", {class: "small muted", text: label}), box)];
     };
     const [name, nameRow] = input("Name", d.name, {maxlength: 200, required: true});
+    const [alt, altRow] = input("Other names it's released under, separated by ; (searched too, and matched)", (d.alt_names || []).join("; "));
     const [year, yearRow] = input("Start year", d.year, {maxlength: 4, inputmode: "numeric", pattern: "\\d{4}"});
     const [pub, pubRow] = input("Publisher", d.publisher, {maxlength: 100});
     const [loc, locRow] = input("Folder (an existing folder inside the library; no files are moved)", d.location, {class: "path"});
@@ -226,11 +227,13 @@ export function render(root, params) {
     const dlg = el("dialog", {class: "panel popover", "aria-label": "Edit details"},
       el("div", {class: "bar"}, el("strong", {text: "Edit details"}),
         el("button", {type: "button", class: "right", text: "Cancel", onclick: () => dlg.close()})),
-      el("div", {class: "pad form"}, nameRow, yearRow, pubRow, locRow, fmtRow, err,
+      el("div", {class: "pad form"}, nameRow, altRow, yearRow, pubRow, locRow, fmtRow, err,
         el("div", {class: "acts-inline"}, el("button", {type: "button", class: "primary", text: "Save", onclick: save}))));
     async function save() {
       const body = {};
       if (name.value.trim() !== (d.name || "")) body.name = name.value;
+      const names = alt.value.split(";").map((n) => n.trim()).filter(Boolean);
+      if (names.join(";") !== (d.alt_names || []).join(";")) body.alt_names = names;
       if (year.value.trim() !== (d.year || "")) body.year = year.value.trim();
       if (pub.value.trim() !== (d.publisher || "")) body.publisher = pub.value;
       if (loc.value.trim() !== (d.location || "")) body.location = loc.value.trim();

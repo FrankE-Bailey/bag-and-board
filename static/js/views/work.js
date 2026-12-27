@@ -8,7 +8,7 @@ import {groupBySeries, baseName, folderOf, isVariantFolder, collectSummary,
         actionLabel, progressText, skipToEnd, previewRows, keyAction, filesMatched, numberRange, yearClash, volumeYearClash, dropSummary, missingSeries, dropGroups} from "../work.js";
 import {FORMATS} from "../trades.js";
 import {openAddSeries} from "../addseries.js";
-import {guessChip, sureCount, candidateLabel} from "../importing.js";
+import {guessChip, sureCount, candidateLabel, otherName} from "../importing.js";
 
 let forms = 0;
 const TITLES = {"dead-ends": "Dead ends", unmatched: "Import", duplicates: "Duplicates", variants: "Variants",
@@ -283,6 +283,11 @@ export function render(root, params) {
       let r;
       try { r = await api("/api/library/folders/apply", body); }
       catch (e) { c.busy = false; c.msg = e.message; if (!gone) draw(c); return; }
+      const other = p.action === "add" && c.alsoName ? otherName(p.name, c.chosen.name) : null;
+      if (other) {
+        try { await api("/api/series/" + encodeURIComponent(r.comic_id || c.chosen.volume_id) + "/edit", {alt_names: [other]}); }
+        catch (e) { notice("The series was added, but its other name wasn't saved: " + e.message); }
+      }
       c.busy = false;
       if (gone || c.done) return;  // finished meanwhile (its last file matched by hand)
       filesLeft -= filesMatched(p.count, handled(p), r.left.length);
@@ -350,9 +355,12 @@ export function render(root, params) {
       }
       if (c.chosen) {
         const v = c.chosen;
-        return el("div", {class: "small", text: volLabel(v) + (v.publisher ? " · " + v.publisher : "") + " · " +
+        const other = otherName(p.name, v.name);
+        const tick = el("input", {type: "checkbox", checked: !!c.alsoName, onchange: (e) => { c.alsoName = e.target.checked; }});
+        return el("div", {class: "small"}, el("div", {text: volLabel(v) + (v.publisher ? " · " + v.publisher : "") + " · " +
           plural(v.issues || 0, "issue") + " on ComicVine" +
-          (numberRange(c.plan.pairs) ? " · your " + plural(c.plan.count, "file") + (c.plan.count === 1 ? " runs " : " run ") + numberRange(c.plan.pairs) : "")});
+          (numberRange(c.plan.pairs) ? " · your " + plural(c.plan.count, "file") + (c.plan.count === 1 ? " runs " : " run ") + numberRange(c.plan.pairs) : "")}),
+          other ? el("label", {}, tick, " Also search for it as “" + other + "”") : null);
       }
       if (c.cvBusy) return el("div", {class: "muted small", text: "Looking up ComicVine…"});
       if (c.cv && !c.cv.error) return el("div", {class: "muted small", text: c.cv.results.length ? "Pick the ComicVine volume below" : "ComicVine found nothing by this name"});

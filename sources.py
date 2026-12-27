@@ -105,7 +105,8 @@ class DCSource:
             self.feed.add("search", "AirDC++ queued the search for \"%s\", sending in %.1f s" % (pattern, qt))
             self.held_until = self.clock() + qt
         try:
-            self._pause(qt + self.collect_wait, cancelled)
+            self._pause(qt, cancelled)
+            found = self._collect(inst, limit, cancelled)
         finally:
             self.held_until = None
         if cancelled():
@@ -115,8 +116,29 @@ class DCSource:
             return None
         hits = [Hit("dc", "%d:%s" % (inst, r.id), r.name, r.size, r.sources, r.free_slots, r.tth,
                     origin=(r.user, r.path.rsplit("/", 1)[0] + "/") if r.user and "/" in (r.path or "") else None)
-                for r in self.airdc.results(inst, limit)]
+                for r in found]
         return Batch(inst, hits)
+
+    QUIET = 1.5  # seconds without a new result: hubs answer within a second or two, in bursts up to 1.3 s apart
+    POLL = 0.5
+
+    def _collect(self, inst, limit, cancelled) -> list:
+        """The results that come in: until they stop arriving, and never longer than collect_wait. With none at all, or
+        more than are asked for (their count can't tell then), it waits the whole time."""
+        end = self.clock() + self.collect_wait
+        found, since = [], self.clock()
+        while not cancelled():
+            left = end - self.clock()
+            if left <= 0:
+                return self.airdc.results(inst, limit)
+            self.sleep(min(left, self.POLL))
+            got = self.airdc.results(inst, limit)
+            if len(got) != len(found):
+                since = self.clock()
+            found = got
+            if found and len(found) < limit and self.clock() - since >= self.QUIET:
+                break
+        return found
 
     LIST_WAIT = 30  # seconds to wait for a user's folder to arrive
 

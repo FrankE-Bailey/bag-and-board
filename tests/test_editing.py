@@ -350,3 +350,23 @@ class TestFranchises(EditorCase):
         with self.assertRaises(EditError) as e:
             self.ed.edit_franchise("nope", {"on": False})
         self.assertEqual(e.exception.status, 404)
+
+
+class TestOtherNames(EditorCase):
+    def names(self):
+        return self.cat.series_detail("A")["alt_names"]
+
+    def test_set_carried_to_searches_and_undone(self):
+        got = self.ed.set_series("A", {"alt_names": [" Series  Alpha ", "series alpha", "S\u00e9rie A"]})
+        self.assertEqual(self.names(), ["Series Alpha", "S\u00e9rie A"])
+        by = {i["issue_id"]: i.get("aliases") for i in self.cat.missing_issues("A", "all", True, "2026-01-01")}
+        self.assertEqual(by["a2"], ["Series Alpha", "S\u00e9rie A"])
+        self.assertEqual(by["aa1"], ["Series Alpha Annual", "S\u00e9rie A Annual"])
+        self.assertEqual(self.cat.filing_info("A", "a2", 0)["aliases"], ["Series Alpha", "S\u00e9rie A"])
+        self.assertIn("other names", self.journal.batches()[0]["title"])
+        self.journal.undo(got["batch"])
+        self.assertEqual(self.names(), [])
+
+    def test_refused(self):
+        for bad in ("x", [""], [1], ["n%d" % i for i in range(11)], ["x" * 201]):
+            self.refused(400, self.ed.set_series, "A", {"alt_names": bad})

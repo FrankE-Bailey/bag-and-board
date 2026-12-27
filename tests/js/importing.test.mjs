@@ -1,6 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {guessChip, sureCount, candidateLabel} from "../../static/js/importing.js";
+import {guessChip, sureCount, candidateLabel, otherName} from "../../static/js/importing.js";
 
 test("guessChip", () => {
   assert.equal(guessChip(null), null);
@@ -30,4 +30,10 @@ test("candidateLabel", () => {
                "Saga (2012) · Image · 66 issues · 54 files match");
   assert.equal(candidateLabel({name: "X", start_year: null, publisher: null, issues: 1, matched: null, in_catalogue: true}),
                "X · 1 issue · in your catalogue");
+});
+
+test("otherName offers a folder's name only when it differs", () => {
+  assert.equal(otherName("Spider-Man: Miles", "Miles Morales: Spider-Man"), "Spider-Man: Miles");
+  assert.equal(otherName("The Batman & Robin", "Batman and Robin"), null);
+  assert.equal(otherName("", "X"), null);
 });

@@ -76,7 +76,42 @@ class TestValidate(unittest.TestCase):
 
     def test_defaults_are_valid(self):
         self.assertEqual(validate(DEFAULT_RULES), DEFAULT_RULES)
-        self.assertEqual(scoring.TYPES, ("contains", "regex", "size", "source"))
+        self.assertEqual(scoring.TYPES, ("contains", "words", "regex", "size", "outside", "source"))
+
+
+class TestExclude(unittest.TestCase):
+    def rule(self, kind, value, score="exclude", label="no"):
+        return validate([{"label": label, "type": kind, "value": value, "score": score}])
+
+    def test_words_stand_by_themselves(self):
+        r = self.rule("words", " c2c , webrip,, fan  edit ")
+        self.assertEqual(r[0]["value"], "c2c, webrip, fan edit")
+        for name in ("A 001 (C2C).cbr", "A 001 (webrip) (x).cbz", "A.001.Fan.Edit.cbz", "A_001_fan_edit.cbz"):
+            self.assertEqual(scoring.excluded(r, name, 1, "dc"), "no", name)
+        for name in ("A 001 (noc2c).cbr", "Webripper 001.cbz", "Fan Editor 001.cbz"):
+            self.assertIsNone(scoring.excluded(r, name, 1, "dc"), name)
+
+    def test_size_outside_a_range(self):
+        r = self.rule("outside", "5-500")
+        self.assertEqual(scoring.excluded(r, "x", 4 * MB, "dc"), "no")
+        self.assertEqual(scoring.excluded(r, "x", 501 * MB, "dc"), "no")
+        self.assertIsNone(scoring.excluded(r, "x", 5 * MB, "dc"))
+        self.assertIsNone(scoring.excluded(r, "x", 0, "dc"))  # size unknown
+        self.assertIsNone(scoring.excluded(r, "x", 900 * MB, "dc", whole=False))  # a pack or a cover
+
+    def test_exclude_gives_no_points_and_words_can_give_some(self):
+        self.assertEqual(evaluate(self.rule("words", "c2c"), "A (c2c)", 1, "dc"), (0, []))
+        r = self.rule("words", "c2c", -5)
+        self.assertEqual(evaluate(r, "A (c2c)", 1, "dc"), (-5, ["-5 no"]))
+        self.assertIsNone(scoring.excluded(r, "A (c2c)", 1, "dc"))
+
+    def test_refused(self):
+        for kind, value, score in (("words", " , ", "exclude"), ("outside", "abc", "exclude"), ("words", "a", "drop")):
+            with self.assertRaises(ValueError):
+                self.rule(kind, value, score)
+
+    def test_nothing_is_excluded_until_asked(self):
+        self.assertIsNone(scoring.excluded(DEFAULT_RULES, "A 001 (c2c).cbr", 1, "dc"))
 
 
 if __name__ == "__main__":

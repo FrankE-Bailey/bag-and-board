@@ -240,16 +240,19 @@ def confirm(name: str, info, issue: dict):
     """None when the file is the issue, else why not. The matcher's hard rules (series, number, year, volume)
     judge the name; ComicInfo.xml, when there is one, must agree on the number and the series."""
     what = "%s #%s" % (issue["series"], issue["number"])
+    bundle = None
     if matcher.judge(name, issue, 0, 0)[0] is None:
-        return "the name doesn't match %s" % what
+        bundle = matcher.bundle_covers(name, issue)[1]  # one book of several issues, this one among them
+        if bundle is None:
+            return "the name doesn't match %s" % what
     # a trade's ComicInfo.xml often names the parent series and the volume number: its name decides
     one_book = (issue.get("format") or "issues") in ("trade", "gn", "hc") and int(issue.get("count") or 2) == 1
     if info and not one_book:  # a numbered trade's Number is its volume: still a useful check
         number = re.sub(r"\(?\s*of\s+\d+\s*\)?\s*$", "", info.get("Number") or "", flags=re.I).strip()  # "01 (of 04)"
-        if number and matcher.normalise_issue(number) != matcher.normalise_issue(issue["number"]):
+        if number and not bundle and matcher.normalise_issue(number) != matcher.normalise_issue(issue["number"]):
             return "ComicInfo.xml says #%s" % info["Number"]
         series = _SERIES_YEARS.sub("", info.get("Series") or "")  # "Batman (1986-)": the series' years, not its name
-        if series and matcher.normalise_series(series) != matcher.normalise_series(issue["series"]):
+        if series and matcher.normalise_series(series) not in {matcher.normalise_series(n) for n in matcher.series_names(issue)}:
             return "ComicInfo.xml says the series is %s, not %s" % (info["Series"], issue["series"])
     return None
 
@@ -527,6 +530,11 @@ class Filer:
                     % os.path.basename(twin), None
         tvol = matcher.judge(name, info, 0, 0)[1] if not annual else None  # read from the name as downloaded
         series, number = trades.file_series(info, tvol or info.get("trade_volume"))
+        bundle = None
+        if action != "variant" and not annual and matcher.judge(name, info, 0, 0)[0] is None:
+            bundle = matcher.bundle_covers(name, info)[1]
+        if bundle:
+            number = "%03d-%03d" % bundle
         values = dict(series=series, number=number, year=info["year"], cover_date=info["cover_date"],
                       tags=d["tags"], group=d["grp"], height=chk.height, source=source, size=size)
         ext = os.path.splitext(path)[1]
@@ -569,6 +577,13 @@ class Filer:
         self.lib.note(issue_id, target, chk.height, comic_id, annual)
         if tvol:
             self.cat.set_trade_volume(comic_id, issue_id, tvol)
+        if bundle:
+            try:  # the other issues it holds are had too
+                got = self.cat.set_bundle(library_index._key(target), "%d-%d" % bundle)["covers"]
+                extra = " (a bundle: #%s)" % ", #".join(got) + extra
+            except Exception as e:  # noqa: BLE001 - the file is filed: the range can be given by hand
+                log.exception("bundle range of %s not recorded", target)
+                extra = "; which issues it holds couldn't be recorded (%s)" % e + extra
         if action == "upgrade" and old and os.path.exists(old):
             h = next((x["height"] for x in have if x["path"] == old), None)
             old_desc = "%s (scan%s)" % (os.path.basename(old), ", %d px" % h if h else "")
@@ -608,6 +623,9 @@ class Filer:
         vol = info.get("trade_volume") or (None if row["annual"] else
                                            matcher.judge(os.path.basename(row["path"]), info, 0, 0)[1])
         series, number = trades.file_series(info, vol)
+        pack = matcher.parse_pack(os.path.basename(row["path"]))
+        if pack and self.cat.bundle_of(row["key"]) == "%d-%d" % (pack.first, pack.last):
+            number = "%03d-%03d" % (pack.first, pack.last)  # a bundle named for its range keeps it
         values = dict(series=series, number=number, year=info["year"], cover_date=info["cover_date"],
                       tags=row.get("tags") or [], group=row.get("grp"), height=row.get("height"), source="",
                       size=row.get("size"))

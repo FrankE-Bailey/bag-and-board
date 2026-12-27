@@ -208,8 +208,8 @@ details.group>summary .group-head{display:inline-flex;width:calc(100% - 20px)}
 .test{display:block;margin-top:8px}
 .ok{color:var(--ok)} .bad{color:var(--bad)}
 .rules{margin:8px 0}
-.rule{display:grid;grid-template-columns:minmax(90px,1fr) auto minmax(110px,1.4fr) 70px auto;gap:6px;align-items:center;padding:4px 0;border-bottom:1px solid var(--line)}
-.rule > span{grid-column:1/-1}
+.rule{display:grid;grid-template-columns:minmax(90px,1fr) auto minmax(110px,1.4fr) auto 70px auto;gap:6px;align-items:center;padding:4px 0;border-bottom:1px solid var(--line)}
+.rule > span.small{grid-column:1/-1}
 .rule .score{width:70px}
 .warn{color:var(--warn,#e0b050)}
 

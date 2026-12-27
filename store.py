@@ -234,6 +234,10 @@ MIGRATIONS = [
     """
     create table connecting_pictures (id integer primary key, pieces text not null, at real not null);
     """,
+    # 28: the other names a series goes by, a JSON list: each is searched, and a file named by any of them matches
+    """
+    alter table series add column alt_names text not null default '[]';
+    """,
 ]
 
 

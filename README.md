@@ -36,7 +36,9 @@ runs fill up.
 - **Whole runs in one go.** When someone is sharing a complete run, Bag & Board takes the lot from them: one
   search, a few seconds, dozens of issues.
 - **Smart picks.** It prefers clean digital releases and the best-quality files, skips trades when you want
-  single issues, and never tries a broken download twice.
+  single issues, and never tries a broken download twice. Tell it words or sizes to leave out, and it does.
+- **Any name it goes by.** Give a series its other names and Bag & Board searches those too. One file holding
+  issues 1 to 4? It knows, and counts all four.
 - **Upgrades.** Swap scans for digital editions when they turn up.
 - **Variant covers.** Hunt down the variants you haven't got and keep them beside the issue they belong to.
 - **Connecting covers, connected.** Some variants are pieces of one big picture, spread over several issues. Bag & Board

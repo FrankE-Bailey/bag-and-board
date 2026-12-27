@@ -766,7 +766,7 @@ class TestWantedMeaning(CatalogueCase):
 
     def test_series_detail(self):
         d = self.cat.series_detail("A")
-        self.assertEqual(set(d), {"comic_id", "name", "year", "publisher", "location", "paused", "skip_annuals",
+        self.assertEqual(set(d), {"comic_id", "name", "alt_names", "year", "publisher", "location", "paused", "skip_annuals",
                                   "format", "trades"})
         self.assertEqual((d["name"], d["year"], d["publisher"], d["paused"], d["skip_annuals"]),
                          ("Series A", "2020", "Pub A", False, False))

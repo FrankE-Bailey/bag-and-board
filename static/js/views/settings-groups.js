@@ -2,7 +2,7 @@
 // sends what changed. Buttons that do something rather than change a setting (Test, Back up now, series credits) act at once.
 import {el, api} from "../core.js";
 import {FIELD_NAMES} from "../fields.js";
-import {TYPE_NAMES, SOURCE_NAMES, describe, checkRule} from "../rules.js";
+import {TYPE_NAMES, SOURCE_NAMES, describe, checkRule, EXCLUDE, READY_MADE} from "../rules.js";
 import {estimateText} from "../filing.js";
 import {statusLines} from "../explore.js";
 import {href} from "../route.js";
@@ -146,12 +146,16 @@ export function searching(ctx) {
     const type = el("select", {"aria-label": "Rule type"}, ...ctx.S.rule_types.map(t => el("option", {value: t, text: TYPE_NAMES[t] || t, selected: t === r.type})));
     const value = r.type === "source"
       ? el("select", {"aria-label": "Source"}, ...Object.entries(SOURCE_NAMES).map(([k, v]) => el("option", {value: k, text: v, selected: k === r.value})))
-      : el("input", {type: "text", value: r.value, "aria-label": "Rule value", placeholder: r.type === "size" ? "e.g. 20-200, 20- or -5" : ""});
+      : el("input", {type: "text", value: r.value, "aria-label": "Rule value", placeholder: r.type === "words" ? "e.g. c2c, webrip" : r.type === "size" || r.type === "outside" ? "e.g. 20-200, 20- or -5" : ""});
     value.addEventListener(value.tagName === "SELECT" ? "change" : "input", () => { r.value = value.value; redo(); });
     type.addEventListener("change", () => { r.type = type.value; if (r.type === "source") r.value = "dc"; ctx.draw(); });
     const score = el("input", {type: "number", step: "1", min: "-100", max: "100", value: String(r.score), "aria-label": "Points", class: "score"});
     score.addEventListener("input", () => { r.score = score.value === "" ? NaN : Number(score.value); redo(); });
-    list.append(el("div", {class: "rule"}, label, type, value, score,
+    const out = r.score === EXCLUDE;
+    const does = el("select", {"aria-label": "What the rule does", title: "A result that's left out is never picked by itself; you can still download it"},
+      el("option", {value: "points", text: "gives points", selected: !out}), el("option", {value: EXCLUDE, text: "leaves it out", selected: out}));
+    does.addEventListener("change", () => { r.score = does.value === EXCLUDE ? EXCLUDE : 5; ctx.draw(); });
+    list.append(el("div", {class: "rule"}, label, type, value, does, out ? el("span") : score,
       el("button", {type: "button", text: "Remove", "aria-label": "Remove rule " + r.label, onclick: () => { rules.splice(n, 1); ctx.draw(); }}), preview));
   });
   if (!rules.length) list.append(el("div", {class: "muted small", text: "No rules: the largest file wins."}));
@@ -161,10 +165,12 @@ export function searching(ctx) {
       el("strong", {text: on.length ? on.join(", ") : "none"}), " (",
       el("a", {href: href("settings", {group: "connections"}), text: "change in Connections"}), ")."),
     card("Picking the best result",
-      "Every matching result scores the points of each rule it meets. The highest total is the pick (★); ties go to the larger file, then the better match. Trades are never the pick.",
+      "Every matching result scores the points of each rule it meets. The highest total is the pick (★); ties go to the larger file, then the better match. Trades are never the pick, nor is a result a rule leaves out: it stays in the list, greyed, and you can still download it.",
       list,
       el("div", {class: "acts"},
-        el("button", {type: "button", text: "Add rule", onclick: () => { rules.push({label: "", type: "contains", value: "", score: 5}); ctx.draw(); }}))),
+        el("button", {type: "button", text: "Add rule", onclick: () => { rules.push({label: "", type: "contains", value: "", score: 5}); ctx.draw(); }}),
+        ...READY_MADE.filter((m) => !rules.some((r) => r.type === m.type)).map((m) => el("button", {type: "button",
+          text: m.type === "words" ? "Leave out words…" : "Leave out sizes…", onclick: () => { rules.push({...m}); ctx.draw(); }})))),
     autoCard(ctx),
   ];
 }

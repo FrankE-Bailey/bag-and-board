@@ -3,6 +3,7 @@
 Every action is checked, written through the catalogue, and journalled as
 one "edit" batch that Filing history can undo.
 """
+import json
 import os
 import re
 import threading
@@ -12,8 +13,9 @@ from franchises import KINDS
 from library_index import _key
 
 FLAGS = ("paused", "skip_annuals", "trades")
-DETAILS = ("name", "year", "publisher", "location", "format")
-LABELS = dict(name="name", year="start year", publisher="publisher", location="folder", format="format")
+DETAILS = ("name", "alt_names", "year", "publisher", "location", "format")
+LABELS = dict(name="name", alt_names="other names", year="start year", publisher="publisher", location="folder", format="format")
+MAX_NAMES = 10  # other names a series can go by: each adds searches
 TRADES_WORDS = dict(off="off", show="shown", collect="collected")
 
 
@@ -25,11 +27,11 @@ class EditError(Exception):
         self.status = status
 
 
-def _short(v, what: str) -> str:
-    """Typed text with its spaces tidied and control characters dropped; it must be 1 to 60 characters."""
+def _short(v, what: str, most: int = 60) -> str:
+    """Typed text with its spaces tidied and control characters dropped; it must be 1 to most characters."""
     text = " ".join("".join(ch for ch in v if ch.isprintable() or ch.isspace()).split()) if isinstance(v, str) else ""
-    if not 1 <= len(text) <= 60:
-        raise EditError(400, "%s must be 1 to 60 characters" % what)
+    if not 1 <= len(text) <= most:
+        raise EditError(400, "%s must be 1 to %d characters" % (what, most))
     return text
 
 
@@ -175,6 +177,14 @@ class Editor:
                 if v not in FORMATS:
                     raise EditError(400, "Format must be one of %s" % ", ".join(FORMATS))
                 out[k] = v
+            elif k == "alt_names":
+                if not isinstance(v, list) or len(v) > MAX_NAMES:
+                    raise EditError(400, "Other names must be a list of up to %d" % MAX_NAMES)
+                names = {}
+                for n in v:
+                    n = _short(n, "Each other name", 200)
+                    names.setdefault(n.lower(), n)
+                out[k] = json.dumps(list(names.values()), ensure_ascii=False)
             elif k in FLAGS:
                 if not isinstance(v, bool):
                     raise EditError(400, "%s must be true or false" % k)

@@ -148,8 +148,10 @@ class EasynewsSource:
                 return None
             q = urllib.parse.urlencode({"gps": pattern, "fex": "cbr,cbz,cb7,pdf", "pby": PER_PAGE, "pno": page,
                                         "s1": "dsize", "s1d": "-", "spamf": 1, "st": "adv", "sb": 1})
+            t0 = self.clock()
             reply = self._get(SEARCH_URL + "?" + q)
             items = reply.get("data") or []
+            log.info("Easynews search page %d: %d results in %.1f s", page, len(items), self.clock() - t0)
             seen += len(items)
             hits += self._hits(reply)
             if len(items) < PER_PAGE or seen >= limit:

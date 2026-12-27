@@ -8,6 +8,7 @@ import time
 
 import activity
 import matcher
+import scoring
 from autosearch import setting
 from sources import SourceError
 
@@ -38,7 +39,8 @@ class RssWatch:
         ahead = (datetime.date.fromisoformat(self.today()) + datetime.timedelta(days=LOOK_AHEAD_DAYS)).isoformat()
         by = {}
         for i in self.cat.auto_candidates(ahead, self.annuals_on, float("inf"), 1_000_000):
-            by.setdefault(matcher.normalise_series(i["series"]), []).append(i)
+            for n in {matcher.normalise_series(x) for x in matcher.series_names(i)}:
+                by.setdefault(n, []).append(i)
         return by
 
     def _match(self, hit, index):
@@ -72,6 +74,7 @@ class RssWatch:
         if not hits:
             return []
         index, digital_only = self._index(), bool(setting(self.cat, "rss_digital_only"))
+        rules = self.cat.settings_get("rules", scoring.DEFAULT_RULES)
         out, lines = [], []
         for h in hits:
             iss = self._match(h, index)
@@ -83,6 +86,10 @@ class RssWatch:
                 continue
             if h.name.lower() in self.cat.bad_releases(iss["issue_id"], iss["annual"]):
                 lines.append("· %s: %s — failed before" % (label, h.name))
+                continue
+            no = scoring.excluded(rules, h.name, h.size, "usenet")
+            if no:
+                lines.append("· %s: %s — excluded: %s" % (label, h.name, no))
                 continue
             res = self.gate.queue_hit("usenet", h, dict(iss, result_name=h.name), "rss")
             out.append(res)

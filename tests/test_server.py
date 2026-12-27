@@ -1514,11 +1514,17 @@ class TestReaderRoutes(unittest.TestCase):
         self.assertEqual(links[:3], ["/opds/file/A/a1.cbz", "/opds/cover/A/a1.jpg", "/opds/thumb/A/a1.jpg"])
         with open(self.book, "rb") as f:
             self.assertEqual(self.raw(links[0])[2], f.read())
-        with self.assertNoLogs("mylar-airdcpp", "INFO"):  # a series asks for fifty at once: not worth a line each
+        with self.assertLogs("mylar-airdcpp", "INFO") as said:
             for p in links[1:3]:
                 st, ctype, body = self.raw(p)
                 self.assertTrue(ctype.startswith("image/"), ctype)
                 self.assertTrue(body)
+            self.raw("/opds/series/A")  # a request is logged just after it's answered: once this one is, so were the rest
+            end = time.monotonic() + 5
+            while not any("/opds/series/A" in line for line in said.output) and time.monotonic() < end:
+                time.sleep(0.01)
+        # a series asks for fifty covers at once: not worth a line each
+        self.assertEqual([x for x in said.output if "/opds/cover/" in x or "/opds/thumb/" in x], [])
         for p in ("/opds/cover/A/nope.jpg", "/opds/thumb/A/a1a.jpg", "/opds/file/A/nope.cbz"):
             self.assertEqual(self.call(p)[0], 404)
 

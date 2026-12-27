@@ -170,6 +170,38 @@ class TestScore(unittest.TestCase):
         self.assertEqual(query_name("The Dark Knight: Strikes Again!"), "Dark Knight Strikes Again")
 
 
+class TestOtherNames(unittest.TestCase):
+    ISS = dict(series="Miles Morales: Spider-Man", number="4", year=2022, format="issues", count=20)
+
+    def test_any_of_a_series_names_matches(self):
+        import matcher
+        name = "Spider-Man - Miles 004 (2022) (digital).cbz"
+        self.assertIsNone(matcher.judge(name, self.ISS, 1, 1)[0])
+        iss = dict(self.ISS, aliases=["Spider-Man: Miles"])
+        self.assertIsNotNone(matcher.judge(name, iss, 1, 1)[0])
+        self.assertIsNotNone(matcher.judge("Miles Morales - Spider-Man 004 (2022).cbz", iss, 1, 1)[0])
+        self.assertIsNone(matcher.judge("Spider-Man - Miles 005 (2022).cbz", iss, 1, 1)[0])
+        self.assertIsNone(matcher.judge("Spider-Man - Miles 004 (2012).cbz", iss, 1, 1)[0])
+
+
+class TestBundleCovers(unittest.TestCase):
+    def covers(self, name, number="3", **kw):
+        import matcher
+        return matcher.bundle_covers(name, dict(dict(series="Saga", number=number, year=2012, format="issues", count=60), **kw))[1]
+
+    def test_a_file_named_for_a_range_holds_its_issues(self):
+        self.assertEqual(self.covers("Saga 001-004 (2012) (digital).cbz"), (1, 4))
+        self.assertEqual(self.covers("Saga 001-004 (2012).cbr", "4"), (1, 4))
+        self.assertIsNone(self.covers("Saga 001-004 (2012).cbz", "5"))
+        self.assertIsNone(self.covers("Paper Girls 001-004 (2012).cbz"))
+
+    def test_what_is_not_one_book_of_issues(self):
+        self.assertIsNone(self.covers("Saga 001-004 (2012)"))  # a Usenet title: could be four files
+        self.assertIsNone(self.covers("Saga 003 (2012).cbz"))
+        self.assertIsNone(self.covers("Saga TPB 001-004 (2012).cbz"))
+        self.assertIsNone(self.covers("Saga 001-004 (2012).cbz", annual=True))
+
+
 if __name__ == "__main__":
     unittest.main()
 

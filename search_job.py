@@ -20,7 +20,12 @@ log = logging.getLogger(__name__)
 
 
 def patterns(issue: dict) -> list:
-    """The searches for one issue, by its series' format: a single issue by number; a numbered trade by its volume
+    """The searches for one issue: by its series' name, then by each other name the series goes by."""
+    return list(dict.fromkeys(p for n in matcher.series_names(issue) for p in _patterns(dict(issue, series=n))))
+
+
+def _patterns(issue: dict) -> list:
+    """The searches for one issue by one name, by its series' format: a single issue by number; a numbered trade by its volume
     ("Vol 05", "v05", "TPB 05"); a one-book trade by its name and subtitle; a one-shot by its name."""
     series, number, fmt = issue["series"], str(issue["number"]), issue.get("format") or "issues"
     q = matcher.query_name(series)
@@ -200,10 +205,11 @@ class JobRunner:
             if x is None:
                 return None
             rows = [dict(r, trade=False) for r in x["results"] if r["name"].lower() not in bad and not r.get("bad")
-                    and not r.get("variant") and not r.get("trade_volume") and r["rid"] in x["hits"]]
+                    and not r.get("variant") and not r.get("trade_volume") and not r.get("excluded")
+                    and r["rid"] in x["hits"]]
             if not rows:
                 return None
-            best = max(rows, key=lambda r: (r["pick"], r["size"] or 0, r["score"]))
+            best = max(rows, key=lambda r: (not (r.get("pack") or r.get("bundle")), r["pick"], r["size"] or 0, r["score"]))
             name, hit = x["hits"][best["rid"]]
             return name, hit, dict(x["issue"])
 
@@ -330,14 +336,18 @@ class JobRunner:
         with self.lock:
             issues = [(x["issue"], list(x["results"])) for x in job["issues"]]
         # each issue's best pick, then each variant cover found for it: one per name, none already in the library
-        rids = []
+        rids, bundled = [], set()
         for iss, results in issues:
             held = self._held(iss)
             names = set()
             for r in sorted(results, key=lambda r: not r["best"]):
                 if r["best"]:
+                    if r.get("bundle"):  # one file, the pick of every issue it holds: downloaded once
+                        if (r["name"].lower(), r["size"]) in bundled:
+                            continue
+                        bundled.add((r["name"].lower(), r["size"]))
                     rids.append(r["rid"])
-                elif r.get("variant") and r["variant"].lower() not in held and r["name"].lower() not in names:
+                elif r.get("variant") and not r.get("excluded") and r["variant"].lower() not in held and r["name"].lower() not in names:
                     names.add(r["name"].lower())
                     rids.append(r["rid"])
         pick = self.autogate if job.get("scheduled") and self.autogate is not None else self.autopick
@@ -353,11 +363,11 @@ class JobRunner:
     @staticmethod
     def _mark_pick(rows):
         """The best non-trade, non-variant result by points, then size, then match score is the one auto-download takes.
-        Trades/TPBs are never the pick; a pack is, only when no single file matched."""
+        Trades/TPBs and excluded results are never the pick; a pack or a bundle is, only when no single file matched."""
         rows = list(rows)
-        ok = [x for x in rows if not x.get("bad")]  # a release that failed before is never the pick
-        singles = [x for x in ok if not x["trade"] and not x["variant"] and not x.get("pack")] or \
-            [x for x in ok if x.get("pack")]
+        ok = [x for x in rows if not x.get("bad") and not x.get("excluded")]  # one that failed before is never the pick
+        singles = [x for x in ok if not x["trade"] and not x["variant"] and not x.get("pack") and not x.get("bundle")] or \
+            [x for x in ok if (x.get("pack") or x.get("bundle")) and not x["variant"]]
         for x in rows:
             x["best"] = False
         if singles:
@@ -371,11 +381,13 @@ class JobRunner:
         rules = self.rules()
         for src, h in pairs:
             name = matcher.as_comic(h.name)  # a GetComics .zip is read as the comic (or pack) it holds
-            pack = getattr(h, "pack", None)
+            pack, bundle = getattr(h, "pack", None), None
             if pack:  # one download holding a range of issues: never an upgrade
                 s, tvol = (None if digital_only else matcher.pack_covers(h.name, iss)), None
             else:
                 s, tvol = matcher.judge(name, iss, h.sources, h.free_slots)
+                if s is None and not digital_only and not variants_only:
+                    s, bundle = matcher.bundle_covers(h.name, iss)  # one book of several issues
             if digital_only and not matcher.is_digital(name):
                 s = None
             label = LABELS.get(src.name, src.name)
@@ -395,15 +407,21 @@ class JobRunner:
             how = ("matched as Vol. %d" % vol) if vol else ("matched as a trade" if collected else "")
             if pack:
                 how = "pack #%d-%d" % pack
+            if bundle:
+                how = "bundle #%d-%d: one file holding these issues" % bundle
+            small = not pack and not bundle and variants.is_variant(name, h.size)
+            out = scoring.excluded(rules, h.name, h.size, src.name, whole=not pack and not bundle and not small)
             rows[key] = dict(rid=h.rid, name=h.name, size=h.size, sources=h.sources, free_slots=h.free_slots,
                              score=s, source=src.name, label=label, pick=pick, why=why, trade_volume=tvol, how=how,
                              # a trade is never a single issue's pick; for a trade series it's what's wanted
                              trade=matcher.is_trade(h.name) and (iss.get("format") or "issues") == "issues"
                              and not matcher.one_issue_book(iss),  # a one-issue volume's #1 is the book itself
                              # a small "cover only" / "variant cover" file: fetched beside the issue, filed in Variants
-                             variant=None if pack else
-                             (variants.label(name) or "variant") if variants.is_variant(name, h.size) else None,
-                             pack=("#%d-%d" % pack) if pack else None)
+                             variant=(variants.label(name) or "variant") if small else None,
+                             pack=("#%d-%d" % pack) if pack else None, bundle=("#%d-%d" % bundle) if bundle else None,
+                             excluded=out)
+            if out:
+                rows[key]["why"] = why = why + ["excluded: %s" % out]
             failed = (self.bad_names(iss["issue_id"], bool(iss.get("annual"))) if self.bad_names else {}).get(h.name.lower())
             if failed:
                 rows[key].update(bad=True, why=why + ["failed before: %s" % failed])
@@ -429,7 +447,7 @@ class JobRunner:
             if other["query"] is not None or (siblings_only and not other["issue"].get("sibling")):
                 continue
             ordered, hits, hidden, _ = self._match(pairs, other["issue"], job.get("upgrade"), job.get("variants"))
-            if not ordered:
+            if all(r["excluded"] for r in ordered):  # nothing, or nothing wanted: it still gets its own search
                 continue
             self._take(other, query or 'from "%s"' % pat, ordered, hits, hidden)
             filled.append("#%s: %d match%s" % (other["issue"]["number"], len(ordered), "" if len(ordered) == 1 else "es"))
@@ -512,7 +530,9 @@ class JobRunner:
             if len(slots) < 2:
                 continue
             # an upgrade only wants digital releases: the plain-year fallback would only bring scans
-            for pat in seed_patterns(job["series"], year)[:1 if job.get("upgrade") else None]:
+            pats = [p for n in [job["series"], *(slots[0]["issue"].get("aliases") or ())]
+                    for p in seed_patterns(n, year)[:1 if job.get("upgrade") else None]]
+            for pat in pats:
                 if job["cancel"]:
                     return
                 batches = self._pool(job, pat, "Seed %d" % year, SEED_RESULTS)
@@ -598,11 +618,15 @@ class JobRunner:
             pick, why = scoring.evaluate(rules, h.name, h.size, src.name)
             row = dict(rid=h.rid, name=h.name, size=h.size, sources=h.sources, free_slots=h.free_slots, score=0,
                        source=src.name, label=LABELS.get(src.name, src.name), pick=pick, why=why, trade_volume=None, how="",
-                       variant=variants.label(matcher.as_comic(h.name)) or "variant", pack=None, best=False)
+                       variant=variants.label(matcher.as_comic(h.name)) or "variant", pack=None, bundle=None,
+                       excluded=scoring.excluded(rules, h.name, h.size, src.name, whole=False), best=False)
+            if row["excluded"]:
+                row["why"] = why + ["excluded: %s" % row["excluded"]]
             piece = iss.pop("piece")
             at = slots.setdefault((iss["comic_id"], iss["issue_id"], iss["annual"]), (iss, {}))[1]
             was = at.get(piece)
-            if was is None or (pick, h.size or 0) > (was[0]["pick"], was[0]["size"] or 0):
+            if was is None or (not row["excluded"], pick, h.size or 0) > (
+                    not was[0]["excluded"], was[0]["pick"], was[0]["size"] or 0):
                 at[piece] = (row, src.name, h)
         with self.lock:
             job["others"] = others
@@ -612,7 +636,7 @@ class JobRunner:
         self._keep_or_release(job, batches)
 
     def _search_issue(self, job, slot):
-        iss = slot["issue"]
+        iss, kept = slot["issue"], False
         for pat in patterns(iss):
             if job["cancel"]:
                 return
@@ -624,7 +648,9 @@ class JobRunner:
             self.feed.add("search", "#%s \"%s\" → %d results, %d match%s"
                           % (iss["number"], pat, len(pairs), len(ordered), "" if len(ordered) == 1 else "es"),
                           [text for _, text in sorted(lines, key=lambda x: (-x[0], x[1]))])  # best match first
-            self._take(slot, pat, ordered, hits, hidden)
+            if ordered or not kept:  # excluded results stay listed while the other searches look for better
+                self._take(slot, pat, ordered, hits, hidden)
+            kept = kept or bool(ordered)
             best = next((r for r in ordered if r["best"]), None)
             if best:
                 self.feed.add("search", "#%s pick: %s [%s] — %s" % (iss["number"], best["name"], best["label"],
@@ -637,5 +663,5 @@ class JobRunner:
             if job.get("smart") and best:
                 self._from_folders(job, [hits[best["rid"]][1]])
             self._keep_or_release(job, batches)
-            if ordered:
+            if any(not r["excluded"] for r in ordered):
                 return

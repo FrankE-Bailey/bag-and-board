@@ -52,6 +52,21 @@ class TestDCSource(unittest.TestCase):
         self.assertIsNone(dc2.search("A 001", 200, lambda: clock2.t > 1001))  # cancelled while collecting
         self.assertEqual(air2.deleted, [1])
 
+    def test_dc_stops_waiting_once_results_stop(self):
+        clock = Clock()
+
+        class Arriving(FakeAirDC):
+            def results(self, i, count=200):
+                n = sum(1 for at in self.arrive if clock.t >= 1000 + at)
+                return [Result("r%d" % k, "A 001.cbz", 10, "T%d" % k, 1, 1) for k in range(n)][:count]
+        for arrive, limit, waited, found in (((1.0, 2.0), 200, 3.5, 2), ((1.0, 2.2, 3.4), 200, 5.0, 3), ((), 200, 5.0, 0),
+                                             ((4.9,), 200, 5.0, 1), ((0.5, 0.5), 2, 5.0, 2)):
+            clock.t = 1000.0
+            air = Arriving(clock)
+            air.arrive = arrive
+            b = make(air, clock).search("A 001", limit, lambda: False)
+            self.assertEqual((clock.t - 1000, len(b.hits)), (waited, found), arrive)
+
     def test_dc_release_deletes_instance(self):
         clock = Clock()
         air = FakeAirDC(clock)
