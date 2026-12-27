@@ -35,6 +35,8 @@ runs fill up.
   single issues, and never tries a broken download twice.
 - **Upgrades.** Swap scans for digital editions when they turn up.
 - **Variant covers.** Hunt down the variants you haven't got and keep them beside the issue they belong to.
+- **Hidden covers, found.** Some comics come with two, three, even seven covers tucked inside. Bag & Board spots
+  them, you pick your favourites, and they join your variants. The comic itself stays exactly as it was.
 
 ### Everything filed, nothing touched
 - **Automatic filing.** Downloads land in the right series folder with tidy, consistent names.
