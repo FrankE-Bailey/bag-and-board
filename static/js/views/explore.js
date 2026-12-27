@@ -7,6 +7,7 @@ import {href} from "../route.js";
 import {TABS, ROLE_CHIPS, statusLines, roleText, newViewState, setOpen, roleMatches, rolesNote, truncatedNote, countText, bySeries, missingBySeries, pressText, MORE_TEXT, stubLabel}
   from "../explore.js";
 import {openAddSeries} from "../addseries.js";
+import {franchiseList, franchisePage} from "./franchise-pages.js";
 
 const GROUP_NAMES = {have: "Have", wanted: "Wanted", skipped: "Skipped", missing: "Not in catalogue"};
 const KIND_NAMES = {person: "creator", character: "character", team: "team", arc: "story arc"};
@@ -18,7 +19,7 @@ export function render(root, params) {
   const timers = new Set();
   const later = (fn, ms) => { const t = setTimeout(() => { timers.delete(t); if (!gone) fn(); }, ms); timers.add(t); return t; };
   const kind = params.kind, id = params.id;
-  const tab = kind ? (TABS.find((t) => t[2] === kind) || TABS[0])[0] : (TABS.some((t) => t[0] === params.tab) ? params.tab : "creators");
+  const tab = kind === "franchise" ? "franchises" : kind ? (TABS.find((t) => t[2] === kind) || TABS[0])[0] : (TABS.some((t) => t[0] === params.tab) ? params.tab : "creators");
   const tabBar = el("div", {class: "bar ex-tabs"}, ...TABS.map(([key, label]) =>
     el("a", {href: href("explore", {tab: key}), class: "ex-tab" + (key === tab ? " on" : ""), text: label})));
   const body = el("div", {class: "pad ex-body"}, el("div", {class: "muted", text: "Loading…"}));
@@ -291,7 +292,9 @@ export function render(root, params) {
       .finally(() => { if (!gone) later(loadStatus, 30000); });
   }
   loadStatus();
-  if (kind && id) (kind === "arc" ? arcPage : entityPage)(false);
+  if (kind === "franchise" && id) franchisePage(body, id, () => gone);
+  else if (tab === "franchises") franchiseList(body, () => gone);
+  else if (kind && id) (kind === "arc" ? arcPage : entityPage)(false);
   else if (tab === "firsts") firstsTab();
   else searchTab();
 

@@ -24,6 +24,9 @@ export function describeEdit(c) {
   if (c.kind === "issue") return c.label + ": " + c.old + " → " + c.new;
   if (c.kind === "franchise_new") return "new franchise: " + c.name;
   if (c.kind === "franchise") return (c.new === "added" ? "added to " : "taken out of ") + c.name;
+  if (c.field === "given_name") return "renamed to " + c.new_name;
+  if (c.field === "switched") return "switched " + (c.new ? "on" : "off");
+  if (c.field === "words") return "title words: " + (JSON.parse(c.old).join(", ") || "none") + " → " + (JSON.parse(c.new).join(", ") || "none");
   if (c.field === "status") return c.new === "Paused" ? "paused" : "resumed";
   if (c.field === "skip_annuals") return c.new ? "skipping annuals" : "wanting annuals";
   return (FIELD[c.field] || c.field) + ": " + (c.old || "none") + " → " + (c.new || "none");

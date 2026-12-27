@@ -37,3 +37,11 @@ test("describeEdit for franchises", () => {
   assert.equal(describeEdit({kind: "franchise", name: "Star Trek", old: "auto", new: "removed"}), "taken out of Star Trek");
   assert.equal(describeEdit({kind: "franchise_new", name: "Moomin"}), "new franchise: Moomin");
 });
+
+test("describeEdit for a franchise itself", () => {
+  const c = (field, old, value, more) => describeEdit({kind: "franchise_edit", name: "Star Trek", field, old, new: value, ...more});
+  assert.equal(c("given_name", null, "Trek", {new_name: "Trek"}), "renamed to Trek");
+  assert.equal(c("given_name", "Trek", null, {new_name: "Star Trek"}), "renamed to Star Trek");
+  assert.equal(c("switched", null, 0), "switched off");
+  assert.equal(c("words", "[]", '["Moomin", "Snufkin"]'), "title words: none → Moomin, Snufkin");
+});

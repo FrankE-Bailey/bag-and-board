@@ -4,7 +4,7 @@ import {href} from "../route.js";
 import {filterSeries, sortSeries, countLine, indexNote} from "../shelf.js";
 import {openAddSeries} from "../addseries.js";
 import {badge} from "../trades.js";
-import {menuGroups, keepChoice} from "../franchises.js";
+import {menuGroups, keepChoice, groupByFranchise} from "../franchises.js";
 
 const KEY = "mad.shelf";
 const SORT_NAMES = {name: "Name", year: "Year", publisher: "Publisher", total: "Issues", have: "Share had",
@@ -18,6 +18,21 @@ export function placeholder(text, cls) {
   return el("div", {class: "noimg " + (cls || ""), "aria-hidden": "true"}, el("span", {text}));
 }
 
+// a series as a card: cover, name and counts
+export function seriesCard(r) {
+  const img = el("img", {src: "/api/cover/series/" + encodeURIComponent(r.comic_id) + "?size=thumb", alt: "", loading: "lazy", decoding: "async"});
+  img.addEventListener("error", () => img.replaceWith(placeholder(initials(r.name))));
+  const badges = el("div", {class: "badges"});
+  if (badge(r.format)) badges.append(el("span", {class: "badge fmt", text: badge(r.format)}));
+  if (r.wanted) badges.append(el("span", {class: "badge wanted", text: r.wanted + " wanted"}));
+  if (r.scans) badges.append(el("span", {class: "badge scan", text: r.scans + " scans"}));
+  return el("a", {class: "card", href: href("series", {id: r.comic_id}), title: r.name + (r.publisher ? " — " + r.publisher : "")},
+    el("div", {class: "cover"}, img),
+    el("div", {class: "cap"},
+      el("div", {class: "title"}, el("span", {text: r.name}), " ", el("span", {class: "muted", text: r.year ? "(" + r.year + ")" : ""})),
+      el("div", {class: "muted small", text: countLine(r)}), badges));
+}
+
 export function render(root, params = {}) {
   if (params.add) {  // from another page's Add series: open it here, searching for that name
     history.replaceState(null, "", "#/library");
@@ -26,8 +41,8 @@ export function render(root, params = {}) {
   let saved = {};
   try { saved = JSON.parse(store.get(KEY, "{}")) || {}; } catch (e) { saved = {}; }
   const ALL = {q: "", publisher: "", franchise: "", run: "any", format: "all", wanted: false, scans: false};
-  const f = Object.assign({...ALL, sort: "name", dir: 1}, saved);
-  if (params.franchise) {  // from a series page's label: everything in that franchise
+  const f = Object.assign({...ALL, sort: "name", dir: 1, group: false}, saved);
+  if (params.franchise) {  // from a franchise's page: everything in it
     history.replaceState(null, "", "#/library");
     Object.assign(f, ALL, {franchise: params.franchise});
   }
@@ -57,29 +72,21 @@ export function render(root, params = {}) {
   const note = el("span", {class: "muted small"});
   const grid = el("div", {class: "shelf"});
   root.append(el("section", {class: "panel"},
-    el("div", {class: "bar"}, q, pub, fran, run, fmt, tick("wanted", "Has wanted"), tick("scans", "Has scans"), sort, dir, count, note,
+    el("div", {class: "bar"}, q, pub, fran, run, fmt, tick("wanted", "Has wanted"), tick("scans", "Has scans"), sort, dir, tick("group", "Group by franchise"), count, note,
       el("button", {type: "button", class: "primary right", text: "Add series", onclick: () => openAddSeries()})),
     grid));
 
-  function card(r) {
-    const img = el("img", {src: "/api/cover/series/" + encodeURIComponent(r.comic_id) + "?size=thumb", alt: "", loading: "lazy", decoding: "async"});
-    img.addEventListener("error", () => img.replaceWith(placeholder(initials(r.name))));
-    const badges = el("div", {class: "badges"});
-    if (badge(r.format)) badges.append(el("span", {class: "badge fmt", text: badge(r.format)}));
-    if (r.wanted) badges.append(el("span", {class: "badge wanted", text: r.wanted + " wanted"}));
-    if (r.scans) badges.append(el("span", {class: "badge scan", text: r.scans + " scans"}));
-    return el("a", {class: "card", href: href("series", {id: r.comic_id}), title: r.name + (r.publisher ? " — " + r.publisher : "")},
-      el("div", {class: "cover"}, img),
-      el("div", {class: "cap"},
-        el("div", {class: "title"}, el("span", {text: r.name}), " ", el("span", {class: "muted", text: r.year ? "(" + r.year + ")" : ""})),
-        el("div", {class: "muted small", text: countLine(r)}), badges));
+  function heading(g) {
+    return el("h3", {class: "shelf-head"}, g.kind ? el("a", {href: href("explore", {kind: "franchise", id: g.id}), text: g.name}) : g.name,
+      " ", el("span", {class: "muted small", text: String(g.rows.length)}));
   }
   function draw() {
     save();
     dir.textContent = f.dir > 0 ? "↑" : "↓";
     const shown = sortSeries(filterSeries(rows, f), f.sort, f.dir);
     count.textContent = shown.length === rows.length ? rows.length + " series" : shown.length + " of " + rows.length + " series";
-    grid.replaceChildren(...shown.map(card));
+    grid.replaceChildren(...(f.group ? groupByFranchise(shown, f.franchise).flatMap((g) => [heading(g), ...g.rows.map(seriesCard)])
+      : shown.map(seriesCard)));
     if (!shown.length) grid.append(rows.length ? el("div", {class: "empty", text: "No series match these filters."})
       : el("div", {class: "empty"}, "No series yet. Coming from Mylar? ",
           el("a", {href: href("settings", {group: "library"}), text: "Import your collection"}), " in one go, or add a series."));

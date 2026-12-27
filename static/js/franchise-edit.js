@@ -1,6 +1,6 @@
 // The dialog that corrects which franchises and hero families a series is in.
 import {el, api} from "./core.js";
-import {KINDS, findFranchises, sameName} from "./franchises.js";
+import {KINDS, findFranchises, goesBy} from "./franchises.js";
 
 // current: the series' franchises as the page has them; onSaved(changed) runs after a save
 export async function openFranchises({comicId, name, current, onSaved}) {
@@ -31,8 +31,9 @@ export async function openFranchises({comicId, name, current, onSaved}) {
     if (!mine.childNodes.length) mine.append(el("span", {class: "muted small", text: "Not in any franchise or hero family."}));
     const text = q.value.trim().replace(/\s+/g, " ");
     const taken = new Set(chosen.map((f) => f.id));
-    const known = all.some((f) => sameName(f.name) === sameName(text));
-    found.replaceChildren(
+    const known = text && all.find((f) => goesBy(f, text));
+    found.replaceChildren(...(known && known.hidden ? [el("span", {class: "muted small", text: known.name +
+      " is switched off. Switch it on from its page in Explore."})] : []),
       ...findFranchises(all, text, taken).map((f) => el("button", {type: "button", class: "small", text: "+ " + f.name,
         onclick: () => pick(() => { chosen.push(f); })})),
       ...(text && !known && !made ? KINDS.map(([kind, label]) => el("button", {type: "button", class: "small",

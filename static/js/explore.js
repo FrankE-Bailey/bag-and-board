@@ -2,7 +2,8 @@
 import {estimateText} from "./filing.js";
 
 export const TABS = [["creators", "Creators", "person"], ["characters", "Characters", "character"],
-                     ["teams", "Teams", "team"], ["arcs", "Arcs", "arc"], ["firsts", "First appearances", null]];
+                     ["teams", "Teams", "team"], ["arcs", "Arcs", "arc"],
+                     ["franchises", "Franchises", null], ["firsts", "First appearances", null]];
 export const ROLE_CHIPS = [["any", "Any"], ["writer", "Writer"], ["artist", "Artist"], ["penciler", "Penciler"],
                            ["inker", "Inker"], ["colorist", "Colorist"], ["letterer", "Letterer"], ["cover", "Cover"],
                            ["editor", "Editor"]];

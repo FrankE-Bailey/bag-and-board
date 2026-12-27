@@ -92,6 +92,12 @@ select{background:var(--bg);color:var(--ink);border:1px solid var(--line);border
 .card{display:flex;flex-direction:column;color:inherit;text-decoration:none;border-radius:8px;overflow:hidden;
   border:1px solid var(--line);background:var(--bg)}
 .card:hover,.card:focus-visible{border-color:var(--accent);outline:none}
+.shelf.flush{padding:12px 0}
+.shelf-head{grid-column:1/-1;margin:10px 0 0;font-size:16px}
+.shelf-head a{color:inherit}
+.fr-group h3{margin:12px 0 4px;font-size:15px}
+.fr-link{display:block;padding:3px 0}
+.fr-add{display:flex;flex-direction:column;gap:6px;margin-top:10px}
 .cover{aspect-ratio:2/3;background:var(--line);overflow:hidden}
 .cover img{width:100%;height:100%;object-fit:cover;display:block}
 .noimg{width:100%;height:100%;display:flex;align-items:center;justify-content:center;color:var(--muted);
@@ -215,7 +221,7 @@ input.pick{margin:0 6px 0 0;vertical-align:middle}
 .badge.warn{color:#d08a1a;border-color:#d08a1a;margin-left:8px}
 dialog.popover .form{display:grid;gap:10px}
 dialog.popover .field{display:grid;gap:2px}
-dialog.popover .field input{width:100%;box-sizing:border-box}
+dialog.popover .field input,dialog.popover .field textarea{width:100%;box-sizing:border-box}
 /* trades: the format badge, and the Trades strip on a series page */
 .badge.fmt{color:#2f9e8f;border-color:#2f9e8f;margin-left:6px}
 .trades-strip{border-bottom:1px solid var(--line);padding:6px 12px 10px}

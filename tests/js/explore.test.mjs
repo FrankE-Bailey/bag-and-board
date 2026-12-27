@@ -6,8 +6,8 @@ import {creditLabel, tagRows, roleText, newViewState, setOpen, TABS, ROLE_CHIPS,
   from "../../static/js/explore.js";
 
 test("tabs and chips", () => {
-  assert.deepEqual(TABS.map((t) => t[0]), ["creators", "characters", "teams", "arcs", "firsts"]);
-  assert.deepEqual(TABS.map((t) => t[2]), ["person", "character", "team", "arc", null]);
+  assert.deepEqual(TABS.map((t) => t[0]), ["creators", "characters", "teams", "arcs", "franchises", "firsts"]);
+  assert.deepEqual(TABS.map((t) => t[2]), ["person", "character", "team", "arc", null, null]);
   assert.deepEqual(ROLE_CHIPS.map((c) => c[0]),
     ["any", "writer", "artist", "penciler", "inker", "colorist", "letterer", "cover", "editor"]);
 });
