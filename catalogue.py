@@ -16,6 +16,7 @@ import bundles as bundle_ranges
 import comicvine
 import credits
 import cvdb
+import franchises
 import store
 
 log = logging.getLogger(__name__)
@@ -61,6 +62,7 @@ class CatalogueError(Exception):
 class Catalogue:
     def __init__(self, path: str):
         self.path = path
+        self.franchise_rules = None  # how series are sorted into franchises; none until sync_franchises
         self._conn().close()  # create and migrate now, so a bad path fails at start-up
 
     def _conn(self):
@@ -156,11 +158,23 @@ class Catalogue:
                     changes.append(dict(kind="series", comic_id=comic_id, field="format_source",
                                         old=cur["format_source"], new="you", label=label))
             if changes:
+                self._sort_again(c, changes)
                 _mark_edited(c)
                 if journal is not None:
                     journal(c, changes)
             return changes
         return self._write(q)
+
+    def _sort_again(self, c, changes):
+        """Sort the series whose name, year or publisher these changes touched into franchises again."""
+        ids = {ch["comic_id"] for ch in changes if ch["kind"] == "series" and ch["field"] in ("name", "year", "publisher")}
+        if ids:
+            franchises.sort_series(c, self.franchise_rules, ids)
+
+    def sync_franchises(self, rules) -> None:
+        """Take on a franchise list: every series is sorted by it now, and each one added or edited from here on."""
+        self._write(lambda c: franchises.sync(c, rules))
+        self.franchise_rules = rules
 
     def revert_edit(self, change: dict):
         """Put one change's old value back, if the value is still the one the edit wrote. Otherwise leave it and
@@ -169,7 +183,11 @@ class Catalogue:
 
     def revert_edits(self, changes: list) -> list:
         """revert_edit for many changes in one transaction (a bulk edit's undo). One result per change."""
-        return self._write(lambda c: [_revert_one(c, ch) for ch in changes])
+        def q(c):
+            out = [_revert_one(c, ch) for ch in changes]
+            self._sort_again(c, changes)
+            return out
+        return self._write(q)
 
     def add_series(self, comic_id: str, name: str, year, publisher, location, cover_url) -> None:
         """A series the app adds itself, from ComicVine. Its issues come from
@@ -180,7 +198,8 @@ class Catalogue:
             c.execute("insert into series (comic_id, name, year, publisher, location, have, total, status, cover_url, "
                       "source) values (?, ?, ?, ?, ?, 0, 0, 'Active', ?, 'app')",
                       (comic_id, name, str(year) if year else None, publisher, location, cover_url))
-        self._read(q)
+            franchises.sort_series(c, self.franchise_rules, [comic_id])
+        self._write(q)
 
     def import_series(self, series: list, issues: list):
         """Add series (and their issues) from another catalogue, Mylar's, in one transaction; a series already here
@@ -203,6 +222,7 @@ class Catalogue:
                 here[s["comic_id"]] = s["name"]
                 added.append((s["comic_id"], s["location"]))
             new = {cid for cid, _ in added}
+            franchises.sort_series(c, self.franchise_rules, new)
             rows = [i for i in issues if i[1] in new]
             c.executemany("insert or ignore into issues (issue_id, comic_id, series_name, number, int_number, status, "
                           "location, issue_date, release_date, annual, deleted, cover_url, source) "
@@ -333,6 +353,7 @@ class Catalogue:
             for t in ("issues", "assignments", "searches", "series_trades", "hidden_trades"):
                 c.executemany("delete from %s where comic_id = ?" % t, ids)
             c.executemany("update files set comic_id = null, issue_id = null, annual = null where comic_id = ?", ids)
+            franchises.forget_series(c, [i for (i,) in ids])
             c.executemany("delete from series where comic_id = ?", ids)
             c.executemany("insert into import_guesses (key, folder, fingerprint, state, json, checked_at, error) "
                           "values (?, ?, '', 'undone', null, ?, null) on conflict(key) do update set "
@@ -351,6 +372,7 @@ class Catalogue:
                 c.execute("delete from %s where comic_id = ?" % t, (comic_id,))
             c.execute("update files set comic_id = null, issue_id = null, annual = null where comic_id = ?",
                       (comic_id,))
+            franchises.forget_series(c, [comic_id])
             c.execute("delete from series where comic_id = ?", (comic_id,))
         self._write(q)
 
@@ -952,14 +974,14 @@ class Catalogue:
                         n["scans"] += kinds == {"scan"}
                 elif _recorded_have(status, loc):
                     n["have"] += 1
-            out = []
+            out, grouped = [], franchises.by_series(c)
             for cid, name, year, pub, status, skip, fmt, trades in c.execute(
                     "select comic_id, name, year, publisher, status, skip_annuals, format, trades from series "
                     "order by rowid"):
                 n = counts.get(cid, dict(total=0, have=0, digital=0, scans=0, ongoing=False))
                 out.append(dict(comic_id=cid, name=name, year=year, publisher=pub, status=status,
                                 paused=status == PAUSED, skip_annuals=bool(skip), format=fmt, trades=trades,
-                                wanted=wanted.get(cid, 0), **n))
+                                wanted=wanted.get(cid, 0), franchises=grouped.get(cid, []), **n))
             return out
         return self._read(q)
 

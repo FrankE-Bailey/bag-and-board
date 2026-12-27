@@ -65,6 +65,23 @@ class TestStore(unittest.TestCase):
         finally:
             c.close()
 
+    def test_migration_24(self):
+        import sqlite3
+        p = os.path.join(self.tmp.name, "v23.db")
+        c = sqlite3.connect(p)
+        for i, m in enumerate(store.MIGRATIONS[:23]):
+            c.executescript("begin;" + m + "pragma user_version = %d; commit;" % (i + 1))
+        c.execute("insert into series (comic_id, name) values ('1', 'Star Trek')")
+        c.commit()
+        c.close()
+        c = store.open_db(p)
+        try:
+            self.assertEqual(c.execute("select name from series").fetchall(), [("Star Trek",)])
+            names = {r[0] for r in c.execute("select name from sqlite_master where type='table'")}
+            self.assertTrue({"franchises", "franchise_series"} <= names)
+        finally:
+            c.close()
+
     def test_migration_11(self):
         import sqlite3
         p = os.path.join(self.tmp.name, "v10.db")

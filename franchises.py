@@ -73,3 +73,54 @@ def load(path: str = PATH) -> Rules:
             return Rules(json.load(f)["franchises"])
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
         raise FranchiseError("%s: %s" % (os.path.basename(path), e)) from e
+
+
+# ---------- the tables ----------
+
+def sync(c, rules: Rules) -> None:
+    """Bring the franchises in line with the list, then sort every series. One the list no longer has goes, unless a
+    series was added to it by hand; those made by hand are never touched. Only differences are written."""
+    listed = {e["id"]: (e["name"], e["kind"], int(e["on"])) for e in rules.entries}
+    here = {r[0]: r[1:] for r in c.execute("select id, name, kind, enabled from franchises where source = 'starter'")}
+    c.executemany("insert into franchises (id, name, kind, enabled, source) values (?, ?, ?, ?, 'starter') "
+                  "on conflict(id) do update set name = excluded.name, kind = excluded.kind, enabled = excluded.enabled",
+                  [(i,) + v for i, v in listed.items() if here.get(i) != v])
+    for i in here.keys() - listed.keys():
+        c.execute("delete from franchise_series where franchise_id = ? and how <> 'added'", (i,))
+        c.execute("delete from franchises where id = ? and not exists "
+                  "(select 1 from franchise_series where franchise_id = franchises.id)", (i,))
+    sort_series(c, rules, [r[0] for r in c.execute("select comic_id from series")])
+
+
+def sort_series(c, rules, comic_ids) -> None:
+    """Rewrite these series' automatic rows. Hand rows are left alone, and stop an automatic one for the same pair."""
+    if rules is None:
+        return
+    wanted_ids = set(comic_ids)
+    series = [r for r in c.execute("select comic_id, name, publisher, year from series") if r[0] in wanted_ids]
+    rows = {}
+    for cid, fid, how in c.execute("select comic_id, franchise_id, how from franchise_series"):
+        rows.setdefault(cid, {})[fid] = how
+    add, drop = [], []
+    for cid, name, publisher, year in series:
+        have, want = rows.get(cid, {}), rules.match(name, publisher, year)
+        add += [(fid, cid) for fid in want if fid not in have]
+        drop += [(fid, cid) for fid, how in have.items() if how == "auto" and fid not in want]
+    c.executemany("insert into franchise_series (franchise_id, comic_id, how) values (?, ?, 'auto')", add)
+    c.executemany("delete from franchise_series where franchise_id = ? and comic_id = ?", drop)
+
+
+def forget_series(c, comic_ids) -> None:
+    """Series taken out of the catalogue: their automatic rows go, and what was set by hand waits for their return."""
+    c.executemany("delete from franchise_series where comic_id = ? and how = 'auto'", [(i,) for i in comic_ids])
+
+
+def by_series(c) -> dict:
+    """comic_id -> the franchises it is in, each {id, name, kind}, by name."""
+    out = {}
+    for cid, i, name, kind in c.execute("select s.comic_id, f.id, f.name, f.kind from franchise_series s "
+                                        "join franchises f on f.id = s.franchise_id where s.how <> 'removed'"):
+        out.setdefault(cid, []).append(dict(id=i, name=name, kind=kind))
+    for fs in out.values():
+        fs.sort(key=lambda f: _the(norm(f["name"])))
+    return out
