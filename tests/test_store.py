@@ -82,6 +82,22 @@ class TestStore(unittest.TestCase):
         finally:
             c.close()
 
+    def test_migration_25(self):
+        import sqlite3
+        p = os.path.join(self.tmp.name, "v24.db")
+        c = sqlite3.connect(p)
+        for i, m in enumerate(store.MIGRATIONS[:24]):
+            c.executescript("begin;" + m + "pragma user_version = %d; commit;" % (i + 1))
+        c.execute("insert into franchises (id, name, kind, source) values ('own-1', 'Moomin', 'franchise', 'own')")
+        c.commit()
+        c.close()
+        c = store.open_db(p)
+        try:
+            self.assertEqual(c.execute("select name, given_name, switched, words, edits from franchises").fetchall(),
+                             [("Moomin", None, None, "[]", "{}")])
+        finally:
+            c.close()
+
     def test_migration_11(self):
         import sqlite3
         p = os.path.join(self.tmp.name, "v10.db")

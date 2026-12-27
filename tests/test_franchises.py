@@ -82,7 +82,7 @@ class TestMatcher(unittest.TestCase):
             self.assertEqual(load(p).match("The X", None, None), ["x"])
 
 
-class TestSorting(unittest.TestCase):
+class SortedCase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -113,6 +113,8 @@ class TestSorting(unittest.TestCase):
         return Rules([dict(id=i["id"], name=renamed.get(i["id"].replace("-", "_"), i["name"]), kind=i["kind"], on=i["on"],
                            words=i["words"]) for i in self.rules.entries if i["id"] not in ids])
 
+
+class TestSorting(SortedCase):
     def test_added_series_is_sorted(self):
         self.add("1", "Star Trek", "1967", "Gold Key")
         self.assertEqual(self.ids("1"), {"star-trek"})
@@ -205,6 +207,142 @@ class TestSorting(unittest.TestCase):
             self.add("1", "Star Trek/Green Lantern", "2015", "IDW Publishing")
             self.assertEqual(self.ids("1"), {"green-lantern"})
             remove("1")
+
+
+class TestChanges(SortedCase):
+    """What Frank sets on a franchise itself: its name, on or off, and title words for one he made."""
+
+    def setUp(self):
+        super().setUp()
+        self.add("1", "Star Trek", "1967", "Gold Key")
+        self.add("2", "Dracula", "1962", "Dell")
+        self.add("3", "Moomin", "2006", "Drawn & Quarterly")
+        self.add("4", "Moomin Adventures", "2020", "Drawn & Quarterly")
+
+    def change(self, fid, **fields):
+        return self.cat.change_franchise(fid, fields)
+
+    def of(self, fid):
+        return next(f for f in self.cat.franchise_list() if f["id"] == fid)
+
+    def own(self):
+        changes = self.cat.set_franchises("3", [], [], {"name": "Moomins", "kind": "franchise"})
+        return changes[0]["franchise_id"], changes
+
+    def refused(self, text, fn, *args, **kw):
+        with self.assertRaises(catalogue.CatalogueError) as e:
+            fn(*args, **kw)
+        self.assertIn(text, str(e.exception))
+
+    def test_listing(self):
+        self.assertEqual(self.of("star-trek"), dict(id="star-trek", name="Star Trek", kind="franchise", count=1, on=True,
+                                                    hidden=False, own=False, words=[], shipped_name="Star Trek"))
+        self.assertEqual((self.of("dracula")["on"], self.of("dracula")["hidden"]), (False, False))
+
+    def test_rename_survives_list_updates(self):
+        self.change("star-trek", name="Trek")
+        self.cat.sync_franchises(self.without(star_trek="Star Trek!"))
+        self.assertEqual((self.of("star-trek")["name"], self.of("star-trek")["shipped_name"]), ("Trek", "Star Trek!"))
+        row = next(r for r in self.cat.shelf("2026-12-27", True) if r["comic_id"] == "1")
+        self.assertEqual(row["franchises"][0]["name"], "Trek")
+        self.cat.sync_franchises(self.without("star-trek"))
+        self.assertEqual(self.of("star-trek")["count"], 0)
+        self.cat.sync_franchises(self.rules)
+        self.assertEqual((self.of("star-trek")["name"], self.ids("1")), ("Trek", {"star-trek"}))
+
+    def test_rename_back_is_no_rename(self):
+        self.change("star-trek", name="Trek")
+        self.change("star-trek", name="Star Trek")
+        self.assertEqual(self.sql("select given_name from franchises where id = 'star-trek'"), [(None,)])
+        self.assertEqual(self.change("star-trek", name="Star Trek"), [])
+
+    def test_taken_names(self):
+        self.refused("already", self.change, "star-trek", name="star wars")
+        self.change("star-trek", name="Trek")
+        self.refused("already", self.change, "star-wars", name="Star Trek")
+        self.change("star-trek", name="TREK")
+
+    def test_making_one_by_a_renamed_ones_shipped_name_finds_it(self):
+        self.change("star-trek", name="Trek")
+        changes = self.cat.set_franchises("3", [], [], {"name": "Star Trek", "kind": "franchise"})
+        self.assertEqual([ch["franchise_id"] for ch in changes], ["star-trek"])
+
+    def test_switch_off_and_on(self):
+        self.hand("3", "star-trek", "added")
+        self.change("star-trek", on=False)
+        self.assertEqual((self.ids("1"), self.ids("3")), (set(), set()))
+        self.assertTrue(self.of("star-trek")["hidden"])
+        self.add("5", "Star Trek: Year Five", "2019", "IDW Publishing")
+        self.cat.sync_franchises(self.rules)
+        self.assertEqual(self.ids("5"), set())
+        self.refused("switched off", self.cat.set_franchises, "4", ["star-trek"], [], None)
+        self.refused("switched off", self.cat.set_franchises, "4", [], [], {"name": "Star Trek", "kind": "hero"})
+        self.change("star-trek", on=True)
+        self.assertEqual([self.ids(i) for i in "135"], [{"star-trek"}] * 3)
+
+    def test_switch_a_classic_on(self):
+        self.change("dracula", on=True)
+        self.assertEqual(self.ids("2"), {"dracula"})
+        self.cat.sync_franchises(self.rules)
+        self.assertEqual(self.ids("2"), {"dracula"})
+
+    def test_title_words(self):
+        fid, _ = self.own()
+        changes = self.change(fid, words=["Moomin"])
+        self.assertEqual(self.of(fid)["words"], ["Moomin"])
+        self.add("5", "The Moomin Winter", "2024", "Drawn & Quarterly")
+        self.cat.sync_franchises(self.rules)
+        self.assertEqual([self.ids(i) for i in "345"], [{fid}] * 3)
+        self.assertEqual(self.cat.revert_edits(changes), [None])
+        self.assertEqual([self.ids(i) for i in "345"], [{fid}, set(), set()])
+
+    def test_title_words_refused(self):
+        self.refused("made yourself", self.change, "star-trek", words=["x"])
+        fid, _ = self.own()
+        self.refused("letters or numbers", self.change, fid, words=["Moomin", "!!"])
+        self.refused("no franchise", self.change, "nope", on=False)
+
+    def test_undo(self):
+        for fields in ({"name": "Trek"}, {"on": False}):
+            with self.subTest(fields=fields):
+                before = self.of("star-trek")
+                changes = self.change("star-trek", **fields)
+                self.assertNotEqual(self.of("star-trek"), before)
+                self.assertEqual(self.cat.revert_edits(changes), [None])
+                self.assertEqual((self.of("star-trek"), self.ids("1")), (before, {"star-trek"}))
+
+    def test_undo_leaves_a_later_identical_choice(self):
+        first = self.change("star-trek", on=False)
+        self.change("star-trek", on=True)
+        self.change("star-trek", on=False)
+        self.assertIn("changed since", self.cat.revert_edits(first)[0])
+        self.assertTrue(self.of("star-trek")["hidden"])
+
+    def test_undo_of_one_setting_leaves_the_other(self):
+        named = self.change("star-trek", name="Trek")
+        self.change("star-trek", on=False)
+        self.assertEqual(self.cat.revert_edits(named), [None])
+        self.assertEqual((self.of("star-trek")["name"], self.of("star-trek")["hidden"]), ("Star Trek", True))
+
+    def test_undo_of_a_rename_whose_old_name_is_taken(self):
+        fid, _ = self.own()
+        self.change(fid, name="Moomin Valley")
+        back = self.change(fid, name="Snorks")
+        other = self.cat.set_franchises("4", [], [], {"name": "Moomin Valley", "kind": "franchise"})
+        self.assertIn("another", self.cat.revert_edits(back)[0])
+        self.assertEqual(self.of(other[0]["franchise_id"])["name"], "Moomin Valley")
+
+    def test_undo_of_the_making_keeps_one_edited_since(self):
+        fid, made = self.own()
+        self.change(fid, name="Moomin Valley")
+        self.assertIn("kept", self.cat.revert_edits(made[::-1])[-1])
+        self.assertEqual(self.of(fid)["count"], 0)
+
+    def test_undo_when_the_franchise_is_gone(self):
+        changes = self.change("star-trek", on=False)
+        self.sql("delete from franchises where id = 'star-trek'")
+        self.cat.sync_franchises(self.without("star-trek"))
+        self.assertIn("gone", self.cat.revert_edits(changes)[0])
 
 
 if __name__ == "__main__":

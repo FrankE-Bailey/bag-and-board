@@ -240,7 +240,8 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
         if method == "GET" and path == "/api/shelf":
             rows = cat_call("shelf", today(), cfg.annuals_on)
             return {"series": rows, "publishers": sorted({r["publisher"] for r in rows if r["publisher"]}, key=str.lower),
-                    "franchises": [f for f in cat_call("franchise_list") if f["count"]],
+                    "franchises": [{k: f[k] for k in ("id", "name", "kind", "count")} for f in cat_call("franchise_list")
+                                   if f["count"] and not f["hidden"]],
                     "index": library.status()["state"] if library is not None else None, "library": index_state()}
         m = re.fullmatch(r"/api/series/([^/]+)/gallery", path)
         if method == "GET" and m:
@@ -593,6 +594,16 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                 raise ApiError(404, "No such series")
             except remover_mod.RemoveRefused as e:
                 raise ApiError(409, str(e))
+            except CatalogueError as e:
+                raise ApiError(503, "Catalogue unreadable: %s" % e)
+        m = re.fullmatch(r"/api/franchises/([^/]+)", path)
+        if method == "POST" and m:
+            if editor is None:
+                raise ApiError(503, "Editing isn't set up")
+            try:
+                return editor.edit_franchise(m.group(1), body)
+            except EditError as e:
+                raise ApiError(e.status, str(e))
             except CatalogueError as e:
                 raise ApiError(503, "Catalogue unreadable: %s" % e)
         m = re.fullmatch(r"/api/series/([^/]+)/(issues/status|edit|franchises)", path)

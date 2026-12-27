@@ -309,3 +309,40 @@ class TestFranchises(EditorCase):
             self.edit("nope", add=["batman"])
         self.assertEqual(e.exception.status, 404)
         self.assertEqual((self.ids("A"), self.journal.batches()), ({"star-trek"}, []))
+
+    def last_title(self):
+        return self.journal.batches()[0]["title"]
+
+    def test_edit_a_franchise(self):
+        r = self.ed.edit_franchise("star-trek", {"name": "  Trek "})
+        self.assertEqual((r["changed"], self.last_title()), (1, "Renamed Star Trek to Trek"))
+        self.ed.edit_franchise("star-trek", {"name": "Star Trek"})
+        self.assertEqual(self.last_title(), "Renamed Trek to Star Trek")
+        r = self.ed.edit_franchise("star-trek", {"on": False})
+        self.assertEqual(self.last_title(), "Switched off Star Trek")
+        self.assertEqual(self.ids("A"), set())
+        self.assertEqual(self.journal.undo(r["batch"]), [])
+        self.assertEqual(self.ids("A"), {"star-trek"})
+        self.assertEqual(self.ed.edit_franchise("star-trek", {"on": True}), {"changed": 0, "batch": None})
+
+    def test_edit_several_things_at_once(self):
+        self.edit(create={"name": "Moomin", "kind": "franchise"})
+        own = self.sql("select id from franchises where source = 'own'")[0][0]
+        r = self.ed.edit_franchise(own, {"name": "Moomins", "on": False, "words": [" Moomin ", "Moomin", "Snufkin"]})
+        self.assertEqual((r["changed"], self.last_title()),
+                         (3, "Renamed Moomin to Moomins; Switched off Moomins; Changed the title words of Moomins"))
+        self.assertEqual(self.sql("select words from franchises where id = ?", own), [('["Moomin", "Snufkin"]',)])
+        self.assertEqual(self.journal.undo(r["batch"]), [])
+        self.assertEqual(self.sql("select given_name, switched, words, edits from franchises where id = ?", own),
+                         [(None, None, "[]", "{}")])
+
+    def test_edit_a_franchise_errors(self):
+        for body in (None, {}, [], {"kind": "hero"}, {"name": 3}, {"name": " "}, {"name": "x" * 61}, {"on": 1}, {"on": None},
+                     {"words": "x"}, {"words": [3]}, {"words": [""]}, {"words": ["x" * 61]},
+                     {"words": ["w%d" % n for n in range(21)]}, {"words": ["x"]}, {"name": "Star Wars"}):
+            with self.subTest(body=body), self.assertRaises(EditError) as e:
+                self.ed.edit_franchise("star-trek", body)
+            self.assertEqual(e.exception.status, 400)
+        with self.assertRaises(EditError) as e:
+            self.ed.edit_franchise("nope", {"on": False})
+        self.assertEqual(e.exception.status, 404)

@@ -213,6 +213,15 @@ MIGRATIONS = [
                                    primary key (franchise_id, comic_id));
     create index franchise_series_by_series on franchise_series(comic_id);
     """,
+    # 25: what is set by hand on a franchise itself, kept apart from the shipped list's columns: its name, switched on
+    # (1) or off (0), and for an own one the title words (a JSON list) that bring series in. edits (JSON, column to
+    # mark) says which edit set each, for undo.
+    """
+    alter table franchises add column given_name text;
+    alter table franchises add column switched integer;
+    alter table franchises add column words text not null default '[]';
+    alter table franchises add column edits text not null default '{}';
+    """,
 ]
 
 

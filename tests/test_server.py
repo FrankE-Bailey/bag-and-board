@@ -643,6 +643,20 @@ class TestServer(unittest.TestCase):
         self.assertEqual(self.call("/api/journal/%s/undo" % r["batch"], {}), (200, {"problems": []}))
         self.assertEqual(mine(), [trek])
 
+    def test_edit_a_franchise(self):
+        self.start(editing=True)
+        self.cat.sync_franchises(franchises.load())
+        self.cat.set_series_fields("A", {"name": "Star Trek"})
+        st, r = self.call("/api/franchises/star-trek", {"on": False})
+        self.assertEqual((st, r["changed"]), (200, 1))
+        self.assertEqual(self.call("/api/shelf")[1]["franchises"], [])
+        trek = lambda: next(f for f in self.call("/api/franchises")[1]["franchises"] if f["id"] == "star-trek")
+        self.assertTrue(trek()["hidden"])
+        self.assertEqual(self.call("/api/journal/%s/undo" % r["batch"], {})[0], 200)
+        self.assertFalse(trek()["hidden"])
+        self.assertEqual(self.call("/api/franchises/nope", {"on": False})[0], 404)
+        self.assertEqual(self.call("/api/franchises/star-trek", {"on": "no"})[0], 400)
+
     def test_franchise_post_errors(self):
         self.start(editing=True)
         self.assertEqual(self.call("/api/series/A/franchises", {"add": ["nope"]})[0], 400)

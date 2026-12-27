@@ -25,6 +25,14 @@ class EditError(Exception):
         self.status = status
 
 
+def _short(v, what: str) -> str:
+    """Typed text with its spaces tidied; it must be 1 to 60 characters."""
+    text = " ".join(v.split()) if isinstance(v, str) else ""
+    if not 1 <= len(text) <= 60:
+        raise EditError(400, "%s must be 1 to 60 characters" % what)
+    return text
+
+
 class Editor:
     def __init__(self, cat, journal, roots, wake=lambda: None):
         self.cat, self.journal, self.roots, self.wake = cat, journal, roots, wake
@@ -89,10 +97,7 @@ class Editor:
 
     @staticmethod
     def _new_franchise(v) -> dict:
-        name = v.get("name") if isinstance(v, dict) else None
-        name = " ".join(name.split()) if isinstance(name, str) else ""
-        if not 1 <= len(name) <= 60:
-            raise EditError(400, "The name must be 1 to 60 characters")
+        name = _short(v.get("name") if isinstance(v, dict) else None, "The name")
         if v.get("kind") not in KINDS:
             raise EditError(400, "It must be a franchise or a hero family")
         return {"name": name, "kind": v["kind"]}
@@ -102,6 +107,43 @@ class Editor:
         parts = ["%s %s" % (how, ", ".join(names)) for how in ("added", "removed")
                  if (names := [ch["name"] for ch in changes if ch.get("new") == how])]
         return "Edited franchises of %s: %s" % (label, ", ".join(parts))
+
+    def edit_franchise(self, franchise_id: str, body: dict) -> dict:
+        """Edit a franchise itself. body: {name, on, words: [title word or phrase]}, each optional."""
+        if not isinstance(body, dict) or not body or set(body) - {"name", "on", "words"}:
+            raise EditError(400, "Expected {name, on, words}")
+        fields = dict(body)
+        if "name" in body:
+            fields["name"] = _short(body["name"], "The name")
+        if "on" in body and not isinstance(body["on"], bool):
+            raise EditError(400, "on must be true or false")
+        if "words" in body:
+            if not isinstance(body["words"], list) or len(body["words"]) > 20:
+                raise EditError(400, "Title words must be a list of up to 20")
+            fields["words"] = list(dict.fromkeys(_short(w, "A title word") for w in body["words"]))
+        with self.lock:
+            if all(f["id"] != franchise_id for f in self.cat.franchise_list()):
+                raise EditError(404, "No such franchise")
+            batch = []
+            try:
+                changes = self.cat.change_franchise(franchise_id, fields, journal=self._journal(
+                    batch, self._franchise_edit_title))
+            except CatalogueError as e:
+                raise EditError(400, str(e)) from e
+            return {"changed": len(changes), "batch": batch[0] if batch else None}
+
+    @staticmethod
+    def _franchise_edit_title(changes):
+        name, parts = changes[0]["name"], []
+        for ch in changes:
+            if ch["field"] == "given_name":
+                parts.append("Renamed %s to %s" % (name, ch["new_name"]))
+                name = ch["new_name"]
+            elif ch["field"] == "switched":
+                parts.append("Switched %s %s" % ("on" if ch["new"] else "off", name))
+            else:
+                parts.append("Changed the title words of %s" % name)
+        return "; ".join(parts)
 
     def revert(self, changes: list) -> list:
         """Journal.undo's revert: puts a batch's changes back in one transaction, and re-matches the library after

@@ -167,7 +167,10 @@ class Catalogue:
         return self._write(q)
 
     def _sort_again(self, c, changes):
-        """Sort the series whose name, year, publisher or franchises these changes touched again."""
+        """Sort the series whose name, year, publisher or franchises these changes touched again: all of them, when a
+        franchise itself was edited."""
+        if any(ch["kind"] == "franchise_edit" for ch in changes):
+            return franchises.sort_series(c, self.franchise_rules, [r[0] for r in c.execute("select comic_id from series")])
         ids = {ch["comic_id"] for ch in changes if ch["kind"] == "franchise" or
                ch["kind"] == "series" and ch["field"] in ("name", "year", "publisher")}
         if ids:
@@ -201,6 +204,22 @@ class Catalogue:
             except franchises.FranchiseError as e:
                 raise CatalogueError(str(e)) from e
             if changes:
+                _mark_edited(c)
+                if journal is not None:
+                    journal(c, changes)
+            return changes
+        return self._write(q)
+
+    def change_franchise(self, franchise_id: str, fields: dict, journal=None) -> list:
+        """Rename a franchise, switch it on or off, or set its title words (franchises.change), and sort every series
+        by the result. Returns one change per field that really changed."""
+        def q(c):
+            try:
+                changes = franchises.change(c, franchise_id, fields)
+            except franchises.FranchiseError as e:
+                raise CatalogueError(str(e)) from e
+            if changes:
+                self._sort_again(c, changes)
                 _mark_edited(c)
                 if journal is not None:
                     journal(c, changes)
@@ -1211,7 +1230,7 @@ def _set_series_field(c, comic_id, field, old, new):
 
 
 def _revert_one(c, change):
-    if change["kind"] in ("franchise", "franchise_new"):
+    if change["kind"] in ("franchise", "franchise_new", "franchise_edit"):
         return franchises.revert(c, change)
     if change["kind"] == "issue":
         key = (change["comic_id"], change["issue_id"], change["annual"])
