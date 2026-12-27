@@ -21,6 +21,15 @@ _YEAR_AT_END = re.compile(r"\s*\((\d{4})\)\s*$")
 _VOLUME_FOLDER = re.compile(r"^v\d{4}$", re.I)
 
 
+def folders(saved, roots, extra=()) -> list:
+    """Where to look: the folders saved in Settings, else the library's own and `extra`, each once."""
+    out = []
+    for d in saved or [*roots, *extra]:
+        if all(os.path.normcase(d) != os.path.normcase(x) for x in out):
+            out.append(d)
+    return out
+
+
 def _year(value):
     try:
         return int(str(value)[:4])

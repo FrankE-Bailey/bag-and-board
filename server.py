@@ -443,14 +443,7 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
         return route_sources(method, path, body)
 
     def variant_sources():
-        saved = cat_call("settings_get", "variant_sources", None)
-        if saved:
-            return list(saved)
-        out = []
-        for d in roots() + list(VARIANT_SOURCES_DEFAULT):
-            if all(os.path.normcase(d) != os.path.normcase(x) for x in out):
-                out.append(d)
-        return out
+        return variant_collect.folders(cat_call("settings_get", "variant_sources", None), roots(), VARIANT_SOURCES_DEFAULT)
 
     def roots():
         return list(library.roots_now()) if library is not None else list(getattr(cfg, "library_roots", ()))
@@ -1658,8 +1651,8 @@ def main():
     finder.start()
 
     def variants_waiting():
-        folders = cat.settings_get("variant_sources", None) or list(dict.fromkeys(lib.roots_now() + list(VARIANT_SOURCES_DEFAULT)))
-        return variant_collect.find(folders, cat, lib)
+        return variant_collect.find(variant_collect.folders(cat.settings_get("variant_sources", None), lib.roots_now(),
+                                                            VARIANT_SOURCES_DEFAULT), cat, lib)
     vcount = variant_collect.Count(cat, variants_waiting)
     vcount.start()
     names = gcd.CoverNames(cfg.app_db, cat, activity.FEED)

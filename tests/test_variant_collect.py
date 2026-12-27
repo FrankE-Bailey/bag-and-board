@@ -299,5 +299,13 @@ class TestCount(unittest.TestCase):
         self.assertEqual((c.get()["count"], len(walks)), (3, 2))
 
 
+class TestFolders(unittest.TestCase):
+    def test_saved_else_the_librarys_own(self):
+        f = variant_collect.folders
+        self.assertEqual(f(None, ("X:/a", "X:/b"), ("X:/b", "X:/c")), ["X:/a", "X:/b", "X:/c"])  # roots come as a tuple
+        self.assertEqual(f([], ["X:/a"]), ["X:/a"])
+        self.assertEqual(f(["X:/mine"], ("X:/a",), ("X:/c",)), ["X:/mine"])
+
+
 if __name__ == "__main__":
     unittest.main()
