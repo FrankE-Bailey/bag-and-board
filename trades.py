@@ -110,6 +110,28 @@ class AddError(Exception):
         self.status = status
 
 
+def new_folder(cat, root: str, vol: dict, volume_id: str, fmt: str) -> str:
+    """The folder for a series about to be added, by the naming rules, that no other series has: a folder belongs to
+    one series, so sharing it would take the other's files. A collection beside its miniseries (same name, publisher
+    and year) gets "<name> TPB" (or HC), anything else "<name> (<ComicVine number>)"."""
+    import naming
+    from library_index import _key
+    name = vol.get("name") or volume_id
+    used = {_key(r[2]): (r[3] if len(r) > 3 else None) for r in cat.index_inputs()[0] if r[2]}
+
+    def folder(n):
+        return naming.series_folder(root, vol.get("publisher"), n, vol.get("start_year"))
+    first = folder(name)
+    if _key(first) not in used:
+        return first
+    label = {"hc": "HC", "trade": "TPB", "gn": "TPB"}.get(fmt)
+    if fmt == "oneshot" and used[_key(first)] == "issues":  # one book of a miniseries' name collects it
+        label = "TPB"
+    if label and _key(folder("%s %s" % (name, label))) not in used:
+        return folder("%s %s" % (name, label))
+    return folder("%s (%s)" % (name, volume_id))
+
+
 def add_from_cv(cv, cat, roots, volume_id: str, fmt=None, feed=None, priority: str = "user", folder=None,
                 issue_status=None) -> str:
     """Add a ComicVine volume as a series with its issues, its folder made from the naming rules under the first
@@ -117,7 +139,6 @@ def add_from_cv(cv, cat, roots, volume_id: str, fmt=None, feed=None, priority: s
     (source you). issue_status ("Wanted" or "Skipped") is the new issues' status: an import adds them Skipped.
     The message."""
     import comicvine
-    import naming
     from catalogue import CatalogueError
     if not comicvine.ready(cv):
         raise AddError(503, "Adding a series needs a ComicVine key (Settings → Library)")
@@ -134,14 +155,14 @@ def add_from_cv(cv, cat, roots, volume_id: str, fmt=None, feed=None, priority: s
     except comicvine.ComicVineError as e:
         raise AddError(502, str(e))
     name = vol.get("name") or volume_id
-    folder = folder or naming.series_folder(rts[0], vol.get("publisher"), name, vol.get("start_year"))
+    guess = guess_format(name, vol.get("deck"), vol.get("issues") or len(issues))
+    chosen = fmt or guess
+    folder = folder or new_folder(cat, rts[0], vol, volume_id, chosen)
     try:
         cat.add_series(volume_id, name, vol.get("start_year"), vol.get("publisher"), folder, vol.get("cover_url"))
     except CatalogueError as e:
         raise AddError(409, str(e))
     n = cat.add_cv_issues(volume_id, issues, time.time(), status=issue_status)
-    guess = guess_format(name, vol.get("deck"), vol.get("issues") or len(issues))
-    chosen = fmt or guess
     cat.set_series_format(volume_id, chosen, "you" if chosen != guess else "cv")
     label = {"trade": "trade", "gn": "graphic novel", "hc": "hardcover", "oneshot": "one-shot"}.get(chosen)
     msg = "Added %s (%s)%s with %d issue%s; new files go in %s" % (

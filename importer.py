@@ -16,7 +16,6 @@ import time
 
 import comicvine
 import matcher
-import naming
 import trades
 from catalogue import CatalogueError
 from journal import _same_bytes
@@ -576,8 +575,8 @@ class Importer:
                 raise ImportError_(503, str(e))
             except comicvine.ComicVineError as e:
                 raise ImportError_(502, str(e))
-            target = naming.series_folder(roots[0], vol.get("publisher"), vol.get("name") or volume_id,
-                                          vol.get("start_year"))
+            target = trades.new_folder(self.cat, roots[0], vol, volume_id, fmt or trades.guess_format(
+                vol.get("name") or volume_id, vol.get("deck"), vol.get("issues")))
             try:
                 self.folders._refuse_used(target)
             except ApplyError as e:

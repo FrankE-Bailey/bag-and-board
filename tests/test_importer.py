@@ -367,6 +367,15 @@ class TestImportFrom(ImporterCase):
         self.assertEqual(done["recycled"], 2)
         self.assertEqual(sorted(self.recycled), sorted([self.a, self.b]))
 
+    def test_copy_in_beside_a_series_of_the_same_name(self):
+        taken = os.path.join(self.lib, "Epic", "Groo", "V1985")
+        self.cat.add_series("77", "Groo", "1985", "Epic", taken, None)
+        self.imp.scan(self.outside)
+        self.run_queue()
+        out = self.imp.copy_in(self.src_folder, "2", "trade", False)
+        self.assertEqual(out["target"], os.path.join(self.lib, "Epic", "Groo TPB", "V1985"))
+        self.assertEqual({r[0]: r[2] for r in self.cat.index_inputs()[0]}["77"], taken)
+
     def test_scan_refuses_a_folder_holding_the_library(self):
         with self.assertRaises(importer.ImportError_) as e:
             self.imp.scan(self.tmp.name)  # the library is inside it
