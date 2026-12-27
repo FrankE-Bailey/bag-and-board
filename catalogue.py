@@ -825,6 +825,19 @@ class Catalogue:
     def drop_forget(self, keys):
         self._write(lambda c: c.executemany("delete from drop_files where key = ?", [(k,) for k in keys]))
 
+    def extra_covers_done(self) -> set:
+        """Keys of the comics whose extra covers were seen to, and not undone since."""
+        return self._read(lambda c: {k for (k,) in c.execute(
+            "select e.key from extra_covers e left join journal_batches b on b.id = e.batch "
+            "where e.batch is null or b.undone_at is null")})
+
+    def extra_covers_mark(self, key: str, batch):
+        self._write(lambda c: c.execute("insert or replace into extra_covers (key, batch, at) values (?, ?, ?)",
+                                        (key, batch, time.time())))
+
+    def extra_covers_unmark(self, key: str):
+        self._write(lambda c: c.execute("delete from extra_covers where key = ?", (key,)))
+
     def replace_files(self, rows: list, finished_at: float):
         """The whole index, swapped in at once: readers see the old one or the new one, never half."""
         def q(c):

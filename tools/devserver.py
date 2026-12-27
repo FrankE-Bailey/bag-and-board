@@ -293,6 +293,7 @@ def main():
         journal.unimport, journal.check_undo = imp.unimport, imp.check_undo
     imp.after_pass()
     imp.start()
+    from extracovers import ExtraCovers
     from remover import SeriesRemover
     import drop as drop_mod
     from filing import Outcome
@@ -306,6 +307,9 @@ def main():
 
         def set_aside(self, paths, folder):
             return [], ["dev server: run with --filing to set files aside"]
+
+        def save_covers(self, *a):
+            raise ValueError("dev server: run with --filing to save covers")
     box = drop_mod.DropFolder(cat, filer or NoFiling(), lambda: cat.settings_get("drop_folder", "") or None,
                               activity.FEED)
     box.start()
@@ -320,7 +324,8 @@ def main():
                              # Import from Mylar writes only the copy (keys and sources land in the copy's settings)
                              mylar=MylarImport(cat, journal, sources=srcs, library=lib, cv=None, feed=activity.FEED)
                              if journal is not None else None,
-                             lists=lists, books=books, auto=auto)
+                             lists=lists, books=books, auto=auto,
+                             extra=ExtraCovers(cat, lib, filer or NoFiling(), books.reader, journal))
     print("dev server on http://127.0.0.1:%d (catalogue copy %s)" % (port, copy), flush=True)
     srv.serve_forever()
 

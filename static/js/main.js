@@ -10,6 +10,7 @@ const VIEWS = {
   library: () => import("./views/library.js"),
   series: () => import("./views/series.js"),
   "variants-of": () => import("./views/variants.js"),
+  "extra-covers": () => import("./views/extracovers.js"),
   wanted: finder, all: finder, upgrade: finder, "find-variants": finder,
   "dead-ends": work, unmatched: work, duplicates: work, variants: work, rename: work, history: work,
   settings: () => import("./views/settings.js"),
@@ -33,7 +34,7 @@ async function show() {
   const {view, params} = parse(location.hash);
   const mine = ++seq;
   if (cleanup) { try { cleanup(); } catch (e) { console.error(e); } cleanup = null; }
-  const active = view === "all" || view === "find-variants" ? "wanted" : view === "series" || view === "variants-of" ? "library" : view;
+  const active = view === "all" || view === "find-variants" ? "wanted" : view === "series" || view === "variants-of" ? "library" : view === "extra-covers" ? "variants" : view;
   document.querySelectorAll("#nav a").forEach(a => a.classList.toggle("on", a.dataset.view === active));
   const root = $("#view");
   root.replaceChildren(el("div", {class: "empty", text: "Loading…"}));

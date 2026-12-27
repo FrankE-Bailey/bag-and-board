@@ -365,3 +365,12 @@ a.dash-tile:hover{border-color:var(--accent)} .dash-tile strong{font-size:20px;f
 .series-about .about-text.clamped{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 .series-about .about-text.clamped p{display:inline}
 .series-about .about-text.clamped p+p::before{content:" "}
+.xc-card{margin-bottom:1em}
+.xc-strip{display:flex;gap:10px;overflow-x:auto;padding:8px 0;min-height:60px}
+.xc-page{flex:0 0 150px;display:flex;flex-direction:column;gap:4px;opacity:.6}
+.xc-page.on,.xc-page:first-child{opacity:1}
+.xc-page label{display:flex;flex-direction:column;gap:4px;cursor:pointer}
+.xc-page img{width:150px;height:230px;object-fit:contain;background:#0006;border:2px solid transparent;border-radius:4px}
+.xc-page.on img{border-color:var(--accent)}
+.xc-page input[type=text]{width:100%;box-sizing:border-box}
+.xc-foot{display:flex;gap:10px;align-items:center;flex-wrap:wrap}

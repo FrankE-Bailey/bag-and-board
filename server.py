@@ -117,7 +117,7 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                 catalogue=None, refresh=None, covers=None, cv=None, open_file=None, sources=None,
                 filer=None, journal=None, editor=None, backup=None, details=None, explore=None, vpass=None,
                 releases=None, importer=None, remover=None, allowed_hosts=None, mylar=None, notifier=None,
-                lists=None, books=None, drop=None, auto=None):
+                lists=None, books=None, drop=None, auto=None, extra=None):
     feed = feed or activity.FEED
     run_id = secrets.token_hex(4)  # changes on every start, so an open page can tell the finder restarted
     health_cache = {"t": 0.0, "v": None}
@@ -1053,6 +1053,39 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
             raise ApiError(e.status, str(e))
         return None
 
+    def route_extra(method, path, q, body):
+        """Extra covers: the comics that say they hold more than one, their pages, and saving the ticked ones."""
+        if not path.startswith("/api/extra-covers"):
+            return None
+        if extra is None:
+            raise ApiError(503, "Extra covers aren't set up")
+        from reader import ReadError
+        b = body if isinstance(body, dict) else {}
+        try:
+            if method == "GET" and path == "/api/extra-covers":
+                return {"files": extra.files(reviewed=q.get("reviewed") == "1")}
+            if method == "GET" and path == "/api/extra-covers/pages":
+                return extra.pages(q.get("key"))
+            if method == "GET" and path == "/api/extra-covers/page":
+                if not re.fullmatch(r"\d{1,5}", q.get("n") or ""):
+                    raise ApiError(400, "n must be a page number")
+                data, ctype = extra.page(q.get("key"), int(q["n"]))
+                return BytesOut(data, ctype, "private, max-age=86400")
+            if method == "POST" and path == "/api/extra-covers/save":
+                return extra.save(b.get("key"), b.get("picks"))
+            if method == "POST" and path == "/api/extra-covers/reviewed":
+                if not isinstance(b.get("reviewed"), bool):
+                    raise ApiError(400, "Expected {key, reviewed: true or false}")
+                extra.dismiss(b.get("key"), b["reviewed"])
+                return {"ok": True}
+        except ReadError as e:
+            raise ApiError(e.status, str(e))
+        except ValueError as e:
+            raise ApiError(400, str(e))
+        except CatalogueError as e:
+            raise ApiError(503, "Catalogue unreadable: %s" % e)
+        return None
+
     def route_drop(method, path, body):
         """The drop folder: what's waiting in it, a look now, and matching, retrying or setting aside a file."""
         if not path.startswith("/api/drop"):
@@ -1087,6 +1120,9 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
 
     def route(method, path, q, body):
         out = route_drop(method, path, body)
+        if out is not None:
+            return out
+        out = route_extra(method, path, q, body)
         if out is not None:
             return out
         out = route_books(method, path, q, body)
@@ -1335,7 +1371,7 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                 # logging them would rotate real history out of the log
                 if not (method == "GET" and (path in ("/api/activity", "/api/queue", "/api/health", "/api/explore/status")
                                              or path.startswith(("/api/jobs/", "/api/cover/", "/api/cv-image",
-                                                                 "/api/read/page", "/opds/page")))):
+                                                                 "/api/read/page", "/opds/page", "/api/extra-covers/page")))):
                     log.info("%s %s 200", method, path)
             except ConnectionError:  # the browser went away (a cancelled download, a page left): nothing to answer
                 self.close_connection = True
@@ -1492,6 +1528,8 @@ def main():
     import drop as drop_mod
     box = drop_mod.DropFolder(cat, filer, lambda: cat.settings_get("drop_folder", "") or None, activity.FEED)
     box.start()
+    from extracovers import ExtraCovers
+    extra = ExtraCovers(cat, lib, filer, books.reader, journal)
     import releases as releases_mod
     rel = releases_mod.Releases(cat, cv, activity.FEED, cfg.annuals_on)
     rel.start()
@@ -1531,7 +1569,7 @@ def main():
                       details=details, explore=exp, vpass=vpass, releases=rel, importer=imp,
                       remover=SeriesRemover(cat, lib, journal, lib.roots_now, downloading, activity.FEED),
                       mylar=MylarImport(cat, journal, sources=srcs, library=lib, cv=cv, feed=activity.FEED),
-                      notifier=notifier, lists=lists, books=books, drop=box, auto=auto,
+                      notifier=notifier, lists=lists, books=books, drop=box, auto=auto, extra=extra,
                       **({"host": "0.0.0.0", "allowed_hosts": network_names()} if cfg.listen_network else {}))
     log.info("Serving on http://localhost:%d", cfg.port)
     if cfg.listen_network:

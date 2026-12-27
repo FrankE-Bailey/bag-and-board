@@ -1,0 +1,102 @@
+// Extra covers: comics whose name says they hold more than one cover. Tick the pages that are covers, name them if you
+// like, and they're saved as variant covers; the comic itself is never changed.
+import {el, api, notice} from "../core.js";
+import {href} from "../route.js";
+import {coversLine, picks, savedLine} from "../extra-covers.js";
+
+const MORE = 6;
+
+export function render(root) {
+  let gone = false;
+  const note = el("span", {class: "muted small", text: "· tick the pages that are covers: each is copied into the series' Variants folder. The comic isn't changed."});
+  const all = el("input", {type: "checkbox", onchange: load});
+  const body = el("div", {class: "work"});
+  root.append(el("section", {class: "panel"}, el("div", {class: "bar"}, el("strong", {text: "Extra covers"}), note,
+    el("label", {class: "small"}, all, " Show the ones already reviewed")), body));
+  // a comic's pages are read when it comes into view: some take a few seconds to unpack
+  const seen = new IntersectionObserver((es) => es.forEach((e) => {
+    if (e.isIntersecting) { seen.unobserve(e.target); e.target.dispatchEvent(new Event("seen")); }
+  }), {rootMargin: "300px"});
+  load();
+  return () => { gone = true; seen.disconnect(); };
+
+  async function load() {
+    body.replaceChildren(el("div", {class: "empty", text: "Loading…"}));
+    let files;
+    try { files = (await api("/api/extra-covers" + (all.checked ? "?reviewed=1" : ""))).files; }
+    catch (e) { return body.replaceChildren(el("div", {class: "empty", text: e.message})); }
+    if (gone) return;
+    if (!files.length) return body.replaceChildren(el("div", {class: "empty", text: "No comics with extra covers to review."}));
+    const left = el("div", {class: "muted small pad"});
+    let n = files.filter((f) => !f.reviewed).length;
+    const tally = () => { left.textContent = n + " comic" + (n === 1 ? "" : "s") + " to review"; };
+    tally();
+    body.replaceChildren(left, ...files.map((f) => card(f, () => { n--; tally(); })));
+  }
+
+  function card(f, onDone) {
+    const ticks = new Map();
+    const strip = el("div", {class: "xc-strip"}, el("span", {class: "muted small", text: "Reading the pages…"}));
+    const said = el("span", {class: "small"});
+    const acts = el("div", {class: "acts-inline small"});
+    const box = el("div", {class: "fcard xc-card"},
+      el("div", {class: "bar"}, el("a", {href: href("series", {id: f.comic_id}), text: f.series + (f.year ? " (" + f.year + ")" : "")}),
+        el("strong", {text: (f.annual ? "Annual #" : "#") + (f.number || "?")}), el("span", {class: "muted small", text: coversLine(f) + (f.reviewed ? " · reviewed" : "")})),
+      el("div", {class: "muted small path", text: f.name}), strip, el("div", {class: "xc-foot"}, acts, said));
+    let info = null, shown = 0;
+    const page = (n) => {
+      const name = el("input", {type: "text", placeholder: "Name (optional)", "aria-label": "Name for page " + (n + 1), maxlength: 60, disabled: true,
+        oninput: () => ticks.set(n, name.value)});
+      const tick = el("input", {type: "checkbox", "aria-label": "Page " + (n + 1) + " is a cover"});
+      const cell = el("div", {class: "xc-page"}, el("label", {},
+        el("img", {src: "/api/extra-covers/page?key=" + encodeURIComponent(f.key) + "&n=" + n, alt: "Page " + (n + 1), loading: "lazy"}),
+        el("span", {class: "small"}, tick, " " + (n ? "Page " + (n + 1) : "Main cover"))), name);
+      const set = () => {
+        cell.classList.toggle("on", tick.checked);
+        name.disabled = !tick.checked;
+        if (tick.checked) ticks.set(n, name.value); else ticks.delete(n);
+        go.textContent = ticks.size ? "Save " + ticks.size + " cover" + (ticks.size === 1 ? "" : "s") : "Save covers";
+        go.disabled = !ticks.size;
+      };
+      tick.checked = !f.reviewed && info.likely.includes(n);
+      if (n === 0) { tick.disabled = true; name.hidden = true; }  // it is the comic's own cover already
+      tick.addEventListener("change", set);
+      set();
+      return cell;
+    };
+    const grow = (to) => {
+      for (; shown < Math.min(to, info.pages); shown++) strip.append(page(shown));
+      more.hidden = shown >= info.pages;
+    };
+    const go = el("button", {type: "button", class: "primary", text: "Save covers", disabled: true, onclick: async () => {
+      go.disabled = none.disabled = true;
+      try {
+        const r = await api("/api/extra-covers/save", {key: f.key, picks: picks(ticks)});
+        if (r.failed && !r.saved) { said.textContent = savedLine(r); go.disabled = none.disabled = false; return; }
+        finish(savedLine(r), r.batch);
+      } catch (e) { said.textContent = e.message; go.disabled = none.disabled = false; }
+    }});
+    const none = el("button", {type: "button", text: "No extra covers", title: "Take this comic off the list without saving anything", onclick: async () => {
+      none.disabled = true;
+      try { await api("/api/extra-covers/reviewed", {key: f.key, reviewed: true}); finish("Taken off the list."); }
+      catch (e) { notice(e.message); none.disabled = false; }
+    }});
+    const more = el("button", {type: "button", text: "Show more pages", hidden: true, onclick: () => grow(shown + MORE)});
+    const finish = (text, batch) => {
+      strip.remove(); acts.remove();
+      said.replaceChildren(el("span", {class: "st-finished", text: text + " "}),
+        batch ? el("a", {href: href("history"), text: "Undo in Filing history"}) : "");
+      if (!f.reviewed) onDone();
+    };
+    box.addEventListener("seen", async () => {
+      try { info = await api("/api/extra-covers/pages?key=" + encodeURIComponent(f.key)); }
+      catch (e) { return strip.replaceChildren(el("span", {class: "err small", text: e.message})); }
+      if (gone) return;
+      strip.replaceChildren();
+      acts.append(go, none, more);
+      grow(info.show);
+    });
+    seen.observe(box);
+    return box;
+  }
+}

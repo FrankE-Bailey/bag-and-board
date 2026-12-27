@@ -4,6 +4,7 @@ it in the library, with every move journalled so it can be undone.
 A download that can't be filed stays in staging\\<IssueID>\\ with a ".held" file saying why; nothing files a held
 folder by itself."""
 import filecmp
+import io
 import logging
 import os
 import re
@@ -316,6 +317,25 @@ class IdenticalSweep:
             log.exception("identical copies: the sweep failed")
         finally:
             self._busy.release()
+
+
+def _single_pages(folder: str) -> dict:
+    """(size, checksum) of the page of each one-page .cbz in folder -> its file name."""
+    out = {}
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return out
+    for n in names:
+        if n.lower().endswith(".cbz"):
+            try:
+                with zipfile.ZipFile(os.path.join(folder, n)) as z:
+                    pages = [i for i in z.infolist() if library.IMAGE.search(i.filename)]
+            except (OSError, zipfile.BadZipFile):
+                continue
+            if len(pages) == 1:
+                out[(pages[0].file_size, pages[0].CRC)] = n
+    return out
 
 
 class Filer:
@@ -742,6 +762,52 @@ class Filer:
             if row.get("issue_id"):
                 self.lib.note(row["issue_id"], target, row.get("height"), row["comic_id"], row["annual"])
             return dict(path=target, batch=batch)
+
+    def save_covers(self, row: dict, items: list) -> dict:
+        """Write covers taken from a comic (row: its index row) into its series' Variants folder, each a one-page .cbz,
+        as one undoable batch. items: {data, ext, label, height}. A cover already there is skipped.
+        {saved, skipped: [why], failed: how many couldn't be written, batch}."""
+        with self.lock:
+            info = self.cat.filing_info(row["comic_id"], row["issue_id"], row["annual"])
+            if info is None:
+                raise ValueError("The issue isn't in the catalogue")
+            what = "%s #%s" % (info["series"], info["number"])
+            series, number = trades.file_series(info, info.get("trade_volume"))
+            folder = os.path.join(self._series_folder(info), VARIANTS)
+            held = _single_pages(folder)
+            tags = ["digital"] if row.get("kind") == "digital" else []
+            saved, failed, skipped, batch = 0, 0, [], None
+            for it in items:
+                mark = (len(it["data"]), zlib.crc32(it["data"]))
+                if mark in held:
+                    skipped.append("%s is already there as %s" % (it["label"], held[mark]))
+                    continue
+                values = dict(series=series, number=number, year=info["year"], cover_date=info["cover_date"],
+                              tags=[it["label"]] + tags, group=None, height=it["height"], source="", size=len(it["data"]))
+                n, name = 1, naming.fit(self.template(), values, ".cbz", folder, MAX_PATH, [it["label"]])
+                while os.path.exists(os.path.join(folder, name)):
+                    n += 1
+                    name = naming.fit(self.template(), values, ".cbz", folder, MAX_PATH, [it["label"]], suffix=" (%d)" % n)
+                target = os.path.join(folder, name)
+                buf = io.BytesIO()
+                with zipfile.ZipFile(buf, "w", zipfile.ZIP_STORED) as z:
+                    z.writestr("0001" + it["ext"], it["data"])
+                if batch is None:
+                    batch = self.journal.batch("covers", "Saved extra covers of %s" % what)
+                try:
+                    if len(target) >= MAX_PATH:
+                        raise OSError("path too long")
+                    self.journal.create(batch, target, buf.getvalue(), row["path"])
+                except OSError as e:
+                    failed += 1
+                    skipped.append("%s: %s" % (it["label"], e.strerror or e))
+                    continue
+                saved += 1
+                held[mark] = name
+                self.lib.note(row["issue_id"], target, it["height"], row["comic_id"], row["annual"])
+            if saved:
+                self._say(what, "saved %d extra cover%s from the comic" % (saved, "" if saved == 1 else "s"))
+            return dict(saved=saved, skipped=skipped, failed=failed, batch=batch if saved else None)
 
     def collect_variants(self, items: list) -> dict:
         """Move found variant covers (variant_collect.find's matched rows) into their series' Variants folders, as

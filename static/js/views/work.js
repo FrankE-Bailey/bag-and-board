@@ -663,7 +663,10 @@ export function render(root, params) {
     }});
     const names = new Map(shelf.map(s => [s.comic_id, s.name + (s.year ? " (" + s.year + ")" : "")]));
     note.textContent = "· " + files.length + " variant cover files, kept apart from the issues they belong to";
-    const collect = collectPanel();
+    const inside = el("div", {class: "group"}, el("div", {class: "group-head"}, el("strong", {text: "Extra covers"}),
+      el("span", {class: "muted small", text: " · comics whose name says they hold more than one cover "}),
+      el("a", {class: "button", href: href("extra-covers"), text: "Review them"})));
+    const collect = el("div", {}, inside, collectPanel());
     if (!files.length) return show(collect, el("div", {class: "empty", text: "No variant covers found in the library."}));
     const rows = files.map(f => ({...f, series: names.get(f.comic_id)}));
     show(collect, ...groupBySeries(rows).map(g => el("div", {class: "group"},

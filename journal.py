@@ -13,7 +13,7 @@ import uuid
 import store
 
 PARTIAL = ".partial"
-KINDS = ("file", "rename", "duplicate", "variant", "edit", "import", "remove", "aside")
+KINDS = ("file", "rename", "duplicate", "variant", "edit", "import", "remove", "aside", "covers")
 _NOT_SAME_DEVICE = 17  # Windows' ERROR_NOT_SAME_DEVICE
 
 
@@ -168,6 +168,25 @@ class Journal:
             raise FileExistsError(errno.EEXIST, "%s already exists" % dst, dst)
         self._make_folders(batch, dst)
         safe_copy(src, dst)
+        self._add(batch, "copy", src, dst)
+
+    def create(self, batch: str, dst: str, data: bytes, src: str) -> None:
+        """Write a new file taken out of src (FileExistsError if dst exists), making any missing folders. Journalled
+        as a copy: undo sends it to the Recycle Bin, as long as src is still there."""
+        if os.path.exists(dst):
+            raise FileExistsError(errno.EEXIST, "%s already exists" % dst, dst)
+        self._make_folders(batch, dst)
+        part = dst + PARTIAL
+        try:
+            with open(part, "xb") as f:
+                f.write(data)
+            os.rename(part, dst)
+        except OSError:
+            try:
+                os.remove(part)
+            except OSError:
+                pass
+            raise
         self._add(batch, "copy", src, dst)
 
     def imported(self, batch: str, comic_id: str, folder: str) -> None:

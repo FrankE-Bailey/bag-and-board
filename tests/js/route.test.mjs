@@ -5,7 +5,7 @@ import {parse, href, VIEWS} from "../../static/js/route.js";
 test("every route round-trips", () => {
   const cases = [
     ["home", {}], ["library", {}], ["library", {add: "Saga"}], ["series", {id: "796"}], ["wanted", {}], ["all", {}], ["upgrade", {}], ["dead-ends", {}],
-    ["unmatched", {}], ["duplicates", {}], ["variants", {}], ["rename", {}], ["rename", {comic_id: "796"}],
+    ["unmatched", {}], ["duplicates", {}], ["variants", {}], ["extra-covers", {}], ["rename", {}], ["rename", {comic_id: "796"}],
     ["history", {}], ["settings", {}],
     ["releases", {}], ["releases", {week: "2026-12-21"}],
     ["explore", {}], ["explore", {tab: "arcs"}], ["explore", {kind: "person", id: "1234"}],

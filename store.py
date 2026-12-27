@@ -196,6 +196,11 @@ MIGRATIONS = [
                              kind text not null, reason text not null, comic_id text, issue_id text,
                              annual integer not null default 0, basis text not null default '', tried_at real not null);
     """,
+    # 23: comics seen to on the Extra covers page: batch is the filing-history batch its covers were saved in (undone:
+    # it is up for review again), null when there was nothing to save.
+    """
+    create table extra_covers (key text primary key, batch text, at real not null);
+    """,
 ]
 
 

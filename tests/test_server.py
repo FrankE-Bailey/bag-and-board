@@ -280,7 +280,7 @@ class TestServer(unittest.TestCase):
     def start(self, airdc_status="ok", library=None, refresh=None, cv=None, covers=False, sources=False, filer=None,
               journal=None, editing=False, backup=None, details=None, explore=None, vpass=None, releases=None,
               importer=None, remover=None, allowed_hosts=None, mylar=None, notifier=None, lists=None, books=None,
-              drop=None, auto=None):
+              drop=None, auto=None, extra=None):
         self.tmp = tempfile.TemporaryDirectory()
         db = os.path.join(self.tmp.name, "fixture.db")
         make_fixture_db(db)
@@ -315,7 +315,8 @@ class TestServer(unittest.TestCase):
                                       lists=lists(self) if lists else None,
                                       books=books(self) if books else None,
                                       drop=drop(self) if drop else None,
-                                      auto=auto(self) if auto else None)
+                                      auto=auto(self) if auto else None,
+                                      extra=extra)
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
         self.base = "http://127.0.0.1:%d" % self.srv.server_address[1]
         self.bodies = []
@@ -1510,6 +1511,48 @@ class TestDropRoutes(unittest.TestCase):
             self.assertEqual(self.call("/api/drop/aside", bad)[0], 400, bad)
         self.assertEqual(self.call("/api/drop/retry", {"paths": "a"})[0], 400)
         self.assertEqual(self.call("/api/settings", {"drop_folder": ""})[1]["drop_folder"], "")
+
+
+class FakeExtra:
+    def files(self, reviewed=False):
+        return [{"key": "k", "reviewed": reviewed}]
+
+    def pages(self, key):
+        if key != "k":
+            import reader
+            raise reader.ReadError(404, "no such file")
+        return {"pages": 9, "likely": [1], "show": 6}
+
+    def page(self, key, n):
+        return b"\xff\xd8page%d" % n, "image/jpeg"
+
+    def save(self, key, picks):
+        if not picks:
+            raise ValueError("Tick at least one page")
+        return {"saved": len(picks), "skipped": [], "failed": 0, "batch": "b"}
+
+    def dismiss(self, key, done):
+        self.done = (key, done)
+
+
+class TestExtraCoverRoutes(unittest.TestCase):
+    start_server, call, tearDown = TestServer.start, TestServer.call, TestServer.tearDown
+
+    def test_routes(self):
+        x = FakeExtra()
+        self.start_server(extra=x)
+        self.assertEqual(self.call("/api/extra-covers")[1]["files"], [{"key": "k", "reviewed": False}])
+        self.assertTrue(self.call("/api/extra-covers?reviewed=1")[1]["files"][0]["reviewed"])
+        self.assertEqual(self.call("/api/extra-covers/pages?key=k")[1]["likely"], [1])
+        self.assertEqual(self.call("/api/extra-covers/pages?key=z")[0], 404)
+        with urllib.request.urlopen(self.base + "/api/extra-covers/page?key=k&n=3", timeout=10) as r:
+            self.assertEqual((r.headers.get("Content-Type"), r.read()), ("image/jpeg", b"\xff\xd8page3"))
+        self.assertEqual(self.call("/api/extra-covers/page?key=k&n=-1")[0], 400)
+        self.assertEqual(self.call("/api/extra-covers/save", {"key": "k", "picks": [{"n": 1}]})[1]["saved"], 1)
+        self.assertEqual(self.call("/api/extra-covers/save", {"key": "k", "picks": []})[0], 400)
+        self.assertEqual(self.call("/api/extra-covers/reviewed", {"key": "k", "reviewed": True})[0], 200)
+        self.assertEqual(x.done, ("k", True))
+        self.assertEqual(self.call("/api/extra-covers/reviewed", {"key": "k"})[0], 400)
 
 
 class TestNotificationRoutes(unittest.TestCase):
