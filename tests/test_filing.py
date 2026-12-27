@@ -261,9 +261,14 @@ from activity import Activity
 from journal import Journal
 
 
+def library_index_key(path):
+    import library_index
+    return library_index._key(path)
+
+
 class FakeLib:
     def __init__(self, root):
-        self.root, self.have, self.noted, self.rows = root, {}, [], {}
+        self.root, self.have, self.noted, self.rows, self.woken = root, {}, [], {}, 0
 
     def add(self, path, iid="i1", height=1450, variant=None, tags=(), comic_id="X", annual=0):
         import library_index
@@ -289,6 +294,11 @@ class FakeLib:
     def forget(self, keys):
         for k in keys:
             self.rows.pop(k, None)
+            for files in self.have.values():
+                files[:] = [h for h in files if library_index_key(h["path"]) != k]
+
+    def wake(self):
+        self.woken += 1
 
     def copies_of(self, key):  # as the library index weighs them
         import library_index
@@ -534,6 +544,8 @@ class TestLibraryTools(FilerCase):
         self.assertEqual(self.journal.batches()[0]["kind"], "rename")
         self.assertEqual(self.filer.undo(out["batch"]), [])
         self.assertTrue(os.path.isfile(os.path.join(self.folder, "X 1.cbr")))
+        self.assertIsNone(self.lib.row(library_index_key(new)))  # gone from the index now
+        self.assertGreater(self.lib.woken, 0)  # and the name it's back under is matched by a pass now
 
     def test_rename_never_overwrites(self):
         k = self.lib.add(self.put("X 1.cbr"))
@@ -661,6 +673,16 @@ class TestLibraryTools(FilerCase):
         self.assertEqual(self.filer.undo(b), [])
         with open(os.path.join(self.staging, "i1", filing.HOLD_MARK), encoding="utf-8") as f:
             self.assertEqual(f.read(), "undone")
+
+    def test_undoing_a_filing_drops_it_from_the_index(self):
+        # Star Trek (2023): three filings undone, and the books still showed as had until the next pass, hours later
+        self.stage("X 001 (2011) (digital).cbz")
+        self.file()
+        filed = self.lib.noted[-1][1]
+        self.lib.add(filed, height=3056)
+        self.assertEqual(self.filer.undo(self.journal.batches()[0]["id"]), [])
+        self.assertIsNone(self.lib.row(library_index_key(filed)))
+        self.assertEqual(self.lib.files_for("X", "i1", 0), [])
 
 
 LOST_INFO = {"series": "The Unbelievable Gwenpool: Lost In The Plot", "number": "1", "year": 2018, "volume": None,
