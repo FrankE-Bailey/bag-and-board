@@ -10,9 +10,11 @@ import {autoLine, previewLines} from "./auto-model.js";
 const MODES = ["wanted", "all", "upgrade", "find-variants"];
 // the finder's views by the search mode the server knows them as
 const API_MODE = {wanted: "wanted", all: "all", upgrade: "upgrade", "find-variants": "variants"};
+// what the filter box says: each view is drawn afresh, so it's kept here between them (a reload clears it)
+let kept = "";
 
 export function render(root, params) {
-  const S = {mode: MODES.includes(params.view) ? params.view : "wanted", series: [], sort: "name", dir: 1, filter: "",
+  const S = {mode: MODES.includes(params.view) ? params.view : "wanted", series: [], sort: "name", dir: 1, filter: kept,
              current: null, job: null, jobTimer: null, lastJob: null, picks: new Set(), expanded: new Set(),
              auto: store.get("mad.auto", "") === "1", smart: store.get("mad.smart", "1") === "1",
              libTimer: null, libWas: null, libLoaded: 0, gone: false, timers: new Set(), skipped: new Set()};
@@ -25,8 +27,8 @@ export function render(root, params) {
     onclick: () => { location.hash = href(m); }, text});
   const countEl = el("span", {class: "muted small"});
   const libstat = el("span", {class: "muted small", title: "The library index: every comic file in the library, matched to its issue; one page of each is measured (digital pages are about 3056 px tall)"});
-  const filter = el("input", {type: "search", placeholder: "Filter series or publisher", "aria-label": "Filter",
-                              oninput: (e) => { S.filter = e.target.value; renderSeries(); }});
+  const filter = el("input", {type: "search", placeholder: "Filter series or publisher", "aria-label": "Filter", value: S.filter,
+                              oninput: (e) => { S.filter = kept = e.target.value; renderSeries(); }});
   const auto = el("input", {type: "checkbox", onchange: (e) => { S.auto = e.target.checked; store.set("mad.auto", S.auto ? "1" : ""); }});
   auto.checked = S.auto;
   const smart = el("input", {type: "checkbox", onchange: (e) => { S.smart = e.target.checked; store.set("mad.smart", S.smart ? "1" : "0"); }});
