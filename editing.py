@@ -26,8 +26,8 @@ class EditError(Exception):
 
 
 def _short(v, what: str) -> str:
-    """Typed text with its spaces tidied; it must be 1 to 60 characters."""
-    text = " ".join(v.split()) if isinstance(v, str) else ""
+    """Typed text with its spaces tidied and control characters dropped; it must be 1 to 60 characters."""
+    text = " ".join("".join(ch for ch in v if ch.isprintable() or ch.isspace()).split()) if isinstance(v, str) else ""
     if not 1 <= len(text) <= 60:
         raise EditError(400, "%s must be 1 to 60 characters" % what)
     return text

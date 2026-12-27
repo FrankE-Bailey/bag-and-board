@@ -325,6 +325,10 @@ class TestFranchises(EditorCase):
         self.assertEqual(self.ids("A"), {"star-trek"})
         self.assertEqual(self.ed.edit_franchise("star-trek", {"on": True}), {"changed": 0, "batch": None})
 
+    def test_control_characters_are_dropped_from_a_name(self):
+        self.ed.edit_franchise("star-trek", {"name": "Tr\x08e\x00k"})  # they would break the reading apps' feeds
+        self.assertEqual(self.sql("select given_name from franchises where id = 'star-trek'"), [("Trek",)])
+
     def test_edit_several_things_at_once(self):
         self.edit(create={"name": "Moomin", "kind": "franchise"})
         own = self.sql("select id from franchises where source = 'own'")[0][0]

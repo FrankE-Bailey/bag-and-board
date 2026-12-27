@@ -130,10 +130,10 @@ def _with_hand(c, rules: Rules) -> Rules:
 
 
 def sort_series(c, rules, comic_ids) -> None:
-    """Rewrite these series' automatic rows. Hand rows are left alone, and stop an automatic one for the same pair."""
-    if rules is None:
-        return
-    rules = _with_hand(c, rules)
+    """Rewrite these series' automatic rows. Hand rows are left alone, and stop an automatic one for the same pair.
+    Without rules (the shipped list couldn't be read) only franchises made by hand are sorted."""
+    sorts = None if rules else {r[0] for r in c.execute("select id from franchises where source = 'own'")}
+    rules = _with_hand(c, rules or Rules([]))
     wanted_ids = set(comic_ids)
     series = [r for r in c.execute("select comic_id, name, publisher, year from series") if r[0] in wanted_ids]
     rows = {}
@@ -143,7 +143,8 @@ def sort_series(c, rules, comic_ids) -> None:
     for cid, name, publisher, year in series:
         have, want = rows.get(cid, {}), rules.match(name, publisher, year)
         add += [(fid, cid) for fid in want if fid not in have]
-        drop += [(fid, cid) for fid, how in have.items() if how == "auto" and fid not in want]
+        drop += [(fid, cid) for fid, how in have.items() if how == "auto" and fid not in want
+                 and (sorts is None or fid in sorts)]
     c.executemany("insert into franchise_series (franchise_id, comic_id, how) values (?, ?, 'auto')", add)
     c.executemany("delete from franchise_series where franchise_id = ? and comic_id = ?", drop)
 
@@ -265,14 +266,16 @@ def change(c, franchise_id: str, fields: dict) -> list:
         if _named(c, fields["name"], but=franchise_id):
             raise FranchiseError("There's already a franchise called %s" % fields["name"])
         new["given_name"] = None if fields["name"] == row["name"] else fields["name"]
-    if "on" in fields and fields["on"] != bool(row["enabled"] if row["switched"] is None else row["switched"]):
+    on = bool(row["enabled"] if row["switched"] is None else row["switched"])
+    if "on" in fields and (not on if fields["on"] else row["switched"] != 0):  # one shipped off can be hidden as well
         new["switched"] = int(fields["on"])
     if "words" in fields:
         if row["source"] != "own":
             raise FranchiseError("Only a franchise you made yourself can have title words")
         for w in fields["words"]:
-            if not norm(w):
-                raise FranchiseError("A title word needs plain letters or numbers: %s" % w)
+            plain = unicodedata.normalize("NFKD", w.replace("Æ", "Ae"))
+            if not norm(w) or any(ch.isalpha() and not ch.isascii() for ch in plain):  # norm would drop those
+                raise FranchiseError("Title words can only use plain letters or numbers: %s" % w)
         if (words := json.dumps(fields["words"])) != row["words"]:
             new["words"] = words
     changes = []

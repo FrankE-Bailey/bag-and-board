@@ -19,6 +19,7 @@ import franchises
 import scoring
 from activity import Activity
 import server
+import store
 import volume_pass
 from source_set import SourceSet
 from sources import Batch, SourceError
@@ -636,7 +637,7 @@ class TestServer(unittest.TestCase):
         trek = {"id": "star-trek", "name": "Star Trek", "kind": "franchise"}
         self.assertEqual(self.call("/api/shelf")[1]["franchises"], [dict(trek, count=1)])
         st, b = self.call("/api/franchises")
-        self.assertEqual((st, len(b["franchises"])), (200, 231))
+        self.assertEqual((st, len(b["franchises"]), b["error"]), (200, 231, None))
         self.assertEqual(mine(), [trek])
         st, r = self.call("/api/series/A/franchises", {"remove": ["star-trek"]})
         self.assertEqual((st, r["changed"], mine()), (200, 1, []))
@@ -1494,6 +1495,12 @@ class TestReaderRoutes(unittest.TestCase):
         for p in ("/opds/recent", "/opds/series", "/opds/series?letter=S", "/opds/publishers",
                   "/opds/publisher?name=Pub%20A", "/opds/franchises", "/opds/heroes", "/opds/lists"):
             ET.fromstring(self.raw(p)[2])
+        c = store.open_db(self.cat.path)
+        with c:
+            c.execute("insert into franchises (id, name, kind, source) values ('own-1', 'Trek', 'franchise', 'own')")
+            c.execute("insert into franchise_series (franchise_id, comic_id, how) values ('own-1', 'A', 'added')")
+        c.close()
+        self.assertIn(b"/opds/series/A", self.raw("/opds/franchise?id=own-1")[2])
         self.assertEqual(self.call("/opds/franchise?id=nope")[0], 404)
         self.assertEqual(self.call("/opds/file?key=nope")[0], 404)
 

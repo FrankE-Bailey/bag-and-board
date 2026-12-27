@@ -45,13 +45,14 @@ test("keepChoice drops a franchise that no longer has any series", () => {
   assert.equal(keepChoice(undefined, list), "");
 });
 
-test("the Explore list: ones with series or made by hand, then the ones switched off", () => {
+test("the Explore list: ones with series or made by hand, ones without, and the ones switched off", () => {
   const f = (id, kind, count, more) => ({id, name: id, kind, count, on: true, hidden: false, own: false, ...more});
   const list = [f("star-trek", "franchise", 7), f("batman", "hero", 4), f("alf", "franchise", 0), f("mine", "franchise", 0, {own: true}),
     f("dracula", "franchise", 0, {on: false}), f("oz", "franchise", 1, {on: false}), f("thor", "hero", 2, {on: false, hidden: true})];
-  const {groups, off} = explorerGroups(list);
+  const {groups, empty, off} = explorerGroups(list);
   assert.deepEqual(groups.map((g) => [g.label, g.items.map((x) => x.id)]),
     [["Franchises", ["mine", "oz", "star-trek"]], ["Hero families", ["batman"]]]);
+  assert.deepEqual(empty.map((x) => x.id), ["alf"]);  // still there to be found: switching one on mustn't lose it
   assert.deepEqual(off.map((x) => x.id), ["dracula", "thor"]);
 });
 

@@ -39,11 +39,12 @@ export function keepChoice(id, list) {
   return id === "none" || (list || []).some((f) => f.id === id) ? id : "";
 }
 
-// Explore's list: the menu's headings with the ones that have series or were made by hand, then every other one that is
-// switched off
+// Explore's list: the menu's headings with the ones that have series or were made by hand; the other ones that are on,
+// with no series; and the ones switched off
 export function explorerGroups(list) {
   const shown = (f) => !f.hidden && (f.count > 0 || (f.own && f.on));
-  return {groups: menuGroups(list.filter(shown)), off: list.filter((f) => !f.on && !shown(f)).sort(byName)};
+  return {groups: menuGroups(list.filter(shown)), empty: list.filter((f) => f.on && !shown(f)).sort(byName),
+          off: list.filter((f) => !f.on && !shown(f)).sort(byName)};
 }
 
 // the Library grouped: each franchise by name, each hero family, then the series in neither; a series in several is under

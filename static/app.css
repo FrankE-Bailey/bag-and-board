@@ -94,7 +94,6 @@ select{background:var(--bg);color:var(--ink);border:1px solid var(--line);border
 .card:hover,.card:focus-visible{border-color:var(--accent);outline:none}
 .shelf.flush{padding:12px 0}
 .shelf-head{grid-column:1/-1;margin:10px 0 0;font-size:16px}
-.shelf-head a{color:inherit}
 .fr-group h3{margin:12px 0 4px;font-size:15px}
 .fr-link{display:block;padding:3px 0;color:var(--ink);text-decoration:none}
 .fr-link:hover,.fr-link:focus-visible{color:var(--accent);text-decoration:underline}

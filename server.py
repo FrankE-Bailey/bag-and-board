@@ -251,7 +251,7 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
             return {"series": row, "issues": cat_call("gallery", m.group(1), today(), cfg.annuals_on),
                     "detail": cat_call("series_detail", m.group(1)), "library": index_state()}
         if method == "GET" and path == "/api/franchises":
-            return {"franchises": cat_call("franchise_list")}
+            return {"franchises": cat_call("franchise_list"), "error": getattr(catalogue, "franchise_error", None)}
         if method == "GET" and path == "/api/dead-ends":
             return {"issues": cat_call("dead_ends", today(), cfg.annuals_on)}
         def cover_out(p, size):

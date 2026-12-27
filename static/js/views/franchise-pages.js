@@ -11,27 +11,33 @@ const seriesCount = (n) => n + " series";
 const link = (f) => el("a", {class: "fr-link", href: href("explore", {kind: "franchise", id: f.id})},
   el("span", {text: f.name}), " ", el("span", {class: "muted small", text: f.count ? String(f.count) : ""}));
 
+const damaged = (error) => (error ? [el("p", {class: "small warn", text:
+  "The list of franchises that comes with the app couldn't be read, so series can't be sorted into them. Only ones you made still sort by themselves."})] : []);
+
 // body: where to draw; gone(): whether the page has been left
 export async function franchiseList(body, gone) {
   let r;
   try { r = await api("/api/franchises"); }
   catch (e) { if (!gone()) body.replaceChildren(el("div", {class: "empty", text: e.message})); return; }
   if (gone()) return;
-  const {groups, off} = explorerGroups(r.franchises);
-  body.replaceChildren(...(groups.length ? [] : [el("div", {class: "empty", text: "None of your series are in a franchise yet."})]),
+  const {groups, empty, off} = explorerGroups(r.franchises);
+  const more = (label, list) => (list.length ? [el("details", {class: "ex-group"}, el("summary", {text: label + " (" + list.length + ")"}),
+    el("div", {class: "ex-cols"}, ...list.map(link)))] : []);
+  body.replaceChildren(...damaged(r.error), ...(groups.length ? [] : [el("div", {class: "empty", text: "None of your series are in a franchise yet."})]),
     ...groups.map((g) => el("section", {class: "fr-group"}, el("h3", {text: g.label + " (" + g.items.length + ")"}),
       el("div", {class: "ex-cols"}, ...g.items.map(link)))),
-    ...(off.length ? [el("details", {class: "ex-group"}, el("summary", {text: "Switched off (" + off.length + ")"}),
-      el("div", {class: "ex-cols"}, ...off.map(link)))] : []));
+    ...more("None of yours", empty), ...more("Switched off", off));
 }
 
 export async function franchisePage(body, id, gone) {
-  let f, rows;
+  let f, rows, error, seq = 0, typed = "";  // typed: what the Add box holds, kept when the page is redrawn
   async function load() {
+    const mine = ++seq;
     let all, shelf;
     try { [all, shelf] = await Promise.all([api("/api/franchises"), api("/api/shelf")]); }
-    catch (e) { if (!gone()) body.replaceChildren(el("div", {class: "empty", text: e.message})); return; }
-    if (gone()) return;
+    catch (e) { if (!gone() && mine === seq) body.replaceChildren(el("div", {class: "empty", text: e.message})); return; }
+    if (gone() || mine !== seq) return;
+    error = all.error;
     f = all.franchises.find((x) => x.id === id);
     rows = shelf.series;
     draw();
@@ -53,7 +59,7 @@ export async function franchisePage(body, id, gone) {
       switchOn.disabled = true;
       change({on: true}).catch((e) => { switchOn.disabled = false; notice(e.message); });
     }});
-    const parts = [
+    const parts = [...damaged(error),
       el("div", {class: "ex-head"}, el("div", {}, el("h2", {text: f.name}), el("span", {class: "badge", text: kind}),
         s.series ? el("div", {class: "muted small", text: [seriesCount(s.series), s.have + " of " + plural(s.total, "issue"),
           s.wanted ? s.wanted + " wanted" : ""].filter(Boolean).join(" · ")}) : null,
@@ -67,12 +73,17 @@ export async function franchisePage(body, id, gone) {
       mine.length ? el("div", {class: "shelf flush"}, ...mine.map(seriesCard))
         : f.hidden ? null : el("div", {class: "empty", text: "None of your series are in it yet."}),
     ];
+    const typing = !!typed;  // adding one after another: back to the box
     body.replaceChildren(...parts.filter((x) => x != null));
+    if (typing) body.querySelector(".fr-add input")?.focus();
   }
   function adder(mine) {
     const inIt = new Set(mine.map((r) => r.comic_id));
     const found = el("div", {class: "badges"});
-    const q = el("input", {type: "search", class: "wide", "aria-label": "Find a series to add", placeholder: "Add a series: type its name", oninput: () => {
+    const q = el("input", {type: "search", class: "wide", "aria-label": "Find a series to add", placeholder: "Add a series: type its name", oninput: suggest});
+    q.value = typed;
+    function suggest() {
+      typed = q.value;
       const want = fold(q.value).trim();
       const hits = want.length < 2 ? [] : rows.filter((r) => !inIt.has(r.comic_id) && fold(r.name).includes(want));
       found.replaceChildren(...hits.slice(0, 12).map((r) => {
@@ -86,7 +97,8 @@ export async function franchisePage(body, id, gone) {
         return b;
       }), ...(hits.length > 12 ? [el("span", {class: "muted small", text: (hits.length - 12) + " more: type a little more"})] : []),
         ...(want.length >= 2 && !hits.length ? [el("span", {class: "muted small", text: "No other series by that name."})] : []));
-    }});
+    }
+    suggest();
     return el("div", {class: "fr-add"}, q, found);
   }
   await load();
@@ -96,8 +108,10 @@ export async function franchisePage(body, id, gone) {
 function edit(f, change) {
   const name = el("input", {type: "text", maxlength: 60});
   name.value = f.name;
-  const on = el("input", {type: "checkbox"});
-  on.checked = f.on;
+  const state = f.on ? "on" : f.hidden ? "off" : "";
+  const on = el("select", {}, ...[["on", "On: series join by themselves"], ...(state ? [] : [["", "Only series I add myself"]]),
+    ["off", "Off: hidden everywhere but here"]].map(([v, t]) => el("option", {value: v, text: t})));
+  on.value = state;
   const words = el("textarea", {rows: 4, placeholder: "One per line"});
   words.value = f.words.join("\n");
   const err = el("div", {class: "small warn", role: "alert"});
@@ -109,18 +123,22 @@ function edit(f, change) {
       el("label", {class: "field"}, el("span", {class: "small muted", text: "Name"}), name),
       f.shipped_name !== f.name ? el("div", {class: "muted small"}, "First called " + f.shipped_name + ". ",
         el("button", {type: "button", class: "linkish small", text: "Use that name", onclick: () => { name.value = f.shipped_name; }})) : null,
-      el("label", {class: "check"}, on, " Switched on"),
-      el("div", {class: "muted small", text: "Switched off, it's hidden everywhere but here, and no series join it."}),
+      el("label", {class: "field"}, el("span", {class: "small muted", text: "Switched"}), on),
       f.own ? el("label", {class: "field"}, el("span", {class: "small muted",
         text: "Title words: any series with one of these in its title joins by itself, now and later"}), words) : null,
       err, el("div", {class: "acts-inline"}, save)));
   async function run(ev) {
     ev.preventDefault();
-    const fields = {name: name.value};
-    if (on.checked !== f.on) fields.on = on.checked;
-    if (f.own) fields.words = parseWords(words.value);
+    const fields = {}, typedWords = parseWords(words.value);  // only what was changed here
+    if (name.value.trim() !== f.name) fields.name = name.value;
+    if (on.value !== state) fields.on = on.value === "on";
+    if (f.own && typedWords.join("\n") !== f.words.join("\n")) fields.words = typedWords;
+    if (!Object.keys(fields).length) return dlg.close();
     save.disabled = true;
-    try { await change(fields); } catch (e) { err.textContent = e.message; save.disabled = false; return; }
+    try { await change(fields); } catch (e) {
+      if (!dlg.open) return notice(e.message);  // cancelled while it was saving
+      err.textContent = e.message; save.disabled = false; return;
+    }
     dlg.close();
   }
   dlg.addEventListener("close", () => dlg.remove());

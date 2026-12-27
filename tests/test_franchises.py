@@ -299,8 +299,31 @@ class TestChanges(SortedCase):
     def test_title_words_refused(self):
         self.refused("made yourself", self.change, "star-trek", words=["x"])
         fid, _ = self.own()
-        self.refused("letters or numbers", self.change, fid, words=["Moomin", "!!"])
+        self.refused("plain letters or numbers", self.change, fid, words=["Moomin", "!!"])
         self.refused("no franchise", self.change, "nope", on=False)
+
+    def test_title_words_in_another_script_are_refused(self):
+        fid, _ = self.own()
+        for w in ("漫画 2", "Øl", "漫画"):  # the rules would see only "2" and "l"
+            with self.subTest(word=w):
+                self.refused("plain letters", self.change, fid, words=[w])
+        self.change(fid, words=["Élektra", "Æon", "Moomin 2"])
+
+    def test_title_words_work_without_the_shipped_list(self):
+        self.cat.franchise_rules = None  # as after a start with a damaged list
+        fid, _ = self.own()
+        changes = self.change(fid, words=["Moomin"])
+        self.assertEqual([self.ids(i) for i in "134"], [{"star-trek"}, {fid}, {fid}])
+        self.cat.revert_edits(changes)
+        self.assertEqual([self.ids(i) for i in "134"], [{"star-trek"}, {fid}, set()])
+
+    def test_a_classic_with_a_series_added_can_be_switched_off(self):
+        self.hand("2", "dracula", "added")
+        changes = self.change("dracula", on=False)
+        self.assertEqual((self.ids("2"), self.of("dracula")["hidden"]), (set(), True))
+        self.assertEqual(self.change("dracula", on=False), [])
+        self.cat.revert_edits(changes)
+        self.assertEqual((self.ids("2"), self.of("dracula")["hidden"]), ({"dracula"}, False))
 
     def test_undo(self):
         for fields in ({"name": "Trek"}, {"on": False}):
