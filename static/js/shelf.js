@@ -11,12 +11,19 @@ export function fold(s) {
 export function filterSeries(rows, f = {}) {
   const q = fold(f.q).trim();
   return rows.filter((r) =>
-    (!q || fold(r.name).includes(q) || fold(r.publisher).includes(q)) &&
+    (!q || fold(r.name).includes(q) || fold(r.publisher).includes(q) || (r.franchises || []).some((x) => fold(x.name).includes(q))) &&
+    franchiseFits(r.franchises || [], f.franchise) &&
     (!f.publisher || r.publisher === f.publisher) &&
     (!f.run || f.run === "any" || (f.run === "ongoing") === !!r.ongoing) &&
     (!f.wanted || r.wanted > 0) &&
     (!f.scans || r.scans > 0) &&
     formatFits(r.format || "issues", f.format));
+}
+
+// the Franchise filter: "" for all, "none" for series in no franchise, or one's id
+function franchiseFits(mine, want) {
+  if (!want) return true;
+  return want === "none" ? !mine.length : mine.some((x) => x.id === want);
 }
 
 // the Format filter: all, issues, collected (trades, graphic novels, hardcovers) or oneshot

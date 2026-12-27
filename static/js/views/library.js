@@ -4,6 +4,7 @@ import {href} from "../route.js";
 import {filterSeries, sortSeries, countLine, indexNote} from "../shelf.js";
 import {openAddSeries} from "../addseries.js";
 import {badge} from "../trades.js";
+import {menuGroups, keepChoice} from "../franchises.js";
 
 const KEY = "mad.shelf";
 const SORT_NAMES = {name: "Name", year: "Year", publisher: "Publisher", total: "Issues", have: "Share had",
@@ -24,13 +25,19 @@ export function render(root, params = {}) {
   }
   let saved = {};
   try { saved = JSON.parse(store.get(KEY, "{}")) || {}; } catch (e) { saved = {}; }
-  const f = Object.assign({q: "", publisher: "", run: "any", format: "all", wanted: false, scans: false, sort: "name", dir: 1}, saved);
+  const ALL = {q: "", publisher: "", franchise: "", run: "any", format: "all", wanted: false, scans: false};
+  const f = Object.assign({...ALL, sort: "name", dir: 1}, saved);
+  if (params.franchise) {  // from a series page's label: everything in that franchise
+    history.replaceState(null, "", "#/library");
+    Object.assign(f, ALL, {franchise: params.franchise});
+  }
   let rows = [], timer = null, gone = false;
   const save = () => store.set(KEY, JSON.stringify(f));
 
-  const q = el("input", {type: "search", placeholder: "Find a series or publisher", "aria-label": "Find a series", value: f.q,
+  const q = el("input", {type: "search", placeholder: "Find a series, publisher or franchise", "aria-label": "Find a series", value: f.q,
     oninput: (e) => { f.q = e.target.value; clearTimeout(timer); timer = setTimeout(draw, 120); }});
   const pub = el("select", {"aria-label": "Publisher", onchange: (e) => { f.publisher = e.target.value; draw(); }});
+  const fran = el("select", {"aria-label": "Franchise", onchange: (e) => { f.franchise = e.target.value; draw(); }});
   const run = el("select", {"aria-label": "Ongoing or ended", onchange: (e) => { f.run = e.target.value; draw(); }},
     ...[["any", "Ongoing or ended"], ["ongoing", "Ongoing"], ["ended", "Ended"]].map(([v, t]) => el("option", {value: v, text: t})));
   run.value = f.run;
@@ -50,7 +57,7 @@ export function render(root, params = {}) {
   const note = el("span", {class: "muted small"});
   const grid = el("div", {class: "shelf"});
   root.append(el("section", {class: "panel"},
-    el("div", {class: "bar"}, q, pub, run, fmt, tick("wanted", "Has wanted"), tick("scans", "Has scans"), sort, dir, count, note,
+    el("div", {class: "bar"}, q, pub, fran, run, fmt, tick("wanted", "Has wanted"), tick("scans", "Has scans"), sort, dir, count, note,
       el("button", {type: "button", class: "primary right", text: "Add series", onclick: () => openAddSeries()})),
     grid));
 
@@ -86,6 +93,10 @@ export function render(root, params = {}) {
     pub.replaceChildren(el("option", {value: "", text: "All publishers"}), ...d.publishers.map(p => el("option", {value: p, text: p})));
     if (f.publisher && !d.publishers.includes(f.publisher)) f.publisher = "";
     pub.value = f.publisher;
+    fran.replaceChildren(el("option", {value: "", text: "All franchises"}), el("option", {value: "none", text: "No franchise"}),
+      ...menuGroups(d.franchises).map((g) => el("optgroup", {label: g.label},
+        ...g.items.map((x) => el("option", {value: x.id, text: x.name + " (" + x.count + ")"})))));
+    fran.value = f.franchise = keepChoice(f.franchise, d.franchises);
     note.textContent = indexNote(d.library);
     draw();
   })();

@@ -83,3 +83,20 @@ test("format filter", () => {
   assert.deepEqual(ids(filterSeries(f, {format: "oneshot"})), ["d"]);
   assert.deepEqual(ids(filterSeries(f, {format: "all"})), ["a", "b", "c", "d", "e"]);
 });
+
+test("the franchise filter, and search by franchise name", () => {
+  const trek = {id: "star-trek", name: "Star Trek"}, gl = {id: "green-lantern", name: "Green Lantern"};
+  const some = [
+    {comic_id: "1", name: "Star Trek/Green Lantern", publisher: "IDW Publishing", franchises: [trek, gl]},
+    {comic_id: "2", name: "Year Five", publisher: "IDW Publishing", franchises: [trek]},
+    {comic_id: "3", name: "Saga", publisher: "Image", franchises: []},
+    {comic_id: "4", name: "Bone", publisher: "Image"},
+    {comic_id: "5", name: "Star Trek", publisher: "Marvel", franchises: [trek]},
+  ];
+  assert.deepEqual(ids(filterSeries(some, {franchise: "star-trek"})), ["1", "2", "5"]);
+  assert.deepEqual(ids(filterSeries(some, {franchise: "green-lantern"})), ["1"]);
+  assert.deepEqual(ids(filterSeries(some, {franchise: "none"})), ["3", "4"]);
+  assert.deepEqual(ids(filterSeries(some, {franchise: ""})), ["1", "2", "3", "4", "5"]);
+  assert.deepEqual(ids(filterSeries(some, {q: "star trek"})), ["1", "2", "5"]);
+  assert.deepEqual(ids(filterSeries(some, {franchise: "star-trek", publisher: "Marvel"})), ["5"]);
+});
