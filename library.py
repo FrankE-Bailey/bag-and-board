@@ -23,7 +23,8 @@ log = logging.getLogger(__name__)
 DIGITAL_HEIGHT = 2000  # pages at least this tall count as digital
 IMAGE = re.compile(r"\.(jpe?g|png|webp|gif|bmp)$", re.I)
 UNRAR_TIMEOUT = 60  # seconds for one page out of a RAR
-UNRAR = next((p for p in (shutil.which("unrar"), r"D:\Programs\WinRAR\unrar.exe", r"C:\Program Files\WinRAR\UnRAR.exe")
+UNRAR = next((p for p in (shutil.which("unrar"), r"D:\Programs\WinRAR\unrar.exe", r"C:\Program Files\WinRAR\UnRAR.exe",
+                          "/opt/homebrew/bin/unrar", "/usr/local/bin/unrar")
               if p and os.path.isfile(p)), None)
 HEAD = 1 << 16  # bytes of a page read to find its size
 SLICE = 1 << 19  # compressed bytes of a page copied into the one-page archive: plenty to unpack its first 64 KB

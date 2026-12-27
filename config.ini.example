@@ -2,6 +2,7 @@
 port = 8095
 ; Want annuals alongside each series's issues
 annuals_on = true
+; Where downloads land before they are filed. Linux and macOS: a path like /home/you/comics-staging or ~/comics-staging
 staging_dir = q:\Media\mylar_airdc
 search_gap_seconds = 10
 collect_wait_seconds = 5
@@ -17,6 +18,8 @@ largest = 10
 url = http://127.0.0.1:5600
 user = mylar-airdcpp
 password = CHANGE-ME
+; Only when AirDC++ runs on another computer or in a container: the staging folder above, as AirDC++ sees it
+; staging_dir = D:\Shared\comics-staging
 
 [comicvine]
 ; Your ComicVine API key (or set it in Settings). Searching ComicVine and adding series need one.

@@ -27,6 +27,7 @@ import catalogue as catalogue_mod
 import journal as journal_mod
 import trades
 import variant_collect
+import desktop
 import variants
 import volume_pass
 from catalogue import DEAD_END, CatalogueError
@@ -48,7 +49,7 @@ AIRDC_MESSAGES = {
 
 FIELDS = ["number", "year", "cover_date", "tags", "group", "height", "source", "size"]
 # where Collect variants looks, besides the library: Mylar's old completed downloads and the whole comics drive
-VARIANT_SOURCES_DEFAULT = (r"Q:\Media\mylar_complete", r"Q:\Comics")
+VARIANT_SOURCES_DEFAULT = (r"Q:\Media\mylar_complete", r"Q:\Comics") if os.name == "nt" else ()
 DISPLAY_DEFAULT = {"cards": ["number", "year", "group", "height"],
                    "list": ["number", "year", "cover_date", "group", "height", "size", "tags"]}
 # set here rather than from mimetypes, which on Windows reads the registry and can call .js text/plain
@@ -282,7 +283,10 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
             return FileOut(indexed(q.get("path")), download=True)
         if method == "POST" and path == "/api/open":
             p = indexed(body.get("path") if isinstance(body, dict) else None)
-            (open_file or os.startfile)(p)
+            try:
+                (open_file or desktop.open_file)(p)
+            except OSError as e:
+                raise ApiError(500, "This computer couldn't open it: %s" % (e.strerror or e))
             return {"ok": True}
         if method == "GET" and path == "/api/cv/search":
             if not comicvine.ready(cv):
@@ -1462,7 +1466,7 @@ def main():
 
     setup_logging()
     cfg = config.load()
-    airdc = AirDC(cfg.airdc_url, cfg.airdc_user, cfg.airdc_pass)
+    airdc = AirDC(cfg.airdc_url, cfg.airdc_user, cfg.airdc_pass, folders=(cfg.staging_dir, cfg.airdc_staging))
     os.makedirs(cfg.staging_dir, exist_ok=True)
     # The app's own catalogue, topped up from ComicVine
     cat = Catalogue(cfg.app_db)

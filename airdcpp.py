@@ -53,12 +53,31 @@ def _bundle_state(b: dict) -> str:
 
 
 class AirDC:
-    def __init__(self, url: str, user: str, password: str, timeout: float = 15, feed=None):
+    def __init__(self, url: str, user: str, password: str, timeout: float = 15, feed=None, folders=("", "")):
+        """folders: (the staging folder here, the same folder as AirDC++ knows it), when AirDC++ runs on another
+        computer or in a container and calls it something else."""
+        self.here, self.there = (f.rstrip("\\/") for f in folders)
         self.base = url.rstrip("/") + "/api/v1"
         self.feed = feed or activity.FEED
         self.user, self.password, self.timeout = user, password, timeout
         self.token = None
         self._lock = threading.Lock()
+
+    def _to_airdc(self, path: str) -> str:
+        """A path under staging, as AirDC++ knows it."""
+        rest = path[len(self.here):]
+        if not self.there or not self.here or not path.startswith(self.here) or rest[:1] not in ("", "/", "\\"):
+            return path
+        sep = "\\" if "\\" in self.there or self.there[1:2] == ":" else "/"
+        return self.there + re.sub(r"[\\/]", lambda m: sep, rest)
+
+    def _from_airdc(self, path: str) -> str:
+        """AirDC++'s own path for something under staging, as it is here."""
+        rest = path[len(self.there):]
+        if not self.there or not self.here or path[:len(self.there)].lower() != self.there.lower() \
+                or rest[:1] not in ("", "/", "\\"):
+            return path
+        return self.here + re.sub(r"[\\/]", lambda m: os.sep, rest)
 
     # --- transport -------------------------------------------------------
     def _raw(self, method, path, body=None, auth=True):
@@ -201,12 +220,12 @@ class AirDC:
     def download_from(self, user: dict, tth: str, size: int, name: str, target_dir: str) -> None:
         """Queue one file from one user by its TTH (a file seen in their filelist, not in search results)."""
         self._call("POST", "/queue/bundles/file", {
-            "target_name": name, "target_directory": target_dir, "size": int(size), "tth": tth, "priority": 3,
+            "target_name": name, "target_directory": self._to_airdc(target_dir), "size": int(size), "tth": tth, "priority": 3,
             "user": {"cid": user["cid"], "hub_url": user["hub_url"]}})
 
     def download(self, instance_id: int, result_id: str, target_dir: str) -> None:
         self._call("POST", "/search/%d/results/%s/download" % (instance_id, result_id),
-                   {"target_directory": target_dir, "priority": 3})
+                   {"target_directory": self._to_airdc(target_dir), "priority": 3})
 
     def forget(self, folder: str) -> None:
         """Remove from the queue every bundle downloading into folder (a failed or stalled download)."""
@@ -220,7 +239,7 @@ class AirDC:
         for b in self._call("GET", "/queue/bundles/0/500") or []:
             size = b.get("size") or 0
             st = _bundle_state(b)
-            out.append(Bundle(id=b.get("id"), name=str(b.get("name", "")), target=str(b.get("target", "")),
+            out.append(Bundle(id=b.get("id"), name=str(b.get("name", "")), target=self._from_airdc(str(b.get("target", ""))),
                               state=st, progress=(b.get("downloaded_bytes") or 0) / size if size else 0.0,
                               error=(b.get("status") or {}).get("str") if st == "failed" else None))
         return out

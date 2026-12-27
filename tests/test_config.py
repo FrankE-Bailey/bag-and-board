@@ -24,6 +24,12 @@ class TestConfig(unittest.TestCase):
         cfg = self.load("[comicvine]\napi_key = TOOLKEY\n")
         self.assertEqual((cfg.comicvine_key, cfg.comicvine_from), ("TOOLKEY", "app"))
 
+    def test_staging(self):
+        self.assertEqual(self.load("").staging_dir, os.path.join(config.HERE, "data", "staging"))
+        self.assertEqual(self.load("[app]\nstaging_dir = ~/s\n").staging_dir, os.path.expanduser("~/s"))
+        self.assertEqual(self.load("").airdc_staging, "")
+        self.assertEqual(self.load("staging_dir = D:\\s\n").airdc_staging, "D:\\s")
+
     def test_no_comicvine_key(self):
         cfg = self.load("[comicvine]\napi_key =\n")
         self.assertEqual((cfg.comicvine_key, cfg.comicvine_from), ("", ""))

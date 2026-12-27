@@ -23,6 +23,7 @@ class Config:
     comicvine_key: str = ""
     comicvine_from: str = ""  # "app" (this config.ini) or "" (none)
     library_roots: tuple = ()  # empty: the deepest folder holding every series folder
+    airdc_staging: str = ""  # [airdcpp] staging_dir: staging as AirDC++ sees it, when it runs on another computer
     listen_network: bool = False  # [app] listen = network: other devices on the network can open the app
 
 
@@ -39,12 +40,13 @@ def load(tool_ini: str = os.path.join(HERE, "config.ini")) -> Config:
         airdc_url=g("airdcpp", "url", "http://127.0.0.1:5600").rstrip("/"),
         airdc_user=g("airdcpp", "user", ""),
         airdc_pass=g("airdcpp", "password", ""),
-        staging_dir=g("app", "staging_dir", r"q:\Media\mylar_airdc"),
+        staging_dir=os.path.expanduser((g("app", "staging_dir", "") or "").strip()) or os.path.join(HERE, "data", "staging"),
+        airdc_staging=(g("airdcpp", "staging_dir", "") or "").strip(),
         search_gap=float(g("app", "search_gap_seconds", "10")),
         collect_wait=float(g("app", "collect_wait_seconds", "5")),
         scoring={k: int(g("scoring", k, str(v))) for k, v in SCORING_DEFAULTS.items()},
-        app_db=g("app", "app_db", "") or os.path.join(HERE, "data", "app.db"),
+        app_db=os.path.expanduser(g("app", "app_db", "") or "") or os.path.join(HERE, "data", "app.db"),
         comicvine_key=own_cv,
         comicvine_from="app" if own_cv else "",
-        library_roots=tuple(r.strip() for r in (g("library", "roots", "") or "").split(";") if r.strip()),
+        library_roots=tuple(os.path.expanduser(r.strip()) for r in (g("library", "roots", "") or "").split(";") if r.strip()),
     )

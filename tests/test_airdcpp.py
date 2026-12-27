@@ -5,6 +5,7 @@ import unittest
 
 from airdcpp import AirDC, AirDCError
 from tests.fakes import FakeHttp, unused_port_url
+from tests.paths import P
 
 FIX = os.path.join(os.path.dirname(__file__), "fixtures", "airdcpp")
 
@@ -120,9 +121,9 @@ class TestAirDC(unittest.TestCase):
             items = self.c.list_items(sid)
             self.assertEqual([(i.name, i.size, i.tth) for i in items], [("a 001.cbr", 5, "T1")])
             self.c.close_list(sid)
-            self.c.download_from({"cid": "C1", "hub_url": "h:411"}, "T1", 5, "a 001.cbr", "q:\\s\\")
+            self.c.download_from({"cid": "C1", "hub_url": "h:411"}, "T1", 5, "a 001.cbr", P("q:\\s\\"))
             self.assertEqual(self.fake.requests[-1]["body"], {
-                "target_name": "a 001.cbr", "target_directory": "q:\\s\\", "size": 5, "tth": "T1", "priority": 3,
+                "target_name": "a 001.cbr", "target_directory": P("q:\\s\\"), "size": 5, "tth": "T1", "priority": 3,
                 "user": {"cid": "C1", "hub_url": "h:411"}})
         finally:
             Router.extra = {}
@@ -130,16 +131,26 @@ class TestAirDC(unittest.TestCase):
     def test_forget_removes_the_folders_bundles(self):
         Router.extra = {
             ("GET", "/api/v1/queue/bundles/0/500"): (200, [
-                {"id": 11, "name": "a.cbz", "target": "Q:\\staging\\a2\\a.cbz", "size": 5, "status": {"id": "failed"}},
-                {"id": 12, "name": "b.cbz", "target": "Q:\\staging\\a3\\b.cbz", "size": 5, "status": {"id": "queued"}}]),
+                {"id": 11, "name": "a.cbz", "target": P("Q:\\staging\\a2\\a.cbz"), "size": 5, "status": {"id": "failed"}},
+                {"id": 12, "name": "b.cbz", "target": P("Q:\\staging\\a3\\b.cbz"), "size": 5, "status": {"id": "queued"}}]),
             ("POST", "/api/v1/queue/bundles/11/remove"): (200, None),
         }
         try:
-            self.c.forget("Q:\\staging\\a2")
+            self.c.forget(P("Q:\\staging\\a2"))
             self.assertEqual(self.fake.requests[-1]["path"], "/api/v1/queue/bundles/11/remove")
             self.assertFalse(any(r["path"].endswith("/12/remove") for r in self.fake.requests))
         finally:
             Router.extra = {}
+
+    def test_airdc_on_another_computer(self):
+        here = os.path.join(os.sep + "srv", "staging")
+        for there, sent in ((P("D:\\Shared\\staging\\"), P("D:\\Shared\\staging\\i1\\")), ("/downloads", "/downloads/i1/")):
+            c = AirDC(self.fake.url, "u", "p", folders=(here, there))
+            self.assertEqual(c._to_airdc(os.path.join(here, "i1", "")), sent)
+            self.assertEqual(c._from_airdc(sent + "X 1.cbz"), os.path.join(here, "i1", "X 1.cbz"))
+            self.assertEqual(c._from_airdc("/elsewhere/x.cbz"), "/elsewhere/x.cbz")
+            self.assertEqual(c._to_airdc(here + "-other"), here + "-other")
+        self.assertEqual(self.c._to_airdc(P("Q:\\s\\i1\\")), P("Q:\\s\\i1\\"))  # nothing set: as it is
 
     def test_a_list_open_already_moves_to_the_folder(self):
         Router.extra = {
@@ -154,9 +165,9 @@ class TestAirDC(unittest.TestCase):
             Router.extra = {}
 
     def test_download_body(self):
-        self.c.download(7, "R1", "q:\\Media\\mylar_airdc\\111\\")
+        self.c.download(7, "R1", P("q:\\Media\\mylar_airdc\\111\\"))
         self.assertEqual(self.fake.requests[-1]["body"],
-                         {"target_directory": "q:\\Media\\mylar_airdc\\111\\", "priority": 3})
+                         {"target_directory": P("q:\\Media\\mylar_airdc\\111\\"), "priority": 3})
 
     def test_bundle_state_mapping(self):
         b = {x.id: x for x in self.c.bundles()}

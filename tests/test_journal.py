@@ -60,9 +60,11 @@ class TestJournal(unittest.TestCase):
         self.assertTrue(os.path.isfile(self.src))
 
     def test_cross_drive_move(self):
-        def rename(a, b):
-            raise OSError(errno.EXDEV, "not same device")
-        with mock.patch("journal.os.rename", rename):
+        def rename(a, b, real=journal.rename_new):
+            if not a.endswith(journal.PARTIAL):  # the copy's own last step stays on one drive
+                raise OSError(errno.EXDEV, "not same device")
+            real(a, b)
+        with mock.patch("journal.rename_new", rename):
             self.j.move(self.j.batch("file", "x"), self.src, self.dst)
         with open(self.dst, "rb") as f:
             self.assertEqual(f.read(), b"comic")
@@ -70,13 +72,15 @@ class TestJournal(unittest.TestCase):
         self.assertFalse(os.path.exists(self.dst + journal.PARTIAL))
 
     def test_cross_drive_failure_keeps_source(self):
-        def rename(a, b):
-            raise OSError(errno.EXDEV, "not same device")
+        def rename(a, b, real=journal.rename_new):
+            if not a.endswith(journal.PARTIAL):  # the copy's own last step stays on one drive
+                raise OSError(errno.EXDEV, "not same device")
+            real(a, b)
 
         def copy(fsrc, fdst, length=0):
             fdst.write(fsrc.read(2))
             raise OSError(errno.ENOSPC, "disk full")
-        with mock.patch("journal.os.rename", rename), mock.patch("journal.shutil.copyfileobj", copy):
+        with mock.patch("journal.rename_new", rename), mock.patch("journal.shutil.copyfileobj", copy):
             with self.assertRaises(OSError):
                 self.j.move(self.j.batch("file", "x"), self.src, self.dst)
         with open(self.src, "rb") as f:
@@ -85,8 +89,10 @@ class TestJournal(unittest.TestCase):
         self.assertFalse(os.path.exists(self.dst + journal.PARTIAL))
 
     def test_cross_drive_source_left_is_still_journalled(self):
-        def rename(a, b):
-            raise OSError(errno.EXDEV, "not same device")
+        def rename(a, b, real=journal.rename_new):
+            if not a.endswith(journal.PARTIAL):  # the copy's own last step stays on one drive
+                raise OSError(errno.EXDEV, "not same device")
+            real(a, b)
         real_remove = os.remove
 
         def remove(p):
@@ -94,7 +100,7 @@ class TestJournal(unittest.TestCase):
                 raise PermissionError(errno.EACCES, "in use")
             real_remove(p)
         b = self.j.batch("file", "x")
-        with mock.patch("journal.os.rename", rename), mock.patch("journal.os.remove", remove):
+        with mock.patch("journal.rename_new", rename), mock.patch("journal.os.remove", remove):
             with self.assertRaises(journal.SourceKept):
                 self.j.move(b, self.src, self.dst)
         self.assertTrue(os.path.isfile(self.dst))

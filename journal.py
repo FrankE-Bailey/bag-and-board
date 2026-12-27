@@ -29,12 +29,35 @@ def _cross_device(e: OSError) -> bool:
     return e.errno == errno.EXDEV or getattr(e, "winerror", None) == _NOT_SAME_DEVICE
 
 
+def rename_new(src: str, dst: str) -> None:
+    """Rename a file to a name that isn't taken: FileExistsError if it is, even if it was taken a moment ago."""
+    if os.name == "nt":
+        os.rename(src, dst)  # refuses an existing target
+        return
+    try:
+        os.link(src, dst)  # elsewhere rename replaces the target without a word; a second name never does
+    except FileExistsError:
+        raise
+    except OSError as e:
+        if _cross_device(e):
+            raise
+        if os.path.lexists(dst):  # a drive without hard links (exFAT, some shares): look, then rename
+            raise FileExistsError(errno.EEXIST, "%s already exists" % dst, dst) from None
+        os.rename(src, dst)
+        return
+    try:
+        os.unlink(src)
+    except OSError:
+        os.unlink(dst)  # back to one name, the one it had
+        raise
+
+
 def safe_move(src: str, dst: str) -> None:
     """Move a file without ever overwriting dst, and never leave half a file under dst's name."""
     if os.path.exists(dst):
         raise FileExistsError(errno.EEXIST, "%s already exists" % dst, dst)
     try:
-        os.rename(src, dst)  # refuses an existing target on Windows
+        rename_new(src, dst)
         return
     except OSError as e:
         if not _cross_device(e):
@@ -46,7 +69,7 @@ def safe_move(src: str, dst: str) -> None:
         shutil.copystat(src, part)
         if os.path.exists(dst):
             raise FileExistsError(errno.EEXIST, "%s already exists" % dst, dst)
-        os.replace(part, dst)
+        rename_new(part, dst)
     except BaseException:
         try:
             os.remove(part)
@@ -82,7 +105,7 @@ def safe_copy(src: str, dst: str) -> None:
             raise OSError(errno.EIO, "the copy of %s didn't match it" % src, src)
         if os.path.exists(dst):
             raise FileExistsError(errno.EEXIST, "%s already exists" % dst, dst)
-        os.rename(part, dst)
+        rename_new(part, dst)
     except BaseException:
         try:
             os.remove(part)
@@ -180,7 +203,7 @@ class Journal:
         try:
             with open(part, "xb") as f:
                 f.write(data)
-            os.rename(part, dst)
+            rename_new(part, dst)
         except OSError:
             try:
                 os.remove(part)

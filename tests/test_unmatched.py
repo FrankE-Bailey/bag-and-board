@@ -8,21 +8,22 @@ import library_index as li
 from editing import EditError, Editor
 from journal import Journal
 from unmatched import ApplyError, UnmatchedFolders, best_volume, folder_identity, folder_plan, order_plans
+from tests.paths import P, same_whatever_the_case
 
-PROV = r"q:\L\Avatar Press\Providence\V2015"
-IMAGE_INV = r"q:\L\Image\Invincible\V2003"
-SKYBOUND_INV = r"q:\L\Skybound\Invincible\V2003"
-MEGA_1990 = r"q:\L\Rebellion\Megazine\V1990"
-ZOT = r"q:\L\Eclipse\Zot\V1984"
-BROWN = r"q:\L\Little Brown & Co\The Adventures of Tintin (1974)"
+PROV = P(r"q:\L\Avatar Press\Providence\V2015")
+IMAGE_INV = P(r"q:\L\Image\Invincible\V2003")
+SKYBOUND_INV = P(r"q:\L\Skybound\Invincible\V2003")
+MEGA_1990 = P(r"q:\L\Rebellion\Megazine\V1990")
+ZOT = P(r"q:\L\Eclipse\Zot\V1984")
+BROWN = P(r"q:\L\Little Brown & Co\The Adventures of Tintin (1974)")
 
 SERIES = {
     "PROV": {"name": "Providence", "year": "2015", "publisher": "Avatar Press", "location": PROV},
     "INV": {"name": "Invincible", "year": "2003", "publisher": "Image", "location": IMAGE_INV},
-    "MEGA92": {"name": "Megazine", "year": "1992", "publisher": "Rebellion", "location": r"q:\L\Rebellion\Megazine\V1992"},
+    "MEGA92": {"name": "Megazine", "year": "1992", "publisher": "Rebellion", "location": P(r"q:\L\Rebellion\Megazine\V1992")},
     "ZOT": {"name": "Zot", "year": "1984", "publisher": "Eclipse", "location": ZOT},
     "TIN": {"name": "The Adventures of Tintin", "year": "1974", "publisher": "Little Brown & Co",
-            "location": "q:/L/Little Brown & Co./The Adventures of Tintin (1974)"},
+            "location": P("q:/L/Little Brown & Co./The Adventures of Tintin (1974)")},
 }
 SERIES_ROWS = [(c, s["name"], s["location"]) for c, s in SERIES.items()]
 ISSUES = [("PROV", "p%d" % n, 0, str(n), "2015-01-01", None, None) for n in range(1, 13)]
@@ -34,7 +35,7 @@ IDX = li.SeriesIndex.build(SERIES_ROWS, ISSUES, {})
 
 
 def files(folder, names, reason="folder isn't a series"):
-    return [{"path": folder + "\\" + n, "size": 10, "reason": reason} for n in names]
+    return [{"path": os.path.join(folder, n), "size": 10, "reason": reason} for n in names]
 
 
 def prov_files(n):
@@ -43,16 +44,16 @@ def prov_files(n):
 
 class TestIdentity(unittest.TestCase):
     def test_identity(self):
-        self.assertEqual(folder_identity(r"q:\L\Avatar Press\Providence\V2015"), ("Providence", "2015", "Avatar Press"))
-        self.assertEqual(folder_identity(r"q:\L\Fantagraphics\Omaha the Cat Dancer\v1994"),
+        self.assertEqual(folder_identity(P(r"q:\L\Avatar Press\Providence\V2015")), ("Providence", "2015", "Avatar Press"))
+        self.assertEqual(folder_identity(P(r"q:\L\Fantagraphics\Omaha the Cat Dancer\v1994")),
                          ("Omaha the Cat Dancer", "1994", "Fantagraphics"))
-        self.assertEqual(folder_identity(r"q:\L\Little Brown & Co\The Adventures of Tintin (1974)"),
+        self.assertEqual(folder_identity(P(r"q:\L\Little Brown & Co\The Adventures of Tintin (1974)")),
                          ("The Adventures of Tintin", "1974", "Little Brown & Co"))
-        self.assertEqual(folder_identity(r"q:\L\Heavy Metal\Heavy Metal Magazine\V1977\new"), ("new", None, "V1977"))
+        self.assertEqual(folder_identity(P(r"q:\L\Heavy Metal\Heavy Metal Magazine\V1977\new")), ("new", None, "V1977"))
 
     def test_nothing_above(self):
         self.assertEqual(folder_identity("Providence"), ("Providence", None, None))
-        self.assertEqual(folder_identity(r"q:\Providence (2015)"), ("Providence", "2015", None))
+        self.assertEqual(folder_identity(os.path.join(os.path.abspath(os.sep), "Providence (2015)")), ("Providence", "2015", None))
 
 
 class TestPlan(unittest.TestCase):
@@ -62,8 +63,9 @@ class TestPlan(unittest.TestCase):
         self.assertIsNone(p["pinned_from"])
         self.assertEqual(p["suggestion"]["comic_id"], "PROV")
 
+    @same_whatever_the_case
     def test_linked_folder_spelled_differently(self):
-        folder = r"Q:\l\LITTLE BROWN & CO.\The Adventures of Tintin (1974)"
+        folder = P(r"Q:\l\LITTLE BROWN & CO.\The Adventures of Tintin (1974)")
         p = folder_plan(folder, files(folder, ["The Adventures of Tintin 001 (1974).cbz"]), IDX, SERIES)
         self.assertEqual((p["action"], p["suggestion"]["comic_id"]), ("rematch", "TIN"))
 
@@ -79,7 +81,7 @@ class TestPlan(unittest.TestCase):
         self.assertEqual((p["action"], p["confidence"]), ("link", "medium"))
 
     def test_no_series_is_add(self):
-        folder = r"q:\L\Epic\Groo\V1985"
+        folder = P(r"q:\L\Epic\Groo\V1985")
         p = folder_plan(folder, files(folder, ["Groo 1.cbz", "Groo 2.cbz", "Groo Special.cbz"]), IDX, SERIES)
         self.assertEqual((p["action"], p["suggestion"], p["confidence"]), ("add", None, "low"))
         self.assertEqual([x["number"] for x in p["pairs"]], ["1", "2", None])
@@ -106,37 +108,38 @@ class TestPlan(unittest.TestCase):
         self.assertEqual(p["confidence"], "medium")
 
     def test_owner_beats_name_candidates(self):
-        series = dict(SERIES, OTHER={"name": "Providence", "year": "2015", "publisher": "Avatar Press", "location": r"q:\L\Else"})
-        idx = li.SeriesIndex.build(SERIES_ROWS + [("OTHER", "Providence", r"q:\L\Else")], ISSUES, {})
+        series = dict(SERIES, OTHER={"name": "Providence", "year": "2015", "publisher": "Avatar Press", "location": P(r"q:\L\Else")})
+        idx = li.SeriesIndex.build(SERIES_ROWS + [("OTHER", "Providence", P(r"q:\L\Else"))], ISSUES, {})
         self.assertEqual(folder_plan(PROV, prov_files(2), idx, series)["suggestion"]["comic_id"], "PROV")
 
     def test_subfolder_of_the_series_folder_is_files_never_link(self):
-        home = r"q:\L\Heavy Metal\Heavy Metal Magazine\V1977"
+        home = P(r"q:\L\Heavy Metal\Heavy Metal Magazine\V1977")
         series = dict(SERIES, HM={"name": "Heavy Metal Magazine", "year": "1977", "publisher": "Heavy Metal", "location": home})
         issues = ISSUES + [("HM", "h%d" % n, 0, str(n), "1977-01-01", None, None) for n in (1, 2)]
         idx = li.SeriesIndex.build(SERIES_ROWS + [("HM", "Heavy Metal Magazine", home)], issues, {})
-        folder = home + "\\new"
+        folder = os.path.join(home, "new")
         fs = files(folder, ["Heavy Metal Magazine 001.cbz", "Heavy Metal Magazine 002.cbz", "Heavy Metal Magazine 009.cbz"],
                    "not in its series folder")
         p = folder_plan(folder, fs, idx, series)
         self.assertEqual((p["action"], p["suggestion"]["comic_id"], p["pinned_from"]), ("files", "HM", None))
         self.assertEqual([x.get("issue_id") for x in p["pairs"]], ["h1", "h2", None])
-        upper = folder_plan(home.upper() + "\\NEW", fs, idx, series)
-        self.assertEqual(upper["action"], "files")
+        if os.path.normcase("A") == "a":
+            upper = folder_plan(os.path.join(home.upper(), "NEW"), fs, idx, series)
+            self.assertEqual(upper["action"], "files")
         # a sibling whose name only starts like the series folder is still a link
         sib = home + " extra"
         p = folder_plan(sib, files(sib, ["Heavy Metal Magazine 001.cbz"]), idx, series)
         self.assertEqual(p["action"], "link")
 
     def test_catalogue_name_with_an_accent(self):
-        folder = r"q:\L\Epic\Sergio Aragones Groo the Wanderer\V1985"
+        folder = P(r"q:\L\Epic\Sergio Aragones Groo the Wanderer\V1985")
         series = dict(SERIES, GROO={"name": "Sergio Aragonés Groo the Wanderer", "year": "1985", "publisher": "Marvel",
                                     "location": None})
         p = folder_plan(folder, files(folder, ["Sergio Aragones Groo the Wanderer 001.cbz"]), IDX, series)
         self.assertEqual((p["action"], p["suggestion"]["comic_id"]), ("link", "GROO"))
 
     def test_name_from_files_when_folder_name_is_unknown(self):
-        folder = r"q:\L\Misc\stuff"
+        folder = P(r"q:\L\Misc\stuff")
         p = folder_plan(folder, files(folder, ["Invincible 001.cbz", "Invincible 002.cbz"]), IDX, SERIES)
         self.assertEqual((p["action"], p["suggestion"]["comic_id"], p["confidence"]), ("link", "INV", "medium"))
 
@@ -377,6 +380,7 @@ class TestFolders(FoldersCase):
             self.svc.apply({"path": self.zot, "action": "burn"})
         self.assertEqual(e.exception.status, 400)
 
+    @same_whatever_the_case
     def test_cv_is_cached_and_keyless_is_clear(self):
         r = self.svc.cv(self.groo)
         self.svc.cv(self.groo.upper())

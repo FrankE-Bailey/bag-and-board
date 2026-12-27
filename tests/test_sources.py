@@ -5,6 +5,7 @@ from activity import Activity
 from airdcpp import AirDCError, Bundle, Result
 from sources import DCSource, Hit, Progress, SourceError
 from tests.test_search_job import Clock, FakeAirDC
+from tests.paths import P
 
 
 def make(air, clock, gap=10, collect=5):
@@ -61,19 +62,19 @@ class TestDCSource(unittest.TestCase):
     def test_dc_progress_by_folder(self):
         clock = Clock()
         air = FakeAirDC(clock)
-        air.bundles = lambda: [Bundle(1, "X.cbz", "q:\\stage\\i1\\X.cbz", "downloading", 0.5, None),
-                               Bundle(2, "Y", "q:\\stage\\i2\\Y\\", "failed", 0.1, "disk full")]
+        air.bundles = lambda: [Bundle(1, "X.cbz", P("q:\\stage\\i1\\X.cbz"), "downloading", 0.5, None),
+                               Bundle(2, "Y", P("q:\\stage\\i2\\Y\\"), "failed", 0.1, "disk full")]
         got = make(air, clock).progress()
-        self.assertEqual(got[os.path.normcase("q:\\stage\\i1")], Progress("downloading", 0.5, None))
-        self.assertEqual(got[os.path.normcase("q:\\stage\\i2")], Progress("failed", 0.1, "disk full"))
+        self.assertEqual(got[os.path.normcase(P("q:\\stage\\i1"))], Progress("downloading", 0.5, None))
+        self.assertEqual(got[os.path.normcase(P("q:\\stage\\i2"))], Progress("failed", 0.1, "disk full"))
 
     def test_dc_download_passes_instance_and_result(self):
         clock = Clock()
         air = FakeAirDC(clock)
         got = []
         air.download = lambda inst, res, target: got.append((inst, res, target))
-        make(air, clock).download(Hit("dc", "4:r9", "n", 1), "q:\\stage\\i1\\")
-        self.assertEqual(got, [(4, "r9", "q:\\stage\\i1\\")])
+        make(air, clock).download(Hit("dc", "4:r9", "n", 1), P("q:\\stage\\i1\\"))
+        self.assertEqual(got, [(4, "r9", P("q:\\stage\\i1\\"))])
 
     def test_dc_status(self):
         clock = Clock()

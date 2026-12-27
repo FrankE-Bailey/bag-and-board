@@ -2,6 +2,7 @@ import unittest
 
 import naming
 from naming import DEFAULT_TEMPLATE, render, safe_component, series_folder, validate
+from tests.paths import P
 
 
 def r(values, ext=".cbz", template=DEFAULT_TEMPLATE):
@@ -52,10 +53,10 @@ class TestNaming(unittest.TestCase):
         self.assertFalse(long.endswith(" "))
 
     def test_series_folder(self):
-        self.assertEqual(series_folder("Q:\\C", "DC Comics", "Batman: Year One", 1987),
-                         "Q:\\C\\DC Comics\\Batman Year One\\V1987")
-        self.assertEqual(series_folder("Q:\\C", None, "X", "2001"), "Q:\\C\\Unknown\\X\\V2001")
-        self.assertEqual(series_folder("Q:\\C", "Image", "X", None), "Q:\\C\\Image\\X")
+        self.assertEqual(series_folder(P("Q:\\C"), "DC Comics", "Batman: Year One", 1987),
+                         P("Q:\\C\\DC Comics\\Batman Year One\\V1987"))
+        self.assertEqual(series_folder(P("Q:\\C"), None, "X", "2001"), P("Q:\\C\\Unknown\\X\\V2001"))
+        self.assertEqual(series_folder(P("Q:\\C"), "Image", "X", None), P("Q:\\C\\Image\\X"))
 
     def test_validate(self):
         self.assertEqual(validate("  {series} {number}  "), "{series} {number}")
@@ -68,7 +69,7 @@ class TestNaming(unittest.TestCase):
 
 class TestFit(unittest.TestCase):
     """A name too long for its folder drops its tags (all but the ones kept), then shortens the series."""
-    FOLDER = "Q:\\" + "f" * 100
+    FOLDER = P("Q:\\") + "f" * 100
     V = dict(series="True Lives of the Fabulous Killjoys National Anthem", number="6", year="2021",
              tags=["Cover C Chippendale Variant", "Digital", "MikeNY76-Empire"], group="MikeNY76-Empire")
 
@@ -96,7 +97,7 @@ class TestFit(unittest.TestCase):
 
     def test_a_folder_too_long_for_any_name_gives_the_template_name(self):
         # the caller holds it: there's no name short enough to be worth filing
-        self.assertEqual(naming.fit(DEFAULT_TEMPLATE, self.V, ".cbz", "Q:\\" + "f" * 230, 240),
+        self.assertEqual(naming.fit(DEFAULT_TEMPLATE, self.V, ".cbz", P("Q:\\") + "f" * 230, 240),
                          render(DEFAULT_TEMPLATE, self.V, ".cbz"))
 
 

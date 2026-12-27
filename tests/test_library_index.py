@@ -3,8 +3,9 @@ import unittest
 
 import library_index as li
 from tests.fixture_catalogue import seed
+from tests.paths import P, same_whatever_the_case
 
-SERIES = [("A", "Series A", r"q:\L\A"), ("T", "The Terrifics Annual", r"q:\L\T"), ("B", "Batman", "q:/L/B")]
+SERIES = [("A", "Series A", P(r"q:\L\A")), ("T", "The Terrifics Annual", P(r"q:\L\T")), ("B", "Batman", P("q:/L/B"))]
 ISSUES = [
     # comic_id, issue_id, annual, number, issue_date, release_date, location (Mylar's filename)
     ("A", "a1", 0, "1", "2020-01-01", "2019-11-20", "Series A 001 (2020).cbz"),
@@ -24,17 +25,18 @@ def index(assignments=None):
 
 
 class TestMatchFile(unittest.TestCase):
+    @same_whatever_the_case
     def test_key(self):
-        self.assertEqual(li._key("q:/L/A/x.cbz"), li._key(r"Q:\L\A\X.CBZ"))
+        self.assertEqual(li._key(P("q:/L/A/x.cbz")), li._key(P(r"Q:\L\A\X.CBZ")))
 
     def test_mylar_name_first(self):
-        self.assertEqual(li.match_file(r"q:\L\B\Batman 616A (2003).cbr", index()), ("B", "b616", 0, "recorded", None))
-        self.assertEqual(li.match_file(r"q:\L\A\series a 001 (2020).CBZ", index()), ("A", "a1", 0, "recorded", None))
+        self.assertEqual(li.match_file(P(r"q:\L\B\Batman 616A (2003).cbr"), index()), ("B", "b616", 0, "recorded", None))
+        self.assertEqual(li.match_file(P(r"q:\L\A\series a 001 (2020).CBZ"), index()), ("A", "a1", 0, "recorded", None))
 
     def test_variant_covers_folder_matches_its_series(self):
-        self.assertEqual(li.match_file(r"q:\L\A\Variant Covers\Series A 002 (2020) (Rod Reis Variant).cbz", index()),
+        self.assertEqual(li.match_file(P(r"q:\L\A\Variant Covers\Series A 002 (2020) (Rod Reis Variant).cbz"), index()),
                          ("A", "a2", 0, "number", None))
-        self.assertEqual(li.match_file(r"q:\L\A\variant\Series A 002 (2020) (X Variant).cbz", index()),
+        self.assertEqual(li.match_file(P(r"q:\L\A\variant\Series A 002 (2020) (X Variant).cbz"), index()),
                          ("A", "a2", 0, "number", None))
 
     def test_match_in_series(self):
@@ -42,70 +44,70 @@ class TestMatchFile(unittest.TestCase):
         self.assertEqual(li.match_in_series("Series A 009 (2020).cbz", "A", index())[4], "no #9 in this series")
 
     def test_foreign_edition_isnt_the_english_issue(self):
-        self.assertEqual(li.match_file(r"q:\L\A\Series A (Novaro) 002 (1962).cbr", index()),
+        self.assertEqual(li.match_file(P(r"q:\L\A\Series A (Novaro) 002 (1962).cbr"), index()),
                          (None, None, None, None, "foreign-language edition (Novaro), not this series"))
-        self.assertEqual(li.match_file(r"q:\L\A\Series A 002 (Español).cbr", index())[4],
+        self.assertEqual(li.match_file(P(r"q:\L\A\Series A 002 (Español).cbr"), index())[4],
                          "foreign-language edition (Spanish), not this series")
 
     def test_foreign_edition_even_under_its_recorded_name(self):
         rows = ISSUES + [("A", "a3", 0, "3", "2020-03-01", None, "Series A (Novaro) 003.cbr")]
         idx = li.SeriesIndex.build(SERIES, rows, {})
-        self.assertIsNone(li.match_file(r"q:\L\A\Series A (Novaro) 003.cbr", idx)[0])
+        self.assertIsNone(li.match_file(P(r"q:\L\A\Series A (Novaro) 003.cbr"), idx)[0])
 
     def test_a_hand_match_still_wins(self):
-        p = r"q:\L\A\Series A (Novaro) 002 (1962).cbr"
+        p = P(r"q:\L\A\Series A (Novaro) 002 (1962).cbr")
         self.assertEqual(li.match_file(p, index({li._key(p): ("A", "a2", 0)}))[:2], ("A", "a2"))
 
     def test_a_foreign_series_takes_its_own_files(self):
-        idx = li.SeriesIndex.build(SERIES + [("N", "Batman (Novaro)", r"q:\L\N")],
+        idx = li.SeriesIndex.build(SERIES + [("N", "Batman (Novaro)", P(r"q:\L\N"))],
                                    ISSUES + [("N", "n135", 0, "135", "1962-01-01", None, None)], {})
-        self.assertEqual(li.match_file(r"q:\L\N\Batman (Novaro) 0135 (S. Arakaki).cbr", idx)[:2], ("N", "n135"))
+        self.assertEqual(li.match_file(P(r"q:\L\N\Batman (Novaro) 0135 (S. Arakaki).cbr"), idx)[:2], ("N", "n135"))
 
     def test_number_match(self):
-        self.assertEqual(li.match_file(r"q:\L\A\Series A 002 (2020).cbz", index()), ("A", "a2", 0, "number", None))
-        self.assertEqual(li.match_file(r"q:\L\A\Series A 000.5 (2019).cbr", index()), ("A", "a05", 0, "number", None))
+        self.assertEqual(li.match_file(P(r"q:\L\A\Series A 002 (2020).cbz"), index()), ("A", "a2", 0, "number", None))
+        self.assertEqual(li.match_file(P(r"q:\L\A\Series A 000.5 (2019).cbr"), index()), ("A", "a05", 0, "number", None))
 
     def test_zip_and_rar_names(self):
-        self.assertEqual(li.match_file(r"q:\L\A\Series A 002 (2020).rar", index()), ("A", "a2", 0, "number", None))
+        self.assertEqual(li.match_file(P(r"q:\L\A\Series A 002 (2020).rar"), index()), ("A", "a2", 0, "number", None))
 
     def test_annual_by_name(self):
-        self.assertEqual(li.match_file(r"q:\L\A\Series A Annual 001 (2020).cbz", index()), ("A", "aa1", 1, "number", None))
+        self.assertEqual(li.match_file(P(r"q:\L\A\Series A Annual 001 (2020).cbz"), index()), ("A", "aa1", 1, "number", None))
 
     def test_series_named_annual(self):
-        self.assertEqual(li.match_file(r"q:\L\T\The Terrifics Annual 001 (2018).cbr", index()), ("T", "t1", 0, "number", None))
+        self.assertEqual(li.match_file(P(r"q:\L\T\The Terrifics Annual 001 (2018).cbr"), index()), ("T", "t1", 0, "number", None))
 
     def test_year_breaks_ties(self):
-        self.assertEqual(li.match_file(r"q:\L\A\Series A 2021 Annual 001 (2021).cbz", index()), ("A", "ab1", 1, "number", None))
+        self.assertEqual(li.match_file(P(r"q:\L\A\Series A 2021 Annual 001 (2021).cbz"), index()), ("A", "ab1", 1, "number", None))
 
     def test_tie_is_unmatched(self):
-        self.assertEqual(li.match_file(r"q:\L\A\Series A Annual 001.cbz", index()),
+        self.assertEqual(li.match_file(P(r"q:\L\A\Series A Annual 001.cbz"), index()),
                          (None, None, None, None, "annual #1 matches 2 issues"))
 
     def test_number_not_in_series(self):
-        self.assertEqual(li.match_file(r"q:\L\A\Series A 009 (2020).cbz", index()),
+        self.assertEqual(li.match_file(P(r"q:\L\A\Series A 009 (2020).cbz"), index()),
                          (None, None, None, None, "no #9 in this series"))
 
     def test_suffixed_numbers(self):
-        self.assertEqual(li.match_file(r"q:\L\A\Series A 001.MU (2017).cbr", index()), ("A", "a1mu", 0, "number", None))
-        self.assertEqual(li.match_file(r"q:\L\A\Series A 007B (2020).cbr", index()), ("A", "a7b", 0, "number", None))
+        self.assertEqual(li.match_file(P(r"q:\L\A\Series A 001.MU (2017).cbr"), index()), ("A", "a1mu", 0, "number", None))
+        self.assertEqual(li.match_file(P(r"q:\L\A\Series A 007B (2020).cbr"), index()), ("A", "a7b", 0, "number", None))
         # a suffixed number with no such issue is never taken for the plain number
-        self.assertEqual(li.match_file(r"q:\L\A\Series A 002.AU (2020).cbr", index()),
+        self.assertEqual(li.match_file(P(r"q:\L\A\Series A 002.AU (2020).cbr"), index()),
                          (None, None, None, None, "no #2.au in this series"))
 
     def test_assignment_to_a_vanished_issue_is_ignored(self):
-        p = r"q:\L\A\Series A 002 (2020).cbz"
+        p = P(r"q:\L\A\Series A 002 (2020).cbz")
         self.assertEqual(li.match_file(p, index({li._key(p): ("A", "gone", 0)})), ("A", "a2", 0, "number", None))
 
     def test_unknown_folder(self):
-        self.assertEqual(li.match_file(r"q:\L\Other\x 001.cbz", index()), (None, None, None, None, "folder isn't a series"))
+        self.assertEqual(li.match_file(P(r"q:\L\Other\x 001.cbz"), index()), (None, None, None, None, "folder isn't a series"))
 
     def test_variants_folder(self):
-        p = r"q:\L\A\Variants\Series A 002 (2020) (VC - X).cbz"
+        p = P(r"q:\L\A\Variants\Series A 002 (2020) (VC - X).cbz")
         self.assertEqual(li.match_file(p, index()), ("A", "a2", 0, "number", None))
         self.assertEqual(li.describe(p, 50 * 2**20, None)["variant"], "VC - X")
 
     def test_assignment_wins(self):
-        p = r"q:\L\Other\x 001.cbz"
+        p = P(r"q:\L\Other\x 001.cbz")
         self.assertEqual(li.match_file(p, index({li._key(p): ("A", "a2", 0)})), ("A", "a2", 0, "assigned", None))
 
     def test_odd_names(self):
@@ -113,35 +115,35 @@ class TestMatchFile(unittest.TestCase):
         for name in ["Zot 000.5 (1986).cbr", "Batman Annual Annual 001 (2017).cbr", "Ünïcode 003 (2001).cbz",
                      "no extension", "Spider-Man-Deadpool 001.MU (2017).cbr", "(2019).cbz", ".cbz", "Series A.cbz"]:
             with self.subTest(name=name):
-                r = li.match_file("q:\\L\\A\\" + name, idx)
+                r = li.match_file(P("q:\\L\\A\\") + name, idx)
                 self.assertEqual(len(r), 5)
                 self.assertTrue(r[3] or r[4], r)  # matched, or a reason why not
-        self.assertEqual(li.match_file(r"q:\L\A\no extension", idx)[4], "no issue number in the name")
+        self.assertEqual(li.match_file(P(r"q:\L\A\no extension"), idx)[4], "no issue number in the name")
 
 
 class TestDescribe(unittest.TestCase):
     def test_describe(self):
-        d = li.describe(r"q:\L\A\Series A 002 (2020) (digital) (Marika-Empire).cbz", 30 * 2**20, 1500)
+        d = li.describe(P(r"q:\L\A\Series A 002 (2020) (digital) (Marika-Empire).cbz"), 30 * 2**20, 1500)
         self.assertEqual((d["kind"], d["grp"], d["variant"]), ("digital", "Marika-Empire", None))
         self.assertEqual(d["tags"], ["digital", "Marika-Empire"])
-        d = li.describe(r"q:\L\A\Series A 002 (2020) (c2c).cbr", 30 * 2**20, 1450)
+        d = li.describe(P(r"q:\L\A\Series A 002 (2020) (c2c).cbr"), 30 * 2**20, 1450)
         self.assertEqual((d["kind"], d["grp"]), ("scan", None))
-        self.assertEqual(li.describe(r"q:\L\A\x 002.cbr", 30 * 2**20, None)["kind"], "unknown")
-        self.assertEqual(li.describe(r"q:\L\A\x 002.cbr", 30 * 2**20, 3000)["kind"], "digital")
+        self.assertEqual(li.describe(P(r"q:\L\A\x 002.cbr"), 30 * 2**20, None)["kind"], "unknown")
+        self.assertEqual(li.describe(P(r"q:\L\A\x 002.cbr"), 30 * 2**20, 3000)["kind"], "digital")
 
     def test_anything_in_a_variant_covers_folder_is_a_variant(self):
-        d = li.describe(r"q:\L\A\Variant Covers\Series A 002 (2020) (digital).cbz", 30 * 2**20, None)
+        d = li.describe(P(r"q:\L\A\Variant Covers\Series A 002 (2020) (digital).cbz"), 30 * 2**20, None)
         self.assertEqual(d["variant"], "variant")
 
     def test_digital_zip(self):
-        self.assertEqual(li.describe(r"q:\L\A\Series A 002 (2020) (digital) (Zone-Empire).zip", 30 * 2**20, None)["kind"],
+        self.assertEqual(li.describe(P(r"q:\L\A\Series A 002 (2020) (digital) (Zone-Empire).zip"), 30 * 2**20, None)["kind"],
                          "digital")
 
     def test_group_inside_digital_tag(self):
-        self.assertEqual(li.describe(r"q:\L\A\DCeased 001 (2019) (digital-Empire).cbr", 30 * 2**20, None)["grp"], "Empire")
+        self.assertEqual(li.describe(P(r"q:\L\A\DCeased 001 (2019) (digital-Empire).cbr"), 30 * 2**20, None)["grp"], "Empire")
 
     def test_variant_by_name_and_size(self):
-        n = r"q:\L\A\Blood Hunt 001 (2024) Artgerm Variant (Digital) (MikeNY76).cbz"
+        n = P(r"q:\L\A\Blood Hunt 001 (2024) Artgerm Variant (Digital) (MikeNY76).cbz")
         self.assertEqual(li.describe(n, 4 * 2**20, None)["variant"], "Artgerm Variant")
         self.assertIsNone(li.describe(n, 40 * 2**20, None)["variant"])
 
@@ -386,6 +388,7 @@ class TestLibraryIndex(IndexCase):
         self.assertEqual(score[scan], 32)
         self.assertEqual(d["best"], dig)
 
+    @same_whatever_the_case
     def test_known_paths(self):
         self.standard()
         ix = self.index()
@@ -500,6 +503,7 @@ class TestLibraryIndex(IndexCase):
         self.assertEqual({r["issue_id"] for r in self.cat.files() if r["path"] == x}, {"b1"})
         self.assertEqual(ix.status()["unmatched"], 0)
 
+    @same_whatever_the_case
     def test_rematch_spelling(self):
         self.standard()
         ix = self.index()
@@ -694,14 +698,14 @@ class TestLibraryIndex(IndexCase):
 
     def test_default_roots(self):
         self.assertEqual([li._key(r) for r in self.index().default_roots()], [li._key(self.lib)])
-        self.assertEqual(self.index(roots=("q:\\x",)).roots_now(), ("q:\\x",))
+        self.assertEqual(self.index(roots=(P("q:\\x"),)).roots_now(), (P("q:\\x"),))
 
 
     def test_saved_roots_join_the_others(self):
         extra = os.path.join(self.tmp.name, "More")
         self.cat.settings_set("library_roots", [extra, self.a])  # self.a is inside the library already
         self.assertEqual([li._key(r) for r in self.index().roots_now()], [li._key(self.lib), li._key(extra)])
-        self.assertEqual(self.index(roots=("q:\\x",)).roots_now(), ("q:\\x", extra, self.a))
+        self.assertEqual(self.index(roots=(P("q:\\x"),)).roots_now(), (P("q:\\x"), extra, self.a))
 
     def test_a_pass_walks_saved_roots(self):
         extra = os.path.join(self.tmp.name, "More")
@@ -738,31 +742,31 @@ class TestWake(IndexCase):
 
 class TestTradesInIndex(unittest.TestCase):
     def idx(self):
-        series = [("W", "The Walking Dead", r"q:\L\W", "trade"),
-                  ("L", "The Unbelievable Gwenpool: Lost In The Plot", r"q:\L\L", "trade")]
+        series = [("W", "The Walking Dead", P(r"q:\L\W"), "trade"),
+                  ("L", "The Unbelievable Gwenpool: Lost In The Plot", P(r"q:\L\L"), "trade")]
         issues = [("W", "w5", 0, "5", "2006-01-01", None, None), ("W", "w6", 0, "6", "2007-01-01", None, None),
                   ("L", "l1", 0, "1", "2018-01-01", None, None)]
         return li.SeriesIndex.build(series, issues, {})
 
     def test_numbered_run_by_marker(self):
-        self.assertEqual(li.match_file(r"q:\L\W\The Walking Dead Vol. 05 (2006).cbz", self.idx()), ("W", "w5", 0, "number", None))
-        self.assertEqual(li.match_file(r"q:\L\W\The Walking Dead 006 (2007).cbr", self.idx()), ("W", "w6", 0, "number", None))
+        self.assertEqual(li.match_file(P(r"q:\L\W\The Walking Dead Vol. 05 (2006).cbz"), self.idx()), ("W", "w5", 0, "number", None))
+        self.assertEqual(li.match_file(P(r"q:\L\W\The Walking Dead 006 (2007).cbr"), self.idx()), ("W", "w6", 0, "number", None))
 
     def test_one_book_trade_takes_its_file(self):
-        p = r"q:\L\L\Gwenpool, The Unbelievable v05 - Lost In The Plot (2018) (Digital) (Kileko-Empire).cbr"
+        p = P(r"q:\L\L\Gwenpool, The Unbelievable v05 - Lost In The Plot (2018) (Digital) (Kileko-Empire).cbr")
         self.assertEqual(li.match_file(p, self.idx()), ("L", "l1", 0, "trade", None))
-        self.assertEqual(li.match_file(r"q:\L\L\Lost In The Plot.cbz", self.idx()), ("L", "l1", 0, "trade", None))
+        self.assertEqual(li.match_file(P(r"q:\L\L\Lost In The Plot.cbz"), self.idx()), ("L", "l1", 0, "trade", None))
 
     def test_three_column_series_rows_still_build(self):
-        self.assertEqual(li.match_file(r"q:\L\A\Series A 002 (2020).cbz", index()), ("A", "a2", 0, "number", None))
+        self.assertEqual(li.match_file(P(r"q:\L\A\Series A 002 (2020).cbz"), index()), ("A", "a2", 0, "number", None))
 
 
 class TestRunVolumeInIndex(unittest.TestCase):
     def test_v1_issue_files_in_a_mislabelled_trade_series(self):
-        idx = li.SeriesIndex.build([("N", "The New Mutants", r"q:\L\N", "trade")],
+        idx = li.SeriesIndex.build([("N", "The New Mutants", P(r"q:\L\N"), "trade")],
                                    [("N", "n1", 0, "1", "1983-03-01", None, None),
                                     ("N", "n5", 0, "5", "1983-07-01", None, None)], {})
-        self.assertEqual(li.match_file(r"q:\L\N\The New Mutants v1 005 (1983).cbr", idx), ("N", "n5", 0, "number", None))
+        self.assertEqual(li.match_file(P(r"q:\L\N\The New Mutants v1 005 (1983).cbr"), idx), ("N", "n5", 0, "number", None))
 
 
 class TestIndexLearnsTradeVolumes(IndexCase):

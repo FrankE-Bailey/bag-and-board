@@ -23,6 +23,7 @@ from source_set import SourceSet
 from sources import Batch, SourceError
 from tests.fakes import make_fixture_db
 from tests.fixture_catalogue import seed
+from tests.paths import P
 
 
 class FakeAir:
@@ -128,7 +129,7 @@ class FakeFiler:
 
     def rename_preview(self, comic_id=None):
         self.calls.append(("preview", comic_id))
-        return [dict(key="k1", path="q:\\B\\b1.cbz", new_name="Series B 001 (2019).cbz")]
+        return [dict(key="k1", path=P("q:\\B\\b1.cbz"), new_name="Series B 001 (2019).cbz")]
 
     def rename_apply(self, keys):
         self.calls.append(("apply", keys))
@@ -146,7 +147,7 @@ class FakeFiler:
 
     def move_variant(self, key):
         self.calls.append(("variant", key))
-        return dict(path="q:\\B\\Variants\\x.cbz", batch="b3")
+        return dict(path=P("q:\\B\\Variants\\x.cbz"), batch="b3")
 
     def collect_variants(self, items):
         self.calls.append(("collect", items))
@@ -182,7 +183,7 @@ class FakeLibrary:
 
     def scans(self, comic_id=None):
         out = [dict(issue_id="b1", comic_id="B", series="Series B", number="1", year=2019, annual=False,
-                    status="Downloaded", path="q:\\B\\b1.cbz", height=1400)]
+                    status="Downloaded", path=P("q:\\B\\b1.cbz"), height=1400)]
         return [i for i in out if comic_id in (None, i["comic_id"])]
 
     def status(self):
@@ -192,13 +193,13 @@ class FakeLibrary:
         self.assigned = []
 
     def unmatched(self):
-        return [dict(path="q:\\Other\\x 001.cbz", reason="folder isn't a series", size=10)]
+        return [dict(path=P("q:\\Other\\x 001.cbz"), reason="folder isn't a series", size=10)]
 
     def duplicates(self):
         return [dict(comic_id="B", issue_id="b1", annual=False, series="Series B", number="1", files=[])]
 
     def variants(self, comic_id=None):
-        out = [dict(path="q:\\B\\b1 (VC - X).cbz", comic_id="B", issue_id="b1", number="1", label="VC - X")]
+        out = [dict(path=P("q:\\B\\b1 (VC - X).cbz"), comic_id="B", issue_id="b1", number="1", label="VC - X")]
         return [v for v in out if comic_id in (None, v["comic_id"])]
 
     known_paths = ()
@@ -211,7 +212,7 @@ class FakeLibrary:
         return None
 
     def roots_now(self):
-        return ("q:\\Comics",)
+        return (P("q:\\Comics"),)
 
     woken = 0
 
@@ -219,14 +220,14 @@ class FakeLibrary:
         self.woken += 1
 
     def row(self, key):
-        return dict(key=key, path="q:\\Comics\\B\\Variants\\b1 (X Variant).cbz") if key in ("k1", "k2") else None
+        return dict(key=key, path=P("q:\\Comics\\B\\Variants\\b1 (X Variant).cbz")) if key in ("k1", "k2") else None
 
     def sample_file(self):
-        return dict(path="q:\\Comics\\Pub B\\Series B\\b1 (digital) (Zone-Empire).cbz", comic_id="B", issue_id="b1",
+        return dict(path=P("q:\\Comics\\Pub B\\Series B\\b1 (digital) (Zone-Empire).cbz"), comic_id="B", issue_id="b1",
                     annual=0, height=3056, size=27 * 2 ** 20, tags=["digital", "Zone-Empire"], grp="Zone-Empire")
 
     def assign(self, path, comic_id, issue_id, annual=False):
-        if path != "q:\\Other\\x 001.cbz":
+        if path != P("q:\\Other\\x 001.cbz"):
             raise ValueError("%s isn't in the library index" % path)
         self.assigned.append((path, comic_id, issue_id, annual))
 
@@ -358,11 +359,11 @@ class TestServer(unittest.TestCase):
         self.assertEqual([(s["comic_id"], s["name"], s["missing"]) for s in b["series"]], [("B", "Series B", 1)])
         st, b = self.call("/api/series/B/issues?mode=upgrade")
         self.assertEqual([(i["number"], i["status"], i["upgrade_from"]) for i in b["issues"]],
-                         [("1", "Scan · 1400 px", "q:\\B\\b1.cbz")])
+                         [("1", "Scan · 1400 px", P("q:\\B\\b1.cbz"))])
         st, b = self.call("/api/series/B/search", {"mode": "upgrade"})
         self.assertEqual(st, 200)
         self.assertEqual(self.runner.upgrade, [True])
-        self.assertEqual(self.runner.submitted[0][2][0]["upgrade_from"], "q:\\B\\b1.cbz")
+        self.assertEqual(self.runner.submitted[0][2][0]["upgrade_from"], P("q:\\B\\b1.cbz"))
         st, b = self.call("/api/library")
         self.assertEqual((st, b["done"], b["total"]), (200, 5, 10))
 
@@ -408,7 +409,7 @@ class TestServer(unittest.TestCase):
         self.start()
         for cid, name in (("L", "The Unbelievable Gwenpool: Lost In The Plot"),
                           ("H", "Gwenpool, The Unbelievable: Head of M.O.D.O.K.")):
-            self.cat.add_series(cid, name, "2018", "Marvel", "q:\\" + cid, None)
+            self.cat.add_series(cid, name, "2018", "Marvel", P("q:\\") + cid, None)
             self.cat.add_cv_issues(cid, [dict(issue_id=cid + "1", number="1", cover_date="2018-01-01", store_date=None,
                                              cover_url=None, name=None)], now=1.0)
         c = sqlite3.connect(self.cat.path)
@@ -454,21 +455,21 @@ class TestServer(unittest.TestCase):
         self.start(library=FakeLibrary())
         q = urllib.parse.quote
         st, b = self.call("/api/library/folders")
-        self.assertEqual((st, list(b), [p["folder"] for p in b["folders"]]), (200, ["folders"], ["q:\\Other"]))
-        st, b = self.call("/api/library/folders/plan?path=%s&comic_id=A" % q("q:\\Other"))
+        self.assertEqual((st, list(b), [p["folder"] for p in b["folders"]]), (200, ["folders"], [P("q:\\Other")]))
+        st, b = self.call("/api/library/folders/plan?path=%s&comic_id=A" % q(P("q:\\Other")))
         self.assertEqual((st, b["suggestion"]["comic_id"], b["action"]), (200, "A", "link"))
-        self.assertEqual(self.call("/api/library/folders/plan?path=%s&comic_id=A" % q("q:\\Nope"))[0], 400)
-        self.assertEqual(self.call("/api/library/folders/plan?path=%s&comic_id=ZZ" % q("q:\\Other"))[0], 404)
+        self.assertEqual(self.call("/api/library/folders/plan?path=%s&comic_id=A" % q(P("q:\\Nope")))[0], 400)
+        self.assertEqual(self.call("/api/library/folders/plan?path=%s&comic_id=ZZ" % q(P("q:\\Other")))[0], 404)
         self.assertEqual(self.call("/api/library/folders/plan?comic_id=A")[0], 400)
-        st, b = self.call("/api/library/folders/cv?path=%s" % q("q:\\Other"))
+        st, b = self.call("/api/library/folders/cv?path=%s" % q(P("q:\\Other")))
         self.assertEqual((st, b["error"]), (503, "Searching ComicVine needs a ComicVine key (Settings \u2192 Library)"))
-        st, b = self.call("/api/library/folders/apply", {"path": "q:\\Nope", "action": "rematch"})
+        st, b = self.call("/api/library/folders/apply", {"path": P("q:\\Nope"), "action": "rematch"})
         self.assertEqual((st, b["error"]), (409, "Nothing left to match in that folder"))
-        st, b = self.call("/api/library/folders/apply", {"path": "q:\\Other", "action": "link", "comic_id": "A"})
+        st, b = self.call("/api/library/folders/apply", {"path": P("q:\\Other"), "action": "link", "comic_id": "A"})
         self.assertEqual((st, b["error"]), (503, "Editing isn't set up"))
-        st, b = self.call("/api/library/folders/apply", {"path": "q:\\other", "action": "rematch"})
+        st, b = self.call("/api/library/folders/apply", {"path": P("q:\\other") if os.name == "nt" else P("q:\\Other"), "action": "rematch"})
         self.assertEqual((st, b["ok"], b["matched"], b["left"], b["batch"]), (200, True, 1, [], None))
-        for bad in ({"path": "q:\\Other", "action": "burn"}, {"action": "rematch"}, {"path": "", "action": "rematch"}):
+        for bad in ({"path": P("q:\\Other"), "action": "burn"}, {"action": "rematch"}, {"path": "", "action": "rematch"}):
             self.assertEqual(self.call("/api/library/folders/apply", bad)[0], 400)
 
     def test_folder_cv_errors(self):
@@ -479,7 +480,7 @@ class TestServer(unittest.TestCase):
                 raise self.fail
         cv = Busy()
         self.start(library=FakeLibrary(), cv=cv)
-        path = "/api/library/folders/cv?path=%s" % urllib.parse.quote("q:\\Other")
+        path = "/api/library/folders/cv?path=%s" % urllib.parse.quote(P("q:\\Other"))
         self.assertEqual(self.call(path), (503, {"error": "ComicVine is busy"}))
         cv.fail = comicvine.ComicVineError("bad reply")
         self.assertEqual(self.call(path), (502, {"error": "bad reply"}))
@@ -500,11 +501,11 @@ class TestServer(unittest.TestCase):
     def test_assign_validates(self):
         lib = FakeLibrary()
         self.start(library=lib)
-        st, b = self.call("/api/library/assign", {"path": "q:\\Other\\x 001.cbz", "comic_id": "B", "issue_id": "b2"})
+        st, b = self.call("/api/library/assign", {"path": P("q:\\Other\\x 001.cbz"), "comic_id": "B", "issue_id": "b2"})
         self.assertEqual((st, b), (200, {"ok": True}))
-        self.assertEqual(lib.assigned, [("q:\\Other\\x 001.cbz", "B", "b2", False)])
-        st, b = self.call("/api/library/assign", {"path": "q:\\nope.cbz", "comic_id": "B", "issue_id": "b2"})
-        self.assertEqual((st, b["error"]), (400, "q:\\nope.cbz isn't in the library index"))
+        self.assertEqual(lib.assigned, [(P("q:\\Other\\x 001.cbz"), "B", "b2", False)])
+        st, b = self.call("/api/library/assign", {"path": P("q:\\nope.cbz"), "comic_id": "B", "issue_id": "b2"})
+        self.assertEqual((st, b["error"]), (400, P("q:\\nope.cbz isn't in the library index")))
         self.assertEqual(self.call("/api/library/assign", {"path": "x"})[0], 400)
 
     def dead(self, *iids):
@@ -674,7 +675,7 @@ class TestServer(unittest.TestCase):
         self.start(covers=True, library=FakeLibrary())
         st, data, h = self.raw("/api/cover/file?key=k1&size=large")
         self.assertEqual((st, data, h["Content-Type"]), (200, JPEG, "image/jpeg"))
-        self.assertEqual(self.covers.asked[-1], ("file", "k1", "q:\\Comics\\B\\Variants\\b1 (X Variant).cbz", "large"))
+        self.assertEqual(self.covers.asked[-1], ("file", "k1", P("q:\\Comics\\B\\Variants\\b1 (X Variant).cbz"), "large"))
         self.assertEqual(self.raw("/api/cover/file?key=nope")[0], 404)  # not in the library index
         self.assertEqual(self.raw("/api/cover/file?key=k2")[0], 404)  # indexed, but no readable cover
         self.assertEqual(self.raw("/api/cover/file?key=k1&size=huge")[0], 400)
@@ -721,7 +722,7 @@ class TestServer(unittest.TestCase):
         lib.known_paths = (real,)
         self.start(library=lib)
         q = urllib.parse.quote
-        st, data, h = self.raw("/api/file?path=" + q(real.upper()))
+        st, data, h = self.raw("/api/file?path=" + q(real.upper() if os.name == "nt" else real))
         self.assertEqual((st, len(data)), (200, 3_000_002))
         self.assertEqual(h["Content-Disposition"], "attachment; filename*=UTF-8''mad-test-file.cbz")
         for bad in (os.path.join(os.path.dirname(real), "..", "config.ini"), os.path.join(self.tmp.name, "fixture.db"),
@@ -759,9 +760,9 @@ class TestServer(unittest.TestCase):
         self.addCleanup(os.remove, real)
         lib.known_paths = (real,)
         self.start(library=lib)
-        self.assertEqual(self.call("/api/open", {"path": real.upper()}), (200, {"ok": True}))
+        self.assertEqual(self.call("/api/open", {"path": real.upper() if os.name == "nt" else real}), (200, {"ok": True}))
         self.assertEqual(self.opened, [real])
-        self.assertEqual(self.call("/api/open", {"path": "c:\\windows\\notepad.exe"})[0], 404)
+        self.assertEqual(self.call("/api/open", {"path": P("c:\\windows\\notepad.exe")})[0], 404)
         self.assertEqual(self.call("/api/open", {"path": 5})[0], 404)
         lib.known_paths = (real, os.path.join(self.tmp.name, "gone.cbz"))  # indexed, then deleted
         self.assertEqual(self.call("/api/open", {"path": os.path.join(self.tmp.name, "gone.cbz")})[0], 404)
@@ -787,7 +788,7 @@ class TestServer(unittest.TestCase):
         st, b = self.call("/api/settings")
         self.assertEqual(b["fields"], ["number", "year", "cover_date", "tags", "group", "height", "source", "size"])
         self.assertEqual(b["display"], server.DISPLAY_DEFAULT)
-        self.assertEqual((b["library_roots"], b["comicvine"]), (["q:\\Comics"], False))
+        self.assertEqual((b["library_roots"], b["comicvine"]), ([P("q:\\Comics")], False))
         self.assertEqual(b["comicvine_from"], "")
         new = {"cards": ["height", "number"], "list": ["size", "year", "tags"]}
         self.assertEqual(self.call("/api/settings", {"display": new}), (200, {"display": new}))
@@ -847,7 +848,7 @@ class TestServer(unittest.TestCase):
         st, b = self.call("/api/series/add", {"volume_id": "17993"})
         self.assertEqual((st, b["ok"], b["comic_id"]), (200, True, "17993"))
         self.assertEqual([i["number"] for i in self.cat.missing_issues("17993", "all", False, "2026-12-23")], ["1", "2"])
-        self.assertEqual(self.cat.comic_location("17993"), os.path.join("q:\\Comics", "Image", "Invincible", "V2003"))
+        self.assertEqual(self.cat.comic_location("17993"), os.path.join(P("q:\\Comics"), "Image", "Invincible", "V2003"))
         self.assertEqual(self.call("/api/series/add", {"volume_id": "17993"})[0], 409)
         self.tearDown()
         self.start()
@@ -992,19 +993,19 @@ class TestImportRoutes(unittest.TestCase):
         self.assertEqual((st, b["imported"], self.imp.calls), (200, 1, ["sure"]))
 
     def test_scan(self):
-        st, b = self.call("/api/import/scan", {"path": "D:\\Old comics"})
-        self.assertEqual((st, b["root"]), (200, "D:\\Old comics"))
+        st, b = self.call("/api/import/scan", {"path": P("D:\\Old comics")})
+        self.assertEqual((st, b["root"]), (200, P("D:\\Old comics")))
         st, b = self.call("/api/import/scan", {"path": "nope"})
         self.assertEqual((st, b["error"]), (400, "That isn't a folder this computer can open"))
         st, b = self.call("/api/import/scan", {})
         self.assertEqual(st, 400)
-        self.assertEqual(self.call("/api/import/scan?path=D%3A%5COld")[1]["root"], "D:\\Old")
+        self.assertEqual(self.call("/api/import/scan?path=" + urllib.parse.quote(P("D:\\Old")))[1]["root"], P("D:\\Old"))
 
     def test_copy_and_originals(self):
-        st, b = self.call("/api/import/copy", {"folder": "D:\\Old\\Saga", "volume_id": "7", "format": "issues",
+        st, b = self.call("/api/import/copy", {"folder": P("D:\\Old\\Saga"), "volume_id": "7", "format": "issues",
                                                "want_missing": True})
         self.assertEqual((st, b["copied"]), (200, 2))
-        self.assertEqual(self.imp.calls[-1], ("copy", "D:\\Old\\Saga", "7", "issues", True))
+        self.assertEqual(self.imp.calls[-1], ("copy", P("D:\\Old\\Saga"), "7", "issues", True))
         self.assertEqual(self.call("/api/import/copy", {"folder": "x"})[0], 400)
         self.assertEqual(self.call("/api/import/originals", {"batch": "b1"})[1], {"recycled": 2})
         st, b = self.call("/api/import/originals", {"batch": "zz"})
@@ -1275,7 +1276,7 @@ class FakeMylarImport:
         t.mylar_fake = self
 
     def suggested(self):
-        return {"folder": "Q:\\Mylar3"}
+        return {"folder": P("Q:\\Mylar3")}
 
     def run(self, folder):
         import mylar_import
@@ -1291,10 +1292,10 @@ class TestMylarImportRoutes(unittest.TestCase):
 
     def test_suggested_folder_and_import(self):
         self.start(mylar=FakeMylarImport)
-        self.assertEqual(self.call("/api/mylar-import"), (200, {"folder": "Q:\\Mylar3"}))
-        st, b = self.call("/api/mylar-import", {"folder": "Q:\\Mylar3"})
+        self.assertEqual(self.call("/api/mylar-import"), (200, {"folder": P("Q:\\Mylar3")}))
+        st, b = self.call("/api/mylar-import", {"folder": P("Q:\\Mylar3")})
         self.assertEqual((st, b["series"], b["comicvine"]), (200, 2, "added"))
-        self.assertEqual(self.mylar_fake.runs, ["Q:\\Mylar3"])
+        self.assertEqual(self.mylar_fake.runs, [P("Q:\\Mylar3")])
 
     def test_problems_are_said(self):
         self.start(mylar=FakeMylarImport)
@@ -1449,7 +1450,7 @@ class FakeDrop:
         return self.folder_fn() or None
 
     def waiting(self):
-        return [{"path": "D:\\Drop\\X 001.cbz", "name": "X 001.cbz", "size": 9, "reason": "no series called X"}]
+        return [{"path": P("D:\\Drop\\X 001.cbz"), "name": "X 001.cbz", "size": 9, "reason": "no series called X"}]
 
     def scan(self):
         self.scans += 1
@@ -1498,9 +1499,9 @@ class TestDropRoutes(unittest.TestCase):
         self.assertEqual((st, b["drop_folder"], self.box.woken), (200, other.name, 1))
         self.assertEqual(self.call("/api/settings")[1]["drop_folder"], other.name)
         self.assertEqual(self.call("/api/drop/scan", {})[1], {"filed": 1, "waiting": 1})
-        st, b = self.call("/api/drop/assign", {"path": "D:\\Drop\\X 001.cbz", "comic_id": "A", "issue_id": "a1",
+        st, b = self.call("/api/drop/assign", {"path": P("D:\\Drop\\X 001.cbz"), "comic_id": "A", "issue_id": "a1",
                                                "annual": False})
-        self.assertEqual((st, self.box.assigned), (200, [("D:\\Drop\\X 001.cbz", "A", "a1", False)]))
+        self.assertEqual((st, self.box.assigned), (200, [(P("D:\\Drop\\X 001.cbz"), "A", "a1", False)]))
         self.assertEqual(self.call("/api/drop/assign", {"path": "p.cbz", "comic_id": "nope", "issue_id": "a1"})[0], 409)
         self.assertEqual(self.call("/api/drop/assign", {"path": 3})[0], 400)
         self.assertEqual(self.call("/api/drop/retry", {})[1], {"trying": 7})
@@ -1642,7 +1643,7 @@ class TestMetadataRoutes(TestServer):
     def test_removed_settings_are_gone(self):
         self.start()
         b = self.call("/api/settings")[1]
-        for k in ("convert_cbr", "write_comicinfo", "min_free_gb", "originals_keep_days"):
+        for k in ("convert_cbr", "write_comicinfo", "originals_keep_days"):
             self.assertNotIn(k, b)
         self.assertEqual(self.call("/api/tools")[0], 404)
 
@@ -1960,14 +1961,15 @@ class TestVariantCollectRoutes(unittest.TestCase):
         from unittest import mock
         lib, f = FakeLibrary(), FakeFiler()
         self.start(library=lib, filer=f, journal=FakeJournal())
-        found = dict(matched=[dict(key="k1", path="q:\\x\\a.cbz"), dict(key="k2", path="q:\\x\\b.cbz")],
-                     unmatched=[dict(path="q:\\x\\c.cbz", reason="no series called C")])
+        self.cat.settings_set("variant_sources", [P("q:\\Comics"), P(r"Q:\Media\mylar_complete")])
+        found = dict(matched=[dict(key="k1", path=P("q:\\x\\a.cbz")), dict(key="k2", path=P("q:\\x\\b.cbz"))],
+                     unmatched=[dict(path=P("q:\\x\\c.cbz"), reason="no series called C")])
         with mock.patch("variant_collect.find", return_value=found) as find:
             st, b = self.call("/api/variants/collect")
             self.assertEqual((st, b), (200, found))
             folders, cat, l = find.call_args[0]
-            self.assertIn("q:\\Comics", folders)
-            self.assertIn(r"Q:\Media\mylar_complete", folders)
+            self.assertIn(P("q:\\Comics"), folders)
+            self.assertIn(P(r"Q:\Media\mylar_complete"), folders)
             self.assertIs(l, lib)
             st, b = self.call("/api/variants/collect", {"keys": ["k2"]})
         self.assertEqual((st, b["moved"], b["batch"]), (200, 1, "b4"))
@@ -1986,11 +1988,11 @@ class TestVariantCollectRoutes(unittest.TestCase):
     def test_variant_sources_setting(self):
         self.start(library=FakeLibrary())
         got = self.call("/api/settings")[1]["variant_sources"]
-        self.assertEqual(got, ["q:\\Comics", r"Q:\Media\mylar_complete"])  # Q:\Comics is the library root, once
-        new = [r"D:\Comics\Loose", r"Q:\Media\mylar_complete"]
+        self.assertEqual(got, [P("q:\\Comics")] + ([r"Q:\Media\mylar_complete"] if os.name == "nt" else []))  # Q:\Comics is the library root, once
+        new = [P(r"D:\Comics\Loose"), P(r"Q:\Media\mylar_complete")]
         self.assertEqual(self.call("/api/settings", {"variant_sources": new}), (200, {"variant_sources": new}))
         self.assertEqual(self.call("/api/settings")[1]["variant_sources"], new)
-        for bad in ([""], ["relative\\x"], "Q:\\x", [r"Q:\x"] * 21, [5]):
+        for bad in ([""], ["relative\\x"], P("Q:\\x"), [P(r"Q:\x")] * 21, [5]):
             self.assertEqual(self.call("/api/settings", {"variant_sources": bad})[0], 400, bad)
         self.assertEqual(self.call("/api/settings")[1]["variant_sources"], new)
 

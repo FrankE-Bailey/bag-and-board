@@ -9,6 +9,7 @@ from journal import Journal
 import store
 from tests.fakes import make_fixture_db
 from tests.fixture_catalogue import seed
+from tests.paths import same_whatever_the_case
 
 
 class EditorCase(unittest.TestCase):
@@ -97,6 +98,7 @@ class TestEditor(EditorCase):
         os.makedirs(new)
         self.assertEqual(self.ed.set_series("A", {"location": new})["series"]["location"], new)
 
+    @same_whatever_the_case
     def test_folder_used_by_another_series_refused(self):
         msg = self.refused(409, self.ed.set_series, "A", {"location": self.b.upper() + os.sep})
         self.assertIn("Series B", msg)

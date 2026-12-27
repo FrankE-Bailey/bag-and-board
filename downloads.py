@@ -3,7 +3,6 @@ import hashlib
 import logging
 import os
 import re
-import subprocess
 import sys
 import threading
 import time
@@ -12,6 +11,7 @@ import traceback
 import activity
 import filing
 import matcher
+from desktop import recycle
 import packs
 from catalogue import CatalogueError
 from sources import LABELS, DCSource, OneSource, SourceError, folder_key
@@ -25,15 +25,6 @@ VARIANT_DIR = re.compile(r"^(.+)\.v[0-9a-f]{8}$")  # staging\<issue id>.v<hash>:
 UPGRADE_MARK = ".upgrade"  # in a staging folder: the scan this download replaces (survives a restart)
 
 
-def recycle(path):
-    """Send a file or folder to the Windows Recycle Bin, so a replaced scan (or SABnzbd's leftovers) can be restored."""
-    ps = ("Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::%s("
-          "$env:RECYCLE_PATH, 'OnlyErrorDialogs', 'SendToRecycleBin')" % ("DeleteDirectory" if os.path.isdir(path) else "DeleteFile"))
-    subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps], check=True, timeout=120,
-                   capture_output=True, env=dict(os.environ, RECYCLE_PATH=path),
-                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    if os.path.exists(path):
-        raise OSError("%s is still there" % path)
 def _comic_files(folder):
     try:
         names = sorted(os.listdir(folder))

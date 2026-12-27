@@ -4,6 +4,7 @@ import unittest
 
 import catalogue
 import trades
+from tests.paths import P, same_whatever_the_case
 
 
 class TestParents(unittest.TestCase):
@@ -94,34 +95,35 @@ class TestAddFromCv(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_add_into_the_naming_rule_folder(self):
-        trades.add_from_cv(StubCV(), self.cat, (r"q:\L",), "64988")
+        trades.add_from_cv(StubCV(), self.cat, (P(r"q:\L"),), "64988")
         self.assertIn("Providence", self.cat.series_detail("64988")["location"])
 
     def test_add_into_a_given_folder(self):
-        given = r"q:\L\Avatar Press\Providence\V2015"
-        msg = trades.add_from_cv(StubCV(), self.cat, (r"q:\L",), "64988", folder=given)
+        given = P(r"q:\L\Avatar Press\Providence\V2015")
+        msg = trades.add_from_cv(StubCV(), self.cat, (P(r"q:\L"),), "64988", folder=given)
         self.assertEqual(self.cat.series_detail("64988")["location"], given)
-        self.assertIn(r"Avatar Press\Providence\V2015", msg)
+        self.assertIn(os.path.join("Avatar Press", "Providence", "V2015"), msg)
 
     def folders(self, *fmts, ids=("1", "2", "3")):
         """Where series of one name, publisher and year go, added in this order."""
         for vid, fmt in zip(ids, fmts):
-            trades.add_from_cv(StubCV(), self.cat, (r"q:\L",), vid, fmt)
+            trades.add_from_cv(StubCV(), self.cat, (P(r"q:\L"),), vid, fmt)
         return [self.cat.series_detail(vid)["location"] for vid, _ in zip(ids, fmts)]
 
     def test_a_collection_gets_its_own_folder(self):
         self.assertEqual(self.folders("issues", "trade", "gn"),
-                         [r"q:\L\Avatar Press\Providence\V2015", r"q:\L\Avatar Press\Providence TPB\V2015",
-                          r"q:\L\Avatar Press\Providence (3)\V2015"])
+                         [P(r"q:\L\Avatar Press\Providence\V2015"), P(r"q:\L\Avatar Press\Providence TPB\V2015"),
+                          P(r"q:\L\Avatar Press\Providence (3)\V2015")])
 
     def test_a_one_shot_or_hardcover_beside_its_miniseries(self):
         self.assertEqual(self.folders("issues", "oneshot", "hc")[1:],
-                         [r"q:\L\Avatar Press\Providence TPB\V2015", r"q:\L\Avatar Press\Providence HC\V2015"])
+                         [P(r"q:\L\Avatar Press\Providence TPB\V2015"), P(r"q:\L\Avatar Press\Providence HC\V2015")])
 
     def test_the_miniseries_added_second(self):
         self.assertEqual(self.folders("trade", "issues"),
-                         [r"q:\L\Avatar Press\Providence\V2015", r"q:\L\Avatar Press\Providence (2)\V2015"])
+                         [P(r"q:\L\Avatar Press\Providence\V2015"), P(r"q:\L\Avatar Press\Providence (2)\V2015")])
 
+    @same_whatever_the_case
     def test_a_folder_in_use_is_seen_however_it_is_spelled(self):
-        self.cat.add_series("9", "Other", "2015", "Avatar Press", "Q:/L/avatar press/PROVIDENCE/v2015/", None)
-        self.assertEqual(self.folders("issues"), [r"q:\L\Avatar Press\Providence (1)\V2015"])
+        self.cat.add_series("9", "Other", "2015", "Avatar Press", P("Q:/L/avatar press/PROVIDENCE/v2015/"), None)
+        self.assertEqual(self.folders("issues"), [P(r"q:\L\Avatar Press\Providence (1)\V2015")])

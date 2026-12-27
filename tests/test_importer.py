@@ -9,10 +9,11 @@ from activity import Activity
 from journal import Journal
 from tests.test_unmatched import FoldersCase
 from tests.test_unmatched import vol as uvol
+from tests.paths import P
 
 
-def files(*names, folder="Q:\\Comics\\Image\\Saga"):
-    return [{"path": folder + "\\" + n, "size": 1000 + i} for i, n in enumerate(names)]
+def files(*names, folder=P("Q:\\Comics\\Image\\Saga")):
+    return [{"path": os.path.join(folder, n), "size": 1000 + i} for i, n in enumerate(names)]
 
 
 def vol(vid, name, year, issues=60, publisher="Image", deck=None):
@@ -32,22 +33,22 @@ class TestGuess(unittest.TestCase):
         self.assertEqual(importer.clean_name("  "), "")
 
     def test_name_from_files_when_most_agree(self):
-        fs = files("Saga 001 (2012).cbz", "Saga 002 (2012).cbz", "Saga 003 (2013).cbz", folder="Q:\\Comics\\Image\\stuff")
-        g = importer.guess("Q:\\Comics\\Image\\stuff", fs)
+        fs = files("Saga 001 (2012).cbz", "Saga 002 (2012).cbz", "Saga 003 (2013).cbz", folder=P("Q:\\Comics\\Image\\stuff"))
+        g = importer.guess(P("Q:\\Comics\\Image\\stuff"), fs)
         self.assertEqual((g["name"], g["year"], g["highest"], g["count"]), ("Saga", "2012", 3, 3))
         self.assertIn("image", g["above"])
 
     def test_name_from_folder_when_files_disagree(self):
-        fs = files("Alpha 001.cbz", "Beta 002.cbz", "Gamma 003.cbz", folder="Q:\\Comics\\Image\\Saga (2012)")
-        g = importer.guess("Q:\\Comics\\Image\\Saga (2012)", fs)
+        fs = files("Alpha 001.cbz", "Beta 002.cbz", "Gamma 003.cbz", folder=P("Q:\\Comics\\Image\\Saga (2012)"))
+        g = importer.guess(P("Q:\\Comics\\Image\\Saga (2012)"), fs)
         self.assertEqual((g["name"], g["year"]), ("Saga", "2012"))
 
     def test_volume_folder_uses_parent(self):
-        g = importer.guess("Q:\\Comics\\DC\\Batman\\V2016", files("001.cbz", folder="Q:\\Comics\\DC\\Batman\\V2016"))
+        g = importer.guess(P("Q:\\Comics\\DC\\Batman\\V2016"), files("001.cbz", folder=P("Q:\\Comics\\DC\\Batman\\V2016")))
         self.assertEqual((g["name"], g["year"]), ("Batman", "2016"))
 
     def test_trade_files_agree_once_vol_and_tpb_come_off(self):
-        f = "Q:\\Comics\\Wildstorm\\Planetary\\Trade Paperbacks"
+        f = P("Q:\\Comics\\Wildstorm\\Planetary\\Trade Paperbacks")
         fs = files(*["Planetary Vol %d TPB (%d) (Digital) (DR & Quinch-Empire).cbr" % (n, y)
                      for n, y in ((1, 2000), (2, 2001), (3, 2004), (4, 2010))], folder=f)
         g = importer.guess(f, fs)
@@ -55,7 +56,7 @@ class TestGuess(unittest.TestCase):
 
     def test_generic_folder_names_use_the_parent(self):
         for leaf in ("Trade Paperbacks", "TPB", "Annuals", "new", "Misc"):
-            f = "Q:\\Comics\\Wildstorm\\Planetary\\" + leaf
+            f = P("Q:\\Comics\\Wildstorm\\Planetary\\") + leaf
             g = importer.guess(f, files("a.cbz", "b.cbz", folder=f))
             self.assertEqual(g["name"], "Planetary", leaf)
 
@@ -86,7 +87,7 @@ class TestScore(unittest.TestCase):
         names = ["Marvel Zombies %03d (2006).cbz" % n for n in range(1, 6)]
         for other, y in (("Marvel Zombies 2", 2007), ("Marvel Zombies 3", 2008), ("Marvel Zombies Return", 2009)):
             names += ["%s %03d (%d).cbz" % (other, n, y) for n in range(1, 6)]
-        fs = files(*names, folder="Q:\\Comics\\Marvel\\Marvel Zombies")
+        fs = files(*names, folder=P("Q:\\Comics\\Marvel\\Marvel Zombies"))
         issues = [cvi("mz%d" % n, str(n)) for n in range(1, 6)]
         n = importer.preview(vol("1", "Marvel Zombies", "2006", 5, publisher="Marvel"), issues, fs)
         self.assertEqual(n, 5)
@@ -97,7 +98,7 @@ class TestScore(unittest.TestCase):
         self.assertEqual(importer.preview(vol("9", "Saga", "2012", 1), [cvi("t", "1")], fs), 1)
 
     def test_preview_takes_vol_and_tpb_off_file_names(self):
-        fs = files("Planetary Vol 1 TPB (2000).cbr", "Planetary Vol 2 TPB (2001).cbr", folder="Q:\\Planetary\\Trade Paperbacks")
+        fs = files("Planetary Vol 1 TPB (2000).cbr", "Planetary Vol 2 TPB (2001).cbr", folder=P("Q:\\Planetary\\Trade Paperbacks"))
         self.assertEqual(importer.preview(vol("5", "Planetary", "2000", 4, deck="Collects issues"), [cvi("p1", "1"), cvi("p2", "2")], fs), 2)
 
     def test_confidence(self):

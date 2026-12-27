@@ -725,26 +725,6 @@ class TestFiling(unittest.TestCase):
         self.dm.tick()
         self.assertEqual(len(self.filer.calls), 1)
 
-class TestRecycle(unittest.TestCase):
-    def test_recycle_picks_file_or_folder(self):
-        import downloads
-        calls, real = [], downloads.subprocess.run
-        downloads.subprocess.run = lambda args, **kw: calls.append(args[-1])
-        try:
-            with tempfile.TemporaryDirectory() as d:
-                f = os.path.join(d, "x.cbz")
-                open(f, "w").close()
-                with self.assertRaises(OSError):  # the fake run leaves it there
-                    downloads.recycle(f)
-                with self.assertRaises(OSError):
-                    downloads.recycle(d)
-        finally:
-            downloads.subprocess.run = real
-        self.assertIn("DeleteFile(", calls[0])
-        self.assertIn("DeleteDirectory(", calls[1])
-
-
-
 class TestRestoredRowsKeepTheirTitles(TestFiling):
     """After a restart, a row rebuilt from the staging folder shows its series and number."""
 
