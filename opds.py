@@ -1,7 +1,7 @@
 """OPDS 1.2: the library as a catalogue tablet apps (Chunky, Panels, KyBook...) can browse, download from and stream
 pages from (the Page Streaming Extension). Navigation: recently added, series A-Z, publishers, franchises, hero
-families, reading lists; each issue is an entry with its best copy to download, its cover, and a page-stream link. Open on the home network, like
-the app itself."""
+families, reading lists; each issue is an entry with its best copy to download, its cover, and a page-stream link.
+Open on the home network, like the app itself."""
 import datetime
 import re
 import time
