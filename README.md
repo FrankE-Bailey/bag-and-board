@@ -20,6 +20,8 @@ runs fill up.
   and anything that needs a hand.
 - **Click any cover for the full story.** A big cover view with everything about the issue right beside it:
   the title, the creators, the characters, the story arcs, the plot summary, and details about your copy.
+- **Franchises and hero families.** Star Trek from five publishers in one place, and Star Wars apart from the X-Men.
+  Series sort themselves, and you can change any of them.
 - **Know what you have.** Digital or scan, file size, page quality, and duplicates spotted for you.
 
 ### Fill the gaps, the easy way
@@ -130,3 +132,9 @@ python tools/run_tests.py
 
 `python tools/smoke.py` starts the app with made-up comics and tries its main features. GitHub runs both on Linux,
 macOS and Windows with every push.
+
+## Thanks
+
+The list of franchises and hero families was researched with the
+[Grand Comics Database](https://www.comics.org/), shared under
+[CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).

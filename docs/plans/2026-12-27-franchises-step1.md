@@ -365,7 +365,7 @@ assert.equal(describeEdit({kind: "franchise_new", name: "Moomin"}), "new franchi
   the franchise list.
 - [ ] **Step 4: Check the sorting on Frank's titles.** A scratch script reads `name, publisher, year` from the live
   database with `mode=ro` and `add_series`es them to a new database in the scratch folder. Expected, as measured on
-  2026-12-27 with 1,487 series: 873 in anything, 334 in a hero family, 42 in more than one; Star Trek 77, Star Wars 55,
+  2026-12-27 with 1,487 series: 853 in anything, 334 in a hero family, 40 in more than one; Star Trek 77, Star Wars 55,
   Batman 45, X-Men 32. If the catalogue has grown, run the check on those same series or account for each difference.
   Also time a second `sync_franchises`: under 2 seconds.
 - [ ] **Step 5: Check the pages** with `make_server` on that database, on a spare port, in the browser pane: the menu's two

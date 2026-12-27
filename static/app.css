@@ -57,6 +57,7 @@ tbody tr{cursor:pointer} tbody tr:hover,tbody tr.cur{background:var(--sel)}
 .badge.src-easynews{color:#2a8fbd;border-color:#2a8fbd} .badge.src-usenet{color:#b26bd6;border-color:#b26bd6} .badge.src-getcomics{color:#c0392b;border-color:#c0392b}
 .res .name{overflow-wrap:anywhere}
 .res .num{font-variant-numeric:tabular-nums;color:var(--muted);text-align:right}
+.badges.franchises{align-items:center} a.badge{text-decoration:none} a.badge:hover{color:var(--accent);border-color:var(--accent)}
 .linkish{background:none;border:0;color:var(--accent);padding:2px 0;cursor:pointer}
 .prog{height:6px;background:var(--line);border-radius:3px;overflow:hidden;width:120px;display:inline-block;vertical-align:middle}
 .prog i{display:block;height:100%;background:var(--accent)}

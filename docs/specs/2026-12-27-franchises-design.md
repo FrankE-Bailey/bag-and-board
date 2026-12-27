@@ -17,7 +17,7 @@ a wrong guess can be corrected once and stays corrected.
 - **Method:** rules on a series' title, publisher and start year, from a starter list shipped with the app. The
   database was used to research the list; the app doesn't need it.
 - **Draft list:** 231 entries in `franchises.json`: 187 franchises and 44 hero families.
-- **On Frank's 1,487 series:** 873 find a place. Star Trek 77 series from 5 publishers, Star Wars 55 from 5, Batman 45,
+- **On Frank's 1,487 series:** 853 find a place (873 with the six classics switched on). Star Trek 77 series from 5 publishers, Star Wars 55 from 5, Batman 45,
   X-Men 32.
 - **Two headings:** *Franchises* (outside brands and self-contained worlds) and *Hero families* (Batman, X-Men,
   Avengers...), kept apart so superheroes don't bury Star Trek and Star Wars.
@@ -266,6 +266,7 @@ under The Flash; that led to the crossover rule above.
 | **Franchises, any kind** | **554** | **105** |
 | Hero families | 334 | 44 |
 | **Everything** | **873** | **149** |
+| Everything, with the classics off as shipped | 853 | 144 |
 
 - Marvel's 247 series: 57 in brands or worlds, 159 in hero families, 32 in neither (one can be in both).
 - DC's 322: 45 in brands or worlds, 161 in hero families, 124 in neither, mostly Vertigo-style books and lesser-known heroes.

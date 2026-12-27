@@ -9,6 +9,7 @@ import {FORMATS, badge, tradesSummary} from "../trades.js";
 import {tagRows} from "../explore.js";
 import {filesLine, keptLine, doneText} from "../removing.js";
 import {addToList} from "../listpick.js";
+import {openFranchises} from "../franchise-edit.js";
 import {readLabel, continueIssue, readKey} from "../reader-model.js";
 import {fileRows, dateLine, detailsUrl, EXPLORE_KINDS, seriesAbout} from "../issue-panel.js";
 
@@ -85,6 +86,11 @@ export function render(root, params) {
           badge(d.format) ? el("span", {class: "badge fmt", title: FORMATS[d.format], text: badge(d.format)}) : null,
           d.paused ? el("span", {class: "badge warn", text: "Paused"}) : null),
         el("div", {class: "muted small", text: [s.publisher, countLine(s), wanted ? wanted + " to search for" : "", d.paused ? "paused: not searched" : ""].filter(Boolean).join(" · ")}),
+        el("div", {class: "badges franchises"},
+          ...(s.franchises || []).map((f) => el("a", {class: "badge", href: href("library", {franchise: f.id}), text: f.name,
+            title: "Show everything in " + f.name})),
+          el("button", {type: "button", class: "linkish small", text: (s.franchises || []).length ? "Edit franchises" : "Add to a franchise",
+            onclick: editFranchises})),
         aboutBox,
         indexNote(V.library) ? el("div", {class: "small warn", text: indexNote(V.library)}) : null,
         el("div", {class: "small"}, el("a", {href: href("wanted", {series: id}), text: "Open in Wanted"}),
@@ -196,6 +202,12 @@ export function render(root, params) {
       notice(r.batch ? "Saved. Undo it in Filing history." : "Nothing to change.");
     } catch (e) { notice(e.message); }
     reload();
+  }
+  function editFranchises() {
+    openFranchises({comicId: id, name: V.series.name, current: V.series.franchises || [], onSaved: (n) => {
+      notice(n ? "Saved. Undo it in Filing history." : "Nothing to change.");
+      reload();
+    }}).catch((e) => notice(e.message));
   }
   function editDetails() {
     const d = V.detail;
