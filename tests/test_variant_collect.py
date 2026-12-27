@@ -33,6 +33,13 @@ class FakeLib:
     def roots_now(self):
         return ()
 
+    def forget(self, keys):
+        for k in keys:
+            self.rows.pop(k, None)
+
+    def wake(self):
+        pass
+
 
 class CollectCase(unittest.TestCase):
     def setUp(self):

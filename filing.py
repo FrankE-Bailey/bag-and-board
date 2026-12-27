@@ -863,4 +863,15 @@ class Filer:
                             label = library_index.describe(e["dst"] or "", 0, None)["variant"] or "variant"
                             with open(os.path.join(sub, VARIANT_MARK), "w", encoding="utf-8") as f:
                                 f.write(label)
+            self._reindex_after_undo(batch_id)
             return problems
+
+    def _reindex_after_undo(self, batch_id: str):
+        """An undo moves files the index knows: the paths now gone leave it at once, so the series page shows the
+        issue missing again, and a file put back inside the library brings the next pass forward to match it."""
+        paths = {p for e in self.journal.entries(batch_id) for p in (e["src"], e["dst"]) if p}
+        self.lib.forget(sorted({library_index._key(p) for p in paths if not os.path.exists(p)}))
+        roots = [library_index._key(r) for r in self.lib.roots_now()]
+        if any(os.path.isfile(p) and any(library_index._key(p).startswith(os.path.join(r, "")) for r in roots)
+               for p in paths):
+            self.lib.wake()
