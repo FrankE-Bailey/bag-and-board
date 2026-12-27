@@ -42,6 +42,7 @@ CANNED = {  # made-up releases per source: the same digital release on two sourc
     "easynews": [("{q} (digital) (Zone-Empire).cbz", 31), ("{q} (digital-hybrid).cbr", 45)],
     "usenet": [("{q} (digital) (Minutemen-Thoth).cbz", 52)],
     "getcomics": [("{q} (digital) (Zone-Empire).zip", 33)],
+    "torrents": [("{q} (digital) (Zone-Empire)", 31)],
 }
 PACK_RANGE = (1, 12)
 
@@ -64,7 +65,7 @@ class DevSource:
         if not self._ready():
             raise SourceError("auth", "dev %s: no login saved" % self.name)
         self.n += 1
-        hits = [Hit(self.name, "%d-%d" % (self.n, k), name.format(q=pattern), mb * MB, sources=3 if self.name == "dc" else 0,
+        hits = [Hit(self.name, "%d-%d" % (self.n, k), name.format(q=pattern), mb * MB, sources=3 if self.name in ("dc", "torrents") else 0,
                     free_slots=1 if self.name == "dc" else 0, key="%s-%d" % (pattern, k))
                 for k, (name, mb) in enumerate(CANNED[self.name])]
         if pattern.endswith(" connecting") and self.name == "getcomics":  # pieces of a picture, one of them of no series here

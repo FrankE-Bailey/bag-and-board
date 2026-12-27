@@ -267,5 +267,26 @@ class TestExcludedAndBundles(unittest.TestCase):
         self.assertEqual([(x["name"], x["best"]) for x in i["results"]], [("Hidden Earth 003 (2003).cbr", True)])
 
 
+class TestAutomaticSearchLeavesOut(unittest.TestCase):
+    def job(self, auto_ok, **kw):
+        dc, tor = FakeSource("dc"), FakeSource("torrents", answers={"Terra Obscura 003": [(DIG, 100)]})
+        tor.auto_ok = auto_ok
+        r, _ = runner(dc, tor)
+        jid = r.submit("C1", "Terra Obscura", [issue(3)], **kw)
+        r.run_pending()
+        return r, jid, bool(tor.searched)
+
+    def test_torrents_until_allowed(self):
+        self.assertFalse(self.job(False, scheduled=True)[2])
+        self.assertTrue(self.job(True, scheduled=True)[2])
+        self.assertTrue(self.job(False)[2])  # a person's own search always asks them
+
+    def test_a_retry_never_takes_one_either(self):
+        for ok in (True, False):
+            r, jid, _ = self.job(ok)
+            iid = r.get(jid)["issues"][0]["issue_id"]
+            self.assertEqual(r.next_result(jid, iid, {}) is not None, ok)
+
+
 if __name__ == "__main__":
     unittest.main()

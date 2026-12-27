@@ -11,7 +11,7 @@ import activity
 
 log = logging.getLogger(__name__)
 
-LABELS = {"dc": "DC", "easynews": "Easynews", "usenet": "Usenet", "getcomics": "GetComics"}
+LABELS = {"dc": "DC", "easynews": "Easynews", "usenet": "Usenet", "getcomics": "GetComics", "torrents": "Torrents"}
 EXTENSIONS = ("cbr", "cbz", "cb7", "pdf")
 
 

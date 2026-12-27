@@ -14,14 +14,18 @@ from getcomics import GetComicsSource
 from newznab import Indexer, NewznabSearch, UsenetSource, redact
 from sabnzbd import SAB
 from sources import LABELS, DCSource
+from torrents import Qbit, TorrentSource, TorznabSearch
 
-NAMES = ("dc", "easynews", "usenet", "getcomics")
+NAMES = ("dc", "easynews", "usenet", "getcomics", "torrents")
 # A new install searches GetComics alone: it's the one source that needs no account and no other program
 DEFAULTS = {
     "dc": {"enabled": False},  # on when config.ini holds an AirDC++ login: see SourceSet.settings
     "easynews": {"enabled": False, "user": "", "password": ""},
     "usenet": {"enabled": False, "indexers": [], "sab": {"url": "http://localhost:8085", "key": "", "category": ""}},
     "getcomics": {"enabled": True},  # no login: nothing secret
+    # auto: whether automatic search may use them too
+    "torrents": {"enabled": False, "auto": False, "indexers": [],
+                 "qbit": {"url": "http://localhost:8080", "user": "", "password": "", "category": "bagandboard"}},
 }
 
 
@@ -32,8 +36,8 @@ def merged(stored) -> dict:
         part = stored.get(name)
         if isinstance(part, dict):
             for k, v in part.items():
-                if k == "sab" and isinstance(v, dict):
-                    out[name]["sab"].update(v)
+                if k in ("sab", "qbit") and k in out[name] and isinstance(v, dict):
+                    out[name][k].update(v)
                 elif k in out[name]:
                     out[name][k] = v
     return out
@@ -41,8 +45,8 @@ def merged(stored) -> dict:
 
 def secrets(settings) -> list:
     s = merged(settings)
-    return [x for x in [s["easynews"]["password"], s["usenet"]["sab"]["key"]]
-            + [i.get("key", "") for i in s["usenet"]["indexers"]] if x]
+    return [x for x in [s["easynews"]["password"], s["usenet"]["sab"]["key"], s["torrents"]["qbit"]["password"]]
+            + [i.get("key", "") for n in ("usenet", "torrents") for i in s[n]["indexers"]] if x]
 
 
 def public(settings) -> dict:
@@ -50,7 +54,9 @@ def public(settings) -> dict:
     s = merged(settings)
     s["easynews"]["password"] = {"set": bool(s["easynews"]["password"])}
     s["usenet"]["sab"]["key"] = {"set": bool(s["usenet"]["sab"]["key"])}
-    s["usenet"]["indexers"] = [dict(i, key={"set": bool(i.get("key"))}) for i in s["usenet"]["indexers"]]
+    s["torrents"]["qbit"]["password"] = {"set": bool(s["torrents"]["qbit"]["password"])}
+    for n in ("usenet", "torrents"):
+        s[n]["indexers"] = [dict(i, key={"set": bool(i.get("key"))}) for i in s[n]["indexers"]]
     return s
 
 
@@ -88,6 +94,31 @@ def _bool(part, field, old, what):
     return v
 
 
+def _indexers(stored, given) -> list:
+    """The stored indexers with the page's list applied, or ValueError."""
+    if not isinstance(given, list):
+        raise ValueError("indexers must be a list")
+    old = {i["name"].lower(): i for i in stored}
+    new, seen = [], set()
+    for n, i in enumerate(given, 1):
+        if not isinstance(i, dict):
+            raise ValueError("indexer %d isn't an indexer" % n)
+        name = i.get("name")
+        if not isinstance(name, str) or not name.strip() or len(name.strip()) > 40:
+            raise ValueError("indexer %d needs a name (up to 40 characters)" % n)
+        name = name.strip()
+        if name.lower() in seen:
+            raise ValueError("two indexers are called %s" % name)
+        seen.add(name.lower())
+        was = old.get(str(i.get("was") or name).strip().lower(), {})
+        url = _url(i.get("url", was.get("url", "")), "%s's address" % name)
+        new.append({"name": name, "url": url,
+                    "key": _secret(i, "key", was.get("key", ""), "%s's API key" % name,
+                                   moved=bool(was) and _host(url) != _host(was.get("url"))),
+                    "enabled": _bool(i, "enabled", was.get("enabled", True), "%s on/off" % name)})
+    return new
+
+
 def apply(stored, body) -> dict:
     """The stored settings with a partial update from the page applied, or ValueError saying what's wrong.
     An omitted secret, or {"set": true}, keeps the stored one; "" clears it."""
@@ -106,27 +137,7 @@ def apply(stored, body) -> dict:
     out["easynews"]["password"] = _secret(en, "password", out["easynews"]["password"], "Easynews password")
     us = body.get("usenet") or {}
     if "indexers" in us:
-        if not isinstance(us["indexers"], list):
-            raise ValueError("indexers must be a list")
-        old = {i["name"].lower(): i for i in out["usenet"]["indexers"]}
-        new, seen = [], set()
-        for n, i in enumerate(us["indexers"], 1):
-            if not isinstance(i, dict):
-                raise ValueError("indexer %d isn't an indexer" % n)
-            name = i.get("name")
-            if not isinstance(name, str) or not name.strip() or len(name.strip()) > 40:
-                raise ValueError("indexer %d needs a name (up to 40 characters)" % n)
-            name = name.strip()
-            if name.lower() in seen:
-                raise ValueError("two indexers are called %s" % name)
-            seen.add(name.lower())
-            was = old.get(str(i.get("was") or name).strip().lower(), {})
-            url = _url(i.get("url", was.get("url", "")), "%s's address" % name)
-            new.append({"name": name, "url": url,
-                        "key": _secret(i, "key", was.get("key", ""), "%s's API key" % name,
-                                       moved=bool(was) and _host(url) != _host(was.get("url"))),
-                        "enabled": _bool(i, "enabled", was.get("enabled", True), "%s on/off" % name)})
-        out["usenet"]["indexers"] = new
+        out["usenet"]["indexers"] = _indexers(out["usenet"]["indexers"], us["indexers"])
     sab = us.get("sab")
     if sab is not None:
         if not isinstance(sab, dict):
@@ -140,6 +151,24 @@ def apply(stored, body) -> dict:
             if not isinstance(sab["category"], str):
                 raise ValueError("SABnzbd category must be text")
             cur["category"] = sab["category"].strip()
+    to = body.get("torrents") or {}
+    out["torrents"]["auto"] = _bool(to, "auto", out["torrents"]["auto"], "Torrents in automatic search")
+    if "indexers" in to:
+        out["torrents"]["indexers"] = _indexers(out["torrents"]["indexers"], to["indexers"])
+    qb = to.get("qbit")
+    if qb is not None:
+        if not isinstance(qb, dict):
+            raise ValueError("qBittorrent settings must be an object")
+        cur = out["torrents"]["qbit"]
+        old_host = _host(cur["url"])
+        if "url" in qb:
+            cur["url"] = _url(qb["url"], "qBittorrent's address", blank_ok=True)
+        for f, what in (("user", "username"), ("category", "category")):
+            if f in qb:
+                if not isinstance(qb[f], str):
+                    raise ValueError("qBittorrent %s must be text" % what)
+                cur[f] = qb[f].strip()
+        cur["password"] = _secret(qb, "password", cur["password"], "qBittorrent password", moved=_host(cur["url"]) != old_host)
     return out
 
 
@@ -161,8 +190,12 @@ class SourceSet:
             return EasynewsSource(s["user"], s["password"], feed=self.feed)
         if name == "getcomics":
             return GetComicsSource(feed=self.feed)
-        search = NewznabSearch([Indexer(i["name"], i["url"], i.get("key", ""), i.get("enabled", True))
-                                for i in s["indexers"]], feed=self.feed)
+        indexers = [Indexer(i["name"], i["url"], i.get("key", ""), i.get("enabled", True)) for i in s["indexers"]]
+        if name == "torrents":
+            q = s["qbit"]
+            return TorrentSource(TorznabSearch(indexers, feed=self.feed), Qbit(q["url"], q["user"], q["password"], q["category"]),
+                                 auto=s["auto"], feed=self.feed, staging=getattr(self.cfg, "staging_dir", None))
+        search = NewznabSearch(indexers, feed=self.feed)
         return UsenetSource(search, SAB(s["sab"]["url"], s["sab"]["key"], s["sab"]["category"]), feed=self.feed,
                             staging=getattr(self.cfg, "staging_dir", None))
 
@@ -229,8 +262,8 @@ class SourceSet:
                 out[name] = "unreachable"
         return out
 
-    def indexer_statuses(self) -> dict:
-        src = self.get("usenet")
+    def indexer_statuses(self, name="usenet") -> dict:
+        src = self.get(name)
         return src.statuses() if src is not None and hasattr(src, "statuses") else {}
 
     def rules(self) -> list:
@@ -245,6 +278,8 @@ class SourceSet:
             b = src.search("Batman", 1, lambda: False)
             if hasattr(src, "sab"):
                 src.sab.version()
+            if hasattr(src, "ready"):
+                src.ready()
             n = len(b.hits) if b else 0
             if b is not None:
                 src.release(b.handle)

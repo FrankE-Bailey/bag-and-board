@@ -65,6 +65,8 @@ class _Failed(Exception):
 
 
 class NewznabSearch:
+    label, none = "Usenet", "No Newznab indexer is enabled — add one in Settings"
+
     def __init__(self, indexers, http=None, sleep=time.sleep, clock=time.monotonic, feed=None):
         self.indexers = [i for i in indexers if i.enabled]
         self.keys = [i.key for i in indexers]
@@ -161,27 +163,32 @@ class NewznabSearch:
             raise _Failed("unreachable", "sent something that isn't a search answer")
         hits = []
         for item in root.iter("item"):
-            title = (item.findtext("title") or "").strip()
-            guid = (item.findtext("guid") or "").strip()
-            enc = item.find("enclosure")
-            link = enc.get("url", "") if enc is not None else ""
-            if not title or not guid or not link.startswith(("http://", "https://")):
-                continue
-            size = 0
-            try:
-                size = int(enc.get("length") or 0)
-            except ValueError:
-                pass
-            if not size:
-                for a in item.iter(_ATTR):
-                    if a.get("name") == "size":
-                        try:
-                            size = int(a.get("value") or 0)
-                        except ValueError:
-                            pass
-            guid = redact(guid, self.keys)
-            hits.append(Hit("usenet", "%s|%s" % (ix.name, guid), redact(title, self.keys), size, key=guid, link=link))
+            h = self._hit(ix, item)
+            if h is not None:
+                hits.append(h)
         return hits
+
+    def _hit(self, ix, item):
+        title = (item.findtext("title") or "").strip()
+        guid = (item.findtext("guid") or "").strip()
+        enc = item.find("enclosure")
+        link = enc.get("url", "") if enc is not None else ""
+        if not title or not guid or not link.startswith(("http://", "https://")):
+            return None
+        size = 0
+        try:
+            size = int(enc.get("length") or 0)
+        except ValueError:
+            pass
+        if not size:
+            for a in item.iter(_ATTR):
+                if a.get("name") == "size":
+                    try:
+                        size = int(a.get("value") or 0)
+                    except ValueError:
+                        pass
+        guid = redact(guid, self.keys)
+        return Hit("usenet", "%s|%s" % (ix.name, guid), redact(title, self.keys), size, key=guid, link=link)
 
     def search(self, pattern, limit, cancelled):
         """Each enabled indexer in turn: its hits, or None once cancelled. An indexer that fails is said and
@@ -190,7 +197,7 @@ class NewznabSearch:
 
     def _each(self, ask, cancelled):
         if not self.indexers:
-            raise SourceError("other", "No Newznab indexer is enabled — add one in Settings")
+            raise SourceError("other", self.none)
         hits, errors, asked = [], [], 0
         for ix in self.indexers:
             if cancelled():
@@ -211,7 +218,7 @@ class NewznabSearch:
                     self.paused_until[ix.name] = self.clock() + UNREACHABLE_PAUSE
                 msg = redact("%s %s" % (ix.name, e), self.keys)
                 errors.append((e.state, msg))
-                self._say("Usenet: %s — skipped%s" % (msg, " for an hour" if e.state == "limited" else
+                self._say("%s: %s — skipped%s" % (self.label, msg, " for an hour" if e.state == "limited" else
                                                       " until its settings change" if e.state == "auth failed" else
                                                       " for 5 minutes"),
                           level="error")

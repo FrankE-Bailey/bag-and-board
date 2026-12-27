@@ -64,6 +64,7 @@ async function health() {
   if (src.easynews && src.easynews !== "off") add("Easynews", src.easynews);
   if (src.usenet && src.usenet !== "off") add("Usenet", src.usenet);
   if (src.getcomics && src.getcomics !== "off") add("GetComics", src.getcomics);
+  if (src.torrents && src.torrents !== "off") add("Torrents", src.torrents);
   const msgs = [];
   if (h.catalogue !== "ok") msgs.push(h.catalogue);
   if (src.dc !== "off" && h.airdcpp !== "ok") msgs.push(AIRDC_MSG[h.airdcpp] || ("AirDC++: " + h.airdcpp));

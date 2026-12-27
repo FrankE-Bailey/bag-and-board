@@ -206,7 +206,8 @@ class JobRunner:
                 return None
             rows = [dict(r, trade=False) for r in x["results"] if r["name"].lower() not in bad and not r.get("bad")
                     and not r.get("variant") and not r.get("trade_volume") and not r.get("excluded")
-                    and r["rid"] in x["hits"]]
+                    and r["rid"] in x["hits"]
+                    and getattr(self.sources.get(x["hits"][r["rid"]][0]), "auto_ok", True)]
             if not rows:
                 return None
             best = max(rows, key=lambda r: (not (r.get("pack") or r.get("bundle")), r["pick"], r["size"] or 0, r["score"]))
@@ -305,7 +306,7 @@ class JobRunner:
             self.feed.add("search", "Search %s: a source failed during the search, so its empty results don't count "
                           "towards dead ends" % job["id"])
             return
-        for src in self.sources.enabled():
+        for src in self._asked(job):
             try:
                 st = src.status()
             except Exception:  # noqa: BLE001
@@ -551,11 +552,16 @@ class JobRunner:
                 if covered * 2 >= len(slots):
                     break
 
+    def _asked(self, job) -> list:
+        """The sources a job searches: every one that is on, but a scheduled one leaves out those that automatic search may
+        not use (torrents, until Settings allows it)."""
+        return [s for s in self.sources.enabled() if not job.get("scheduled") or getattr(s, "auto_ok", True)]
+
     def _pool(self, job, pat, label, limit=200):
         """Every enabled source searches pat at once, each at its own pace: [(source, batch)], or None once the job
         is replaced. A failing source is reported and left out; if every source fails on the job's first search,
         the job fails."""
-        srcs = self.sources.enabled()
+        srcs = self._asked(job)
         if not srcs:
             raise SourceError("other", "No source is enabled — turn one on in Settings")
         names = [s.name for s in srcs]

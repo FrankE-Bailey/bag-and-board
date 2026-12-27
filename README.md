@@ -27,8 +27,8 @@ runs fill up.
 
 ### Fill the gaps, the easy way
 - **Wanted lists that work for you.** Mark what you're after and Bag & Board goes hunting. It searches GetComics
-  from the start, with no account needed. Add Usenet, DC++ hubs or Easynews if you have them, and it checks them all
-  and picks the best copy.
+  from the start, with no account needed. Add Usenet, DC++ hubs, Easynews or torrents if you have them, and it
+  checks them all and picks the best copy.
 - **Automatic search.** Every few hours it quietly looks for the issues you want most, new releases first, and
   downloads the best copies it finds. You set a daily limit, and it keeps an eye on your disk space. It can swap your
   old scans for digital copies too, and tells you after each run what it got and what it couldn't find.
@@ -130,6 +130,10 @@ GetComics is all you need to get going. These are optional extras, and each has 
   computer at home: share your downloads folder between the two, and put the name AirDC++ knows it by in
   `staging_dir` under `[airdcpp]`.
 - **Easynews** needs an Easynews account, and nothing else.
+- **Torrents** need [Prowlarr](https://prowlarr.com/) (or Jackett) to search with and
+  [qBittorrent](https://www.qbittorrent.org/) to download with, its Web UI switched on. Bag & Board copies the finished
+  comic and leaves the torrent alone, so seeding carries on as you've set it. Automatic search won't use torrents
+  unless you say so.
 
 ## Keeping things safe
 

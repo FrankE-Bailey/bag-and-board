@@ -7,7 +7,7 @@ export const READY_MADE = [
   {label: "ignore words", type: "words", value: "c2c, webrip, fan edit", score: EXCLUDE},
   {label: "size", type: "outside", value: "5-1500", score: EXCLUDE},
 ];
-export const SOURCE_NAMES = {dc: "DC", easynews: "Easynews", usenet: "Usenet", getcomics: "GetComics"};
+export const SOURCE_NAMES = {dc: "DC", easynews: "Easynews", usenet: "Usenet", getcomics: "GetComics", torrents: "Torrents"};
 const RANGE = /^\s*(\d+(?:\.\d+)?)?\s*-\s*(\d+(?:\.\d+)?)?\s*$/;
 
 function range(value) {

@@ -8,7 +8,7 @@ import re
 
 TYPES = ("contains", "words", "regex", "size", "outside", "source")
 EXCLUDE = "exclude"
-SOURCES = {"dc": "DC", "easynews": "Easynews", "usenet": "Usenet", "getcomics": "GetComics"}
+SOURCES = {"dc": "DC", "easynews": "Easynews", "usenet": "Usenet", "getcomics": "GetComics", "torrents": "Torrents"}
 MAX_RULES = 50
 MAX_SCORE = 100
 _MB = 1 << 20

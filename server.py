@@ -665,7 +665,8 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
 
     def sources_answer():
         return dict(source_set.public(sources.settings()), statuses=sources.statuses(),
-                    indexers=sources.indexer_statuses())
+                    indexers=sources.indexer_statuses(),
+                    torrent_indexers=sources.indexer_statuses("torrents"))
 
     def route_explore(method, path, q, body):
         """Explore: look up creators, characters, teams and story arcs from ComicVine's data kept in the database."""
@@ -806,7 +807,7 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
         return None
 
     def route_sources(method, path, body):
-        """Settings for DC, Easynews, usenet and GetComics: logins and keys go in, and only {set: true/false} comes out."""
+        """Settings for DC, Easynews, usenet, GetComics and torrents: logins and keys go in, and only {set: true/false} comes out."""
         if not (path == "/api/settings/sources" or path.startswith("/api/sources/")):
             return None
         if sources is None:
@@ -1597,7 +1598,7 @@ def main():
     runner.autogate = gate.queue
 
     def can_search():
-        return any(s.status() == "ok" for s in srcs.enabled())
+        return any(getattr(s, "auto_ok", True) and s.status() == "ok" for s in srcs.enabled())
     auto = autosearch.AutoSearch(cat, runner, annuals_on=cfg.annuals_on, can_search=can_search, scans=lib.scans)
     # a download that fails through the release's fault, or stalls, is set aside and the next result tried
     runner.bad_names = cat.bad_releases

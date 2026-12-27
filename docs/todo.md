@@ -8,8 +8,6 @@ Nothing in this section: pick the next item from below.
 
 ## Specced, to plan
 
-4. **Torrents** (extras spec, K): Prowlarr or Jackett indexers, downloaded by qBittorrent into staging under its
-   own category; filed only once complete; the torrent's data is never touched, so seeding stays qBittorrent's.
 5. **Remote access, part two** (extras spec, H; optional): a login and API keys (read or full). Only needed for
    reaching the app from outside the home network.
 
@@ -59,3 +57,6 @@ Nothing in this section: pick the next item from below.
 - 2026-12-28, automatic search: looks for digital copies of your scans too, when you turn it on (off at first): a few a
   run, never the same one twice in 30 days, with a daily limit of their own. One report when a run is done, in Activity
   and as a notification: what it's downloading and what it couldn't find.
+- 2026-12-28, torrents: Prowlarr or Jackett indexers, downloaded by qBittorrent in a category of its own, off until
+  turned on. A finished comic is copied into staging; the torrent's data is never moved or deleted, and seeding stays
+  qBittorrent's. A torrent of several issues fills the ones wanted. Automatic search leaves torrents out until allowed.

@@ -48,19 +48,24 @@ export function takeSources(ctx, r) {
   d.easynews.pwState = st(r.easynews.password); delete d.easynews.password;
   d.usenet.sab.keyState = st(r.usenet.sab.key); delete d.usenet.sab.key;
   d.usenet.indexers = r.usenet.indexers.map(i => ({name: i.name, was: i.name, url: i.url, enabled: i.enabled, keyState: st(i.key)}));
+  d.torrents.qbit.pwState = st(r.torrents.qbit.password); delete d.torrents.qbit.password;
+  d.torrents.indexers = r.torrents.indexers.map(i => ({name: i.name, was: i.name, url: i.url, enabled: i.enabled, keyState: st(i.key)}));
   for (const n of Object.keys(SOURCE_NAMES)) d[n].name = n;
-  ctx.SRC = {raw: r, draft: d, statuses: r.statuses, indexers: r.indexers || {}};
+  ctx.SRC = {raw: r, draft: d, statuses: r.statuses, indexers: r.indexers || {}, torrentIndexers: r.torrent_indexers || {}};
   ctx.SRC.saved = JSON.stringify(sourcesBody(ctx));
 }
 export function sourcesBody(ctx) {
-  const d = ctx.SRC.draft;
+  const d = ctx.SRC.draft, qb = d.torrents.qbit;
+  const indexers = (list) => list.map(i => ({name: i.name, was: i.was, url: i.url, enabled: i.enabled, key: secretOut(i.keyState)}));
   return {
     dc: {enabled: d.dc.enabled},
     easynews: {enabled: d.easynews.enabled, user: d.easynews.user, password: secretOut(d.easynews.pwState)},
     usenet: {enabled: d.usenet.enabled,
-      indexers: d.usenet.indexers.map(i => ({name: i.name, was: i.was, url: i.url, enabled: i.enabled, key: secretOut(i.keyState)})),
+      indexers: indexers(d.usenet.indexers),
       sab: {url: d.usenet.sab.url, category: d.usenet.sab.category, key: secretOut(d.usenet.sab.keyState)}},
     getcomics: {enabled: d.getcomics.enabled},
+    torrents: {enabled: d.torrents.enabled, auto: d.torrents.auto, indexers: indexers(d.torrents.indexers),
+      qbit: {url: qb.url, user: qb.user, category: qb.category, password: secretOut(qb.pwState)}},
   };
 }
 
@@ -81,11 +86,11 @@ function sourceCard(ctx, name, title, hint, ...rows) {
     checkbox(ctx, src.enabled, (v) => { src.enabled = v; }, "Search it"), ...rows, tester(name));
 }
 
-function indexerRows(ctx) {
-  const us = ctx.SRC.draft.usenet;
+function indexerRows(ctx, source = "usenet") {
+  const us = ctx.SRC.draft[source], states = source === "torrents" ? ctx.SRC.torrentIndexers : ctx.SRC.indexers;
   const list = el("div", {class: "indexers"});
   us.indexers.forEach((ix, n) => {
-    const st = ctx.SRC.indexers[ix.was || ix.name];
+    const st = states[ix.was || ix.name];
     list.append(el("div", {class: "indexer"},
       textInput(ctx, "Name", ix.name, v => { ix.name = v; }), textInput(ctx, "Address", ix.url, v => { ix.url = v; }, "url"),
       field("API key", secret(ctx, "API key for " + (ix.name || "this indexer"), ix.keyState)),
@@ -130,7 +135,15 @@ export function connections(ctx) {
       sourceCard(ctx, "dc", "DC hubs", "Through AirDC++ (its address and login are in config.ini)."),
       sourceCard(ctx, "easynews", "Easynews", "Searches Easynews and downloads over HTTPS, two at a time, resuming if cut off.",
         textInput(ctx, "Username", d.easynews.user, v => { d.easynews.user = v; }),
-        field("Password", secret(ctx, "Easynews password", d.easynews.pwState)))),
+        field("Password", secret(ctx, "Easynews password", d.easynews.pwState))),
+      sourceCard(ctx, "torrents", "Torrent indexers", "Prowlarr or Jackett searches them; qBittorrent (next) downloads what's found. In Prowlarr, use an indexer's Torznab address, like http://localhost:9696/1, with the key from Settings → General. In Jackett, use Copy Torznab Feed.",
+        indexerRows(ctx, "torrents"),
+        checkbox(ctx, d.torrents.auto, (v) => { d.torrents.auto = v; }, "Automatic search may use torrents")),
+      card("qBittorrent", "Downloads torrents in a category of its own and seeds them by its own rules. The app takes a copy of a finished comic and never touches the torrent's files. Its Web UI must be on (Options → Web UI).",
+        textInput(ctx, "Address", d.torrents.qbit.url, v => { d.torrents.qbit.url = v; }, "url"),
+        textInput(ctx, "Username", d.torrents.qbit.user, v => { d.torrents.qbit.user = v; }),
+        field("Password", secret(ctx, "qBittorrent password", d.torrents.qbit.pwState)),
+        textInput(ctx, "Category", d.torrents.qbit.category, v => { d.torrents.qbit.category = v; }))),
   ];
 }
 

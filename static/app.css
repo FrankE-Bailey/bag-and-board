@@ -54,7 +54,7 @@ tbody tr{cursor:pointer} tbody tr:hover,tbody tr.cur{background:var(--sel)}
 .res .why{grid-column:2/-1;margin:-2px 0 4px}
 .res>input[type=checkbox]{grid-column:1;margin-top:8px} .res>.name{grid-column:2/-1;margin-top:8px} .res>.badge{grid-column:2;justify-self:start}
 .res>.num{text-align:left;font-size:12px}
-.badge.src-easynews{color:#2a8fbd;border-color:#2a8fbd} .badge.src-usenet{color:#b26bd6;border-color:#b26bd6} .badge.src-getcomics{color:#c0392b;border-color:#c0392b}
+.badge.src-easynews{color:#2a8fbd;border-color:#2a8fbd} .badge.src-usenet{color:#b26bd6;border-color:#b26bd6} .badge.src-getcomics{color:#c0392b;border-color:#c0392b} .badge.src-torrents{color:#3f9e6b;border-color:#3f9e6b}
 .res .name{overflow-wrap:anywhere}
 .res .num{font-variant-numeric:tabular-nums;color:var(--muted);text-align:right}
 .badges.franchises{align-items:center} a.badge{text-decoration:none} a.badge:hover{color:var(--accent);border-color:var(--accent)}

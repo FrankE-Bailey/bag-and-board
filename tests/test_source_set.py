@@ -51,10 +51,10 @@ class TestSourceSet(unittest.TestCase):
             cfg.airdc_user, cfg.airdc_pass = user, password
             ss = self.make(cfg=cfg)
             self.assertEqual([s.name for s in ss.enabled()], ["getcomics"], (user, password))
-            self.assertEqual(ss.statuses(), {"dc": "off", "easynews": "off", "usenet": "off", "getcomics": "ok"})
+            self.assertEqual(ss.statuses(), {"dc": "off", "easynews": "off", "usenet": "off", "getcomics": "ok", "torrents": "off"})
         self.assertEqual(ss.rules(), scoring.DEFAULT_RULES)
         self.assertEqual({n: DEFAULTS[n]["enabled"] for n in DEFAULTS},
-                         {"dc": False, "easynews": False, "usenet": False, "getcomics": True})
+                         {"dc": False, "easynews": False, "usenet": False, "getcomics": True, "torrents": False})
 
     def test_an_airdc_login_in_config_turns_the_hubs_on_until_settings_says_otherwise(self):
         self.assertEqual([s.name for s in self.make().enabled()], ["dc", "getcomics"])
@@ -136,3 +136,32 @@ class TestKeysFollowTheirAddress(unittest.TestCase):
         self.assertEqual((same["usenet"]["indexers"][0]["key"], same["usenet"]["sab"]["key"]), ("K1", "S1"))
         fresh = source_set.apply(stored, {"usenet": {"indexers": [{"name": "Geek", "url": "https://new.example", "key": "K2"}]}})
         self.assertEqual(fresh["usenet"]["indexers"][0]["key"], "K2")
+
+
+import source_set  # noqa: E402
+
+
+class TestTorrentSettings(unittest.TestCase):
+    ON = {"torrents": {"enabled": True, "indexers": [{"name": "Prowlarr", "url": "http://localhost:9696/1", "key": "K1"}],
+                       "qbit": {"url": "http://localhost:8080", "user": "frank", "password": "P1"}}}
+
+    def test_secrets_never_come_out(self):
+        s = source_set.apply({}, self.ON)
+        self.assertEqual(sorted(source_set.secrets(s)), ["K1", "P1"])
+        out = source_set.public(s)["torrents"]
+        self.assertEqual((out["qbit"]["password"], out["indexers"][0]["key"]), ({"set": True}, {"set": True}))
+        self.assertIs(out["auto"], False)  # automatic search leaves torrents alone until told otherwise
+        self.assertEqual(out["qbit"]["category"], "bagandboard")
+
+    def test_password_kept_but_not_for_another_host(self):
+        s = source_set.apply({}, self.ON)
+        same = source_set.apply(s, {"torrents": {"auto": True, "qbit": {"url": "http://localhost:9090", "password": {"set": True}}}})
+        self.assertEqual((same["torrents"]["qbit"]["password"], same["torrents"]["auto"]), ("P1", True))
+        self.assertEqual(same["torrents"]["indexers"], s["torrents"]["indexers"])
+        moved = source_set.apply(s, {"torrents": {"qbit": {"url": "http://evil.example"}}})
+        self.assertEqual(moved["torrents"]["qbit"]["password"], "")
+
+    def test_wrong_settings(self):
+        for bad in ({"auto": 1}, {"qbit": []}, {"qbit": {"url": "ftp://x"}}, {"qbit": {"user": 5}}, {"indexers": {}}):
+            with self.assertRaises(ValueError):
+                source_set.apply({}, {"torrents": bad})
