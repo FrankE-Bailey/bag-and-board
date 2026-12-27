@@ -1,7 +1,6 @@
 // The dialog that corrects which franchises and hero families a series is in.
 import {el, api} from "./core.js";
-import {fold} from "./shelf.js";
-import {KINDS, findFranchises} from "./franchises.js";
+import {KINDS, findFranchises, sameName} from "./franchises.js";
 
 // current: the series' franchises as the page has them; onSaved(changed) runs after a save
 export async function openFranchises({comicId, name, current, onSaved}) {
@@ -26,12 +25,13 @@ export async function openFranchises({comicId, name, current, onSaved}) {
   function pick(change) { change(); q.value = ""; draw(); q.focus(); }
 
   function draw() {
+    err.textContent = "";
     mine.replaceChildren(...chosen.map((f) => drop(f.name, () => { chosen = chosen.filter((x) => x !== f); draw(); })),
       ...(made ? [drop(made.name + " (new)", () => { made = null; draw(); })] : []));
     if (!mine.childNodes.length) mine.append(el("span", {class: "muted small", text: "Not in any franchise or hero family."}));
     const text = q.value.trim().replace(/\s+/g, " ");
     const taken = new Set(chosen.map((f) => f.id));
-    const known = all.some((f) => fold(f.name) === fold(text));
+    const known = all.some((f) => sameName(f.name) === sameName(text));
     found.replaceChildren(
       ...findFranchises(all, text, taken).map((f) => el("button", {type: "button", class: "small", text: "+ " + f.name,
         onclick: () => pick(() => { chosen.push(f); })})),
@@ -39,6 +39,10 @@ export async function openFranchises({comicId, name, current, onSaved}) {
         text: "Make “" + text + "” a new " + label.toLowerCase(), onclick: () => pick(() => { made = {name: text, kind}; })})) : []));
   }
   async function run() {
+    if (q.value.trim()) {  // typed but not picked: saving now would quietly lose it
+      err.textContent = "Pick one of the buttons above for “" + q.value.trim() + "”, or clear the box.";
+      return;
+    }
     const now = new Set(chosen.map((f) => f.id));
     const body = {};
     const add = [...now].filter((i) => !was.has(i)), remove = [...was].filter((i) => !now.has(i));

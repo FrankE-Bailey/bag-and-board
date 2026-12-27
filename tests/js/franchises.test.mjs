@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {menuGroups, findFranchises, keepChoice} from "../../static/js/franchises.js";
+import {menuGroups, findFranchises, keepChoice, sameName} from "../../static/js/franchises.js";
 
 const f = (id, name, kind = "franchise") => ({id, name, kind, count: 1});
 const list = [f("x-men", "X-Men", "hero"), f("star-wars", "Star Wars"), f("the-flash", "The Flash", "hero"),
@@ -24,6 +24,17 @@ test("findFranchises: names that start with the text first, those in skip left o
   assert.deepEqual(ids(findFranchises(list, "elr", new Set())), ["elric"]);
   assert.deepEqual(findFranchises(list, "", new Set()), []);
   assert.equal(findFranchises(Array.from({length: 30}, (_, i) => f("s" + i, "Star " + i)), "star", new Set()).length, 12);
+});
+
+test("other spellings find the same franchise", () => {
+  const more = [f("spider-man", "Spider-Man", "hero"), f("gi-joe", "G.I. Joe"), f("locke-key", "Locke & Key"), ...list];
+  const first = (q) => ids(findFranchises(more, q, new Set()))[0];
+  assert.deepEqual(["spiderman", "x men", "gi joe", "star-trek", "locke and key", "flash", "the flash"].map(first),
+                   ["spider-man", "x-men", "gi-joe", "star-trek", "locke-key", "the-flash", "the-flash"]);
+  assert.equal(sameName("Spiderman"), sameName("Spider-Man"));
+  assert.equal(sameName("The Batman"), sameName("Batman"));
+  assert.notEqual(sameName("ドラゴン Z"), sameName("ワンピース Z"));
+  assert.equal(findFranchises(more, "!!", new Set()).length, 0);
 });
 
 test("keepChoice drops a franchise that no longer has any series", () => {

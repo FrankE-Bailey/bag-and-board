@@ -12,12 +12,20 @@ export function menuGroups(list) {
     .filter((g) => g.items.length);
 }
 
+// what two spellings of one name share (Spiderman and Spider-Man, Flash and The Flash), as franchises.same_name does;
+// a name in another script is compared as it is
+export function sameName(name) {
+  const s = fold(name).trim();
+  if (/[^\x00-\x7f]/.test(s.replace(/[^\p{L}]/gu, ""))) return s;
+  return s.replace(/&/g, " and ").replace(/['’`´.]/g, "").replace(/[^a-z0-9]+/g, " ").trim().replace(/^the /, "").replace(/ /g, "");
+}
+
 // the picker's suggestions for what was typed, names that start with it first
 export function findFranchises(list, q, skip) {
-  const want = fold(q).trim();
+  const want = sameName(q);
   if (!want) return [];
-  const starts = (f) => (fold(f.name).startsWith(want) || sortName(f).startsWith(want) ? 0 : 1);
-  return list.filter((f) => !skip.has(f.id) && fold(f.name).includes(want))
+  const starts = (f) => (sameName(f.name).startsWith(want) ? 0 : 1);
+  return list.filter((f) => !skip.has(f.id) && sameName(f.name).includes(want))
     .sort((a, b) => starts(a) - starts(b) || byName(a, b)).slice(0, 12);
 }
 

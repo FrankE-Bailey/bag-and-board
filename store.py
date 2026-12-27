@@ -202,13 +202,15 @@ MIGRATIONS = [
     create table extra_covers (key text primary key, batch text, at real not null);
     """,
     # 24: franchises (Star Trek) and hero families (Batman), and which series are in each. source: starter (the
-    # shipped list) or own. how: auto (the title rules), added or removed (by hand: these always win). comic_id has no
-    # foreign key: the hand rows of a removed series wait for it to be added again.
+    # shipped list) or own. how: auto (the title rules), added or removed (by hand: these always win), and edit marks
+    # which correction wrote it, for undo. comic_id has no foreign key: the hand rows of a removed series wait for it
+    # to be added again.
     """
     create table franchises (id text primary key, name text not null, kind text not null, source text not null,
                              enabled integer not null default 1);
     create table franchise_series (franchise_id text not null references franchises(id) on delete cascade,
-                                   comic_id text not null, how text not null, primary key (franchise_id, comic_id));
+                                   comic_id text not null, how text not null, edit text,
+                                   primary key (franchise_id, comic_id));
     create index franchise_series_by_series on franchise_series(comic_id);
     """,
 ]

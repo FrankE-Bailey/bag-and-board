@@ -167,8 +167,9 @@ class Catalogue:
         return self._write(q)
 
     def _sort_again(self, c, changes):
-        """Sort the series whose name, year or publisher these changes touched into franchises again."""
-        ids = {ch["comic_id"] for ch in changes if ch["kind"] == "series" and ch["field"] in ("name", "year", "publisher")}
+        """Sort the series whose name, year, publisher or franchises these changes touched again."""
+        ids = {ch["comic_id"] for ch in changes if ch["kind"] == "franchise" or
+               ch["kind"] == "series" and ch["field"] in ("name", "year", "publisher")}
         if ids:
             franchises.sort_series(c, self.franchise_rules, ids)
 

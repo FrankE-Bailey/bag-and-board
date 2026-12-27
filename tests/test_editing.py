@@ -238,12 +238,18 @@ class TestFranchises(EditorCase):
         self.edit("B", create={"name": "star trek", "kind": "hero"})
         self.edit("B", create={"name": "Dracula", "kind": "franchise"})  # it ships switched off
         self.assertEqual(self.ids("B"), {"star-trek", "dracula"})
+        for name, fid in (("Spiderman", "spider-man"), ("xmen", "x-men"), ("Starwars", "star-wars"), ("Flash", "the-flash"),
+                          ("Walking Dead", "the-walking-dead"), ("The Batman", "batman"), ("G.I.Joe", "gi-joe")):
+            self.edit("B", create={"name": name, "kind": "hero"})
+            self.assertIn(fid, self.ids("B"))
         self.assertEqual(self.sql("select 1 from franchises where source = 'own'"), [])
 
     def test_new_names_in_another_script_stay_apart(self):
         self.edit(create={"name": "ドラゴンボール", "kind": "franchise"})
         self.edit(create={"name": "ワンピース", "kind": "franchise"})
-        self.assertEqual(len(self.ids("A")), 3)
+        self.edit(create={"name": "ドラゴン Z", "kind": "franchise"})
+        self.edit(create={"name": "ワンピース Z", "kind": "franchise"})
+        self.assertEqual(len(self.ids("A")), 5)
 
     def test_undo_new_still_used(self):
         r = self.edit(create={"name": "Moomin", "kind": "franchise"})
@@ -258,6 +264,32 @@ class TestFranchises(EditorCase):
         self.assertEqual(self.journal.undo(first["batch"]),
                          ["Star Trek on %s has changed since; left as it is" % self.label])
         self.assertEqual(self.ids("A"), {"star-trek"})
+
+    def test_undo_after_going_back_to_the_same_choice(self):
+        first, second, third = (self.edit(**{k: ["star-trek"]}) for k in ("remove", "add", "remove"))
+        self.assertEqual(len(self.journal.undo(first["batch"])), 1)
+        self.assertEqual(self.how("A", "star-trek"), "removed")
+        self.assertEqual(self.journal.undo(third["batch"]), [])
+        self.assertEqual(self.journal.undo(second["batch"]), [])
+        self.assertEqual(self.how("A", "star-trek"), "removed")
+
+    def test_undo_sorts_a_renamed_series_again(self):
+        r = self.edit(remove=["star-trek"])
+        self.cat.set_series_fields("A", {"name": "Saga"})
+        self.assertEqual(self.journal.undo(r["batch"]), [])
+        self.assertEqual(self.ids("A"), set())
+        r = self.edit(add=["star-trek"])
+        self.cat.set_series_fields("A", {"name": "Star Trek"})
+        self.assertEqual(self.journal.undo(r["batch"]), [])
+        self.assertEqual((self.ids("A"), self.how("A", "star-trek")), ({"star-trek"}, "auto"))
+
+    def test_undo_new_after_taking_the_series_out(self):
+        r = self.edit(create={"name": "Moomin", "kind": "franchise"})
+        own = self.sql("select id from franchises where source = 'own'")[0][0]
+        self.edit(remove=[own])
+        self.assertEqual(self.journal.undo(r["batch"]),
+                         ["Moomin on %s has changed since; left as it is" % self.label])
+        self.assertEqual(self.sql("select 1 from franchises where source = 'own'"), [])
 
     def test_undo_when_the_list_dropped_it(self):
         r = self.edit(remove=["star-trek"])

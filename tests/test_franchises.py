@@ -50,6 +50,7 @@ class TestMatcher(unittest.TestCase):
         ids = [f["id"] for f in e]
         self.assertEqual((len(ids), len(set(ids))), (231, 231))
         self.assertTrue(all(re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", i) and i != "none" for i in ids))
+        self.assertEqual(len({franchises.same_name(f["name"]) for f in e}), 231)
         self.assertEqual({f["kind"] for f in e}, {"franchise", "hero"})
         self.assertEqual(sum(f["kind"] == "hero" for f in e), 44)
         self.assertEqual(sum(not f["on"] for f in e), 6)
@@ -68,7 +69,7 @@ class TestMatcher(unittest.TestCase):
             with self.assertRaises(FranchiseError):
                 load(os.path.join(t, "missing.json"))
             p = os.path.join(t, "list.json")
-            for text in ("{", "[]", "{}", '{"franchises": [{"name": "x"}]}', '{"franchises": [3]}',
+            for text in ("{", "[]", "{}", '{"franchises": []}', '{"franchises": [{"name": "x"}]}', '{"franchises": [3]}',
                          json.dumps({"franchises": [dict(entry, words=3)]}),
                          json.dumps({"franchises": [dict(entry, kind="odd")]}),
                          json.dumps({"franchises": [entry, entry]})):
@@ -158,6 +159,13 @@ class TestSorting(unittest.TestCase):
         self.assertEqual([self.ids(i) for i in "123"], [{"star-trek"}, {"star-trek"}, {"doctor-who"}])
         self.assertEqual(self.sql("select name from franchises where id = 'star-trek'"), [("Trek",)])
         self.assertEqual(self.sql("select how from franchise_series where comic_id = '2'"), [("added",)])
+
+    def test_a_removal_outlives_an_update_that_drops_the_franchise(self):
+        self.add("1", "Star Trek", "1967", "Gold Key")
+        self.hand("1", "star-trek", "removed")
+        self.cat.sync_franchises(self.without("star-trek"))
+        self.cat.sync_franchises(self.rules)
+        self.assertEqual(self.ids("1"), set())
 
     def test_sync_keeps_own(self):
         self.add("1", "Moomin", "2006", "Drawn & Quarterly")

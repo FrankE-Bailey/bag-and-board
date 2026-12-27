@@ -27,6 +27,15 @@ def _the(s: str) -> str:
     return s[4:] if s.startswith("the ") else s
 
 
+def same_name(name: str) -> str:
+    """What two spellings of one franchise's name share: Spiderman and Spider-Man, Flash and The Flash. A name with
+    letters norm would drop (another script) is compared as it is."""
+    plain = unicodedata.normalize("NFKD", name)
+    if any(ch.isalpha() and not ch.isascii() for ch in plain):
+        return name.casefold()
+    return _the(norm(name)).replace(" ", "") or name.casefold()
+
+
 def _publisher_fits(publisher: str, wanted: list) -> bool:
     return not wanted or any(w in publisher for w in wanted)
 
@@ -71,7 +80,10 @@ class Rules:
 def load(path: str = PATH) -> Rules:
     try:
         with open(path, encoding="utf-8") as f:
-            return Rules(json.load(f)["franchises"])
+            rules = Rules(json.load(f)["franchises"])
+        if not rules.entries:
+            raise ValueError("the list is empty")
+        return rules
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
         raise FranchiseError("%s: %s" % (os.path.basename(path), e)) from e
 
@@ -79,15 +91,15 @@ def load(path: str = PATH) -> Rules:
 # ---------- the tables ----------
 
 def sync(c, rules: Rules) -> None:
-    """Bring the franchises in line with the list, then sort every series. One the list no longer has goes, unless a
-    series was added to it by hand; those made by hand are never touched. Only differences are written."""
+    """Bring the franchises in line with the list, then sort every series. One the list no longer has goes, unless
+    it has corrections made by hand; franchises made by hand are never touched. Only differences are written."""
     listed = {e["id"]: (e["name"], e["kind"], int(e["on"])) for e in rules.entries}
     here = {r[0]: r[1:] for r in c.execute("select id, name, kind, enabled from franchises where source = 'starter'")}
     c.executemany("insert into franchises (id, name, kind, enabled, source) values (?, ?, ?, ?, 'starter') "
                   "on conflict(id) do update set name = excluded.name, kind = excluded.kind, enabled = excluded.enabled",
                   [(i,) + v for i, v in listed.items() if here.get(i) != v])
     for i in here.keys() - listed.keys():
-        c.execute("delete from franchise_series where franchise_id = ? and how <> 'added'", (i,))
+        c.execute("delete from franchise_series where franchise_id = ? and how = 'auto'", (i,))
         c.execute("delete from franchises where id = ? and not exists "
                   "(select 1 from franchise_series where franchise_id = franchises.id)", (i,))
     sort_series(c, rules, [r[0] for r in c.execute("select comic_id from series")])
@@ -137,22 +149,19 @@ def listing(c) -> list:
 
 # ---------- corrections by hand ----------
 
-def _same(name: str) -> str:
-    return norm(name) or name.casefold()  # a name with no Latin letters has nothing left after norm
+def _row(c, franchise_id, comic_id) -> tuple:
+    """(how, edit) as stored, (None, None) without a row."""
+    return c.execute("select how, edit from franchise_series where franchise_id = ? and comic_id = ?",
+                     (franchise_id, comic_id)).fetchone() or (None, None)
 
 
-def _how(c, franchise_id, comic_id):
-    r = c.execute("select how from franchise_series where franchise_id = ? and comic_id = ?",
-                  (franchise_id, comic_id)).fetchone()
-    return r[0] if r else None
-
-
-def _set_how(c, franchise_id, comic_id, how) -> None:
+def _set_row(c, franchise_id, comic_id, how, edit) -> None:
     if how is None:
         c.execute("delete from franchise_series where franchise_id = ? and comic_id = ?", (franchise_id, comic_id))
     else:
-        c.execute("insert into franchise_series (franchise_id, comic_id, how) values (?, ?, ?) "
-                  "on conflict(franchise_id, comic_id) do update set how = excluded.how", (franchise_id, comic_id, how))
+        c.execute("insert into franchise_series (franchise_id, comic_id, how, edit) values (?, ?, ?, ?) "
+                  "on conflict(franchise_id, comic_id) do update set how = excluded.how, edit = excluded.edit",
+                  (franchise_id, comic_id, how, edit))
 
 
 def correct(c, comic_id: str, label: str, add: list, remove: list, create) -> list:
@@ -165,7 +174,7 @@ def correct(c, comic_id: str, label: str, add: list, remove: list, create) -> li
             raise FranchiseError("There's no franchise %s" % i)
     changes, add = [], list(add)
     if create:
-        found = next((i for i, n in names.items() if _same(n) == _same(create["name"])), None)
+        found = next((i for i, n in names.items() if same_name(n) == same_name(create["name"])), None)
         if found is None:
             found = "own-" + uuid.uuid4().hex[:12]
             names[found] = create["name"]
@@ -177,12 +186,13 @@ def correct(c, comic_id: str, label: str, add: list, remove: list, create) -> li
         raise FranchiseError("A franchise can't be both added and removed")
     for how, ids in (("added", add), ("removed", remove)):
         for i in dict.fromkeys(ids):
-            old = _how(c, i, comic_id)
+            old, old_edit = _row(c, i, comic_id)
             if (old in ("auto", "added")) == (how == "added"):  # in it already, or not in it anyway
                 continue
-            _set_how(c, i, comic_id, how)
+            edit = uuid.uuid4().hex[:12]
+            _set_row(c, i, comic_id, how, edit)
             changes.append(dict(kind="franchise", comic_id=comic_id, franchise_id=i, name=names[i], label=label,
-                                old=old, new=how))
+                                old=old, new=how, old_edit=old_edit, edit=edit))
     return changes
 
 
@@ -190,11 +200,11 @@ def revert(c, change: dict):
     """Undo one change that correct made; None, or why it was left as it is."""
     fid = change["franchise_id"]
     if change["kind"] == "franchise_new":
-        if c.execute("select 1 from franchise_series where franchise_id = ?", (fid,)).fetchone():
+        if c.execute("select 1 from franchise_series where franchise_id = ? and how <> 'removed'", (fid,)).fetchone():
             return "%s is used by another series now; kept" % change["name"]
         c.execute("delete from franchises where id = ?", (fid,))
         return None
-    if _how(c, fid, change["comic_id"]) != change["new"]:
+    if _row(c, fid, change["comic_id"]) != (change["new"], change["edit"]):  # the same choice made again is a later one
         return "%s on %s has changed since; left as it is" % (change["name"], change["label"])
-    _set_how(c, fid, change["comic_id"], change["old"])
+    _set_row(c, fid, change["comic_id"], change["old"], change["old_edit"])
     return None
