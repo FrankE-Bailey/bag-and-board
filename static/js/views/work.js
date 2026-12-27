@@ -7,6 +7,7 @@ import {size, day} from "../format.js";
 import {groupBySeries, baseName, folderOf, isVariantFolder, collectSummary,
         actionLabel, progressText, skipToEnd, previewRows, keyAction, filesMatched, numberRange, yearClash, volumeYearClash, dropSummary, missingSeries, dropGroups} from "../work.js";
 import {FORMATS} from "../trades.js";
+import {openAddSeries} from "../addseries.js";
 import {guessChip, sureCount, candidateLabel} from "../importing.js";
 
 let forms = 0;
@@ -15,10 +16,10 @@ const TITLES = {"dead-ends": "Dead ends", unmatched: "Import", duplicates: "Dupl
 const num = (i) => (i.annual ? "Annual #" : "#") + i.number;
 const open = async (path) => { try { await api("/api/open", {path}); } catch (e) { notice(e.message); } };
 const openBtn = (path) => el("button", {type: "button", text: "Open", onclick: () => open(path)});
-// for a "no series called X" reason: a button to the library's Add series, searching ComicVine for X
+// for a "no series called X" reason: a button opening Add series over this page, searching ComicVine for X
 const addSeriesLink = (reason) => {
   const name = missingSeries(reason);
-  return name ? el("a", {class: "button small", href: href("library", {add: name}), text: "Add series"}) : null;
+  return name ? el("button", {type: "button", class: "small", text: "Add series", "aria-label": "Add series " + name, onclick: () => openAddSeries(name)}) : null;
 };
 const seriesLink = (cid, name) => el("a", {href: href("series", {id: cid}), text: name || "(series " + cid + ")"});
 

@@ -4,7 +4,8 @@ import {FORMATS} from "./trades.js";
 import {el, api, seriesButton} from "./core.js";
 
 // volume: {volume_id, name} opens on that one series (Format + Add) without asking ComicVine; the box keeps prefill for a manual search
-export function openAddSeries(prefill = "", volume = null) {
+// onAdded: called after each series added, so the page underneath can say so
+export function openAddSeries(prefill = "", volume = null, onAdded = null) {
   const box = el("input", {type: "search", placeholder: "Series name", "aria-label": "Series name", value: prefill});
   const list = el("div", {class: "cv-results"});
   const status = el("div", {class: "muted small"});
@@ -27,6 +28,7 @@ export function openAddSeries(prefill = "", volume = null) {
             const done = await api("/api/series/add", {volume_id: v.volume_id, format: fmt.value});
             b.replaceWith(el("span", {class: "st-finished small"}, el("span", {text: ((done && done.message) || "Added") + " "}),
               seriesButton(done && done.comic_id)));
+            if (onAdded) onAdded();
           } catch (err) { b.disabled = false; b.textContent = "Add"; status.textContent = err.message; }
         }});
     const fmt = el("select", {"aria-label": "Format of " + (v.name || "this series"), class: "small"},

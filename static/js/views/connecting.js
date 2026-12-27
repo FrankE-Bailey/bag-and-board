@@ -3,6 +3,7 @@
 import {el, api, notice, leave, on} from "../core.js";
 import {href} from "../route.js";
 import {size} from "../format.js";
+import {openAddSeries} from "../addseries.js";
 import {edges, join, layout, piecesLine, tidy, foundLine} from "../connecting.js";
 
 const SAVE_PIXELS = 16e6;  // the biggest picture an iPhone's canvas holds
@@ -26,8 +27,9 @@ export function render(root, params) {
   }), {rootMargin: "300px"});
   load();
   // a piece just filed joins its picture once the library index has seen it, unless something here would be lost
-  let again = null;
-  const off = on("filed", () => { clearTimeout(again); again = setTimeout(() => { if (!gone && !unsaved.size && !busy.size) load(); }, 25000); });
+  let again = null, missed = false;  // missed: a piece was filed while something here would have been lost
+  const refresh = () => { if (gone) return; if (unsaved.size || busy.size) missed = true; else load(); };
+  const off = on("filed", () => { clearTimeout(again); again = setTimeout(refresh, 25000); });
   return () => { gone = true; off(); clearTimeout(again); if (leave.guard === ask) leave.guard = null; seen.disconnect(); if (dialog) dialog.close(); };
 
   async function load() {
@@ -38,6 +40,7 @@ export function render(root, params) {
     if (gone) return;
     unsaved.clear();
     busy.clear();
+    missed = false;
     let sets = got.sets.map((s) => ({...s, saved: []}));
     for (const p of got.pictures) {
       // a saved picture goes with the set most of its covers are in, or stands by itself. Its other covers come along
@@ -121,7 +124,7 @@ export function render(root, params) {
             else no(p, r ? r.error : "Not queued");
           }
         } catch (e) { for (const p of picks) no(p, e.message); }
-        if (got.every((p) => p.queued)) { all.remove(); busy.delete(s); }
+        if (got.every((p) => p.queued)) { all.remove(); if (!j.others.length) busy.delete(s); }  // series still to add keep the list open
       };
       const line = (p) => {
         p.say = el("span", {class: "small err"});
@@ -131,11 +134,18 @@ export function render(root, params) {
       };
       const all = el("button", {type: "button", class: "small primary", text: "Get all " + got.length, onclick: () => get(got.filter((p) => !p.queued))});
       if (got.length < 2) all.hidden = true;
-      hunt.replaceChildren(said, " ", all, " ", el("button", {type: "button", class: "small", text: "Close", onclick: () => { busy.delete(s); hunt.replaceChildren(); }}),
+      // a series added here can only be got after another search: its issues weren't known to this one
+      const anew = el("button", {type: "button", class: "small primary", text: "Search again", hidden: true, onclick: () => search(find)});
+      const adder = (o) => {
+        const btn = el("button", {type: "button", class: "small", text: "Add series", "aria-label": "Add series " + o.series, onclick: () =>
+          openAddSeries(o.series, null, () => { btn.replaceWith(el("span", {class: "small st-finished", text: "Added"})); anew.hidden = false; })});
+        return btn;
+      };
+      hunt.replaceChildren(said, " ", all, " ", anew, " ", el("button", {type: "button", class: "small", text: "Close", onclick: () => { busy.delete(s); hunt.replaceChildren(); if (missed) refresh(); }}),
         el("table", {}, el("tbody", {}, ...got.map(line), ...j.others.map((o) => el("tr", {},
           el("td", {text: o.series + " #" + o.number + (o.year ? " (" + o.year + ")" : "")}), el("td", {class: "muted small path", text: o.name}),
           el("td", {class: "n muted small", text: "not in your library"}),
-          el("td", {class: "n"}, el("a", {class: "button small", href: href("library", {add: o.series}), text: "Add series"})))))),
+          el("td", {class: "n"}, adder(o)))))),
         el("div", {class: "muted small", text: got.length ? "Pieces are filed in their series' Variants folder and join the picture by themselves." : ""}));
     }
 
