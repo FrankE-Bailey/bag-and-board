@@ -8,6 +8,7 @@ import os
 import re
 import socket
 import secrets
+import subprocess
 import sys
 import threading
 import time
@@ -120,7 +121,7 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                 catalogue=None, refresh=None, covers=None, cv=None, open_file=None, sources=None,
                 filer=None, journal=None, editor=None, backup=None, details=None, explore=None, vpass=None,
                 releases=None, importer=None, remover=None, allowed_hosts=None, mylar=None, notifier=None,
-                lists=None, books=None, drop=None, auto=None, extra=None, connecting=None, bundle_finder=None, variant_count=None, cover_names=None):
+                lists=None, books=None, drop=None, auto=None, extra=None, connecting=None, bundle_finder=None, variant_count=None, cover_names=None, checker=None):
     feed = feed or activity.FEED
     run_id = secrets.token_hex(4)  # changes on every start, so an open page can tell the finder restarted
     health_cache = {"t": 0.0, "v": None}
@@ -147,9 +148,9 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
 
     def mode_of(q):
         m = q.get("mode", "wanted")
-        if m not in ("wanted", "all", "upgrade", "variants"):
-            raise ApiError(400, "mode must be 'wanted', 'all', 'upgrade' or 'variants'")
-        if m in ("upgrade", "variants") and library is None:
+        if m not in ("wanted", "all", "upgrade", "variants", "damaged"):
+            raise ApiError(400, "mode must be 'wanted', 'all', 'upgrade', 'variants' or 'damaged'")
+        if m in ("upgrade", "variants") and library is None or m == "damaged" and checker is None:
             raise ApiError(503, "The library check isn't running")
         return m
 
@@ -197,7 +198,32 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                          year=i["year"], annual=i["annual"], volume=None if i["annual"] else vol, status="Have"), shape)
                 for i in library.held(comic_id)]
 
+    def damaged_files(comic_id=None):
+        """The damaged comics, each with whether a copy that isn't damaged is there too, and whether a better copy can be
+        searched for: it's an issue's only kind of copy, and not a variant cover."""
+        files = checker.damaged(comic_id)
+        bad = {f["path"] for f in files}
+        for f in files:
+            f["spare"] = bool(f["issue_id"]) and not f["variant"] and library is not None and any(
+                h["path"] not in bad for h in library.files_for(f["comic_id"], f["issue_id"], f["annual"]))
+            f["findable"] = bool(f["issue_id"] and f["number"]) and not f["variant"] and not f["spare"]
+        return files
+
+    def damaged_series():
+        info = cat_call("comics_info")
+        counts = {}
+        for f in damaged_files():
+            if f["findable"] and not f["left"]:
+                counts[f["comic_id"]] = counts.get(f["comic_id"], 0) + 1
+        return [dict(info[cid], missing=n, wanted=n) for cid, n in counts.items() if cid in info]
+
+    def damaged_issues(comic_id):
+        keys = {(f["issue_id"], f["annual"]) for f in damaged_files(comic_id) if f["findable"]}
+        return [dict(i, status="Damaged") for i in variant_issues(comic_id) if (i["issue_id"], i["annual"]) in keys]
+
     def issues_for(comic_id, mode):
+        if mode == "damaged":
+            return damaged_issues(comic_id)
         if mode == "upgrade":
             return upgrade_issues(comic_id)
         if mode == "variants":
@@ -1149,7 +1175,10 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
         POST /api/read/bundle with its range."""
         if method == "GET" and path == "/api/dashboard/waiting":
             return dict(bundles=len(bundle_finder.waiting()) if bundle_finder is not None else 0,
-                        variants=(variant_count.get() or {}).get("count", 0) if variant_count is not None else 0)
+                        variants=(variant_count.get() or {}).get("count", 0) if variant_count is not None else 0,
+                        damaged=checker.status()["damaged"] if checker is not None else 0)
+        if path in ("/api/damaged", "/api/damaged/run", "/api/damaged/leave", "/api/damaged/check"):
+            return route_damaged(method, path, body if isinstance(body, dict) else {})
         if path not in ("/api/bundles", "/api/bundles/dismiss"):
             return None
         if bundle_finder is None:
@@ -1161,6 +1190,33 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
             if not isinstance(key, str) or not bundle_finder.dismiss(key):
                 raise ApiError(404, "That file isn't on the list")
             return {"ok": True}
+        return None
+
+    def route_damaged(method, path, b):
+        """The library check: start and pause it, what it found, and one comic tested now."""
+        if checker is None:
+            raise ApiError(503, "The library check isn't set up")
+        if method == "GET" and path == "/api/damaged":
+            return dict(checker.status(), files=damaged_files())
+        if method == "POST" and path == "/api/damaged/run":
+            if not isinstance(b.get("run"), bool):
+                raise ApiError(400, "Expected {run: true or false}")
+            checker.set_running(b["run"])
+            return checker.status()
+        if method == "POST" and path == "/api/damaged/leave":
+            if not isinstance(b.get("key"), str) or not isinstance(b.get("left"), bool):
+                raise ApiError(400, "Expected {key, left: true or false}")
+            if not checker.leave(b["key"], b["left"]):
+                raise ApiError(404, "That file isn't on the list")
+            return {"ok": True}
+        if method == "POST" and path == "/api/damaged/check":
+            from filing import FilingError
+            try:
+                return {"wrong": checker.check(b.get("key"))}
+            except KeyError:
+                raise ApiError(404, "That file isn't in the library index")
+            except (FilingError, OSError, subprocess.SubprocessError) as e:
+                raise ApiError(503, "Couldn't test it: %s" % e)
         return None
 
     def route_connecting(method, path, body):
@@ -1303,6 +1359,8 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                 return {"series": upgrade_series()}
             if mode == "variants":
                 return {"series": variant_series()}
+            if mode == "damaged":
+                return {"series": damaged_series()}
             fmts = cat_call("series_formats")
             return {"series": [dict(r, format=fmts.get(r["comic_id"], "issues"))
                                for r in cat_call("list_series", mode, cfg.annuals_on, today())]}
@@ -1391,14 +1449,15 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                     raise ApiError(400, "All of this series' missing issues are dead ends — tick them to search anyway")
                 issues = live
             if not issues:
-                raise ApiError(400, {"upgrade": "No scans to upgrade", "variants": "No issues of this series in the library"}
+                raise ApiError(400, {"upgrade": "No scans to upgrade", "variants": "No issues of this series in the library",
+                                     "damaged": "No damaged comics in this series"}
                                .get(mode, "No missing issues to search for"))
-            if mode not in ("upgrade", "variants"):  # one search for a one-book trade also fills its wanted sibling trades
+            if mode not in ("upgrade", "variants", "damaged"):  # one search for a one-book trade also fills its wanted sibling trades
                 issues = issues + [dict(i, sibling=True) for i in cat_call("sibling_trades", m.group(1), today())]
             main = [i for i in issues if not i["annual"]] or issues
             return {"job": runner.submit(m.group(1), main[0]["series"], issues, auto=body.get("auto") is True,
                                      smart=body.get("smart") is True, upgrade=mode == "upgrade",
-                                     variants=mode == "variants",
+                                     variants=mode == "variants", replace=mode == "damaged",
                                      # covers are searched for by series, unless asked for one issue at a time
                                      whole=mode == "variants" and len(issues) > 1 and body.get("each") is not True)}
         m = re.fullmatch(r"/api/jobs/([^/]+)/stop", path)
@@ -1654,6 +1713,10 @@ def main():
     # ComicVine's details for each issue live in the database, never in the files (an altered file is a repack)
     details = issue_details.Fetcher(cat, cv, lib, enabled=fetching)
     filer = Filer(cat, lib, journal, cfg.staging_dir, lambda: cat.settings_get("naming", naming.DEFAULT_TEMPLATE))
+    from damage import LibraryCheck
+    checker = LibraryCheck(cfg.app_db, cat)  # is each comic whole? Off until it's started on the Damaged comics page
+    filer.damaged = checker.is_damaged  # a damaged copy gives way to a sound one
+    checker.start()
     dl = DownloadManager(airdc, runner, cfg.staging_dir, store=cat, sources=srcs, filer=filer,
                          on_queued=lambda iid: details.prefetch(iid) if fetching() else None)
     runner.autopick = dl.queue
@@ -1751,7 +1814,7 @@ def main():
                       remover=SeriesRemover(cat, lib, journal, lib.roots_now, downloading, activity.FEED),
                       mylar=MylarImport(cat, journal, sources=srcs, library=lib, cv=cv, feed=activity.FEED),
                       notifier=notifier, lists=lists, books=books, drop=box, auto=auto, extra=extra, connecting=Connecting(cat, lib, runner),
-                      bundle_finder=finder, variant_count=vcount, cover_names=names,
+                      bundle_finder=finder, variant_count=vcount, cover_names=names, checker=checker,
                       **({"host": "0.0.0.0", "allowed_hosts": network_names()} if cfg.listen_network else {}))
     log.info("Serving on http://localhost:%d", cfg.port)
     if cfg.listen_network:

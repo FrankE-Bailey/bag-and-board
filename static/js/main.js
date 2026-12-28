@@ -13,8 +13,9 @@ const VIEWS = {
   "variants-of": () => import("./views/variants.js"),
   "extra-covers": () => import("./views/extracovers.js"),
   bundles: () => import("./views/bundles.js"),
+  damaged: () => import("./views/damaged.js"),
   connecting: () => import("./views/connecting.js"),
-  wanted: finder, all: finder, upgrade: finder, "find-variants": finder,
+  wanted: finder, all: finder, upgrade: finder, "find-variants": finder, "better-copies": finder,
   "dead-ends": work, unmatched: work, duplicates: work, variants: work, rename: work, history: work,
   settings: () => import("./views/settings.js"),
   explore: () => import("./views/explore.js"),
@@ -23,7 +24,7 @@ const VIEWS = {
   read: () => import("./views/read.js"),
 };
 const NAV = [["home", "Dashboard"], ["library", "Library"], ["releases", "Releases"], ["explore", "Explore"], ["lists", "Reading lists"], ["wanted", "Wanted"], ["upgrade", "Upgrade"], ["dead-ends", "Dead ends"],
-             ["unmatched", "Import"], ["duplicates", "Duplicates"], ["variants", "Variants"],
+             ["unmatched", "Import"], ["duplicates", "Duplicates"], ["damaged", "Damaged"], ["variants", "Variants"],
              ["rename", "Rename files"], ["history", "Filing history"], ["settings", "Settings"]];
 
 /* ---------- router ---------- */
@@ -37,7 +38,7 @@ async function show() {
   const {view, params} = parse(location.hash);
   const mine = ++seq;
   if (cleanup) { try { cleanup(); } catch (e) { console.error(e); } cleanup = null; }
-  const active = view === "all" || view === "find-variants" ? "wanted" : view === "series" || view === "variants-of" ? "library" : view === "extra-covers" || view === "connecting" ? "variants" : view;
+  const active = view === "all" || view === "find-variants" ? "wanted" : view === "series" || view === "variants-of" ? "library" : view === "extra-covers" || view === "connecting" ? "variants" : view === "better-copies" ? "damaged" : view;
   document.querySelectorAll("#nav a").forEach(a => a.classList.toggle("on", a.dataset.view === active));
   const root = $("#view");
   root.replaceChildren(el("div", {class: "empty", text: "Loading…"}));

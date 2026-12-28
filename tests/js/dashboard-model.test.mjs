@@ -55,5 +55,6 @@ test("library numbers", () => {
 test("needsYou lists variant covers to collect and possible bundles", () => {
   assert.deepEqual(needsYou({waiting: {variants: 10, bundles: 1}}).map((c) => [c.text, c.view]),
     [["10 variant covers to collect", "variants"], ["1 possible bundle", "bundles"]]);
-  assert.deepEqual(needsYou({waiting: {variants: 0, bundles: 0}}), []);
+  assert.deepEqual(needsYou({waiting: {variants: 0, bundles: 0, damaged: 0}}), []);
+  assert.deepEqual(needsYou({waiting: {damaged: 2}}).map((c) => [c.text, c.view]), [["2 damaged comics", "damaged"]]);
 });

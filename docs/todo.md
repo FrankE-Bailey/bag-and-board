@@ -18,11 +18,6 @@ Nothing in this section: pick the next item from below.
     allows about 20 requests a minute. Not known without an account: how many of our issues it covers, and its terms for
     keeping pictures. Try a sample of issues first.
 
-11. **Extra covers with blank pictures.** Seen 2026-12-28 on Detective Comics (2016) #937 and Fantastic Four (1961) #348.
-    The app answers 415, "unrar couldn't unpack it (code 3)", and unrar's own test of both files fails the same way, so
-    the files are damaged, not the page. To do: say so on the card in place of an empty box, offer to search for a
-    better copy, and look at how many more of the library's files are damaged (nothing checks them once they're filed).
-
 ## Dropped, with reasons
 
 - **Tagging inside files, and CBR to CBZ conversion:** never alter a downloaded archive (the hubs ban repacks).
@@ -32,6 +27,12 @@ Nothing in this section: pick the next item from below.
 
 ## Done
 
+- 2026-12-28, damaged comics: a library check, off until it's started on the Damaged page, reads every comic once in the
+  background and lists the ones with bad or missing pages, saying which. "Search for a better copy" searches for that
+  issue, and any sound copy then takes the damaged one's place when it's filed (even a scan for a digital copy; the old
+  one goes to the Recycle Bin, after being read once more). Extra covers says when a comic is damaged instead of showing
+  empty boxes. A sample of 648 comics found 2 damaged. Old scans whose archive has a fault outside its pages, such as
+  Fantastic Four (1961) #348, are no longer taken for damaged, and open in the reader.
 - Mylar and AirDC++ glue replaced by one app: own catalogue, library index, sources (DC hubs, Easynews, Usenet,
   GetComics), filing, series and issue editing, trades, ComicVine mining (Explore, credits, tag bar), Releases,
   Import (and from Mylar), remove series, image caching, Settings, backups.

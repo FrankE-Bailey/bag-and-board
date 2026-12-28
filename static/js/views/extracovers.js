@@ -46,13 +46,22 @@ export function render(root, params = {}) {
       el("div", {class: "bar"}, el("a", {href: href("series", {id: f.comic_id}), text: f.series + (f.year ? " (" + f.year + ")" : "")}),
         el("strong", {text: (f.annual ? "Annual #" : "#") + (f.number || "?")}), el("span", {class: "muted small", text: [coversLine(f), f.reviewed ? "reviewed" : ""].filter(Boolean).join(" · ")})),
       el("div", {class: "muted small path", text: f.name}), strip, el("div", {class: "xc-foot"}, acts, said));
-    let info = null, shown = 0;
+    let info = null, shown = 0, asked = false;
+    // a page that won't open: the comic is tested there and then, to say whether it's damaged
+    const blank = (n, img) => {
+      img.replaceWith(el("span", {class: "xc-blank muted small", text: "This page can't be opened"}));
+      if (asked) return;
+      asked = true;
+      api("/api/damaged/check", {key: f.key}).then((r) => {
+        if (!gone && r.wrong) said.replaceChildren(el("span", {class: "bad", text: "This comic is damaged: " + r.wrong + ". "}), el("a", {href: href("damaged"), text: "Damaged comics"}));
+      }).catch(() => {});  // the blank says enough
+    };
     const page = (n) => {
       const name = el("input", {type: "text", placeholder: "Name (optional)", "aria-label": "Name for page " + (n + 1), maxlength: 60, disabled: true, list: info.names && info.names.length ? "xc-names-" + f.key : null,
         oninput: () => ticks.set(n, name.value)});
       const tick = el("input", {type: "checkbox", "aria-label": "Page " + (n + 1) + " is a cover"});
       const cell = el("div", {class: "xc-page"}, el("label", {},
-        el("img", {src: "/api/extra-covers/page?key=" + encodeURIComponent(f.key) + "&n=" + n, alt: "Page " + (n + 1), loading: "lazy"}),
+        el("img", {src: "/api/extra-covers/page?key=" + encodeURIComponent(f.key) + "&n=" + n, alt: "Page " + (n + 1), loading: "lazy", onerror: (e) => blank(n, e.target)}),
         el("span", {class: "small"}, tick, " " + (n ? "Page " + (n + 1) : "Main cover"))), name);
       const set = () => {
         cell.classList.toggle("on", tick.checked);

@@ -97,7 +97,7 @@ class FakeRunner:
     def __init__(self):
         self.submitted, self.auto, self.smart, self.upgrade, self.variants = [], [], [], [], []
 
-    def submit(self, comic_id, series, issues, auto=False, smart=False, upgrade=False, variants=False, whole=False):
+    def submit(self, comic_id, series, issues, auto=False, smart=False, upgrade=False, variants=False, whole=False, replace=False):
         self.whole = whole
         self.submitted.append((comic_id, series, issues))
         self.upgrade.append(upgrade)
@@ -290,7 +290,7 @@ class TestServer(unittest.TestCase):
     def start(self, airdc_status="ok", library=None, refresh=None, cv=None, covers=False, sources=False, filer=None,
               journal=None, editing=False, backup=None, details=None, explore=None, vpass=None, releases=None,
               importer=None, remover=None, allowed_hosts=None, mylar=None, notifier=None, lists=None, books=None,
-              drop=None, auto=None, extra=None, connecting=None):
+              drop=None, auto=None, extra=None, connecting=None, checker=None):
         self.tmp = tempfile.TemporaryDirectory()
         db = os.path.join(self.tmp.name, "fixture.db")
         make_fixture_db(db)
@@ -326,7 +326,7 @@ class TestServer(unittest.TestCase):
                                       books=books(self) if books else None,
                                       drop=drop(self) if drop else None,
                                       auto=auto(self) if auto else None,
-                                      extra=extra, connecting=connecting)
+                                      extra=extra, connecting=connecting, checker=checker)
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
         self.base = "http://127.0.0.1:%d" % self.srv.server_address[1]
         self.bodies = []
@@ -1677,6 +1677,76 @@ class TestExtraCoverRoutes(unittest.TestCase):
         self.assertEqual(self.call("/api/extra-covers/reviewed", {"key": "k", "reviewed": True})[0], 200)
         self.assertEqual(x.done, ("k", True))
         self.assertEqual(self.call("/api/extra-covers/reviewed", {"key": "k"})[0], 400)
+
+
+class FakeChecker:
+    def __init__(self):
+        self.on, self.done = False, None
+
+    def status(self):
+        return dict(running=self.on, checked=4, total=9, bytes_left=5, now=None, damaged=4)
+
+    def damaged(self, comic_id=None):
+        f = dict(name="x", comic_id="B", annual=False, variant=None, series="Series B", year="2019", wrong="it's empty", left=False)
+        out = [dict(f, key="k1", path="b1", issue_id="b1", number="1"), dict(f, key="k2", path="b2", issue_id="b2", number="2"),
+               dict(f, key="k3", path="b2v", issue_id="b2", number="2", variant="Cover B"),
+               dict(f, key="k4", path="?", issue_id=None, number=None, comic_id=None, series=None)]
+        return [x for x in out if comic_id in (None, x["comic_id"])]
+
+    def set_running(self, on):
+        self.on = on
+
+    def leave(self, key, left):
+        self.done = (key, left)
+        return key == "k1"
+
+    def check(self, key):
+        if key != "k1":
+            raise KeyError(key)
+        return "it's empty"
+
+
+class TestDamagedRoutes(unittest.TestCase):
+    start_server, call, tearDown = TestServer.start, TestServer.call, TestServer.tearDown
+
+    def begin(self):
+        lib, chk = FakeLibrary(), FakeChecker()
+        # issue 2 has a sound copy beside its damaged one
+        lib.files_for = lambda cid, iid, annual: [{"path": "b1"}] if iid == "b1" else [{"path": "b2"}, {"path": "sound"}]
+        self.start_server(library=lib, checker=chk)
+        return chk
+
+    def test_the_list(self):
+        self.begin()
+        st, b = self.call("/api/damaged")
+        self.assertEqual((st, b["checked"], b["total"]), (200, 4, 9))
+        self.assertEqual([(f["key"], f["findable"], f["spare"]) for f in b["files"]],
+                         [("k1", True, False), ("k2", False, True), ("k3", False, False), ("k4", False, False)])
+        self.assertEqual(self.call("/api/dashboard/waiting")[1]["damaged"], 4)
+
+    def test_start_pause_leave_and_one_now(self):
+        chk = self.begin()
+        self.assertTrue(self.call("/api/damaged/run", {"run": True})[1]["running"])
+        self.assertFalse(self.call("/api/damaged/run", {"run": False})[1]["running"])
+        self.assertEqual(self.call("/api/damaged/run", {"run": "yes"})[0], 400)
+        self.assertEqual(self.call("/api/damaged/leave", {"key": "k1", "left": True})[0], 200)
+        self.assertEqual(chk.done, ("k1", True))
+        self.assertEqual(self.call("/api/damaged/leave", {"key": "zz", "left": True})[0], 404)
+        self.assertEqual(self.call("/api/damaged/check", {"key": "k1"})[1], {"wrong": "it's empty"})
+        self.assertEqual(self.call("/api/damaged/check", {"key": "zz"})[0], 404)
+
+    def test_searching_for_a_better_copy(self):
+        self.begin()
+        self.assertEqual([(s["comic_id"], s["missing"]) for s in self.call("/api/series?mode=damaged")[1]["series"]], [("B", 1)])
+        got = self.call("/api/series/B/issues?mode=damaged")[1]["issues"]
+        self.assertEqual([(i["issue_id"], i["status"]) for i in got], [("b1", "Damaged")])
+        self.assertEqual(self.call("/api/series/B/search", {"mode": "damaged", "issue_ids": ["b1"]})[0], 200)
+        self.assertEqual(self.call("/api/series/B/search", {"mode": "damaged", "issue_ids": ["b2"]})[0], 400)
+
+    def test_without_a_checker(self):
+        self.start_server(library=FakeLibrary())
+        self.assertEqual(self.call("/api/damaged")[0], 503)
+        self.assertEqual(self.call("/api/series?mode=damaged")[0], 503)
 
 
 class FakeConnecting:

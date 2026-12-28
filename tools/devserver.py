@@ -308,6 +308,11 @@ def main():
     from connecting import Connecting
     from extracovers import ExtraCovers
     from bundle_finder import BundleFinder
+    from damage import LibraryCheck
+    checker = LibraryCheck(cat.path, cat)  # off until it's started
+    checker.start()
+    if filer is not None:
+        filer.damaged = checker.is_damaged
     from gcd import CoverNames
     from remover import SeriesRemover
     import drop as drop_mod
@@ -346,7 +351,7 @@ def main():
                              mylar=MylarImport(cat, journal, sources=srcs, library=lib, cv=None, feed=activity.FEED)
                              if journal is not None else None,
                              lists=lists, books=books, auto=auto,
-                             extra=extra, bundle_finder=BundleFinder(cat.path), cover_names=names,
+                             extra=extra, bundle_finder=BundleFinder(cat.path), checker=checker, cover_names=names,
                              connecting=Connecting(cat, lib, runner))
     print("dev server on http://127.0.0.1:%d (catalogue copy %s)" % (port, copy), flush=True)
     srv.serve_forever()

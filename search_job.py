@@ -112,11 +112,12 @@ class JobRunner:
 
     def submit(self, comic_id: str, series: str, issues: list, auto: bool = False, smart: bool = False,
                upgrade: bool = False, variants: bool = False, scheduled: bool = False, pieces=None,
-               whole: bool = False) -> str:
+               whole: bool = False, replace: bool = False) -> str:
         """smart: Smart Search — results that also match a later issue of this job fill that issue in,
         and it skips its own search. upgrade: Upgrade mode — only digital releases count as matches.
         variants: a variant search of issues already had — only variant covers not yet in the library count.
         whole: a variant search of the series at once (_covers) instead of issue by issue.
+        replace: a better copy of issues already had, whose copies are damaged — finding none makes no dead end.
         scheduled: automatic search's job — it cancels no other job, waits behind people's searches, and only a
         person's search of the same series cancels it.
         pieces: (patterns, sort) — search these patterns, then sort(pairs) says which issue each hit belongs to:
@@ -125,7 +126,7 @@ class JobRunner:
         jid = "j%d-%s" % (next(self.ids), self.run)
         job = dict(id=jid, comic_id=comic_id, series=series, state="queued", error=None, cancel=False, auto=auto,
                    scheduled=scheduled, pieces=pieces, whole=whole, others=[], settled=False,
-                   smart=smart, upgrade=upgrade, variants=variants, errored=False, pooled=0, stopped=False,
+                   smart=smart, upgrade=upgrade, variants=variants, replace=replace, errored=False, pooled=0, stopped=False,
                    progress=dict(done=0, total=sum(1 for i in issues if not i.get("sibling")), current=None), batches=[],
                    issues=[dict(issue=i, query=None, results=[], hidden=0, rows={}, hits={}) for i in issues])
         with self.lock:
@@ -298,7 +299,8 @@ class JobRunner:
             self.feed.add("search", "Search %s %s: %s — %d of %d issues have matches%s"
                           % (jid, job["state"], job["series"], found, len(asked),
                              ", and %d sibling trade%s" % (extra, "" if extra == 1 else "s") if extra else ""))
-            if job["state"] == "done" and self.on_searched and not job.get("upgrade") and not job.get("variants"):
+            if job["state"] == "done" and self.on_searched and not job.get("upgrade") and not job.get("variants") \
+                    and not job.get("replace"):
                 self._report(job)
             if job["state"] == "done" and job["auto"]:
                 self._auto_download(job)

@@ -105,6 +105,19 @@ class TestRar(ReaderCase):
         self.assertEqual(self.r.wide(packed), [0, 2])
         self.assertEqual(self.extracted, [packed])
 
+    def test_wide_pages_beside_a_damaged_one(self):
+        files = [("p1.jpg", jpeg(4, 2)), ("p2.jpg", jpeg(4, 2)), ("p3.jpg", jpeg(4, 2))]
+        packed = self.write("b.cbr", rar5([(n, d, False) for n, d in files]))
+        self.contents = {packed: [files[0], files[2]]}  # unrar left the bad page out
+        self.assertEqual(self.r.wide(packed), [0, 2])
+        z = self.zip("a.cbz", files)
+        with zipfile.ZipFile(z) as f:
+            at = f.getinfo("p2.jpg").header_offset
+        with open(z, "r+b") as f:  # the page's own header is gone
+            f.seek(at)
+            f.write(b"\0" * 8)
+        self.assertEqual(self.r.wide(z), [0, 2])
+
     def test_packed_pages_unpack_the_book_once(self):
         files = [("x/p2.jpg", jpeg(2, 2)), ("x/p1.jpg", jpeg(1, 1)), ("x/p10.jpg", jpeg(3, 3))]
         p = self.write("b.cbr", rar5([(n, d, False) for n, d in files]))

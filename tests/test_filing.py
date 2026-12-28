@@ -429,6 +429,64 @@ class TestFiler(FilerCase):
         self.assertTrue(any("upgraded: replaced X 001 (2011).cbr (scan, 1450 px) with X 001 (2011) (digital).cbz" in m
                             for m in self.said()))
 
+    def damaged_copy(self, name, height=3056):
+        old = cbz(os.path.join(self.root, "Image", "X", "V2011", name), height)
+        self.lib.add(old, height=height)
+        self.filer.damaged = lambda p: p == old
+        return old
+
+    def test_a_sound_copy_replaces_a_damaged_one(self):
+        old = self.damaged_copy("X 001 (old).cbz")
+        self.stage("X 001 (2011) (scan).cbz", 1450)  # even a scan for a digital copy
+        out = self.file()
+        self.assertEqual(out.state, "filed", out.message)
+        self.assertIn("replaced the damaged X 001 (old).cbz", out.message)
+        self.assertEqual(self.binned, ["X 001 (old).cbz"])
+        self.assertFalse(os.path.exists(old))
+        self.assertTrue(os.path.isfile(out.paths[0]))
+
+    def test_a_replacement_with_the_same_name(self):
+        self.stage("X 001 (2011) (digital).cbz")
+        name = os.path.basename(self.file().paths[0])
+        folder = os.path.dirname(self.lib.files_for("X", "i1", 0)[0]["path"])
+        old = os.path.join(folder, name)
+        self.filer.damaged = lambda p: True
+        self.stage("X 001 (2011) (digital).cbz", extra={"new.txt": "a sound one"})
+        out = self.file()
+        self.assertEqual((out.state, out.paths), ("filed", [old]), out.message)
+        self.assertEqual((self.binned, os.listdir(folder)), ([name], [name]))
+        with zipfile.ZipFile(old) as z:
+            self.assertIn("new.txt", z.namelist())
+        # undone: the sound copy waits in staging, held, and the damaged one is there to be restored under its own name
+        batch = next(b for b in self.journal.batches() if any(e["op"] == "recycle" for e in b["entries"]))
+        self.assertEqual(self.filer.undo(batch["id"]), ["Restore %s from the Recycle Bin" % old])
+        self.assertEqual((os.listdir(folder), sorted(os.listdir(os.path.join(self.staging, "i1")))),
+                         ([], sorted([filing.HOLD_MARK, "X 001 (2011) (digital).cbz"])))
+
+    def test_the_damaged_copy_stays_when_the_recycle_bin_fails(self):
+        self.stage("X 001 (2011) (digital).cbz")
+        old = self.file().paths[0]
+        with open(old, "rb") as f:
+            before = f.read()
+        self.filer.damaged = lambda p: True
+        self.stage("X 001 (2011) (digital).cbz", extra={"new.txt": "a sound one"})
+
+        def fails(path):
+            raise OSError("no Recycle Bin")
+        self.journal._recycle = self.filer._recycle = fails
+        out = self.file()
+        self.assertEqual(out.state, "held")
+        with open(old, "rb") as f:
+            self.assertEqual(f.read(), before)
+        self.assertEqual(os.listdir(os.path.dirname(old)), [os.path.basename(old)])
+        self.assertIn("X 001 (2011) (digital).cbz", os.listdir(os.path.join(self.staging, "i1")))  # kept, to try again
+
+    def test_a_sound_copy_beside_the_damaged_one_decides(self):
+        self.damaged_copy("X 001 (old).cbz")
+        self.lib.add(cbz(os.path.join(self.root, "Image", "X", "V2011", "X 001 (good).cbz")), height=3056)
+        self.stage("X 001 (2011) (digital).cbz")
+        self.assertEqual(self.file().state, "binned")
+
     def test_upgrade_keeps_a_scan_that_holds_other_issues(self):
         old = cbz(os.path.join(self.folder, "X 001-003 (2011).cbz"), 1450)
         self.lib.have[("X", "i1", 0)] = [{"path": old, "kind": "scan", "height": 1450}]

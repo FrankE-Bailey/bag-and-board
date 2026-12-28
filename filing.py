@@ -10,6 +10,7 @@ import os
 import re
 import subprocess
 import threading
+import uuid
 import xml.etree.ElementTree as ET
 import zipfile
 import zlib
@@ -95,17 +96,21 @@ def _unrar(run, args):
                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
 
+def _rar_test(run, unrar, path):
+    """unrar's test, page by page: (cut short, the pages it lists, those of them that passed)."""
+    text = lambda r: "".join(s.decode("utf-8", "replace") if isinstance(s, bytes) else s or "" for s in (r.stdout, r.stderr))
+    said = text(_unrar(run, [unrar, "t", "-p-", path]))
+    passed = [re.sub(r"[\s\x08\d%]*OK\s*$", "", line)[len("Testing"):].strip()  # a line without its OK doesn't end in .jpg
+              for line in said.splitlines() if line.startswith("Testing ")]
+    pages = [n for n in _listing(run, unrar, path, faulty=True) if library.IMAGE.search(n)]
+    return "Unexpected end" in said, pages, [n for n in passed if library.IMAGE.search(n)]
+
+
 def _pages_sound(run, unrar, path):
     """After unrar's test gave a checksum error: whether every page passed all the same. Old scans can have a bad extra
     block beside their pages; the comic itself is whole. An archive that was cut short never is."""
-    text = lambda r: "".join(s.decode("utf-8", "replace") if isinstance(s, bytes) else s or "" for s in (r.stdout, r.stderr))
-    said = text(_unrar(run, [unrar, "t", "-p-", path]))
-    if "Unexpected end" in said:
-        return False
-    passed = [line for line in said.splitlines() if line.startswith("Testing ")
-              and library.IMAGE.search(re.sub(r"[\s\x08\d%]*OK\s*$", "", line))]  # a line without its OK doesn't end in .jpg
-    pages = [n for n in _listing(run, unrar, path, faulty=True) if library.IMAGE.search(n)]
-    return bool(pages) and len(passed) == len(pages)
+    cut, pages, passed = _rar_test(run, unrar, path)
+    return not cut and bool(pages) and len(passed) == len(pages)
 
 
 def _listing(run, unrar, path, faulty=False):
@@ -248,6 +253,61 @@ def check(path: str, measure=library.page_height, unrar=library.UNRAR, run=subpr
     return Checked(height, kind, info)
 
 
+def _bad_pages(pages, good):
+    """ "page 2 of 4 is bad", given the archive's page names and those that passed; None when every page did."""
+    from reader import page_names  # late: only for the words
+    order = page_names([p.replace("\\", "/") for p in pages])
+    good = {g.replace("\\", "/") for g in good}
+    bad = [str(n) for n, p in enumerate(order, 1) if p not in good]
+    if not order:
+        return "there are no pages in it"
+    if not bad:
+        return None
+    if len(bad) == 1:
+        return "page %s of %d is bad" % (bad[0], len(order))
+    if len(bad) > 4:
+        return "%d of %d pages are bad" % (len(bad), len(order))
+    return "pages %s and %s of %d are bad" % (", ".join(bad[:-1]), bad[-1], len(order))
+
+
+def wrong_with(path: str, unrar=library.UNRAR, run=subprocess.run):
+    """What's wrong with a comic, in words, or None when it's whole. A damaged one is read twice: once to know, once to
+    say how. Raises FilingError when it can't be told (the drive, unrar), which isn't the file's fault."""
+    try:
+        check(path, measure=lambda p: None, unrar=unrar, run=run)
+        return None
+    except FilingError as e:
+        if e.kind != "damaged":
+            raise
+    if os.path.getsize(path) == 0:
+        return "it's empty"
+    if sniff.EXT.get(sniff.sniff(path), os.path.splitext(path)[1].lower()) == ".cbz":
+        try:
+            with zipfile.ZipFile(path) as z:
+                infos = [i for i in z.infolist() if library.IMAGE.search(i.filename)]
+                if any(i.flag_bits & 1 for i in infos):
+                    return "it's password-protected"
+                good = []
+                for i in infos:
+                    try:
+                        with z.open(i) as f:
+                            while f.read(1 << 20):
+                                pass
+                        good.append(i.filename)
+                    except (zipfile.BadZipFile, zlib.error, RuntimeError, EOFError, ValueError, OSError, NotImplementedError):
+                        pass
+            return _bad_pages([i.filename for i in infos], good)
+        except (zipfile.BadZipFile, RuntimeError, EOFError, ValueError):
+            return "it's cut short, or not a whole archive"
+    code = _unrar(run, [unrar, "t", "-p-", "-inul", path]).returncode
+    if code == 11:
+        return "it's password-protected"
+    cut, pages, passed = _rar_test(run, unrar, path)
+    if cut:
+        return "it's cut short: %d page%s can still be read" % (len(passed), "" if len(passed) == 1 else "s")
+    return _bad_pages(pages, passed) if pages else "it can't be opened"
+
+
 _SERIES_YEARS = re.compile(r"\s*\(\s*\d{4}\s*(?:-\s*(?:\d{4})?\s*)?\)\s*$")
 
 
@@ -284,12 +344,17 @@ def confirm(name: str, info, issue: dict):
 
 
 def decide(new: Checked, variant: bool, have: list, upgrade_from=None):
-    """(action, old path, reason): file a new issue or a variant; upgrade when a digital copy replaces scans; else
+    """(action, old path, reason): file a new issue or a variant; repair when every copy there is damaged (any sound one
+    is better); upgrade when a digital copy replaces scans; else
     it's not better than what's there. `have` is the issue's non-variant files as {path, kind, height}."""
     if variant:
         return "variant", None, "a variant cover"
     if not have:
         return "file", None, "a new issue"
+    damaged = [h for h in have if h.get("damaged")]
+    if len(damaged) == len(have):
+        return "repair", max(damaged, key=lambda h: h["height"] or 0)["path"], "a sound copy replacing a damaged one"
+    have = [h for h in have if not h.get("damaged")]
     if any(h["kind"] == "digital" for h in have):
         return "not better", None, "you already have a digital copy"
     if new.kind == "digital":
@@ -377,6 +442,7 @@ class Filer:
         self.template = template
         self.feed = feed or activity.FEED
         self._recycle, self.measure = recycle, measure
+        self.damaged = None  # set by the server: whether a library file is damaged (damage.LibraryCheck.is_damaged)
         self.lock = threading.Lock()
 
     def recycle(self, path):
@@ -539,7 +605,10 @@ class Filer:
         d = library_index.describe(path, size, chk.height)
         # only copies still on disk: the index can lag behind an undo or a file moved by hand
         have = [h for h in self.lib.files_for(comic_id, issue_id, 1 if annual else 0) if os.path.exists(h["path"])]
-        action, old, reason = decide(chk, forced or d["variant"] is not None, have, upgrade_from)
+        a_variant = forced or d["variant"] is not None
+        if self.damaged is not None and not a_variant:
+            have = [dict(h, damaged=self.damaged(h["path"])) for h in have]
+        action, old, reason = decide(chk, a_variant, have, upgrade_from)
         if action == "not better":
             if keep:
                 raise FilingError("%s: not better than what you have (%s)" % (name, reason), "duplicate")
@@ -590,7 +659,10 @@ class Filer:
                     raise FilingError("%s: already filed as %s" % (name, new_name), "duplicate")
                 self._bin(batch, path, name)
                 return "binned", "already filed as %s; the download is in the Recycle Bin" % new_name, None
-            raise FilingError("%s: %s is already in %s" % (name, new_name, self._where(folder)))
+            if not (action == "repair" and os.path.normcase(target) == os.path.normcase(old)
+                    and not self.cat.bundle_of(library_index._key(old))):
+                raise FilingError("%s: %s is already in %s" % (name, new_name, self._where(folder)))
+            return self._repair_in_place(path, old, target, chk, batch, comic_id, issue_id, annual, tvol)
         # the new copy goes in first; only then does the scan it replaces go to the Recycle Bin, so a failed move
         # never leaves the library without the issue
         extra = ""
@@ -610,9 +682,18 @@ class Filer:
             except Exception as e:  # noqa: BLE001 - the file is filed: the range can be given by hand
                 log.exception("bundle range of %s not recorded", target)
                 extra = "; which issues it holds couldn't be recorded (%s)" % e + extra
-        if action == "upgrade" and old and self.cat.bundle_of(library_index._key(old)):
-            return "filed", "filed as %s; the scan %s stays, as it holds other issues too%s" % (
-                new_name, os.path.basename(old), extra), target
+        old_is = "damaged" if action == "repair" else "scan"
+        if action in ("upgrade", "repair") and old and self.cat.bundle_of(library_index._key(old)):
+            return "filed", "filed as %s; the %s %s stays, as it holds other issues too%s" % (
+                new_name, old_is, os.path.basename(old), extra), target
+        if action == "repair" and os.path.exists(old):
+            try:
+                self.journal.recycle(batch(), old)
+            except Exception as e:  # noqa: BLE001 - the Recycle Bin call is a subprocess
+                return "filed", "filed %s, but the damaged %s couldn't go to the Recycle Bin (%s): it shows under " \
+                    "Duplicates%s" % (new_name, os.path.basename(old), e, extra), target
+            self.lib.forget([library_index._key(old)])
+            return "filed", "replaced the damaged %s with %s%s" % (os.path.basename(old), new_name, extra), target
         if action == "upgrade" and old and os.path.exists(old):
             h = next((x["height"] for x in have if x["path"] == old), None)
             old_desc = "%s (scan%s)" % (os.path.basename(old), ", %d px" % h if h else "")
@@ -623,6 +704,38 @@ class Filer:
                     "Duplicates%s" % (new_name, old_desc, e, extra), target
             return "filed", "upgraded: replaced %s with %s%s" % (old_desc, new_name, extra), target
         return "filed", "filed as %s in %s%s" % (new_name, self._where(folder), extra), target
+
+    def _repair_in_place(self, path, old, target, chk, batch, comic_id, issue_id, annual, tvol):
+        """A sound copy whose name is the damaged one's: it goes in beside it under a name of its own, then the damaged one
+        to the Recycle Bin, then it takes the name. So the library is never without either, and Windows can put the old
+        one back where it was."""
+        name = os.path.basename(path)
+        beside = os.path.join(os.path.dirname(target), "new-%s%s" % (uuid.uuid4().hex[:8], os.path.splitext(target)[1]))
+        extra = ""
+        try:
+            self.journal.move(batch(), path, beside)
+        except journal_mod.SourceKept as e:
+            extra = "; the staging copy couldn't be removed (%s)" % e.strerror
+        except OSError as e:
+            raise FilingError("%s: couldn't move it into %s: %s" % (name, self._where(os.path.dirname(target)), e)) from None
+        try:
+            self.journal.recycle(batch(), old)
+        except Exception as e:  # noqa: BLE001 - the Recycle Bin call is a subprocess
+            if os.path.exists(path):  # the staging copy that couldn't be removed is still there: this one is spare
+                os.remove(beside)
+            else:
+                self.journal.move(batch(), beside, path)
+            raise FilingError("%s: the damaged copy couldn't go to the Recycle Bin (%s), so nothing was replaced"
+                              % (name, e)) from None
+        try:
+            self.journal.move(batch(), beside, target)
+        except OSError as e:
+            extra += "; it's named %s, as it couldn't be renamed (%s)" % (os.path.basename(beside), e)
+            target = beside
+        self.lib.note(issue_id, target, chk.height, comic_id, annual)
+        if tvol:
+            self.cat.set_trade_volume(comic_id, issue_id, tvol)
+        return "filed", "replaced the damaged %s with a sound copy%s" % (os.path.basename(old), extra), target
 
     def _same_cover(self, path, comic_id, issue_id, annual, size):
         """A variant cover of this issue already in the library with the same bytes (its name may differ), or None."""

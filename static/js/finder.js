@@ -7,9 +7,9 @@ import {formatWhy} from "./rules.js";
 import {badge, issueLabel} from "./trades.js";
 import {autoLine, previewLines} from "./auto-model.js";
 
-const MODES = ["wanted", "all", "upgrade", "find-variants"];
+const MODES = ["wanted", "all", "upgrade", "find-variants", "better-copies"];
 // the finder's views by the search mode the server knows them as
-const API_MODE = {wanted: "wanted", all: "all", upgrade: "upgrade", "find-variants": "variants"};
+const API_MODE = {wanted: "wanted", all: "all", upgrade: "upgrade", "find-variants": "variants", "better-copies": "damaged"};
 // what the filter box says: each view is drawn afresh, so it's kept here between them (a reload clears it)
 const MODE_ICONS = {wanted: "wanted", all: "missing", upgrade: "upgrade", "find-variants": "variant"};
 let kept = "";
@@ -21,7 +21,7 @@ export function render(root, params) {
              libTimer: null, libWas: null, libLoaded: 0, gone: false, timers: new Set(), skipped: new Set()};
   const later = (fn, ms) => { const t = setTimeout(() => { S.timers.delete(t); if (!S.gone) fn(); }, ms); S.timers.add(t); return t; };
   store.set("mad.mode", S.mode);
-  const V = S.mode === "find-variants", mode = API_MODE[S.mode], fromLib = S.mode === "upgrade" || V;
+  const V = S.mode === "find-variants", mode = API_MODE[S.mode], D = S.mode === "better-copies", fromLib = S.mode === "upgrade" || V || D;
 
   /* ---------- the view's markup ---------- */
   const modeBtn = (m, text, title) => el("button", {type: "button", icon: MODE_ICONS[m], class: S.mode === m ? "on" : "", title,
@@ -65,7 +65,7 @@ export function render(root, params) {
   }
   const tbody = el("tbody", {});
   const detailBox = el("section", {class: "panel detail"},
-    el("div", {class: "empty", icon: V ? "big-variant" : "big-search", text: V ? "Click a series to search for variant covers of the issues you have." : "Click a series to search AirDC++ for its missing issues."}));
+    el("div", {class: "empty", icon: V ? "big-variant" : "big-search", text: V ? "Click a series to search for variant covers of the issues you have." : D ? "Click a series to search for better copies of its damaged comics. A sound copy replaces the damaged one, which goes to the Recycle Bin." : "Click a series to search AirDC++ for its missing issues."}));
   root.append(el("div", {class: "finder"},
     el("section", {class: "panel"},
       autoBox,
@@ -82,7 +82,7 @@ export function render(root, params) {
         el("table", {},
           el("thead", {}, el("tr", {},
             th("name", "Series"), th("publisher", "Publisher"), th(null, "Have", "n"),
-            th("missing", S.mode === "upgrade" ? "Scans" : V ? "Issues" : "Missing", "n"), th("wanted", fromLib ? "" : "Wanted", "n"))),
+            th("missing", S.mode === "upgrade" ? "Scans" : V ? "Issues" : D ? "Damaged" : "Missing", "n"), th("wanted", fromLib ? "" : "Wanted", "n"))),
           tbody))),
     detailBox));
 
@@ -94,7 +94,7 @@ export function render(root, params) {
                 on("filed", () => later(loadSeries, 20000))];  // give the library index time to see the filed file
 
   /* ---------- series list ---------- */
-  function what() { return S.mode === "upgrade" ? "scans to upgrade" : V ? "issues to find variant covers of" : "missing issues"; }
+  function what() { return S.mode === "upgrade" ? "scans to upgrade" : D ? "damaged comics" : V ? "issues to find variant covers of" : "missing issues"; }
   async function libStatus() {
     let wait = 60000;
     try {
@@ -154,10 +154,10 @@ export function render(root, params) {
     if (S.current !== s || S.gone) return;
     if (only) {
       issues = issues.filter(i => only.includes(i.issue_id));
-      if (!issues.length) return detail(head, el("div", {class: "empty", text: V ? "That issue isn't in the library." : "That issue isn't missing in this mode."}));
+      if (!issues.length) return detail(head, el("div", {class: "empty", text: V ? "That issue isn't in the library." : D ? "That comic isn't damaged any more." : "That issue isn't missing in this mode."}));
       return issues.length > 40 && !V ? askRange(head, issues) : startSearch(head, issues.map(i => i.issue_id), issues.length);
     }
-    if (!issues.length) return detail(head, el("div", {class: "empty", text: S.mode === "upgrade" ? "No scans in this series." : V ? "None of this series is in the library." : "Nothing missing in this mode."}));
+    if (!issues.length) return detail(head, el("div", {class: "empty", text: S.mode === "upgrade" ? "No scans in this series." : D ? "No damaged comics in this series." : V ? "None of this series is in the library." : "Nothing missing in this mode."}));
     // dead ends (the last two searches found nothing) sit out until their retry date, unless asked for
     const dead = issues.filter(i => i.status === "Dead end");
     if (dead.length) {

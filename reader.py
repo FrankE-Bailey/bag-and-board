@@ -162,16 +162,24 @@ class Reader:
         if b["kind"] == "zip":
             with zipfile.ZipFile(path) as z:
                 for name in b["pages"]:
-                    with z.open(name) as f:
-                        yield of(f)
+                    try:
+                        with z.open(name) as f:
+                            size = of(f)
+                    except (RuntimeError, ValueError, EOFError, zipfile.BadZipFile, zlib.error):  # a damaged page
+                        size = None
+                    yield size
             return
         for n, name in enumerate(b["pages"]):
             e = b["entries"].get(name)
             if e is not None and e[4]:
                 yield of(io.BytesIO(self.page(path, n)[0]))
             else:
-                with open(os.path.join(self._unpacked(path, name), *name.split("/")), "rb") as f:
-                    yield of(f)
+                try:
+                    with open(os.path.join(self._unpacked(path, name), *name.split("/")), "rb") as f:
+                        size = of(f)
+                except FileNotFoundError:  # unrar leaves a damaged page out
+                    size = None
+                yield size
 
     def wide(self, path) -> list:
         """The pages (from 0) wider than they are tall: double pages, shown by themselves."""

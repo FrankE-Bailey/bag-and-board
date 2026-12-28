@@ -260,6 +260,12 @@ MIGRATIONS = [
     """
     create table cover_guesses (key text primary key, size integer not null, mtime integer not null, covers integer not null);
     """,
+    # 33: the library check: what's wrong with each file (null: it's whole), as it was at that size and date. left_alone:
+    # a person said to leave it as it is
+    """
+    create table file_checks (key text primary key, size integer not null, mtime integer not null, wrong text, at real not null,
+                              left_alone integer not null default 0);
+    """,
 ]
 
 

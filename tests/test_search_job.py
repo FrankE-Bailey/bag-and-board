@@ -184,6 +184,8 @@ class TestSearchJob(unittest.TestCase):
         r.on_searched = lambda cid, out: got.append(cid)
         r.submit("C1", "Terra Obscura", [issue(1)], upgrade=True)  # no digital copy isn't "no release"
         r.run_pending()
+        r.submit("C1", "Terra Obscura", [issue(1)], replace=True)  # nor is no better copy of a damaged one
+        r.run_pending()
         self.assertEqual(got, [])
 
     def test_stop_a_waiting_search(self):
