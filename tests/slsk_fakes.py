@@ -117,6 +117,10 @@ class Server(Listener):
     def message(self, to, sender, said, mid=7):
         self.users[to].sendall(w.msg(w.MESSAGE_USER, w.u32(mid), w.u32(0), w.text(sender), w.text(said)))
 
+    def hang_up(self, user):
+        """Shut down first: on Linux, closing a socket another thread is reading from sends nothing."""
+        self.users[user].shutdown(socket.SHUT_RDWR)
+
     def answer(self, to, token, user, files, **kw):
         """user's program sends its results to the one who searched."""
         with socket.create_connection(("127.0.0.1", self.ports[to]), 5) as s:

@@ -141,7 +141,7 @@ class TestLogin(Net):
     def test_comes_back_when_the_server_hangs_up(self):
         c = self.client()
         self.until(lambda: c.status() == "ok")
-        self.server.users["me"].close()
+        self.server.hang_up("me")
         self.until(lambda: len(self.server.logins) == 2 and c.status() == "ok")
 
     def test_no_name_or_password(self):
@@ -281,7 +281,7 @@ class TestDownload(Net):
         c, u = self.client(), self.user("bob", how="silent")
         self.get(c, "bob")
         self.until(lambda: u.asked)
-        self.server.users["me"].close()
+        self.server.hang_up("me")
         u.how = "send"
         self.assertEqual(self.ended(c).state, "finished")
 
