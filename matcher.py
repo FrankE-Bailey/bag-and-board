@@ -63,13 +63,20 @@ def normalise_series(name: str, turn: bool = True) -> str:
     return re.sub(r"\s+", " ", s).strip()
 
 
+# Marvel's event issues, numbered beside the plain ones: "10AI" (Age of Ultron), "14AU", "1NOW", "1INH"... Only these
+# letters: after a number anything else is a word ("2nd printing", "3D", "100pgs")
+_EVENT = "AI|AU|NOW|INH|MU|LR|HU|BEY"
+_LETTERED = re.compile(r"(\d+)(%s)" % _EVENT, re.I)
+
+
 def normalise_issue(num: str) -> str:
     s = num.strip().lstrip("#").strip()
     if s in ("½", "1/2"):
         return "0.5"
     m = re.fullmatch(r"(-?)(\d+)(?:\.(\w+))?", s)
     if not m:
-        return s.lower()
+        m = _LETTERED.fullmatch(s)
+        return "%d%s" % (int(m.group(1)), m.group(2).lower()) if m else s.lower()
     sign, whole, frac = m.groups()
     whole = str(int(whole))
     if frac is None:
@@ -80,14 +87,14 @@ def normalise_issue(num: str) -> str:
     return sign + whole + "." + frac.lower()
 
 
-_ISSUE_TOKEN = re.compile(r"(?:(?<=\s)|^)(#?-?\d+(?:\.\w+)?|½)(?=\s|$)")
+_ISSUE_TOKEN = re.compile(r"(?:(?<=\s)|^)(#?-?\d+(?:\.\w+)?|½|#?\d+(?:%s))(?=\s|$)" % _EVENT, re.I)
 
 
 def parse_filename(filename: str):
     base, dot, ext = filename.rpartition(".")
     if not dot or ext.lower() not in EXTENSIONS:
         return None
-    base = base.replace("_", " ")
+    base = re.sub(r"([(\[][^()\[\]]*)$", r"\1)", base.replace("_", " "))  # "(Shadowcat-Empire.cbz": a bracket left open
     base = re.sub(r"(\d)\.((?:19[3-9]|20[0-3])\d)(?!\d)", r"\1 \2", base)  # "001.2016" is issue + year
     base = re.sub(r"(?<!\d)\.|\.(?!\d)", " ", base)  # dots as separators, but keep "1.5"
     year, tags = None, []

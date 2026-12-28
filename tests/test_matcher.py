@@ -1,5 +1,6 @@
 import unittest
 
+import matcher
 from matcher import foreign_edition, judge, normalise_series, normalise_issue, parse_filename, score, query_name, pick_points, is_trade
 
 
@@ -229,6 +230,30 @@ class TestBundleCovers(unittest.TestCase):
         self.assertIsNone(self.covers("Saga 003 (2012).cbz"))
         self.assertIsNone(self.covers("Saga TPB 001-004 (2012).cbz"))
         self.assertIsNone(self.covers("Saga 001-004 (2012).cbz", annual=True))
+
+
+class TestLetteredNumbers(unittest.TestCase):
+    """Marvel's event issues: "10AI" is an issue of its own, beside #10."""
+    ISSUE = dict(series="Age of Ultron", number="10AI", year=2013)
+
+    def pts(self, name, **kw):
+        return matcher.judge(name, dict(self.ISSUE, **kw), 1, 1)[0]
+
+    def test_found_however_it_is_written(self):
+        whole = self.pts("Age of Ultron 010AI (2013) (Digital) (Shadowcat-Empire).cbz")
+        self.assertIsNotNone(whole)
+        self.assertIsNotNone(self.pts("Age of Ultron #10AI (2013) (digital-HD) (Shadowcat-Empire).cbz"))
+        # the last bracket is missing: it still counts as an Empire release
+        self.assertEqual(self.pts("Age of Ultron 010AI (2013) (Digital) (Shadowcat-Empire.cbz"), whole)
+
+    def test_it_isnt_the_plain_number(self):
+        self.assertIsNone(self.pts("Age of Ultron 010 (2013) (Digital).cbz"))
+        self.assertIsNone(self.pts("Age of Ultron 010AI (2013) (Digital).cbz", number="10"))
+
+    def test_other_letters_after_a_number_are_words(self):
+        for name, number in (("Batman 005 2nd printing (2012).cbz", "5"), ("Batman 005 100pgs (2012).cbz", "5"),
+                             ("Batman 3D (1990).cbz", None)):
+            self.assertEqual(matcher.parse_filename(name).issue, number, name)
 
 
 if __name__ == "__main__":

@@ -417,6 +417,19 @@ class TestFiler(FilerCase):
                             for m in self.said()))
         self.assertIn("filed", [e["event"] for e in self.feed.since(0)])  # for notifications
 
+    def test_a_lettered_number_is_filed(self):
+        c = store.open_db(self.cat.path)
+        with c:
+            c.execute("update issues set number = '1AI'")
+        c.close()
+        self.stage("X 001AI (2011) (Digital) (Shadowcat-Empire.cbz")
+        out = self.file()
+        self.assertEqual(out.state, "filed", out.message)
+        self.assertTrue(os.path.basename(out.paths[0]).startswith("X 001AI (2011)"), out.paths)
+        self.assertEqual(library_index.describe(out.paths[0], 1, 3056)["variant"], None)
+        self.stage("X 001 (2011) (Digital).cbz")  # the plain number is another issue
+        self.assertEqual(self.file().state, "held")
+
     def test_upgrade_replaces_scan(self):
         old = cbz(os.path.join(self.folder, "X 001 (2011).cbr"), 1450)
         self.lib.have[("X", "i1", 0)] = [{"path": old, "kind": "scan", "height": 1450}]
