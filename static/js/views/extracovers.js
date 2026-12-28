@@ -1,18 +1,19 @@
-// Extra covers: comics whose name says they hold more than one cover. Tick the pages that are covers, name them if you
+// Extra covers: comics that hold more than one cover, or (with a key in the address) one comic opened by hand. Tick the pages that are covers, name them if you
 // like, and they're saved as variant covers; the comic itself is never changed.
 import {el, api, notice} from "../core.js";
 import {href} from "../route.js";
-import {coversLine, picks, savedLine} from "../extra-covers.js";
+import {coversLine, lookingLine, picks, savedLine} from "../extra-covers.js";
 
 const MORE = 6;
 
-export function render(root) {
+export function render(root, params = {}) {
   let gone = false;
   const note = el("span", {class: "muted small", text: "· tick the pages that are covers: each is copied into the series' Variants folder. The comic isn't changed."});
   const all = el("input", {type: "checkbox", onchange: load});
   const body = el("div", {class: "work"});
   root.append(el("section", {class: "panel"}, el("div", {class: "bar"}, el("strong", {text: "Extra covers"}), note,
-    el("label", {class: "small"}, all, " Show the ones already reviewed")), body));
+    params.key ? el("a", {class: "button small", href: href("extra-covers"), text: "All comics with extra covers"})
+      : el("label", {class: "small"}, all, " Show the ones already reviewed")), body));
   // a comic's pages are read when it comes into view: some take a few seconds to unpack
   const seen = new IntersectionObserver((es) => es.forEach((e) => {
     if (e.isIntersecting) { seen.unobserve(e.target); e.target.dispatchEvent(new Event("seen")); }
@@ -22,16 +23,18 @@ export function render(root) {
 
   async function load() {
     body.replaceChildren(el("div", {class: "empty", text: "Loading…"}));
-    let files;
-    try { files = (await api("/api/extra-covers" + (all.checked ? "?reviewed=1" : ""))).files; }
+    let files, looking;
+    try { ({files, looking} = await api("/api/extra-covers" + (params.key ? "?key=" + encodeURIComponent(params.key) : all.checked ? "?reviewed=1" : ""))); }
     catch (e) { return body.replaceChildren(el("div", {class: "empty", text: e.message})); }
     if (gone) return;
-    if (!files.length) return body.replaceChildren(el("div", {class: "empty", text: "No comics with extra covers to review."}));
+    if (params.key) return body.replaceChildren(...files.map((f) => card(f, () => {})));
+    const still = lookingLine(looking) ? el("div", {class: "muted small pad", text: lookingLine(looking)}) : "";
+    if (!files.length) return body.replaceChildren(still, el("div", {class: "empty", text: still ? "Nothing found yet." : "No comics with extra covers to review."}));
     const left = el("div", {class: "muted small pad"});
     let n = files.filter((f) => !f.reviewed).length;
     const tally = () => { left.textContent = n + " comic" + (n === 1 ? "" : "s") + " to review"; };
     tally();
-    body.replaceChildren(left, ...files.map((f) => card(f, () => { n--; tally(); })));
+    body.replaceChildren(still, left, ...files.map((f) => card(f, () => { n--; tally(); })));
   }
 
   function card(f, onDone) {
@@ -41,7 +44,7 @@ export function render(root) {
     const acts = el("div", {class: "acts-inline small"});
     const box = el("div", {class: "fcard xc-card"},
       el("div", {class: "bar"}, el("a", {href: href("series", {id: f.comic_id}), text: f.series + (f.year ? " (" + f.year + ")" : "")}),
-        el("strong", {text: (f.annual ? "Annual #" : "#") + (f.number || "?")}), el("span", {class: "muted small", text: coversLine(f) + (f.reviewed ? " · reviewed" : "")})),
+        el("strong", {text: (f.annual ? "Annual #" : "#") + (f.number || "?")}), el("span", {class: "muted small", text: [coversLine(f), f.reviewed ? "reviewed" : ""].filter(Boolean).join(" · ")})),
       el("div", {class: "muted small path", text: f.name}), strip, el("div", {class: "xc-foot"}, acts, said));
     let info = null, shown = 0;
     const page = (n) => {
@@ -66,7 +69,7 @@ export function render(root) {
     };
     const grow = (to) => {
       for (; shown < Math.min(to, info.pages); shown++) strip.append(page(shown));
-      more.hidden = shown >= info.pages;
+      more.hidden = every.hidden = shown >= info.pages;
     };
     const go = el("button", {type: "button", class: "primary", text: "Save covers", disabled: true, onclick: async () => {
       go.disabled = none.disabled = true;
@@ -82,6 +85,7 @@ export function render(root) {
       catch (e) { notice(e.message); none.disabled = false; }
     }});
     const more = el("button", {type: "button", text: "Show more pages", hidden: true, onclick: () => grow(shown + MORE)});
+    const every = el("button", {type: "button", text: "Show every page", hidden: true, onclick: () => grow(info.pages)});
     const finish = (text, batch) => {
       strip.remove(); acts.remove();
       said.replaceChildren(el("span", {class: "st-finished", text: text + " "}),
@@ -95,7 +99,7 @@ export function render(root) {
       strip.replaceChildren();
       if (info.names && info.names.length) box.append(el("datalist", {id: "xc-names-" + f.key}, ...info.names.map((t) => el("option", {value: t.slice(0, 60)}))),
         el("div", {class: "muted small", text: "Click a name box for this issue's cover names, from the Grand Comics Database (comics.org), CC BY-SA 4.0."}));
-      acts.append(go, none, more);
+      acts.append(go, ...(f.listed ? [none] : []), more, every);
       grow(info.show);
     });
     seen.observe(box);

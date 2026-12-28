@@ -673,7 +673,7 @@ export function render(root, params) {
     const names = new Map(shelf.map(s => [s.comic_id, s.name + (s.year ? " (" + s.year + ")" : "")]));
     note.textContent = "· " + files.length + " variant cover files, kept apart from the issues they belong to";
     const inside = el("div", {class: "group"}, el("div", {class: "group-head"}, el("strong", {text: "Extra covers"}),
-      el("span", {class: "muted small", text: " · comics whose name says they hold more than one cover "}),
+      el("span", {class: "muted small", text: " · comics that hold more than one cover "}),
       el("a", {class: "button", href: href("extra-covers"), text: "Review them"})),
       el("div", {class: "group-head"}, el("strong", {text: "Connecting covers"}),
         el("span", {class: "muted small", text: " · variants that join edge to edge into one picture "}),

@@ -46,7 +46,8 @@ runs fill up.
 - **Connecting covers, connected.** Some variants are pieces of one big picture, spread over several issues. Bag & Board
   finds the pieces you have, matches their edges and shows you the whole thing. It can hunt down the pieces you're missing, and save the picture too.
 - **Hidden covers, found.** Some comics come with two, three, even seven covers tucked inside. Bag & Board spots
-  them, you pick your favourites, and they join your variants. The comic itself stays exactly as it was.
+  them, even when the file name keeps quiet about it, you pick your favourites, and they join your variants. Or open any
+  comic with "Extra covers…" and pick them yourself. The comic itself stays exactly as it was.
 
 ### Everything filed, nothing touched
 - **Automatic filing.** Downloads land in the right series folder with tidy, consistent names.

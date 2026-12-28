@@ -72,6 +72,8 @@ class BundleFinder:
                 continue
             self.check(key, path, size, mtime)
             n += 1
+            if n % 1000 == 0:
+                self._said(n)
             self.sleep(PAUSE)
         return n
 
@@ -113,6 +115,9 @@ class BundleFinder:
     def dismiss(self, key) -> bool:
         return self._q("update bundle_guesses set dismissed = 1 where key = ?", (key,), write=True).rowcount > 0
 
+    def _said(self, n):
+        log.info("possible bundles: looked at %d files, %d to confirm", n, len(self.waiting()))
+
     def start(self):
         threading.Thread(target=self._loop, daemon=True, name="bundle-finder").start()
 
@@ -122,7 +127,7 @@ class BundleFinder:
             try:
                 n = self.run_once()
                 if n:
-                    log.info("possible bundles: looked at %d files, %d to confirm", n, len(self.waiting()))
+                    self._said(n)
             except Exception:  # noqa: BLE001 - never stop the thread
-                log.exception("the look for possible bundles failed")
+                log.exception("the look through page names failed")
             self.sleep(IDLE)

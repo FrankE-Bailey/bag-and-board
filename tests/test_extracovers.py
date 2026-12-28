@@ -40,6 +40,21 @@ class TestWordings(unittest.TestCase):
         self.assertEqual(likely(plain, 5, ad_second=True), [2, 3, 4, 5])
         named = ["A 000.jpg", "A 000a.jpg", "A 000b.jpg", "A 000c (2nd Printing Variant).jpg", "A 001.jpg", "A 002.jpg"]
         self.assertEqual(likely(named, 0), [1, 2, 3])
+        for pages, want in (  # as real release groups name them
+                (["N 001 cover-a [2009].jpg", "N 001 cover-b [2009].jpg", "N 001 ifc [2009].jpg", "N 001 p001 [2009].jpg"], [1]),
+                (["N 004 f-cover-a.jpg", "N 004 f-cover-b.jpg", "N 004 ifc.jpg", "N 004 p01.jpg", "N 004 r-cover.jpg"], [1]),
+                (["N 003 cover [2005] Middleton.jpg", "N 003 cover [2005] Phillips.jpg", "N 003 cover [2005] Yu.jpg"] +
+                 ["N 003 p%02d.jpg" % n for n in range(9)], [1, 2]),
+                (["N - p000 [Cover] [dig].jpg", "N - p000x1 [Cover] [dig].jpg", "N - p001 [dig].jpg", "N - p002 [dig].jpg"], [1]),
+                (["N 032-000.jpg", "N 032-000b ('Women's Month' variant) (M).jpg", "N 032-001.jpg", "N 032-002.jpg"], [1]),
+                (["01 front cover.jpg", "02 front cover inside.jpg", "03 p1.jpg", "29 rear cover outside.jpg"], []),
+                (["N 00frcover.jpg", "N 00incover.jpg", "N 01.jpg", "N 32bkcover.jpg"], []),
+                (["Virgin Tales 0%d.jpg" % n for n in range(9)], [])):
+            self.assertEqual(likely(pages, None), want, pages[1])
+        back = ["Back to the Future 001 %s.jpg" % s for s in ("cover-a", "cover-b", "p01", "p02", "back cover")]
+        self.assertEqual(likely(back, None), [1])
+        scan = ["hb_01_001.jpg", "hb_01_001a.jpg", "hb_01_002.jpg", "hb_01_003.jpg"]  # an inside cover, unless its name says more
+        self.assertEqual((likely(scan, None), likely(scan, 0)), ([], [1]))
         ad = ["A 000.jpg", "A 001.jpg", "A 002 (Kubert variant cover).jpg", "A 003.jpg"]
         self.assertEqual(likely(ad, 2), [2])  # a page that says it's a cover beats counting
 
@@ -74,8 +89,41 @@ class TestExtraCovers(FilerCase):
                 return ["Alex Ross"]
         self.x.cover_names = Names()
         self.assertEqual(self.x.pages("k")["names"], ["Alex Ross"])
-        with self.assertRaises(ReadError):
-            self.x.pages("o")
+        for key in ("v", "nope", None):
+            with self.assertRaises(ReadError):
+                self.x.pages(key)
+
+    def test_any_comic_opened_by_hand(self):
+        with zipfile.ZipFile(self.lib.rows["o"]["path"], "w") as z:
+            for n in range(20):
+                z.writestr("p%02d.png" % n, png(3100 + n))
+        [f] = self.x.files(key="o")
+        self.assertEqual((f["key"], f["covers"], f["inside"], f["listed"]), ("o", None, 0, False))
+        self.assertEqual(self.x.pages("o"), {"names": [], "pages": 20, "likely": [], "show": 6})
+        self.assertEqual(self.x.save("o", [{"n": 12, "name": "Lee"}])["saved"], 1)
+        self.assertEqual(self.keys(), ["k"])  # not listed, before or after
+        self.assertTrue(self.x.files(key="o")[0]["reviewed"])
+        for key in ("v", "nope"):
+            with self.assertRaises(ReadError):
+                self.x.files(key=key)
+
+    def test_found_by_its_page_names(self):
+        class Finder:
+            def found(self):
+                return {"o": 1, "v": 1, "gone": 1}
+
+            def progress(self):
+                return {"checked": 1, "total": 2}
+        with zipfile.ZipFile(self.lib.rows["o"]["path"], "w") as z:
+            for n in ["cover-a", "cover-b"] + ["p%02d" % n for n in range(9)] + ["variant"]:
+                z.writestr(n + ".png", png(3000))
+        self.x.finder = Finder()
+        self.assertEqual({f["key"]: (f["covers"], f["inside"]) for f in self.x.files()}, {"k": (3, 0), "o": (None, 1)})
+        self.assertEqual(self.x.progress(), {"checked": 1, "total": 2})
+        p = self.x.pages("o")
+        self.assertEqual((p["likely"], p["show"]), ([1, 11], 12))  # as far as the last one ticked
+        self.x.dismiss("o", True)
+        self.assertEqual(self.keys(), ["k"])
 
     def test_dc_puts_an_ad_second(self):
         import store

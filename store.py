@@ -256,6 +256,10 @@ MIGRATIONS = [
                              primary key (comic_id, id));
     create index gcd_covers_issue on gcd_covers (comic_id, number);
     """,
+    # 32: how many pages of each comic are named as another cover ("cover-b"), for the Extra covers page
+    """
+    create table cover_guesses (key text primary key, size integer not null, mtime integer not null, covers integer not null);
+    """,
 ]
 
 

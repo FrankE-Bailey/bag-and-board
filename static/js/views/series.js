@@ -143,6 +143,10 @@ export function render(root, params) {
         title: "This file holds several issues (a release group's own collection): say which, and they count as had",
         onclick: (e) => { e.stopPropagation(); editBundle(i.best.key); }}));
     }
+    if (isHad(i) && i.best && i.best.key && !compact) {
+      out.push(el("a", {class: "button", href: href("extra-covers", {key: i.best.key}), text: "Extra covers…",
+        title: "Pick pages of this comic that are other covers, and save them as variants", onclick: (e) => e.stopPropagation()}));
+    }
     if (isHad(i) && i.best && !compact) {
       const done = !!(st && st.finished);
       out.push(el("button", {type: "button", text: done ? "Mark unread" : "Mark read",

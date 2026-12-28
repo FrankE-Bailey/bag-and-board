@@ -1606,14 +1606,17 @@ class TestDropRoutes(unittest.TestCase):
 
 
 class FakeExtra:
-    def files(self, reviewed=False):
-        return [{"key": "k", "reviewed": reviewed}]
+    def files(self, reviewed=False, key=None):
+        return [{"key": key or "k", "reviewed": reviewed}]
 
     def pages(self, key):
         if key != "k":
             import reader
             raise reader.ReadError(404, "no such file")
         return {"pages": 9, "likely": [1], "show": 6}
+
+    def progress(self):
+        return {"checked": 1, "total": 9}
 
     def page(self, key, n):
         return b"\xff\xd8page%d" % n, "image/jpeg"
@@ -1635,6 +1638,8 @@ class TestExtraCoverRoutes(unittest.TestCase):
         self.start_server(extra=x)
         self.assertEqual(self.call("/api/extra-covers")[1]["files"], [{"key": "k", "reviewed": False}])
         self.assertTrue(self.call("/api/extra-covers?reviewed=1")[1]["files"][0]["reviewed"])
+        self.assertEqual(self.call("/api/extra-covers")[1]["looking"], {"checked": 1, "total": 9})
+        self.assertEqual(self.call("/api/extra-covers?key=z")[1], {"files": [{"key": "z", "reviewed": False}], "looking": None})
         self.assertEqual(self.call("/api/extra-covers/pages?key=k")[1]["likely"], [1])
         self.assertEqual(self.call("/api/extra-covers/pages?key=z")[0], 404)
         with urllib.request.urlopen(self.base + "/api/extra-covers/page?key=k&n=3", timeout=10) as r:

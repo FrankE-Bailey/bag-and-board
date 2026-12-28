@@ -1166,7 +1166,7 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
         return None
 
     def route_extra(method, path, q, body):
-        """Extra covers: the comics that say they hold more than one, their pages, and saving the ticked ones."""
+        """Extra covers: the comics that hold more than one (or the one asked for), their pages, and saving the ticked ones."""
         if not path.startswith("/api/extra-covers"):
             return None
         if extra is None:
@@ -1175,7 +1175,8 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
         b = body if isinstance(body, dict) else {}
         try:
             if method == "GET" and path == "/api/extra-covers":
-                return {"files": extra.files(reviewed=q.get("reviewed") == "1")}
+                return {"files": extra.files(reviewed=q.get("reviewed") == "1", key=q.get("key")),
+                        "looking": None if q.get("key") else extra.progress()}
             if method == "GET" and path == "/api/extra-covers/pages":
                 return extra.pages(q.get("key"))
             if method == "GET" and path == "/api/extra-covers/page":
@@ -1653,7 +1654,10 @@ def main():
     box = drop_mod.DropFolder(cat, filer, lambda: cat.settings_get("drop_folder", "") or None, activity.FEED)
     box.start()
     from extracovers import ExtraCovers
+    from cover_finder import CoverFinder
     extra = ExtraCovers(cat, lib, filer, books.reader, journal)
+    extra.finder = CoverFinder(cfg.app_db)
+    extra.finder.start()
     from connecting import Connecting
     from bundle_finder import BundleFinder
     finder = BundleFinder(cfg.app_db)

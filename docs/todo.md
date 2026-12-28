@@ -69,3 +69,7 @@ Nothing in this section: pick the next item from below.
   file carries on where it was. Users who ask to be paid are hidden. Folders picked in Settings can be browsed and
   downloaded from; they don't show up in other people's searches (that needs Soulseek's relay network, not built).
   Automatic search leaves it out until allowed.
+- 2026-12-28, extra covers by hand: "Extra covers…" on every issue opens its pages to pick covers from, whatever its name
+  says. Every comic's page names are also read once in the background, and those with a page named as another cover
+  ("cover-b", "Lee variant") join the Extra covers list. A bare letter ("000b") doesn't count there: in scans that's
+  often an inside cover or an ad.

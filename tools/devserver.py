@@ -330,6 +330,8 @@ def main():
     box.start()
     names = CoverNames(cat.path, cat)
     extra = ExtraCovers(cat, lib, filer or NoFiling(), books.reader, journal)
+    from cover_finder import CoverFinder
+    extra.finder = CoverFinder(cat.path)  # its thread isn't started: reading the whole library's archives is the app's job
     extra.cover_names = names
     names.start()
     srv = server.make_server(cfg, Air(), runner, dl, port=port, library=lib, catalogue=cat, covers=cov,

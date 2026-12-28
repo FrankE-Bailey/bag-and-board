@@ -1,5 +1,6 @@
-"""Extra covers: comics whose name says they hold more than one cover ("(3 covers)", "both covers"), and copying the
-covers picked from them into the series' Variants folder, each as a one-page .cbz.
+"""Extra covers: comics that hold more than one cover, and copying the covers picked from them into the series' Variants
+folder, each as a one-page .cbz. A comic is listed when its name says so ("(3 covers)", "both covers") or a page of it is
+named as another cover ("cover-b"); any other comic can be opened by hand.
 
 The comic itself is only read, never changed. Which pages are covers is a guess (an ad can sit among them), so nothing
 is saved until the pages are picked by hand."""
@@ -20,8 +21,8 @@ _COUNT = re.compile(r"(?P<plus>\+\s*)?(?<![\w.#])(?P<n>\d{1,2}|%s)\s+(?P<kind>%s
 _LETTERS = re.compile(r"\bcovers\s+([a-z](?:\s*(?:,|&|and)\s*[a-z])+)\b", re.I)
 _SOME = re.compile(r"[(\[](?:[^)\]]*\s)?(?:all|multiple|with|%s)\s+(?:the\s+)?covers\b" % _KIND, re.I)
 _NOT = re.compile(r"\bcovers?\s+only\b|\bcover\s+gallery\b|\b\d+\s+of\s+\d+\s+covers?\b", re.I)
-_PAGE_COVER = re.compile(r"\b(?:variant|virgin|incentive|alt(?:ernate)?\s+cover|cover\s+[b-z]|\d+(?:st|nd|rd|th)\s+print\w*)\b", re.I)
-_PAGE_LETTER = re.compile(r"(\d+)[a-z]$", re.I)
+_PAGE_COVER = re.compile(r"\b(?:variant|virgin|incentive|alt(?:ernate)?[\s-]+cover|cover[\s-]*[b-hj-z]|\d+(?:st|nd|rd|th)\s+print\w*)\b", re.I)
+_PAGE_NOT = re.compile(r"inside|inner|incover|back|\bbk|rear|\br[\s-]*cover|\bi[fb]c\b", re.I)
 
 
 def count_in(name: str):
@@ -43,52 +44,69 @@ def count_in(name: str):
     return 0 if _SOME.search(stem) else None
 
 
-def likely(pages: list, count: int, ad_second: bool = False) -> list:
-    """The page numbers (from 0) to tick first: pages near the front whose own names mark them as covers, else the
-    ones right after the first, as many as the name says. ad_second: the second page is an ad (DC's digital comics
-    put one between the main cover and the others)."""
-    front = pages[1:max(count + SHOW_MORE, 8)]
-    stems = [os.path.splitext(p.rsplit("/", 1)[-1].replace("_", " "))[0] for p in pages[:1] + front]
-    named = []
+def named_covers(pages: list, letters: bool = False) -> list:
+    """The page numbers (from 0) whose own names mark them as another front cover: "cover-b", "000b (Lee variant)", or a
+    run of cover pages after the first. Inside and back covers aren't. letters: count "000b" after "000" too; in many
+    scans that's an inside cover or an ad, so only for a comic known to hold more covers."""
+    stems = [os.path.splitext(p.rsplit("/", 1)[-1])[0].replace("_", " ") for p in pages]
+    if not stems:
+        return []
+    number = lambda s, end: re.search(r"(\d+)%s$" % end, re.sub(r"\s*[(\[].*", "", s), re.I)  # noqa: E731
+    first = number(stems[0], "[a-z]?")
+    title = len(os.path.commonprefix(stems)) if len(stems) > 1 else 0  # "Back to the Future" isn't a back cover
+    other = [bool(_PAGE_NOT.search(s[title:])) for s in stems]
+    covers = [bool(re.search(r"cover", s, re.I)) and not o for s, o in zip(stems, other)]
+    out, run = [], covers[0]
     for i, s in enumerate(stems[1:], 1):
-        lettered = _PAGE_LETTER.search(re.sub(r"\s*\(.*", "", s))
-        first = re.search(r"(\d+)[a-z]?$", re.sub(r"\s*\(.*", "", stems[0]), re.I)
-        if _PAGE_COVER.search(s) or (lettered and first and lettered.group(1) == first.group(1)):
-            named.append(i)
+        lettered = number(s, "[a-z]") if letters else None
+        run = run and covers[i]
+        if not other[i] and (run or _PAGE_COVER.search(s) or (lettered and first and lettered.group(1) == first.group(1))):
+            out.append(i)
+    return out if len(out) * 4 <= len(stems) * 3 else []  # a word of the comic's own title, on every page
+
+
+def likely(pages: list, count, ad_second: bool = False) -> list:
+    """The page numbers (from 0) to tick first: those named as covers, else the ones right after the first, as many as
+    the file's name says. ad_second: the second page is an ad (DC's digital comics put one between the main cover and
+    the others). count is None when its name says nothing, 0 when it says "all covers"."""
     start = 2 if ad_second else 1
-    return named or (list(range(start, min(start + count - 1, len(pages)))) if count else [])
+    return named_covers(pages, letters=count is not None) or (list(range(start, min(start + count - 1, len(pages)))) if count else [])
 
 
 class ExtraCovers:
     def __init__(self, cat, lib, filer, rdr, journal):
         self.cat, self.lib, self.filer, self.reader, self.journal = cat, lib, filer, rdr, journal
+        self.finder = None  # cover_finder.CoverFinder: which comics have pages named as another cover
         self.cover_names = None  # gcd.CoverNames, when a copy of the Grand Comics Database was read
         self.free = lambda folder: shutil.disk_usage(folder).free
 
     def _row(self, key) -> tuple:
-        """(the file's row, the number of covers its name gives), or ReadError."""
+        """(the file's row, the number of covers its name gives or None), or ReadError."""
         row = next((r for r in self.lib.rows_for() if r["key"] == key), None) if isinstance(key, str) else None
-        n = count_in(row["path"]) if row and row.get("issue_id") and not row.get("variant") else None
-        if n is None:
-            raise ReadError(404, "That file isn't a comic that says it holds more covers")
+        if row is None or not row.get("issue_id") or row.get("variant"):
+            raise ReadError(404, "That file isn't one of the library's comics")
         if not os.path.isfile(row["path"]):
             raise ReadError(404, "That file isn't there any more")
-        return row, n
+        return row, count_in(row["path"])
 
-    def files(self, reviewed: bool = False) -> list:
-        """The comics that say they hold more than one cover, those already seen to only when asked for."""
+    def files(self, reviewed: bool = False, key=None) -> list:
+        """The comics that hold more than one cover by their name or their pages' names, those already seen to only when
+        asked for. key: that comic alone, whatever its names say."""
+        found = self.finder.found() if self.finder is not None else {}
+        if key is not None:
+            self._row(key)
         done, info, series = self._reviewed(), self.cat.issue_info(), self.cat.comics_info()
         out = []
         for r in self.lib.rows_for():
-            if not r.get("issue_id") or r.get("variant"):
+            if not r.get("issue_id") or r.get("variant") or (key is not None and r["key"] != key):
                 continue
-            n = count_in(r["path"])
-            seen = r["key"] in done
-            if n is None or (seen and not reviewed):
+            n, inside = count_in(r["path"]), found.get(r["key"], 0)
+            seen, listed = r["key"] in done, n is not None or inside > 0
+            if key is None and (not listed or (seen and not reviewed)):
                 continue
             s = series.get(r["comic_id"]) or {}
             i = info.get((r["comic_id"], r["issue_id"], r["annual"])) or {}
-            out.append(dict(key=r["key"], name=os.path.basename(r["path"]), path=r["path"], covers=n, reviewed=seen,
+            out.append(dict(key=r["key"], name=os.path.basename(r["path"]), path=r["path"], covers=n, inside=inside, listed=listed, reviewed=seen,
                             comic_id=r["comic_id"], issue_id=r["issue_id"], annual=bool(r["annual"]),
                             series=s.get("name") or "", year=s.get("year"), number=i.get("number")))
         return sorted(out, key=lambda f: (f["series"].lower(), f["year"] or "", reader_mod._natural(str(f["number"] or ""))))
@@ -105,7 +123,13 @@ class ExtraCovers:
         if self.cover_names is not None and not row.get("annual"):
             i = self.cat.issue_info().get((row["comic_id"], row["issue_id"], row["annual"])) or {}
             called = self.cover_names.names(row["comic_id"], i.get("number"))
-        return {"names": called, "pages": len(names), "likely": likely(names, n, dc and row.get("kind") == "digital"), "show": min(len(names), max(n + SHOW_MORE, 6))}
+        ticked = likely(names, n, dc and row.get("kind") == "digital")
+        return {"names": called, "pages": len(names), "likely": ticked,
+                "show": min(len(names), max((n or 0) + SHOW_MORE, 6, *(t + 2 for t in ticked)))}
+
+    def progress(self):
+        """How far the look inside the library's comics has got: {checked, total}, or None without one."""
+        return self.finder.progress() if self.finder is not None else None
 
     def page(self, key, n) -> tuple:
         return self.reader.page(self._row(key)[0]["path"], n)
