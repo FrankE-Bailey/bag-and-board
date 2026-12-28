@@ -54,6 +54,7 @@ class Progress:
     state: str  # queued | downloading | finished | failed
     progress: float
     error: str | None = None
+    slow: str | None = None  # why a queued download is better had from another source, when there is one
 
 
 def folder_key(path: str) -> str:

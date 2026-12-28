@@ -130,8 +130,9 @@ class Server(Listener):
 class User(Listener):
     """One pretend user, sharing `data` under any path. how: send | deny | short | silent | other-size"""
 
-    def __init__(self, server, name, data=b"", how="send", say="Banned", profile="hi"):
+    def __init__(self, server, name, data=b"", how="send", say="Banned", profile="hi", place=0):
         self.server, self.name, self.data, self.how, self.say, self.profile = server, name, data, how, say, profile
+        self.place = place  # where in their queue they say a file is, or a function of its path
         self.asked, self.offsets, self.replies = [], [], []
         super().__init__()
         server.ports[name] = self.port
@@ -145,6 +146,11 @@ class User(Listener):
             code, r = frame(s)
             if code == w.INFO_REQUEST:
                 s.sendall(w.msg(w.INFO_REPLY, w.text(self.profile), w.flag(False), w.u32(1), w.u32(0), w.flag(True)))
+            elif code == w.PLACE_REQUEST:
+                path = r.text()
+                n = self.place(path) if callable(self.place) else self.place
+                if n:
+                    s.sendall(w.msg(w.PLACE_REPLY, w.text(path), w.u32(n)))
             elif code == w.QUEUE_UPLOAD:
                 path = r.text()
                 self.asked.append(path)

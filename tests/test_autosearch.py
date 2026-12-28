@@ -251,13 +251,22 @@ class FakeSlots:
     def clear_slot(self, iid):
         self.cleared.append(iid)
 
+    queued, again, ok = (), (), True
+
+    def queue_hit(self, name, hit, iss, job_id=None, rid=None):
+        self.queued += ((name, hit.name, iss["issue_id"], job_id),)
+        return dict(ok=self.ok, error=None if self.ok else "it's turned off")
+
+    def queue(self, job_id, rids):
+        self.again += ((job_id, rids),)
+
 
 class FakeNext:
     def __init__(self, nxt):
         self.nxt, self.asked = nxt, []
 
-    def next_result(self, job_id, issue_id, bad):
-        self.asked.append((job_id, issue_id, sorted(bad)))
+    def next_result(self, job_id, issue_id, bad, skip=()):
+        self.asked.append((job_id, issue_id, sorted(bad)) + ((sorted(skip),) if skip else ()))
         return self.nxt
 
 
@@ -315,9 +324,41 @@ class TestRetrier(GateCase):
         r = self.retrier(None)
         r.failed(dict(self.ITEM, src="soulseek"), "Soulseek: bob: they're offline")
         self.assertEqual(self.cat.bad_releases("i1", False), {})
-        self.assertEqual(self.nxt.asked, [("j1", "i1", ["series a 001 (bad).cbz"])])  # but not tried again straight away
+        self.assertEqual(self.nxt.asked, [("j1", "i1", [], [("soulseek", "series a 001 (bad).cbz")])])  # not from there again; elsewhere is fine
         r.failed(dict(self.ITEM, src="soulseek"), "Series A 001 (bad).cbz is damaged")
         self.assertEqual(list(self.cat.bad_releases("i1", False)), ["series a 001 (bad).cbz"])
+
+    LONG = dict(ITEM, src="soulseek", rid="r1")
+
+    def test_a_long_queue_is_left_for_another_source(self):
+        r = self.retrier(("easynews", Hit("easynews", "e", "Series A 001 (bad).cbz", 1), iss("i1")))
+        self.assertTrue(r.slow(dict(self.LONG), "500 others are ahead in bob's queue"))
+        self.assertEqual(self.nxt.asked, [("j1", "i1", [], [("soulseek", "series a 001 (bad).cbz")])])
+        self.assertEqual((self.slots.cleared, self.slots.queued), (["i1"], (("easynews", "Series A 001 (bad).cbz", "i1", "j1"),)))
+        self.assertEqual((self.cat.bad_releases("i1", False), self.again), ({}, []))
+
+    def test_with_nowhere_else_it_keeps_its_place(self):
+        r = self.retrier(None)
+        self.assertFalse(r.slow(dict(self.LONG), "500 others are ahead in bob's queue"))
+        self.assertFalse(r.slow(dict(self.LONG, job_id=None), "500 others are ahead in bob's queue"))
+        self.assertEqual((self.slots.cleared, self.slots.queued, self.again), ([], (), []))
+
+    def test_a_scan_isnt_taken_for_a_digital_copy(self):
+        r = self.retrier(("dc", Hit("dc", "d", "Series A 001 (2020) (c2c).cbz", 1), iss("i1")))
+        self.assertFalse(r.slow(dict(self.LONG, name="Series A 001 (2020) (digital).cbz"), "500 others are ahead in bob's queue"))
+        self.assertEqual(self.slots.cleared, [])
+
+    def test_two_long_queues_are_never_swapped_back_and_forth(self):
+        r = self.retrier(("soulseek", Hit("soulseek", "s", "Series A 001 (other).cbz", 1), iss("i1")))
+        r.slow(dict(self.LONG), "500 others are ahead in bob's queue")
+        r.slow(dict(self.LONG, name="Series A 001 (other).cbz"), "90 others are ahead in ann's queue")
+        self.assertEqual(self.nxt.asked[1][3], [("soulseek", "series a 001 (bad).cbz"), ("soulseek", "series a 001 (other).cbz")])
+
+    def test_a_source_that_wont_take_it_gives_the_place_back(self):
+        r = self.retrier(("easynews", Hit("easynews", "e", "Series A 001 (bad).cbz", 1), iss("i1")))
+        self.slots.ok = False
+        self.assertFalse(r.slow(dict(self.LONG), "500 others are ahead in bob's queue"))
+        self.assertEqual(self.slots.again, (("j1", ["r1"]),))
 
     def test_a_stall_is_abandoned_without_marking_the_release(self):
         r = self.retrier(None)

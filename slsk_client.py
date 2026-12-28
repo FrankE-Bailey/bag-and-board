@@ -39,6 +39,7 @@ class Ask:
 
     def __init__(self, path):
         self.path, self.at, self.tries, self.dead, self.token = path, 0.0, 0, None, None
+        self.ahead = 0  # other people's files in front of it in their queue
 
 
 class Job:
@@ -69,6 +70,7 @@ class Client:
     AGAIN = 600.0  # and before the same one is asked again: a restarted program forgets its queue
     GIVE_UP = 12 * 3600.0  # nobody has started sending it
     STALL = 90.0
+    LONG_QUEUE = 20  # with this many files ahead of it, a download is looked for elsewhere
     TRIES = 3
     RETRY, RETRY_MAX = 15.0, 1800.0  # seconds between tries to log in
     RESCAN = 24 * 3600.0
@@ -282,7 +284,7 @@ class Client:
         with self.lock:
             out = dict(self.done)
             for key, j in self.jobs.items():
-                out[key] = Progress("downloading" if j.taking and j.last else "queued", min(j.last, 0.99))
+                out[key] = Progress("downloading" if j.taking and j.last else "queued", min(j.last, 0.99), slow=self._slow(j))
             return out
 
     def busy(self):
@@ -672,9 +674,11 @@ class Client:
         elif code == w.PLACE_REPLY:
             path, place = r.text(), r.u32()
             job = self._job(user, path)
-            if job is not None and not job.said_place and place > 1:
-                job.said_place = True
-                self._say("%s is number %d in %s's queue" % (job.name, place, w.shown(user)))
+            if job is not None:
+                if not job.said_place and place > 1:
+                    job.said_place = True
+                    self._say("%s is number %d in %s's queue" % (job.name, place, w.shown(user)))
+                self._placed(job, user, place)
         elif code == w.UPLOAD_FAILED:
             path = r.text()
             job = self._job(user, path)
@@ -787,6 +791,23 @@ class Client:
             self.jobs.pop(folder_key(job.folder), None)
             self.done[folder_key(job.folder)] = Progress("failed", 0.0, "Soulseek: " + error) if error else Progress("finished", 1.0)
 
+    def _slow(self, job):
+        """What to say when everyone able to send it has a long queue, or None."""
+        live = [(u, a) for u, a in list(job.asks.items()) if not a.dead]
+        if job.taking or not live or any(a.ahead < self.LONG_QUEUE for _, a in live) or \
+                any(u not in job.asks and u not in self.blocked for u, _ in job.peers):
+            return None
+        user, a = min(live, key=lambda x: x[1].ahead)
+        return "%d others are ahead in %s's queue" % (a.ahead, w.shown(user))
+
+    def _placed(self, job, user, place):
+        """A user says where in their queue a file is. Our own files ahead of it don't make a queue long."""
+        a = job.asks[user]
+        ours = [j.asks.get(user) for j in list(self.jobs.values()) if j is not job and not j.taking]
+        a.ahead = max(0, place - 1 - sum(1 for o in ours if o is not None and not o.dead and o.at <= a.at))
+        if a.ahead >= self.LONG_QUEUE:
+            self._tend(job)
+
     def _tend(self, job):
         """Move a download along: ask the next user when nobody asked so far is about to send it."""
         if not self._live(job) or job.taking or self.state != "ok":
@@ -798,7 +819,8 @@ class Client:
         for user, a in live:
             if now - a.at > self.AGAIN:
                 self._ask(job, user, a)
-        if live and now - max(a.at for _, a in live) < self.STAGGER:
+        quick = [a.at for _, a in live if a.ahead < self.LONG_QUEUE]
+        if quick and now - max(quick) < self.STAGGER:
             return
         for user, path in job.peers:
             if user not in job.asks and user not in self.blocked:

@@ -782,6 +782,15 @@ class TestFailedReleases(unittest.TestCase):
         self.dm.tick()
         self.assertEqual(self.calls, [("a2", "Disk full", True)])
 
+    def test_a_long_queue_is_handed_over_once(self):
+        slow = []
+        self.dm.on_slow = lambda item, why: slow.append((item["issue_id"], why))
+        self.dm.queue("j1", ["1:R1"])
+        self.dm._progress = lambda: ({"dc": {folder_key(self.sub("a2")): Progress("queued", 0.0, slow="500 ahead")}}, {})
+        self.dm.tick()
+        self.dm.tick()
+        self.assertEqual((slow, self.calls), ([("a2", "500 ahead")], []))
+
     def test_a_damaged_file_is_the_releases_fault(self):
         self.filer.hold = "Series A 002 (2020).cbz is damaged"
         self.dm.queue("j1", ["1:R1"])

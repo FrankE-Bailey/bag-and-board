@@ -1665,7 +1665,8 @@ def main():
     auto = autosearch.AutoSearch(cat, runner, annuals_on=cfg.annuals_on, can_search=can_search, scans=lib.scans)
     # a download that fails through the release's fault, or stalls, is set aside and the next result tried
     runner.bad_names = cat.bad_releases
-    dl.on_failed = autosearch.Retrier(cat, dl, runner, gate, search_again=auto.search_one).failed
+    retrier = autosearch.Retrier(cat, dl, runner, gate, search_again=auto.search_one)
+    dl.on_failed, dl.on_slow = retrier.failed, retrier.slow
     dl.stall_for = lambda: float(autosearch.setting(cat, "stall_hours")) * 3600
     runner.held_variants = lambda cid, iid, annual: variants.held_labels(lib.variants(cid), iid, annual)
     runner.start()

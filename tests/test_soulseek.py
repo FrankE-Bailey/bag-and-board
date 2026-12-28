@@ -241,6 +241,45 @@ class TestDownload(Net):
         self.assertEqual(self.ended(c).state, "finished")
         self.assertEqual(len(slow.asked), 1)
 
+    def slow(self, c, folder=None):
+        p = c.progress().get(folder_key(folder or self.folder))
+        return p and p.slow
+
+    def test_a_long_queue_sends_it_straight_to_the_next_user(self):
+        c, bob = self.client(), self.user("bob", how="silent", place=21)
+        c.STAGGER = 60
+        self.user("ann")
+        self.get(c, "bob", "ann")
+        self.assertEqual(self.ended(c).state, "finished")
+        self.assertEqual(len(bob.asked), 1)
+
+    def test_only_long_queues_is_said_and_it_still_waits(self):
+        c, bob = self.client(), self.user("bob", how="silent", place=500)
+        self.user("ann", how="silent", place=30)
+        self.get(c, "bob", "ann")
+        self.assertEqual(self.until(lambda: self.slow(c)), "29 others are ahead in ann's queue")
+        self.assertEqual(c.progress()[folder_key(self.folder)].state, "queued")
+        self.assertTrue(c.busy())
+
+    def test_a_queue_of_twenty_is_waited_in(self):
+        c, bob = self.client(), self.user("bob", how="silent", place=20)
+        self.get(c, "bob")
+        self.until(lambda: any("number 20 in" in m for m in self.feed))
+        self.assertIsNone(self.slow(c))
+
+    def test_our_own_files_in_the_queue_dont_make_it_long(self):
+        order = []
+        def place(path):
+            order.append(path)
+            return len(order)
+        c = self.client()
+        self.user("bob", how="silent", place=place)
+        folders = [os.path.join(self.staging, "f%02d" % n) for n in range(25)]
+        for n, f in enumerate(folders):
+            c.download(f, "Book %02d.cbz" % n, 100, [("bob", "@@x\\Book %02d.cbz" % n)])
+        self.until(lambda: len(order) == 25 and any("number 25 in" in m for m in self.feed))
+        self.assertEqual([f for f in folders if self.slow(c, f)], [])
+
     def test_a_cut_off_file_carries_on_where_it_was(self):
         c, u = self.client(), self.user("bob", how="short")
         self.get(c, "bob")

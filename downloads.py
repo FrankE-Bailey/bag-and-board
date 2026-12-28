@@ -50,6 +50,7 @@ class DownloadManager:
         self.store = store  # the app's catalogue, for issue lookups
         self.items_by_issue = {}
         self.recycle = recycle  # where a split pack's leftovers go (the Recycle Bin)
+        self.on_slow = None  # on_slow(item, why): one waiting in a long queue (another source is tried)
         self.on_failed = None  # on_failed(item, why, bad): a download that failed or stalled (automatic search retries)
         self.stall_for = lambda: None  # seconds with no progress before a download is given up on; None: never
         self.lock = threading.Lock()
@@ -406,6 +407,17 @@ class DownloadManager:
         except Exception:  # noqa: BLE001 - a retry going wrong never stalls the watcher
             log.exception("retrying %s failed", item["issue_id"])
 
+    def _slow_row(self, item, why) -> bool:
+        """Hand a download in a long queue to automatic search, once: whether it went to another source."""
+        if self.on_slow is None or item.get("slow_said") or item.get("of_issue") or item.get("pack"):
+            return False
+        item["slow_said"] = True
+        try:
+            return bool(self.on_slow(dict(item), why))
+        except Exception:  # noqa: BLE001 - it only keeps its place
+            log.exception("finding %s elsewhere failed", item["issue_id"])
+            return False
+
     def _stalled_row(self, item):
         limit = self.stall_for()
         if not limit or item["state"] not in ("queued", "downloading"):
@@ -504,6 +516,8 @@ class DownloadManager:
                     if b.state == "failed":
                         self._release_failed(item, b.error or "the download failed", True)
                         continue
+                if b.slow and b.state == "queued" and self._slow_row(item, b.slow):
+                    continue
                 self._stalled_row(item)
             elif self._staged(sub):
                 with self.lock:

@@ -974,4 +974,6 @@ class TestBadReleases(unittest.TestCase):
         left = {x["name"].lower(): "x" for x in r.get(jid)["issues"][0]["results"]}
         self.assertIsNone(r.next_result(jid, "i3", left))
         self.assertIsNone(r.next_result("nope", "i3", {}))
+        self.assertNotEqual(r.next_result(jid, "i3", {}, {("dc", best.lower())})[1].name, best)
+        self.assertEqual(r.next_result(jid, "i3", {}, {("soulseek", best.lower())})[1].name, best)  # the same file elsewhere
 

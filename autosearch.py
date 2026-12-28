@@ -7,7 +7,9 @@ import time
 
 import activity
 import library_index
+import matcher
 from catalogue import CatalogueError, _with_shape
+from sources import LABELS
 
 log = logging.getLogger(__name__)
 
@@ -374,6 +376,30 @@ class Retrier:
         self.feed = feed or activity.FEED
         self.wall, self.search_again = wall, search_again
         self.tries = {}  # (issue_id, local midnight) -> retries today
+        self.left = {}  # issue_id -> {(source, lowercased name)}: results whose queue was too long
+
+    def slow(self, item, why) -> bool:
+        """A download waiting in a long queue: the job's next-best result is queued in its place. With no other
+        result, or only a scan for a digital copy, it keeps its place. Whether it moved."""
+        iid = item["issue_id"]
+        if not item.get("job_id"):
+            return False
+        who = "%s #%s" % (item.get("series") or "issue", item.get("number") or iid)
+        left = self.left.setdefault(iid, set())
+        left.add((item.get("src") or "", (item.get("name") or "").lower()))
+        nxt = self.runner.next_result(item["job_id"], iid, self.cat.bad_releases(iid, bool(item.get("annual"))), left)
+        if nxt is None or (matcher.is_digital(item.get("name") or "") and not matcher.is_digital(matcher.as_comic(nxt[1].name))):
+            self.feed.add("auto", "%s: %s — no other source has it, so it waits" % (who, why))
+            return False
+        name, hit, iss = nxt
+        self.dm.clear_slot(iid)
+        res = self.dm.queue_hit(name, hit, dict(iss, result_name=hit.name), item["job_id"])  # in its place: no new download
+        if res.get("ok"):
+            self.feed.add("auto", "%s: %s — getting it from %s instead" % (who, why, LABELS.get(name, name)))
+            return True
+        self.feed.add("auto", "%s: %s — %s couldn't take it: %s" % (who, why, LABELS.get(name, name), res.get("error")))
+        self.dm.queue(item["job_id"], [item["rid"]])
+        return False
 
     def failed(self, item, why, bad=True):
         iid, annual = item["issue_id"], bool(item.get("annual"))
@@ -390,10 +416,8 @@ class Retrier:
         self.tries[day] = self.tries.get(day, 0) + 1
         nxt = None
         if item.get("job_id"):
-            skip = self.cat.bad_releases(iid, annual)
-            if nobody:
-                skip = dict(skip, **{(item.get("name") or "").lower(): why})
-            nxt = self.runner.next_result(item["job_id"], iid, skip)
+            skip = {("soulseek", (item.get("name") or "").lower())} if nobody else set()
+            nxt = self.runner.next_result(item["job_id"], iid, self.cat.bad_releases(iid, annual), skip)
         if nxt is not None:
             name, hit, iss = nxt
             res = self.gate.queue_hit(name, hit, dict(iss, result_name=hit.name), "retry")

@@ -208,9 +208,10 @@ class JobRunner:
                     return name, hit, dict(x["issue"], result_name=hit.name, variant=row.get("variant"))
         raise KeyError(rid)
 
-    def next_result(self, job_id: str, issue_id: str, bad: dict):
+    def next_result(self, job_id: str, issue_id: str, bad: dict, skip=()):
         """(source name, hit, issue dict) for an issue's best result left once the releases in bad are set aside,
-        the way the pick is chosen; None when there's none, or the job is gone."""
+        the way the pick is chosen; None when there's none, or the job is gone. skip: (source, lowercased name) of
+        results not to take from there, though the same file from another source will do."""
         with self.lock:
             j = self.jobs.get(job_id)
             x = next((x for x in j["issues"] if x["issue"]["issue_id"] == issue_id), None) if j else None
@@ -218,7 +219,7 @@ class JobRunner:
                 return None
             rows = [dict(r, trade=False) for r in x["results"] if r["name"].lower() not in bad and not r.get("bad")
                     and not r.get("variant") and not r.get("trade_volume") and not r.get("excluded")
-                    and r["rid"] in x["hits"]
+                    and r["rid"] in x["hits"] and (x["hits"][r["rid"]][0], r["name"].lower()) not in skip
                     and getattr(self.sources.get(x["hits"][r["rid"]][0]), "auto_ok", True)]
             if not rows:
                 return None
