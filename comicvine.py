@@ -3,7 +3,8 @@
 ComicVine allows about 200 requests an hour per type of lookup (resource) and asks for no more than one a second,
 so this client keeps any two requests at least `gap` seconds apart and refuses (ComicVineBusy) once `per_hour`
 requests to one resource have been made in the last hour. When ComicVine asks us to slow down, every resource pauses
-for 10, then 30, then 60 minutes. The API key never appears in an error message."""
+for 10, then 30, then 60 minutes; when it was background work it refused, what a person asks for is still tried, and
+waits only once that is refused too. The API key never appears in an error message."""
 import json
 import re
 import time
@@ -107,6 +108,7 @@ class ComicVine:
         self._sent = {b: [] for b in BUCKETS}  # bucket -> clock times of its requests in the last hour
         self._last = None  # clock time of the last request in any bucket (the gap is global)
         self._until = None  # clock time a rate-limit pause ends; in memory only, so a restart starts at step 0
+        self._person_until = None  # the same for a person's requests: set only when ComicVine refused one of those
         self._step = 0  # how many rate-limit replies in a row (capped at len(BACKOFF))
         self._lock = threading.Lock()  # the refresh thread and web requests share one client and its budgets
 
@@ -150,17 +152,21 @@ class ComicVine:
         at = self._to_wall(self._until)
         return ComicVineBusy("ComicVine asked us to slow down; resuming at %s" % _hhmm(at), resume_at=at)
 
-    def _back_off(self) -> ComicVineBusy:
+    def _back_off(self, priority: str) -> ComicVineBusy:
         """ComicVine sent a rate-limit reply: pause every bucket, 10, then 30, then 60 minutes. Takes the lock.
         A reply that lands while a pause is already running (another request was in flight) adds no step."""
         with self._lock:
             t = self.clock()
             if self._until is not None and t < self._until:
+                if priority == "user":
+                    self._person_until = self._until
                 return self._paused()
             if self._step and t >= self._until + BACKOFF_RESET:
                 self._step = 0
             self._step = min(self._step + 1, len(BACKOFF))
             self._until = t + BACKOFF[self._step - 1]
+            if priority == "user":
+                self._person_until = self._until
             return self._paused()
 
     def _get(self, path: str, params: dict, priority: str = "user", timeout: "float | None" = None) -> dict:
@@ -171,7 +177,8 @@ class ComicVine:
         # across threads; the fetch itself happens outside it, so one slow reply never holds up other callers.
         with self._lock:
             now = self.clock()
-            if self._until is not None and now < self._until:
+            until = self._person_until if priority == "user" else self._until
+            if until is not None and now < until:
                 raise self._paused()
             self._prune(now)
             sent = self._sent[b]
@@ -188,9 +195,9 @@ class ComicVine:
             sent.append(self._last)
         # The stamps above are serialized at least `gap` apart; the send itself happens after the lock is released,
         # so two sends may overlap in flight (accepted: Task 2 ruling).
-        return self._send(path, params, timeout)
+        return self._send(path, params, timeout, priority)
 
-    def _send(self, path: str, params: dict, timeout) -> dict:
+    def _send(self, path: str, params: dict, timeout, priority: str) -> dict:
         q = dict(params, api_key=self.api_key, format="json")
         url = "%s/%s/?%s" % (BASE, path, urllib.parse.urlencode(q, safe=":,"))
         try:
@@ -199,12 +206,12 @@ class ComicVine:
             raise
         except urllib.error.HTTPError as e:
             if e.code in RATE_LIMITED:
-                raise self._back_off() from None
+                raise self._back_off(priority) from None
             raise ComicVineError(self._redact("ComicVine request failed: %s" % e)) from None
         except Exception as e:  # network or JSON trouble
             raise ComicVineUnreachable(self._redact("ComicVine request failed: %s" % e)) from None
         if isinstance(data, dict) and data.get("status_code") == RATE_LIMIT_STATUS:
-            raise self._back_off()
+            raise self._back_off(priority)
         if not isinstance(data, dict) or data.get("status_code") != 1:
             err = data.get("error") if isinstance(data, dict) else "unexpected reply"
             raise ComicVineError(self._redact("ComicVine: %s" % err))

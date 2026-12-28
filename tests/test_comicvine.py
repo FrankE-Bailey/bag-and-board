@@ -307,6 +307,24 @@ class TestBuckets(unittest.TestCase):
         self.now = 9600 + 3600 + 600.0
         self.assertEqual(cv._get("issue/4000-1", {}), OK)
 
+    def test_a_refused_background_job_doesnt_stop_a_person(self):
+        cv = self.make()
+        self.limit = True
+        with self.assertRaises(comicvine.ComicVineBusy):
+            cv._get("volume/4050-1", {}, priority="bulk")
+        self.now = 10.0
+        for p in ("bulk", "filing", "explore"):  # the rest of the background waits
+            with self.assertRaises(comicvine.ComicVineBusy):
+                cv._get("search", {}, priority=p)
+        self.assertEqual(len(self.urls), 1)
+        self.limit = False
+        self.assertEqual(cv._get("search", {}), OK)  # a person's own request is tried
+        self.limit = True
+        self.assertEqual(self.busy(cv, "volume/4050-1").resume_at, self.WALL + 600)  # refused too: now they wait as well
+        sent = len(self.urls)
+        self.assertEqual(self.busy(cv, "search").resume_at, self.WALL + 600)
+        self.assertEqual((len(self.urls), cv.budgets()["backoff_step"]), (sent, 1))  # and the pause didn't grow
+
     def test_backoff_no_reset_within_hour(self):
         cv = self.make()
         self.limit = True
