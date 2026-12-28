@@ -36,6 +36,7 @@ export function hiddenLine(upgrade, hidden) {
 }
 export function cancelledLine(j) {
   const p = j.progress || {};
+  if (j.stopped && j.whole) return "You stopped this search before it finished.";
   return j.stopped ? "You stopped this search after " + (p.done || 0) + " of " + p.total + " issue" + (p.total === 1 ? "" : "s") + "."
     : "This search was replaced by a newer one.";
 }

@@ -54,6 +54,15 @@ def _patterns(issue: dict) -> list:
     return list(dict.fromkeys(out))
 
 
+def cover_patterns(issues: list) -> list:
+    """The searches for a whole series' variant covers: "<name> variant" and "<name> cover" ("(Cover ONLY)"). A name
+    holding every word of another ("John Constantine Hellblazer") is left out: the shorter one's results have it."""
+    names = list(dict.fromkeys(matcher.query_name(n) for i in issues for n in matcher.series_names(i)))
+    words = {n: set(n.lower().split()) for n in names}
+    return ["%s %s" % (n, w) for n in names if words[n] and not any(words[o] and words[o] < words[n] for o in names)
+            for w in ("variant", "cover")]
+
+
 COLLECTED = ("trade", "gn", "hc")
 
 
@@ -102,10 +111,12 @@ class JobRunner:
     KEEP_FINISHED = 24 * 3600.0  # a finished job's results stay downloadable this long
 
     def submit(self, comic_id: str, series: str, issues: list, auto: bool = False, smart: bool = False,
-               upgrade: bool = False, variants: bool = False, scheduled: bool = False, pieces=None) -> str:
+               upgrade: bool = False, variants: bool = False, scheduled: bool = False, pieces=None,
+               whole: bool = False) -> str:
         """smart: Smart Search — results that also match a later issue of this job fill that issue in,
         and it skips its own search. upgrade: Upgrade mode — only digital releases count as matches.
         variants: a variant search of issues already had — only variant covers not yet in the library count.
+        whole: a variant search of the series at once (_covers) instead of issue by issue.
         scheduled: automatic search's job — it cancels no other job, waits behind people's searches, and only a
         person's search of the same series cancels it.
         pieces: (patterns, sort) — search these patterns, then sort(pairs) says which issue each hit belongs to:
@@ -113,7 +124,7 @@ class JobRunner:
         self.prune()
         jid = "j%d-%s" % (next(self.ids), self.run)
         job = dict(id=jid, comic_id=comic_id, series=series, state="queued", error=None, cancel=False, auto=auto,
-                   scheduled=scheduled, pieces=pieces, others=[], settled=False,
+                   scheduled=scheduled, pieces=pieces, whole=whole, others=[], settled=False,
                    smart=smart, upgrade=upgrade, variants=variants, errored=False, pooled=0, stopped=False,
                    progress=dict(done=0, total=sum(1 for i in issues if not i.get("sibling")), current=None), batches=[],
                    issues=[dict(issue=i, query=None, results=[], hidden=0, rows={}, hits={}) for i in issues])
@@ -178,7 +189,8 @@ class JobRunner:
             return dict(
                 id=j["id"], comic_id=j["comic_id"], state=j["state"], error=j["error"], progress=progress,
                 upgrade=bool(j.get("upgrade")), variants=bool(j.get("variants")), stopped=bool(j.get("stopped")),
-                scheduled=bool(j.get("scheduled")), pieces=bool(j.get("pieces")), others=[dict(o) for o in j.get("others") or []],
+                scheduled=bool(j.get("scheduled")), pieces=bool(j.get("pieces")), whole=bool(j.get("whole")),
+                others=[dict(o) for o in j.get("others") or []],
                 issues=[dict(issue_id=x["issue"]["issue_id"], number=x["issue"]["number"],
                              status=x["issue"]["status"], annual=x["issue"]["annual"], query=x["query"],
                              format=x["issue"].get("format") or "issues", count=x["issue"].get("count"),
@@ -260,10 +272,12 @@ class JobRunner:
         try:
             if job.get("pieces"):
                 self._pieces(job)
-            if job.get("smart"):
+            if job.get("whole"):
+                self._covers(job)
+            elif job.get("smart"):
                 self._seed(job)
             asked = [s for s in job["issues"] if not s["issue"].get("sibling")]  # siblings only take what's found
-            for n, slot in enumerate(asked):
+            for n, slot in enumerate(asked if not job.get("whole") else ()):
                 if job["cancel"]:
                     break
                 iss = slot["issue"]
@@ -342,6 +356,8 @@ class JobRunner:
         # each issue's best pick, then each variant cover found for it: one per name, none already in the library
         rids, bundled = [], set()
         for iss, results in issues:
+            if not results:
+                continue
             held = self._held(iss)
             names = set()
             for r in sorted(results, key=lambda r: not r["best"]):
@@ -643,6 +659,77 @@ class JobRunner:
                                   rows={r["rid"]: r for r, _, _ in at.values()}, hits={r["rid"]: (s, h) for r, s, h in at.values()})
                              for iss, at in slots.values()]
         self._keep_or_release(job, batches)
+
+    def _covers(self, job):
+        """A variant search of the whole series: a search or two for its covers, sorted onto the issues; then the folders
+        those covers are shared from, as a hub sends only some of each user's matching files."""
+        issues = [x["issue"] for x in job["issues"]]
+        pats = cover_patterns(issues)
+        batches, covers, seen = [], {}, set()  # covers: which slot -> the (source, hit) pairs that are its covers
+        with self.lock:
+            job["progress"]["total"] = len(pats)
+
+        def take(pairs, query):
+            """Sort the covers among pairs onto their issues; the ones that are some issue's."""
+            new = [(s, h) for s, h in pairs if (s.name, h.key or h.id) not in seen
+                   and not getattr(h, "pack", None) and variants.is_variant(matcher.as_comic(h.name), h.size)]
+            seen.update((s.name, h.key or h.id) for s, h in new)  # one search's file isn't counted again for the next's
+            ours, changed = [], set()
+            for s, h in new:
+                name, at = matcher.as_comic(h.name), len(ours)
+                for n, iss in enumerate(issues):
+                    if matcher.judge(name, iss, h.sources, h.free_slots)[0] is not None:
+                        covers.setdefault(n, []).append((s, h))
+                        changed.add(n)
+                        ours[at:] = [(s, h)]
+            for n in changed:
+                ordered, hits, _, _ = self._match(covers[n], issues[n], variants_only=True)
+                self._take(job["issues"][n], query, ordered, hits, 0)
+            return ours
+
+        found = []
+        for n, pat in enumerate(pats):
+            with self.lock:
+                job["progress"]["current"] = pat
+            got = None if job["cancel"] else self._pool(job, pat, "Variant covers", SEED_RESULTS)
+            if got is None:
+                break
+            batches += got
+            pairs = [(s, h) for s, b in got for h in b.hits]
+            ours = take(pairs, pat)
+            found += ours
+            self.feed.add("search", "Variant covers \"%s\" → %d results, %d of them covers of your issues"
+                          % (pat, len(pairs), len(ours)), [h.name for _, h in ours])
+            with self.lock:
+                job["progress"]["done"] = n + 1
+        for src, where, files in self._folders(job, found):
+            ours = take([(src, f) for f in files], "from " + where)
+            self.feed.add("search", "Opened %s: %d files, %d more covers of your issues" % (where, len(files), len(ours)),
+                          [h.name for _, h in ours])
+        with self.lock:
+            for x in job["issues"]:
+                x["query"] = x["query"] or ", ".join(pats)
+        self._keep_or_release(job, batches)
+
+    def _folders(self, job, found):
+        """(source, where, files) of the folders these hits are shared from, the one with most of them first."""
+        n = {}
+        for src, h in found:
+            if getattr(h, "origin", None) and hasattr(src, "folder"):
+                key = (h.origin[0]["cid"], h.origin[1])
+                n[key] = (n[key][0] + 1, src, h.origin) if key in n else (1, src, h.origin)
+        for _, src, origin in sorted(n.values(), key=lambda x: -x[0])[:self.MAX_FOLDERS]:
+            if job["cancel"]:
+                return
+            where = "%s's folder \"%s\"" % (origin[0].get("nicks") or "a user", origin[1].rstrip("/").rsplit("/", 1)[-1])
+            with self.lock:
+                job["progress"]["current"] = where
+            try:
+                files = src.folder(origin, lambda: job["cancel"])
+            except Exception as e:  # noqa: BLE001 - a folder that can't be opened only means fewer covers
+                self.feed.add("search", "Couldn't open %s: %s" % (where, e))
+                continue
+            yield src, where, files
 
     def _search_issue(self, job, slot):
         iss, kept = slot["issue"], False

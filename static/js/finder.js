@@ -155,7 +155,7 @@ export function render(root, params) {
     if (only) {
       issues = issues.filter(i => only.includes(i.issue_id));
       if (!issues.length) return detail(head, el("div", {class: "empty", text: V ? "That issue isn't in the library." : "That issue isn't missing in this mode."}));
-      return issues.length > 40 ? askRange(head, issues) : startSearch(head, issues.map(i => i.issue_id), issues.length);
+      return issues.length > 40 && !V ? askRange(head, issues) : startSearch(head, issues.map(i => i.issue_id), issues.length);
     }
     if (!issues.length) return detail(head, el("div", {class: "empty", text: S.mode === "upgrade" ? "No scans in this series." : V ? "None of this series is in the library." : "Nothing missing in this mode."}));
     // dead ends (the last two searches found nothing) sit out until their retry date, unless asked for
@@ -171,13 +171,13 @@ export function render(root, params) {
       head.append(el("span", {class: "muted small", text: "· " + dead.length + " dead end" + (dead.length === 1 ? "" : "s") + " skipped until " + back}));
       issues = issues.filter(i => i.status !== "Dead end");
     }
-    if (issues.length > 40) return askRange(head, issues);
+    if (issues.length > 40 && !V) return askRange(head, issues);  // covers are searched for by series, however many issues
     startSearch(head, issues.map(i => i.issue_id), issues.length);
   }
-  function askRange(head, issues) {
+  function askRange(head, issues, each) {
     const from = el("input", {type: "number", min: 1, max: issues.length, value: 1, "aria-label": "From"});
     const to = el("input", {type: "number", min: 1, max: issues.length, value: Math.min(40, issues.length), "aria-label": "To"});
-    const go = (ids) => startSearch(head, ids, ids.length);
+    const go = (ids) => startSearch(head, ids, ids.length, each);
     const mins = (n) => "about " + Math.ceil(n * 15 / 60) + "–" + Math.ceil(n * 45 / 60) + " min";
     const btn = (text, cls, fn) => el("button", {type: "button", class: cls, "data-needs-airdc": true, disabled: !app.airdcOk, onclick: fn, icon: "search", text});
     detail(head, el("div", {class: "prompt"},
@@ -191,14 +191,15 @@ export function render(root, params) {
       }),
       el("span", {class: "muted small", text: "Positions in the list: issue #" + issues[0].number + " is 1."})));
   }
-  async function startSearch(head, ids, n) {
+  // each: variant covers, but searched for one issue at a time
+  async function startSearch(head, ids, n, each) {
     if (!app.airdcOk) {
       return detail(head, el("div", {class: "empty"}, el("span", {text: n + " " + what() + ". Search is off until AirDC++ is reachable. "}),
         el("button", {icon: "retry", type: "button", onclick: () => openSeries(S.current), text: "Retry"})));
     }
     detail(head, el("div", {class: "empty", text: "Starting search…"}));
     try {
-      const r = await api("/api/series/" + encodeURIComponent(S.current.comic_id) + "/search", {mode, issue_ids: ids, auto: S.auto, smart: S.smart});
+      const r = await api("/api/series/" + encodeURIComponent(S.current.comic_id) + "/search", {mode, issue_ids: ids, auto: S.auto, smart: S.smart, each: !!each});
       S.job = {id: r.job, head, auto: S.auto};
       pollJob();
     } catch (e) { detail(head, el("div", {class: "empty", text: e.message})); }
@@ -227,13 +228,17 @@ export function render(root, params) {
   }
   function renderJob(j) {
     const head = S.job.head;
-    const p = j.progress || {};
+    const p = j.progress || {}, some = j.issues.filter((i) => i.results.length);
     let status;
     if ((j.state === "queued" || j.state === "running") && j.stopped) status = "Stopping…";
     else if (j.state === "queued") status = "Waiting for the previous search to finish…";
+    else if (j.state === "running" && j.whole) status = p.done < p.total ? "Searching for “" + (p.current || "") + "” (" + (p.done + 1) + " of " + p.total + ")"
+      : "Looking in " + (p.current || "the folders the covers came from");
     else if (j.state === "running") status = "Searching #" + (p.current || "") + " (" + Math.min(p.done + 1, p.total) + " of " + p.total + ")" +
       (p.held > 15 ? " — AirDC++ is holding searches back for " + (p.held >= 90 ? Math.round(p.held / 60) + " min" : p.held + " s") +
         " (its hub search queue is busy, usually while new downloads look for sources)" : "");
+    else if (j.state === "done" && j.whole) status = "Found new covers for " + some.length + " of " + j.issues.length + " issues. " +
+      (!some.length ? "" : S.job.auto ? "They were sent to the queue — see Activity for details." : "Tick what you want, then Download.");
     else if (j.state === "done") status = "Searched " + p.total + " issue" + (p.total === 1 ? "" : "s") + ". " +
       (S.job.auto ? (V ? "New variant covers were sent to the queue — see Activity for details." : "The best pick for each issue was sent to the queue — see Activity for details.") : "Tick what you want, then Download.");
     else if (j.state === "cancelled") status = cancelledLine(j);
@@ -250,7 +255,7 @@ export function render(root, params) {
       }}) : null;
     const bar = el("div", {class: "bar"}, el("span", {class: "small " + (j.state === "error" || j.state === "lost" ? "st-failed" : "muted"), text: status}), stopBtn, dlBtn);
     const list = el("div", {});
-    for (const iss of j.issues) {
+    for (const iss of j.whole ? some : j.issues) {
       if (!iss.query || S.skipped.has(iss.issue_id + "|" + (iss.annual ? 1 : 0))) continue;
       const box = el("div", {class: "issue"});
       const label = iss.annual ? "Annual #" + iss.number : issueLabel(iss.format, iss.count, iss.number, null);
@@ -296,6 +301,14 @@ export function render(root, params) {
         }
       }
       list.append(box);
+    }
+    const rest = j.whole && !going && j.state !== "lost" ? j.issues.filter((i) => !i.results.length) : [];
+    if (rest.length) {
+      list.append(el("div", {class: "prompt"},
+        el("span", {class: "muted small", text: rest.length === j.issues.length ? "No new covers turned up." : "Nothing new for the other " + rest.length + "."}),
+        el("button", {icon: "search", type: "button", class: "small", "data-needs-airdc": true, disabled: !app.airdcOk, text: "Search those one at a time",
+          title: "Slower, but it can find covers the hubs left out, or ones named only “1-in-25” or “2nd print”",
+          onclick: () => { stopJob(); S.picks.clear(); return rest.length > 40 ? askRange(head, rest, true) : startSearch(head, rest.map((i) => i.issue_id), rest.length, true); }})));
     }
     detail(head, bar, list);
   }

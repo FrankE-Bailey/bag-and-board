@@ -40,6 +40,7 @@ test("what a search found, in plain words", async () => {
   assert.equal(hiddenLine(true, 2), "2 scans and other results hidden");
   assert.equal(cancelledLine({stopped: true, progress: {done: 8, total: 21}}), "You stopped this search after 8 of 21 issues.");
   assert.equal(cancelledLine({stopped: true, progress: {done: 1, total: 1}}), "You stopped this search after 1 of 1 issue.");
+  assert.equal(cancelledLine({stopped: true, whole: true, progress: {done: 1, total: 2}}), "You stopped this search before it finished.");
   assert.equal(cancelledLine({stopped: false, progress: {}}), "This search was replaced by a newer one.");
 });
 

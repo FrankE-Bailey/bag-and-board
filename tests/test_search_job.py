@@ -683,6 +683,92 @@ def twd(n, year):
                 status="Wanted", annual=False, format="trade", count=32)
 
 
+class TestSeriesCovers(unittest.TestCase):
+    """A variant search of a whole series: a search or two for its covers, sorted onto the issues."""
+    COVERS = "/Comics/Terra Obscura (2003)/Variant Covers/"
+
+    def make(self, answers, folders=None):
+        self.clock = Clock()
+        self.air = FolderAirDC(self.clock, folders=folders, answers=answers)
+        return JobRunner(self.air, gap=10, collect_wait=5, sleep=self.clock.sleep, clock=self.clock.now)
+
+    def run_job(self, r, issues=None, **kw):
+        self.jid = r.submit("C1", "Terra Obscura", issues or [issue(n) for n in range(1, 61)], variants=True, whole=True, **kw)
+        r.run_pending()
+        return r.get(self.jid)
+
+    def names(self, j):
+        return {x["number"]: [r["name"] for r in x["results"]] for x in j["issues"] if x["results"]}
+
+    def test_the_series_is_searched_once_and_its_covers_sorted_onto_the_issues(self):
+        r = self.make({
+            "Terra Obscura variant": [R("a", "Terra Obscura 003 (2003) (Ross Variant) (Digital).cbz"),
+                                      R("b", "Terra Obscura 004 (2003) (Ross Variant) (Digital).cbz"),
+                                      R("full", "Terra Obscura 005 (2003) (Ross Variant).cbz", size=60_000_000),
+                                      R("other", "Top 10 003 (2003) (Ross Variant).cbz"),
+                                      R("late", "Terra Obscura 006 (2016) (Ross Variant).cbz")],
+            "Terra Obscura cover": [R("b2", "Terra Obscura 004 (2003) (Ross Variant) (Digital).cbz", tth="b"),
+                                    R("c", "Terra Obscura 004 (2003) (Cover ONLY).cbr"),
+                                    R("plain", "Terra Obscura 007 (2003).cbr")]})
+        j = self.run_job(r)
+        self.assertEqual([p for _, _, p in self.air.searches], ["Terra Obscura variant", "Terra Obscura cover"])
+        self.assertEqual((j["state"], j["whole"], j["progress"]["done"], j["progress"]["total"]), ("done", True, 2, 2))
+        got = self.names(j)
+        self.assertEqual(got["3"], ["Terra Obscura 003 (2003) (Ross Variant) (Digital).cbz"])
+        self.assertEqual(sorted(got["4"]), ["Terra Obscura 004 (2003) (Cover ONLY).cbr",
+                                            "Terra Obscura 004 (2003) (Ross Variant) (Digital).cbz"])
+        self.assertEqual(set(got), {"3", "4"})
+        four = next(x for x in j["issues"] if x["number"] == "4")
+        self.assertEqual({x["sources"] for x in four["results"]}, {1})  # found by both searches, counted once
+        self.assertTrue(all(x["query"] for x in j["issues"]))
+        self.assertEqual(self.air.deleted, [])  # both searches still hold a result that can be downloaded
+
+    def test_the_other_names_are_searched_unless_a_shorter_one_covers_them(self):
+        r = self.make({})
+        self.run_job(r, [dict(issue(n, series="Hellblazer"), aliases=["John Constantine, Hellblazer", "Constantine"]) for n in (1, 2)])
+        self.assertEqual([p for _, _, p in self.air.searches],
+                         ["Hellblazer variant", "Hellblazer cover", "Constantine variant", "Constantine cover"])
+
+    def test_a_folder_of_covers_is_opened_for_the_rest(self):
+        inside = [RU("a", "Terra Obscura 003 (2003) (Ross Variant).cbz", self.COVERS), RU("z", "Terra Obscura 009 (2003) (Ross Variant).cbz", self.COVERS)]
+        r = self.make({"Terra Obscura variant": inside[:1]}, {("CID1", self.COVERS): inside})
+        j = self.run_job(r)
+        self.assertEqual(self.air.opened, [("CID1", self.COVERS)])
+        self.assertEqual(set(self.names(j)), {"3", "9"})
+
+    def test_a_folder_is_opened_even_when_the_cover_found_is_held(self):
+        inside = [RU("a", "Terra Obscura 003 (2003) (Ross Variant).cbz", self.COVERS), RU("z", "Terra Obscura 009 (2003) (Ross Variant).cbz", self.COVERS)]
+        r = self.make({"Terra Obscura variant": inside[:1]}, {("CID1", self.COVERS): inside})
+        r.held_variants = lambda cid, iid, annual: {"ross variant"} if iid == "i3" else set()
+        self.assertEqual(set(self.names(self.run_job(r))), {"9"})
+
+    def test_new_covers_are_downloaded_and_the_library_asked_only_about_issues_with_some(self):
+        r = self.make({"Terra Obscura variant": [R("a", "Terra Obscura 003 (2003) (Ross Variant).cbz")]})
+        calls, asked = [], []
+        r.autopick = lambda job, rids: calls.append(rids) or [dict(rid=x, ok=True, error=None) for x in rids]
+        r.held_variants = lambda cid, iid, annual: asked.append(iid) or set()
+        self.run_job(r, auto=True, smart=True)
+        self.assertEqual(calls, [["dc:1:a"]])
+        self.assertEqual(set(asked), {"i3"})
+        self.assertEqual(self.air.deleted, [2])  # the search that found nothing is let go
+
+    def test_stopping_keeps_what_was_found(self):
+        r = self.make({"Terra Obscura variant": [R("a", "Terra Obscura 003 (2003) (Ross Variant).cbz")]})
+        search = self.air.hub_search
+
+        def stop_at_the_second(i, pattern, ext):
+            if pattern.endswith("cover"):
+                r.stop(self.jid)
+            return search(i, pattern, ext)
+        self.air.hub_search = stop_at_the_second
+        self.jid = r.submit("C1", "Terra Obscura", [issue(n) for n in (3, 4)], variants=True, whole=True)
+        r.run_pending()
+        j = r.get(self.jid)
+        self.assertEqual((j["state"], j["stopped"]), ("cancelled", True))
+        self.assertEqual(set(self.names(j)), {"3"})
+        self.assertEqual(sorted(self.air.deleted), [1, 2])
+
+
 class TestTradeSearch(unittest.TestCase):
     def make(self, **kw):
         self.clock = Clock()
