@@ -1,4 +1,5 @@
 import os
+import shutil
 import sqlite3
 import tempfile
 import threading
@@ -592,6 +593,37 @@ class TestFiling(unittest.TestCase):
         self.assertTrue(self.dm.retry("a3"))
         self.dm.tick()
         self.assertEqual(len(self.filer.calls), 1)
+
+    def held(self):
+        self.filer.hold = "ComicInfo.xml says #3"
+        self.dm.queue("j1", ["1:R1"])
+        self.finish()
+        self.dm.tick()
+        self.dm.tick()
+        self.assertTrue(self.dm.items()[0]["held"])
+
+    def test_held_row_goes_with_its_folder(self):
+        self.held()
+        shutil.rmtree(self.sub())  # filed by hand
+        self.dm.tick()
+        self.assertEqual(self.dm.items(), [])
+
+    def test_held_row_goes_when_only_its_mark_is_left(self):
+        self.held()
+        os.remove(os.path.join(self.sub(), "Series A 002 (2020).cbz"))
+        self.dm.tick()
+        self.dm.tick()
+        self.assertEqual(self.dm.items(), [])
+        self.assertFalse(os.path.exists(self.sub()))
+
+    def test_held_row_stays_while_the_staging_drive_is_away(self):
+        self.held()
+        os.rename(self.staging, self.staging + "-away")
+        self.dm.tick()
+        self.assertTrue(self.dm.items()[0]["held"])
+        os.rename(self.staging + "-away", self.staging)
+        self.dm.tick()
+        self.assertTrue(self.dm.items()[0]["held"])
 
     def test_filer_crash_holds_the_row(self):
         def boom(*a, **k):

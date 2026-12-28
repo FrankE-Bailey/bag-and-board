@@ -228,6 +228,26 @@ class TestConfirm(unittest.TestCase):
         self.assertIn("Detective Comics", filing.confirm(name, {"Series": "Detective Comics", "Number": "402"}, BATMAN))
         self.assertIsNone(filing.confirm(name, {"Series": "Batman", "Number": "402.0"}, BATMAN))
 
+    def test_comicinfo_naming_only_the_parent_series(self):
+        hidden = {"series": "Young Hellboy: The Hidden Land", "number": "4", "year": 2021, "volume": None}
+        name = "Young Hellboy - The Hidden Land 004 (2021) (digital).cbr"
+        for series in ("Young Hellboy", "Young Hellboy (2021)"):
+            self.assertIsNone(filing.confirm(name, {"Series": series, "Number": "4"}, hidden), series)
+        self.assertEqual(filing.confirm(name, {"Series": "Young Hellboy", "Number": "3"}, hidden), "ComicInfo.xml says #3")
+        for info in ({"Series": "Young Hellboy"},  # no number to back it up
+                     {"Series": "Hellboy", "Number": "4"},
+                     {"Series": "The Hidden Land", "Number": "4"},
+                     {"Series": "Young Hellboy: Assault on Castle Death", "Number": "4"}):
+            self.assertIn("says the series is", filing.confirm(name, info, hidden) or "", info)
+
+    def test_comicinfo_parent_series_needs_the_whole_name_on_the_file(self):
+        hidden = {"series": "Young Hellboy: The Hidden Land", "number": "4", "year": 2021, "volume": None,
+                  "aliases": ["Young Hellboy"]}
+        other = dict(hidden, aliases=["Hidden Land"])
+        info = {"Series": "Young Hellboy", "Number": "4"}
+        self.assertIsNone(filing.confirm("Young Hellboy 004 (2021).cbr", info, hidden))  # a name given to it: as before
+        self.assertIn("says the series is", filing.confirm("Hidden Land 004 (2021).cbr", info, other) or "")
+
     def test_comicinfo_series_with_its_years(self):
         name = "Batman 402 (1986).cbz"
         for series in ("Batman (1986-)", "Batman (1986)", "Batman (1940-2011)", "Batman (1986 - )"):

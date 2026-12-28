@@ -339,6 +339,25 @@ class DownloadManager:
             item["held"] = True
         self._fail(item, why)
 
+    def _held_gone(self, item):
+        """A held download whose comic has left the staging folder (filed by hand, say): its row goes."""
+        if not item.get("held"):
+            return
+        sub = self._sub(item["issue_id"])
+        if self._staged(sub):
+            item["waited"] = True
+            return
+        if not item.get("waited") or not os.path.isdir(self.staging):  # never had one, or the drive is away
+            return
+        try:
+            os.remove(os.path.join(sub, filing.HOLD_MARK))  # or the next pass would show it held again
+        except FileNotFoundError:
+            pass
+        except OSError:
+            return
+        if self._drop([item]):
+            self._said(item, "no longer waiting in staging: cleared from the queue")
+
     def _held_row(self, iid, sub, mark):
         """A held folder with no row (after a restart, or a filing undone long after): show it held."""
         try:
@@ -500,6 +519,7 @@ class DownloadManager:
                 continue  # follows its pack until that is split
             if item["filed"]:
                 self._held_again(item)
+                self._held_gone(item)
                 continue
             sub = self._sub(item["issue_id"])
             # a row follows its own source: another source may remember an earlier, failed try for the same folder

@@ -236,6 +236,14 @@ def check(path: str, measure=library.page_height, unrar=library.UNRAR, run=subpr
 _SERIES_YEARS = re.compile(r"\s*\(\s*\d{4}\s*(?:-\s*(?:\d{4})?\s*)?\)\s*$")
 
 
+def _parent_named(name, series, issue) -> bool:
+    """True when `series` is the start of the issue's own series name, up to a colon ("Young Hellboy" for "Young
+    Hellboy: The Hidden Land"), and the file's name has that whole name: mini-series are often tagged that way."""
+    whole = issue["series"]
+    starts = {matcher.normalise_series(whole[:m.start()]) for m in re.finditer(":", whole)}
+    return matcher.normalise_series(series) in starts and matcher.judge(name, dict(issue, aliases=None), 0, 0)[0] is not None
+
+
 def confirm(name: str, info, issue: dict):
     """None when the file is the issue, else why not. The matcher's hard rules (series, number, year, volume)
     judge the name; ComicInfo.xml, when there is one, must agree on the number and the series."""
@@ -255,7 +263,8 @@ def confirm(name: str, info, issue: dict):
             return "ComicInfo.xml says #%s" % info["Number"]
         series = _SERIES_YEARS.sub("", info.get("Series") or "")  # "Batman (1986-)": the series' years, not its name
         if series and matcher.normalise_series(series) not in {matcher.normalise_series(n) for n in matcher.series_names(issue)}:
-            return "ComicInfo.xml says the series is %s, not %s" % (info["Series"], issue["series"])
+            if not (number and not bundle and _parent_named(name, series, issue)):  # its number agrees, checked above
+                return "ComicInfo.xml says the series is %s, not %s" % (info["Series"], issue["series"])
     return None
 
 
