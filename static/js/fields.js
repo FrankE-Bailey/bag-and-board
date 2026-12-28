@@ -48,6 +48,18 @@ export function badges(i) {
   return out;
 }
 
-export function visible(issues, showMissing) {
-  return showMissing ? issues : issues.filter(isHad);
+// the choices of a series page's Show menu
+export const SHOWS = {all: "Everything", have: "Owned only", missing: "Missing only", wanted: "Wanted only"};
+
+export function visible(issues, show) {
+  if (show === "have") return issues.filter(isHad);
+  if (show === "missing") return issues.filter((i) => !isHad(i) && i.status !== "Not out yet");
+  if (show === "wanted") return issues.filter(searchable);
+  return issues;
+}
+
+// the choice to start with: the saved one, or what the Show missing tick box before it was left at
+export function showing(saved, oldTick) {
+  if (Object.hasOwn(SHOWS, saved)) return saved;
+  return oldTick === "0" ? "have" : "all";
 }

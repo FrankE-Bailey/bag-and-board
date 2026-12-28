@@ -3,7 +3,7 @@ import {el, api, store, notice, relabel} from "../core.js";
 import {icon, stateIcon, BADGE_ICONS} from "../icons.js";
 import {href} from "../route.js";
 import {countLine, indexNote} from "../shelf.js";
-import {FIELD_NAMES, fieldValue, rawValue, badges, visible, isHad, searchable} from "../fields.js";
+import {FIELD_NAMES, fieldValue, rawValue, badges, SHOWS, showing, visible, isHad, searchable} from "../fields.js";
 import {placeholder, initials} from "./library.js";
 import {issueKey, pickRange} from "../editing.js";
 import {FORMATS, badge, tradesSummary} from "../trades.js";
@@ -27,7 +27,7 @@ async function openFile(path) {
 
 export function render(root, params) {
   const id = params.id;
-  const V = {view: store.get("mad.gview", "grid"), missing: store.get("mad.gmissing", "1") === "1",
+  const V = {view: store.get("mad.gview", "grid"), show: showing(store.get("mad.gshow", null), store.get("mad.gmissing", null)),
              size: Number(store.get("mad.gsize", "180")) || 180, sort: "number", dir: 1,
              series: null, issues: [], display: DEFAULT_DISPLAY, gone: false,
              detail: null, picked: new Set(), last: null};
@@ -67,8 +67,9 @@ export function render(root, params) {
     cover.addEventListener("error", () => cover.replaceWith(placeholder(initials(s.name), "head-cover")));
     const viewBtn = (v, text) => el("button", {type: "button", icon: v === "grid" ? "dashboard" : "lists", class: V.view === v ? "on" : "", text,
       onclick: () => { V.view = v; store.set("mad.gview", v); drawHead(); draw(); }});
-    const miss = el("input", {type: "checkbox", onchange: (e) => { V.missing = e.target.checked; store.set("mad.gmissing", V.missing ? "1" : "0"); draw(); }});
-    miss.checked = V.missing;
+    const show = el("select", {"aria-label": "Which issues to show", onchange: (e) => setShow(e.target.value)},
+      ...Object.entries(SHOWS).map(([v, t]) => el("option", {value: v, text: t + " (" + visible(V.issues, v).length + ")"})));
+    show.value = V.show;
     const slider = el("input", {type: "range", min: 120, max: 320, step: 10, value: V.size, "aria-label": "Cover size",
       oninput: (e) => { V.size = +e.target.value; store.set("mad.gsize", String(V.size)); body.style.setProperty("--cover", V.size + "px"); }});
     const d = V.detail || {};
@@ -117,7 +118,7 @@ export function render(root, params) {
                    onclick: removeSeries}))),
       el("div", {class: "right head-tools"},
         el("div", {class: "toggle", role: "group", "aria-label": "Grid or list"}, viewBtn("grid", "Covers"), viewBtn("list", "List")),
-        el("label", {class: "small"}, miss, " Show missing"),
+        el("label", {class: "small"}, "Show ", show),
         V.view === "grid" ? el("label", {class: "small"}, "Size ", slider) : null)));
   }
 
@@ -497,12 +498,22 @@ export function render(root, params) {
         el("td", {}, badgeRow(i)), el("td", {}, actions(i)))))));
   }
 
-  function shownIssues() { return visible(V.issues, V.missing); }
+  function shownIssues() { return visible(V.issues, V.show); }
+  function setShow(show) {
+    V.show = show;
+    store.set("mad.gshow", show);
+    draw();
+  }
   function draw() {
     const shown = shownIssues();
+    const keys = new Set(shown.map(issueKey));
+    V.picked = new Set([...V.picked].filter((k) => keys.has(k)));  // Skip and Want never touch an issue that's out of sight
+    drawPicks();
     body.style.setProperty("--cover", V.size + "px");
     if (!shown.length) {
-      return body.replaceChildren(el("div", {class: "empty", text: V.issues.length ? "You have none of these yet. Tick Show missing to see the rest." : "No issues in the catalogue for this series."}));
+      if (!V.issues.length) return body.replaceChildren(el("div", {class: "empty", text: "No issues in the catalogue for this series."}));
+      const none = {have: "You have none of these yet. ", missing: "Nothing is missing from this series. ", wanted: "Nothing is wanted in this series. "}[V.show];
+      return body.replaceChildren(el("div", {class: "empty"}, none, el("button", {type: "button", text: "Show everything", onclick: () => { setShow("all"); drawHead(); }})));
     }
     body.replaceChildren(V.view === "list" ? table(shown) : el("div", {class: "igrid"}, ...shown.map(card)));
   }

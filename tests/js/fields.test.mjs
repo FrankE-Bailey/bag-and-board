@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {FIELDS, fieldValue, rawValue, badges, visible, isHad, searchable} from "../../static/js/fields.js";
+import {FIELDS, fieldValue, rawValue, badges, SHOWS, showing, visible, isHad, searchable} from "../../static/js/fields.js";
 import {day} from "../../static/js/format.js";
 
 const best = {path: "q:\\B\\Batman 402.cbz", kind: "scan", height: 1450, grp: "Empire", tags: ["digital", "Zone-Empire"], size: 31457280};
@@ -52,10 +52,23 @@ test("badges for every status", () => {
   assert.equal(badges(dead)[0].cls, "dead");
 });
 
+test("what a series page shows is remembered, the old Show missing tick too", () => {
+  assert.equal(showing("wanted", "0"), "wanted");
+  assert.equal(showing(null, null), "all");
+  assert.equal(showing(null, "1"), "all");
+  assert.equal(showing(null, "0"), "have");
+  assert.equal(showing("nonsense", null), "all");
+});
+
 test("visible, had and searchable", () => {
   const all = [had, want, {...had, issue_id: "3", status: "Have digital"}, {...want, issue_id: "4", status: "Not out yet"}];
-  assert.deepEqual(visible(all, true).map((i) => i.issue_id), ["1", "2", "3", "4"]);
-  assert.deepEqual(visible(all, false).map((i) => i.issue_id), ["1", "3"]);
+  all.push({...want, issue_id: "5", status: "Skipped"}, {...want, issue_id: "6", status: "Dead end"});
+  const ids = (show) => visible(all, show).map((i) => i.issue_id);
+  assert.deepEqual(ids("all"), ["1", "2", "3", "4", "5", "6"]);
+  assert.deepEqual(ids("have"), ["1", "3"]);
+  assert.deepEqual(ids("missing"), ["2", "5", "6"]);  // one that isn't out yet isn't missing
+  assert.deepEqual(ids("wanted"), ["2", "6"]);
+  assert.deepEqual(Object.keys(SHOWS), ["all", "have", "missing", "wanted"]);
   assert.equal(isHad({status: "Have"}), true);
   assert.equal(isHad({status: "Missing file"}), false);
   for (const s of ["Wanted", "Missing file", "Dead end"]) assert.equal(searchable({status: s}), true, s);
