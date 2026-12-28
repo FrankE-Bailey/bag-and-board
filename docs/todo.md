@@ -78,3 +78,6 @@ Nothing in this section: pick the next item from below.
   `static/icons.svg`; `icon: "name"` on any `el()` draws one, and the inks are at the end of `app.css`, for light and dark.
   The menu has its icons above the words. `tests/js/icons.test.mjs` fails when a page names an icon that isn't drawn.
   The three styles that were compared: `docs/design/icons/index.html`.
+- 2026-12-28, double pages in the reader: with "Two pages" on, a page wider than it is tall is shown by itself and the
+  pages before it pair up to meet it (`/api/read/wide` says which they are). In any view a page wider than the window
+  opens at its left edge, and a swipe moves across it before it turns the page.

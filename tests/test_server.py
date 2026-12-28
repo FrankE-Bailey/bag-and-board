@@ -1424,6 +1424,8 @@ class TestReaderRoutes(unittest.TestCase):
                          (200, "Series A #1", 3, None, "k2"))
         self.assertEqual(self.raw("/api/read/page?key=k1&n=1"), (200, "image/jpeg", jpeg(2, 2)))
         self.assertEqual(self.call("/api/read/page?key=k1&n=3")[0], 404)
+        self.assertEqual(self.call("/api/read/wide?key=k1")[1], {"wide": []})
+        self.assertEqual(self.call("/api/read/wide?key=nope")[0], 404)
         self.assertEqual(self.call("/api/read/book?key=nope")[0], 404)
         st, b = self.call("/api/read/position", {"key": "k1", "page": 2})
         self.assertEqual((st, b["finished"]), (200, True))

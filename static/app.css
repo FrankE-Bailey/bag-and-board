@@ -344,7 +344,7 @@ body.reading { overflow: hidden; }
 .rd-count { color: #bbb; white-space: nowrap; }
 .rd-tools { margin-left: auto; display: flex; gap: .4em; }
 .rd-tools button, .rd-tools .button { background: #222; color: #eee; border-color: #444; }
-.rd-stage { flex: 1; overflow: auto; display: flex; justify-content: center; align-items: flex-start; user-select: none; }
+.rd-stage { flex: 1; overflow: auto; display: flex; justify-content: safe center; align-items: flex-start; user-select: none; }
 .rd-stage img { display: block; }
 .rd-stage.fit-screen { align-items: center; overflow: hidden; }
 .rd-stage.fit-screen img { max-height: 100vh; max-width: 100vw; object-fit: contain; }

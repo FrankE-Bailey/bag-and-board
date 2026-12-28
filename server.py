@@ -1035,6 +1035,8 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
             if method == "GET" and path in ("/api/read/page", "/opds/page"):
                 data, ctype = books.page(q.get("key"), page_no(q.get("n")), q.get("issue"))
                 return BytesOut(data, ctype, "private, max-age=604800")
+            if method == "GET" and path == "/api/read/wide":  # which are double pages, for the two-page view
+                return {"wide": books.wide(q.get("key"), q.get("issue"))}
             if method == "POST" and path == "/api/read/position":
                 return books.position(b.get("key"), b.get("page"), b.get("issue"))
             if method == "POST" and path == "/api/read/mark":

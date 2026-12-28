@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {visible, step, progressText, nextFit, swipe, FITS, readLabel, continueIssue} from "../../static/js/reader-model.js";
+import {visible, step, pansFirst, progressText, nextFit, swipe, FITS, readLabel, continueIssue} from "../../static/js/reader-model.js";
 
 test("one page at a time", () => {
   assert.deepEqual(visible(0, 10, false), [0]);
@@ -21,6 +21,36 @@ test("spreads keep the cover alone, then pairs", () => {
   assert.equal(step(3, 10, true, -1), 1);
   assert.equal(step(1, 10, true, -1), 0);
   assert.equal(step(10, 10, true, -1), 9);
+});
+
+test("a double page stands alone, and the pages before it pair up to meet it", () => {
+  const shown = (pages, wide) => {
+    const out = [];
+    for (let n = 0; n < pages; n = step(n, pages, true, 1, wide)) out.push(visible(n, pages, true, wide));
+    return out;
+  };
+  assert.deepEqual(shown(8, [3]), [[0], [1, 2], [3], [4, 5], [6, 7]]);
+  assert.deepEqual(shown(8, [4]), [[0], [1], [2, 3], [4], [5, 6], [7]]);  // the odd one out isn't beside the spread
+  assert.deepEqual(shown(7, [3, 4]), [[0], [1, 2], [3], [4], [5, 6]]);
+  assert.deepEqual(shown(5, [0, 4]), [[0], [1], [2, 3], [4]]);  // a wraparound cover
+  assert.deepEqual(shown(4, [1]), [[0], [1], [2, 3]]);
+  for (const wide of [[], [3], [4], [3, 4], [1, 6]]) {  // back is the same way as forward, from either page of a pair
+    const there = shown(9, wide), back = [];
+    for (let n = 9; n > 0;) { n = step(n, 9, true, -1, wide); back.unshift(visible(n, 9, true, wide)); }
+    assert.deepEqual(back, there);
+    for (const v of there) for (const n of v) assert.deepEqual(visible(n, 9, true, wide), v);
+  }
+  assert.equal(progressText(3, 8, true, [3]), "4 / 8");
+  assert.deepEqual(visible(3, 8, false, [3]), [3]);
+});
+
+test("a swipe moves about a page that's wider than the screen before it turns it", () => {
+  assert.equal(pansFirst(1, 0, 800, 400), true);     // more of it to the right
+  assert.equal(pansFirst(1, 400, 800, 400), false);  // at its right edge: turn
+  assert.equal(pansFirst(1, 399.4, 800, 400), false);
+  assert.equal(pansFirst(-1, 0, 800, 400), false);
+  assert.equal(pansFirst(-1, 200, 800, 400), true);
+  assert.equal(pansFirst(1, 0, 400, 400), false);    // it fits
 });
 
 test("progress words", () => {

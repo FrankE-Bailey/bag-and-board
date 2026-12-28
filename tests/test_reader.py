@@ -63,6 +63,13 @@ class TestZip(ReaderCase):
         self.assertEqual((data, ctype), (png(5, 5), "image/png"))
         self.assertEqual(self.r.page(p, 0), (jpeg(1, 1), "image/jpeg"))
 
+    def test_which_pages_are_wide(self):
+        big = b"\xff\xd8\xff\xe1\xff\xff" + b"\x00" * 0xFFFD + jpeg(300, 200)[2:]  # its size is past the first 64 KB
+        p = self.zip("a.cbz", [("p1.jpg", jpeg(100, 200)), ("p2.jpg", jpeg(300, 200)), ("p3.jpg", jpeg(200, 200)), ("p4.png", png(9, 5)),
+                               ("p5.jpg", b"not a picture"), ("p6.jpg", big)])
+        self.assertEqual(self.r.wide(p), [1, 3, 5])
+        self.assertEqual(self.r.wide(p), [1, 3, 5])
+
     def test_page_out_of_range(self):
         p = self.zip("a.cbz", [("p1.jpg", jpeg(1, 1))])
         for n in (-1, 1, 99):
@@ -87,6 +94,16 @@ class TestRar(ReaderCase):
         self.assertEqual(self.r.pages(p), ["p1.jpg", "p2.jpg"])
         self.assertEqual(self.r.page(p, 1), (jpeg(2, 2), "image/jpeg"))
         self.assertEqual(self.extracted, [])  # no unpacking for pages kept as they are
+
+    def test_wide_pages_of_a_rar(self):
+        stored = self.write("a.cbr", rar4([("p1.jpg", jpeg(1, 2), True), ("p2.jpg", jpeg(4, 2), True)]))
+        self.assertEqual((self.r.wide(stored), self.extracted), ([1], []))
+        files = [("x/p1.jpg", jpeg(4, 2)), ("x/p2.jpg", jpeg(1, 2)), ("x/p3.jpg", jpeg(4, 2))]
+        packed = self.write("b.cbr", rar5([(n, d, False) for n, d in files]))
+        self.contents = {packed: files}
+        self.r.page(packed, 0)
+        self.assertEqual(self.r.wide(packed), [0, 2])
+        self.assertEqual(self.extracted, [packed])
 
     def test_packed_pages_unpack_the_book_once(self):
         files = [("x/p2.jpg", jpeg(2, 2)), ("x/p1.jpg", jpeg(1, 1)), ("x/p10.jpg", jpeg(3, 3))]

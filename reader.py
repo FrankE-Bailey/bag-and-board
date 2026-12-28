@@ -4,13 +4,16 @@ Archives are only ever read (the repack rule: a downloaded file is never changed
 the archive; a RAR page stored as-is is read from its place in the file; a packed RAR is unpacked once, whole, into
 a cache folder of the app's own (a solid archive can't give one page without unpacking everything before it), and
 only the newest few books are kept there."""
+import io
 import os
 import re
 import shutil
+import struct
 import subprocess
 import threading
 import time
 import zipfile
+import zlib
 import hashlib
 
 import library
@@ -145,6 +148,37 @@ class Reader:
             except OSError:
                 pass
         raise ReadError(415, "unrar didn't give page %d" % (n + 1))
+
+    def _sizes(self, path):
+        """Each page's (width, height), None where it can't be read; from the pages' first bytes where those tell."""
+        b = self._book(path)
+
+        def of(f):
+            head = f.read(library.HEAD)
+            return library._size(head) or library._size(head + f.read())  # a long colour profile can come first
+        if b["kind"] == "zip":
+            with zipfile.ZipFile(path) as z:
+                for name in b["pages"]:
+                    with z.open(name) as f:
+                        yield of(f)
+            return
+        for n, name in enumerate(b["pages"]):
+            e = b["entries"].get(name)
+            if e is not None and e[4]:
+                yield of(io.BytesIO(self.page(path, n)[0]))
+            else:
+                with open(os.path.join(self._unpacked(path, name), *name.split("/")), "rb") as f:
+                    yield of(f)
+
+    def wide(self, path) -> list:
+        """The pages (from 0) wider than they are tall: double pages, shown by themselves."""
+        b = self._book(path)
+        if "wide" not in b:
+            try:
+                b["wide"] = [n for n, s in enumerate(self._sizes(path)) if s and s[0] > s[1]]
+            except (OSError, RuntimeError, ValueError, EOFError, KeyError, struct.error, zipfile.BadZipFile, zlib.error) as e:
+                raise ReadError(415, "Couldn't read the pages' sizes: %s" % e) from None
+        return list(b["wide"])
 
     def _unpacked(self, path, name) -> str:
         """The folder the book is unpacked in; unpacked again, once, when it's there but the page isn't."""
@@ -337,6 +371,11 @@ class Books:
         if not isinstance(n, int) or not 0 <= n < end - start:
             raise ReadError(404, "There's no page %s" % n)
         return self.reader.page(b["path"], start + n)
+
+    def wide(self, key, issue=None) -> list:
+        """The double pages of the file, or with issue, of that issue's pages in a bundle."""
+        b, _, start, end, _ = self._part(key, issue)
+        return [n - start for n in self.reader.wide(b["path"]) if start <= n < end]
 
     def path(self, key) -> str:
         return self._book(key)["path"]

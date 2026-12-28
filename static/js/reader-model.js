@@ -1,28 +1,31 @@
 // Pure: the reader's page stepping. Page numbers count from 0; `pages` past the last is the end panel. In a
-// spread the cover stands alone, then pages go in pairs (1–2, 3–4, ...).
+// spread the cover stands alone, then pages go in pairs (1–2, 3–4, ...). A double page (wide: their numbers) stands
+// alone too, and the pages before it pair up to meet it, as in print: an odd one out comes first, not beside it.
 export const FITS = ["screen", "width", "height"];
 
-export function visible(n, pages, spread) {
-  if (!spread || n === 0) return [n];
-  const start = n % 2 ? n : n - 1;
-  return start + 1 < pages ? [start, start + 1] : [start];
-}
-
-export function step(n, pages, spread, dir) {
-  if (dir > 0) {
-    if (n >= pages) return pages;
-    if (!spread || n === 0) return n + 1;
-    return Math.min(pages, visible(n, pages, spread)[0] + 2);
+export function visible(n, pages, spread, wide = []) {
+  if (!spread || n === 0 || wide.includes(n)) return [n];
+  let from = n, to = n;  // the run of ordinary pages n is in
+  while (from > 1 && !wide.includes(from - 1)) from--;
+  while (to < pages && !wide.includes(to)) to++;
+  if (to < pages && (to - from) % 2) {  // it ends at a double page
+    if (n === from) return [n];
+    from++;
   }
-  if (n >= pages) return pages - 1;
-  if (!spread) return Math.max(0, n - 1);
-  const start = visible(n, pages, spread)[0];
-  return start <= 1 ? 0 : start - 2;
+  const start = n - (n - from) % 2;
+  return start + 1 < to ? [start, start + 1] : [start];
 }
 
-export function progressText(n, pages, spread) {
+export function step(n, pages, spread, dir, wide = []) {
+  if (dir > 0) return n >= pages ? pages : visible(n, pages, spread, wide).pop() + 1;
+  if (n >= pages) return visible(pages - 1, pages, spread, wide)[0];
+  const before = visible(n, pages, spread, wide)[0] - 1;
+  return before < 0 ? 0 : visible(before, pages, spread, wide)[0];
+}
+
+export function progressText(n, pages, spread, wide = []) {
   if (n >= pages) return "The end";
-  const v = visible(n, pages, spread);
+  const v = visible(n, pages, spread, wide);
   return (v.length > 1 ? (v[0] + 1) + "–" + (v[1] + 1) : String(v[0] + 1)) + " / " + pages;
 }
 
@@ -35,6 +38,11 @@ export function nextFit(fit) {
 export function swipe(dx, dy) {
   if (Math.abs(dx) < 50 || Math.abs(dy) > Math.abs(dx)) return 0;
   return dx < 0 ? 1 : -1;
+}
+
+// whether a swipe that way (1: towards the right edge) moves about a page wider than the screen, instead of turning it
+export function pansFirst(dir, left, width, seen) {
+  return dir > 0 ? left + seen < width - 1 : left > 1;
 }
 
 export const readKey = (i) => i.issue_id + ":" + (i.annual ? 1 : 0);

@@ -3,7 +3,7 @@
 // reading to the last page marks the issue read, and the end offers what comes next.
 import {el, api, store, relabel} from "../core.js";
 import {href} from "../route.js";
-import {visible, step, progressText, nextFit, swipe} from "../reader-model.js";
+import {visible, step, progressText, nextFit, swipe, pansFirst} from "../reader-model.js";
 
 const FIT_KEY = "mad.reader.fit", SPREAD_KEY = "mad.reader.spread";
 const FIT_NAMES = {screen: "Fit screen", width: "Fit width", height: "Fit height"};
@@ -11,6 +11,7 @@ const FIT_NAMES = {screen: "Fit screen", width: "Fit width", height: "Fit height
 export function render(root, params) {
   const key = params.key || "";
   let issue = params.issue || "";  // in a bundle: which of its issues, read as its own pages
+  let wide = null;  // the double pages' numbers, once asked for
   let book = null, n = 0, gone = false, saveTimer = null, hideTimer = null;
   let fit = store.get(FIT_KEY, "screen"), spread = store.get(SPREAD_KEY, "0") === "1";
   const pageUrl = (i) => "/api/read/page?key=" + encodeURIComponent(key) + "&n=" + i + (issue ? "&issue=" + encodeURIComponent(issue) : "");
@@ -18,7 +19,7 @@ export function render(root, params) {
   const title = el("a", {class: "rd-title", text: "…"});
   const count = el("span", {class: "rd-count"});
   const fitBtn = el("button", {type: "button", icon: "fit", onclick: () => { fit = nextFit(fit); store.set(FIT_KEY, fit); draw(); }});
-  const spreadBtn = el("button", {type: "button", onclick: () => { spread = !spread; store.set(SPREAD_KEY, spread ? "1" : "0"); draw(); }});
+  const spreadBtn = el("button", {type: "button", onclick: () => { spread = !spread; store.set(SPREAD_KEY, spread ? "1" : "0"); draw(); findWide(); }});
   const close = el("a", {icon: "close", class: "button", text: "Close", href: "#/"});
   const bar = el("div", {class: "rd-bar"}, title, count, el("span", {class: "rd-tools"}, fitBtn, spreadBtn, close));
   const stage = el("div", {class: "rd-stage"});
@@ -26,6 +27,19 @@ export function render(root, params) {
   document.body.classList.add("reading");
   document.body.append(box);
   root.replaceChildren(el("div", {class: "empty", text: "Reading…"}));
+
+  const turn = (dir) => go(step(n, book.pages, spread, dir, wide || []));
+  // which are double pages, for the two-page view alone; until the answer comes, pages pair up as if there were none
+  function findWide() {
+    if (wide || !spread || !book) return;
+    wide = [];
+    api("/api/read/wide?key=" + encodeURIComponent(key) + (issue ? "&issue=" + encodeURIComponent(issue) : "")).then((r) => {
+      if (gone || !r.wide.length) return;
+      const was = n < book.pages ? visible(n, book.pages, spread, []).join() : "";
+      wide = r.wide;
+      if (n < book.pages && visible(n, book.pages, spread, wide).join() !== was) draw();
+    }).catch(() => { wide = null; });
+  }
 
   function showBar() {
     bar.classList.remove("hide");
@@ -39,7 +53,7 @@ export function render(root, params) {
     draw();
     if (n < book.pages) {
       clearTimeout(saveTimer);
-      const at = visible(n, book.pages, spread);
+      const at = visible(n, book.pages, spread, wide || []);
       const page = at[at.length - 1];  // a spread counts as read to its second page
       saveTimer = setTimeout(() => api("/api/read/position", {key, issue, page}).catch(() => {}), 700);
     }
@@ -60,16 +74,16 @@ export function render(root, params) {
     if (!book) return;
     relabel(fitBtn, FIT_NAMES[fit] || FIT_NAMES.screen);
     relabel(spreadBtn, spread ? "Two pages" : "One page", spread ? "pages" : "page");
-    count.textContent = progressText(n, book.pages, spread);
+    count.textContent = progressText(n, book.pages, spread, wide || []);
     if (n >= book.pages) {
       // the last page was saved when it was shown: the issue is read
       api("/api/read/position", {key, issue, page: book.pages - 1}).catch(() => {});
       return stage.replaceChildren(endPanel());
     }
-    const shown = visible(n, book.pages, spread);
+    const shown = visible(n, book.pages, spread, wide || []);
     stage.className = "rd-stage fit-" + fit + (shown.length > 1 ? " two" : "");
     stage.replaceChildren(...shown.map((i) => el("img", {src: pageUrl(i), alt: "Page " + (i + 1), decoding: "async"})));
-    stage.scrollTop = 0;
+    stage.scrollTop = stage.scrollLeft = 0;
     for (const i of [shown[shown.length - 1] + 1, shown[shown.length - 1] + 2]) {  // the next two, ready
       if (i < book.pages) { const im = new Image(); im.src = pageUrl(i); }
     }
@@ -78,8 +92,8 @@ export function render(root, params) {
   function onKey(e) {
     if (e.altKey || e.ctrlKey || e.metaKey) return;
     const k = e.key;
-    if (k === "ArrowRight" || k === " " || k === "PageDown") go(step(n, book.pages, spread, 1));
-    else if (k === "ArrowLeft" || k === "PageUp" || k === "Backspace") go(step(n, book.pages, spread, -1));
+    if (k === "ArrowRight" || k === " " || k === "PageDown") turn(1);
+    else if (k === "ArrowLeft" || k === "PageUp" || k === "Backspace") turn(-1);
     else if (k === "Home") go(0);
     else if (k === "End") go(book.pages - 1);
     else if (k === "Escape") location.hash = close.getAttribute("href");
@@ -91,17 +105,18 @@ export function render(root, params) {
   stage.addEventListener("click", (e) => {
     if (!book || n >= book.pages) return;
     const x = e.clientX / window.innerWidth;
-    if (x > 0.65) go(step(n, book.pages, spread, 1));
-    else if (x < 0.35) go(step(n, book.pages, spread, -1));
+    if (x > 0.65) turn(1);
+    else if (x < 0.35) turn(-1);
     else showBar();
   });
   let touch = null;
-  stage.addEventListener("touchstart", (e) => { touch = e.touches.length === 1 ? [e.touches[0].clientX, e.touches[0].clientY] : null; }, {passive: true});
+  stage.addEventListener("touchstart", (e) => { touch = e.touches.length === 1 ? [e.touches[0].clientX, e.touches[0].clientY, stage.scrollLeft] : null; }, {passive: true});
   stage.addEventListener("touchend", (e) => {
     if (!touch || !book) return;
     const t = e.changedTouches[0], dir = swipe(t.clientX - touch[0], t.clientY - touch[1]);
+    const pans = dir && pansFirst(dir, touch[2], stage.scrollWidth, stage.clientWidth);
     touch = null;
-    if (dir) go(step(n, book.pages, spread, dir));
+    if (dir && !pans) turn(dir);
   });
   box.addEventListener("mousemove", showBar);
   document.addEventListener("keydown", onKey);
@@ -119,6 +134,7 @@ export function render(root, params) {
     box.focus();
     showBar();
     draw();
+    findWide();
   }).catch((e) => { if (!gone) stage.replaceChildren(el("div", {class: "rd-end"}, el("p", {text: e.message}), close)); });
 
   return () => {
