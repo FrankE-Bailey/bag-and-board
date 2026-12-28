@@ -367,13 +367,16 @@ class TestSharing(Net):
         for hidden in ("bob", "me"):
             with self.subTest(hidden=hidden):
                 self.server.hidden = {hidden}
-                self.client("bob", "x", shares=[self.lib])
+                self.server.counts.clear()  # what the last round's bob shared
+                bob = self.client("bob", "x", shares=[self.lib])
                 self.until(lambda: self.server.counts.get("bob") == (1, 1))
                 c = self.client()
                 c.download(self.folder, BOOK, len(DATA), [("bob", self.PATH)])
                 self.assertEqual(self.ended(c).state, "finished", self.feed)
                 self.assertTrue(self.whole())
                 os.remove(os.path.join(self.folder, BOOK))
+                bob.close()  # or the next round's logins, under the same names, cut these off mid-way
+                c.close()
 
     def test_what_isnt_shared_is_refused(self):
         self.client("bob", "x", shares=[self.lib])
