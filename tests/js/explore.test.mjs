@@ -121,9 +121,9 @@ test("status lines", () => {
   assert.deepEqual(statusLines({budgets: {buckets: {issue: b(12), volume: b(95), search: b(0)}, resume: null},
                                 volume_pass: {running: true, done: 412, total: 1300, due: 888, failed: 3, no_volume_id: [{}, {}], estimate_hours: 8.9}}),
     ["ComicVine this hour: issues 12/180 · series 95/180",
-     "Series credits: 412 of 1300 series · about 9 h to go · 3 failed, retried tomorrow · 2 series have no ComicVine id"]);
+     "Series descriptions and credits: 412 of 1300 series · about 9 h to go · 3 failed, retried tomorrow · 2 series have no ComicVine id"]);
   assert.deepEqual(statusLines({budgets: {buckets: {issue: b(0)}, resume: "14:05"}, volume_pass: {running: false, done: 1300, total: 1300, due: 0, failed: 0, no_volume_id: []}}),
-    ["ComicVine this hour: nothing used yet", "ComicVine asked us to slow down; resuming at 14:05", "Series credits: all 1300 series · paused"]);
+    ["ComicVine this hour: nothing used yet", "ComicVine asked us to slow down; resuming at 14:05", "Series descriptions and credits: all 1300 series · paused"]);
   assert.deepEqual(statusLines({budgets: null, volume_pass: null}), []);
   assert.deepEqual(statusLines(null), []);
 });

@@ -1,5 +1,5 @@
 // The Settings page's six groups. Each builder edits ctx.D (the draft) and calls ctx.changed(); the page's one Save bar
-// sends what changed. Buttons that do something rather than change a setting (Test, Back up now, series credits) act at once.
+// sends what changed. Buttons that do something rather than change a setting (Test, Back up now, series descriptions and credits) act at once.
 import {coverNamesLine} from "../cover-names.js";
 import {el, api, relabel} from "../core.js";
 import {icon} from "../icons.js";
@@ -360,15 +360,16 @@ function detailsCard(ctx) {
       : `${d.fetched} of ${d.total} issues in your library have their details; the rest take ${estimateText(d.estimate_hours)} in the background.`;
   }).catch(e => { state.textContent = e.message; });
   const budget = el("div", {});
-  const passBtn = el("button", {type: "button", icon: "play", text: "Start series credits", hidden: true});
+  const passBtn = el("button", {type: "button", icon: "play", text: "Start descriptions and credits", hidden: true,
+    title: "Fetches each series' description, and who wrote, drew and appears in it, from ComicVine in the background"});
   const firstsBtn = el("button", {icon: "search", type: "button", text: "Look up first appearances", hidden: true,
     title: "Asks ComicVine where each character, team and story arc in the library first appeared, 100 per request"});
   const firstsLine = el("span", {class: "small muted"});
   let running = false;
   const show = (s) => {
     budget.replaceChildren(...statusLines(s).map((t) => el("div", {class: "small", text: t})));
-    if (s && s.volume_pass) { running = !!s.volume_pass.running; relabel(passBtn, running ? "Pause series credits" : "Start series credits", running ? "pause" : "play"); passBtn.disabled = false; passBtn.hidden = false; }
-    else { passBtn.hidden = true; budget.append(el("div", {class: "small muted", text: "Series credits aren't available in this setup."})); }
+    if (s && s.volume_pass) { running = !!s.volume_pass.running; relabel(passBtn, running ? "Pause descriptions and credits" : "Start descriptions and credits", running ? "pause" : "play"); passBtn.disabled = false; passBtn.hidden = false; }
+    else { passBtn.hidden = true; budget.append(el("div", {class: "small muted", text: "Series descriptions and credits aren't available in this setup."})); }
     firstsBtn.hidden = !(s && s.firsts && s.firsts.todo > 0);
   };
   const refreshStatus = () => {  // a newer call (or a redraw) retires this one: only the latest chain updates and re-arms
@@ -379,7 +380,7 @@ function detailsCard(ctx) {
   };
   passBtn.onclick = async () => {
     passBtn.disabled = true;
-    try { await api("/api/explore/volume-pass", {run: !running}); ctx.say("series credits " + (running ? "paused" : "started")); }
+    try { await api("/api/explore/volume-pass", {run: !running}); ctx.say("series descriptions and credits " + (running ? "paused" : "started")); }
     catch (e) { ctx.say(e.message); }
     refreshStatus();
   };

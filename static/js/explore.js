@@ -134,7 +134,7 @@ export function statusLines(s) {
     if (v.failed > 0) parts.push(`${v.failed} failed, retried tomorrow`);
     const n = (v.no_volume_id || []).length;
     if (n) parts.push(n === 1 ? "1 series has no ComicVine id" : `${n} series have no ComicVine id`);
-    out.push("Series credits: " + parts.join(" · "));
+    out.push("Series descriptions and credits: " + parts.join(" · "));
   }
   const f = s.firsts;
   if (f) out.push(f.todo > 0 ? `First appearances: ${f.todo} characters, teams and arcs to look up` : "First appearances: all looked up");
