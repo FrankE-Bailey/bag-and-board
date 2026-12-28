@@ -95,9 +95,23 @@ def _unrar(run, args):
                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
 
-def _listing(run, unrar, path):
+def _pages_sound(run, unrar, path):
+    """After unrar's test gave a checksum error: whether every page passed all the same. Old scans can have a bad extra
+    block beside their pages; the comic itself is whole. An archive that was cut short never is."""
+    text = lambda r: "".join(s.decode("utf-8", "replace") if isinstance(s, bytes) else s or "" for s in (r.stdout, r.stderr))
+    said = text(_unrar(run, [unrar, "t", "-p-", path]))
+    if "Unexpected end" in said:
+        return False
+    passed = [line for line in said.splitlines() if line.startswith("Testing ")
+              and library.IMAGE.search(re.sub(r"[\s\x08\d%]*OK\s*$", "", line))]  # a line without its OK doesn't end in .jpg
+    pages = [n for n in _listing(run, unrar, path, faulty=True) if library.IMAGE.search(n)]
+    return bool(pages) and len(passed) == len(pages)
+
+
+def _listing(run, unrar, path, faulty=False):
+    """The names in an archive; `faulty`: one with a checksum error outside its pages still lists them."""
     r = _unrar(run, [unrar, "lb", path])
-    if r.returncode != 0:
+    if r.returncode != 0 and not (faulty and r.returncode == 3):
         raise FilingError("%s can't be opened (unrar said %d)" % (os.path.basename(path), r.returncode))
     out = r.stdout.decode("utf-8", "replace") if isinstance(r.stdout, bytes) else (r.stdout or "")
     return [line.strip() for line in out.splitlines() if line.strip()]
@@ -218,11 +232,12 @@ def check(path: str, measure=library.page_height, unrar=library.UNRAR, run=subpr
         if not unrar:
             raise FilingError("unrar isn't installed, so %s can't be checked" % name)
         r = _unrar(run, [unrar, "t", "-p-", "-inul", path])
-        if r.returncode != 0:
+        faulty = r.returncode == 3 and _pages_sound(run, unrar, path)
+        if r.returncode != 0 and not faulty:
             # 6 can't open, 7 bad command, 8 no memory, 255 stopped: unrar's trouble, not the file's
             raise FilingError("%s is damaged (unrar's test said %d)" % (name, r.returncode),
                               "problem" if r.returncode in (6, 7, 8, 255) else "damaged")
-        names = _listing(run, unrar, path)
+        names = _listing(run, unrar, path, faulty)
         if not any(library.IMAGE.search(n) for n in names):
             raise FilingError("%s holds no pages" % name)
         ci = [n for n in names if os.path.basename(n.replace("\\", "/")).lower() == "comicinfo.xml"]

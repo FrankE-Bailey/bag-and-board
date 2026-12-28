@@ -93,6 +93,21 @@ class TestCheck(unittest.TestCase):
         with self.assertRaises(FilingError):
             check(p, measure=lambda path: 3056, unrar="unrar", run=Run({"t": (3, b"")}))
 
+    def test_a_fault_outside_the_pages_is_not_damage(self):
+        # old scans whose archive has a bad extra block: unrar says 3, though every page's checksum is right
+        p = os.path.join(self.d, "X 001.cbr")
+        with open(p, "wb") as f:
+            f.write(b"Rar!\x1a\x07\x00 fake")
+        names = b"X\\p01.jpg\nX\\p02.jpg\nX\n"
+        good = b"Testing archive X 001.cbr\n\nTesting     X      OK\nTesting     X\\p01.jpg   \x08\x08\x08\x08  0%\x08\x08\x08\x08 50%  OK \n"
+        both = good + b"Testing     X\\p02.jpg   99%\x08\x08\x08\x08100%  OK \nTotal errors: 1\n"
+        got = check(p, measure=lambda path: 1500, unrar="unrar", run=Run({"t": (3, both), "lb": (3, names)}))
+        self.assertEqual(got.kind, "scan")
+        for out in (good + b"X\\p02.jpg - checksum error\nTotal errors: 1\n", both + b"Unexpected end of archive\n"):
+            with self.assertRaises(FilingError) as e:
+                check(p, measure=lambda path: 1500, unrar="unrar", run=Run({"t": (3, out), "lb": (3, names)}))
+            self.assertEqual(e.exception.kind, "damaged")
+
     def test_a_zip_named_cbr_is_checked_as_what_it_is(self):
         p = cbz(os.path.join(self.d, "X 001.cbr"))
         self.assertEqual(check(p, run=Run({"t": (10, b"")})).kind, "digital")  # unrar isn't asked

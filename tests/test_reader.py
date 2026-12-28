@@ -195,6 +195,28 @@ class TestRar(ReaderCase):
         self.assertEqual(os.stat(p).st_mtime_ns, before)
 
 
+class TestUnrarExtract(unittest.TestCase):
+    """unrar leaves out the pages that fail their checksum, so what it wrote is good, whatever its error code."""
+
+    def run_unrar(self, code, writes):
+        with tempfile.TemporaryDirectory() as d:
+            def run(args, **kw):
+                for n in writes:
+                    with open(os.path.join(d, n), "wb") as f:
+                        f.write(b"x")
+                return mock.Mock(returncode=code)
+            with mock.patch.object(reader.library, "UNRAR", "unrar"), mock.patch.object(reader.subprocess, "run", run):
+                reader._unrar_extract("a.cbr", d)
+
+    def test_pages_that_came_out_are_kept(self):
+        self.run_unrar(3, ["p01.jpg"])
+
+    def test_nothing_came_out(self):
+        for code, writes in ((3, []), (3, ["info.txt"]), (9, ["p01.jpg"])):  # 9: the disk is full, so more is missing
+            with self.assertRaises(reader.ReadError):
+                self.run_unrar(code, writes)
+
+
 class TestReadState(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

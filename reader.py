@@ -56,7 +56,10 @@ def _unrar_extract(path, dest):
                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except (OSError, subprocess.SubprocessError) as e:
         raise ReadError(415, "unrar couldn't unpack it: %s" % e) from None
-    if r.returncode not in (0, 1):  # 1 is a warning
+    # 1 is a warning. 3 is a checksum error: unrar leaves the bad pages out, so what came out is good (sometimes all of
+    # it: old scans can have a bad extra block beside their pages); a page that's missing says so when it's opened
+    if r.returncode not in (0, 1) and not (r.returncode == 3 and any(
+            library.IMAGE.search(n) for _, _, names in os.walk(dest) for n in names)):
         raise ReadError(415, "unrar couldn't unpack it (code %d)" % r.returncode)
 
 
