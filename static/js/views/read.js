@@ -3,7 +3,7 @@
 // reading to the last page marks the issue read, and the end offers what comes next.
 import {el, api, store, relabel} from "../core.js";
 import {href} from "../route.js";
-import {visible, step, progressText, nextFit, swipe, pansFirst} from "../reader-model.js";
+import {visible, step, progressText, nextFit, swipe, pansFirst, pairs} from "../reader-model.js";
 
 const FIT_KEY = "mad.reader.fit", SPREAD_KEY = "mad.reader.spread";
 const FIT_NAMES = {screen: "Fit screen", width: "Fit width", height: "Fit height"};
@@ -13,13 +13,15 @@ export function render(root, params) {
   let issue = params.issue || "";  // in a bundle: which of its issues, read as its own pages
   let wide = null;  // the double pages' numbers, once asked for
   let book = null, n = 0, gone = false, saveTimer = null, hideTimer = null;
-  let fit = store.get(FIT_KEY, "screen"), spread = store.get(SPREAD_KEY, "0") === "1";
+  let fit = store.get(FIT_KEY, "screen"), two = store.get(SPREAD_KEY, "0") === "1";  // two: what the button says
+  const paired = () => pairs(two, window.innerWidth, window.innerHeight);
+  let spread = paired();  // whether pages go in pairs right now
   const pageUrl = (i) => "/api/read/page?key=" + encodeURIComponent(key) + "&n=" + i + (issue ? "&issue=" + encodeURIComponent(issue) : "");
 
   const title = el("a", {class: "rd-title", text: "…"});
   const count = el("span", {class: "rd-count"});
   const fitBtn = el("button", {type: "button", icon: "fit", onclick: () => { fit = nextFit(fit); store.set(FIT_KEY, fit); draw(); }});
-  const spreadBtn = el("button", {type: "button", onclick: () => { spread = !spread; store.set(SPREAD_KEY, spread ? "1" : "0"); draw(); findWide(); }});
+  const spreadBtn = el("button", {type: "button", onclick: () => { two = !two; store.set(SPREAD_KEY, two ? "1" : "0"); spread = paired(); draw(); findWide(); }});
   const close = el("a", {icon: "close", class: "button", text: "Close", href: "#/"});
   const bar = el("div", {class: "rd-bar"}, title, count, el("span", {class: "rd-tools"}, fitBtn, spreadBtn, close));
   const stage = el("div", {class: "rd-stage"});
@@ -73,7 +75,7 @@ export function render(root, params) {
   function draw() {
     if (!book) return;
     relabel(fitBtn, FIT_NAMES[fit] || FIT_NAMES.screen);
-    relabel(spreadBtn, spread ? "Two pages" : "One page", spread ? "pages" : "page");
+    relabel(spreadBtn, two ? "Two pages" : "One page", two ? "pages" : "page");
     count.textContent = progressText(n, book.pages, spread, wide || []);
     if (n >= book.pages) {
       // the last page was saved when it was shown: the issue is read
@@ -89,6 +91,18 @@ export function render(root, params) {
     }
   }
 
+  // the screen was turned, or the window resized
+  function onResize() {
+    showTools();
+    if (spread === paired()) return;
+    spread = !spread;
+    if (!book || n >= book.pages) return;
+    draw();
+    findWide();
+  }
+  // upright there's only one page at a time, so there's nothing to pick
+  const showTools = () => { spreadBtn.style.display = window.innerWidth > window.innerHeight ? "" : "none"; };
+
   function onKey(e) {
     if (e.altKey || e.ctrlKey || e.metaKey) return;
     const k = e.key;
@@ -98,7 +112,7 @@ export function render(root, params) {
     else if (k === "End") go(book.pages - 1);
     else if (k === "Escape") location.hash = close.getAttribute("href");
     else if (k === "f") fitBtn.click();
-    else if (k === "d") spreadBtn.click();
+    else if (k === "d") { if (window.innerWidth > window.innerHeight) spreadBtn.click(); }
     else return;
     e.preventDefault();
   }
@@ -120,6 +134,8 @@ export function render(root, params) {
   });
   box.addEventListener("mousemove", showBar);
   document.addEventListener("keydown", onKey);
+  window.addEventListener("resize", onResize);
+  showTools();
 
   api("/api/read/book?key=" + encodeURIComponent(key) + (issue ? "&issue=" + encodeURIComponent(issue) : "")).then((b) => {
     if (gone) return;
@@ -141,6 +157,7 @@ export function render(root, params) {
     gone = true;
     clearTimeout(hideTimer);
     document.removeEventListener("keydown", onKey);
+    window.removeEventListener("resize", onResize);
     document.body.classList.remove("reading");
     box.remove();
   };

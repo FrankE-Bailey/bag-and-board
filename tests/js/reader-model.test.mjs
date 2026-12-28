@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {visible, step, pansFirst, progressText, nextFit, swipe, FITS, readLabel, continueIssue} from "../../static/js/reader-model.js";
+import {visible, step, pansFirst, progressText, nextFit, swipe, FITS, readLabel, continueIssue, pairs} from "../../static/js/reader-model.js";
 
 test("one page at a time", () => {
   assert.deepEqual(visible(0, 10, false), [0]);
@@ -88,4 +88,11 @@ test("Continue reading: the issue you're in the middle of, else the first one no
                                       "2:0": {page: 2, pages: 20, finished: false, updated: 7}}).issue_id, "3");
   const all = Object.fromEntries(["1", "2", "3"].map((id) => [id + ":0", {page: 19, pages: 20, finished: true}]));
   assert.equal(continueIssue(issues, all), null);
+});
+
+test("two pages side by side only while the screen is wider than tall", () => {
+  assert.equal(pairs(true, 1180, 820), true);
+  assert.equal(pairs(true, 820, 1180), false);  // a tablet turned upright
+  assert.equal(pairs(true, 900, 900), false);
+  assert.equal(pairs(false, 1180, 820), false);  // one page was picked
 });

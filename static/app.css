@@ -349,8 +349,8 @@ body.reading { overflow: hidden; }
 .rd-stage.fit-screen { align-items: center; overflow: hidden; }
 .rd-stage.fit-screen img { max-height: 100vh; max-width: 100vw; object-fit: contain; }
 .rd-stage.fit-screen.two img { max-width: 50vw; }
-.rd-stage.fit-width img { width: 100vw; height: auto; }
-.rd-stage.fit-width.two img { width: 50vw; }
+.rd-stage.fit-width img { width: 100%; height: auto; }  /* of the stage: 100vw would count the scrollbar too */
+.rd-stage.fit-width.two img { width: 50%; }
 .rd-stage.fit-height img { height: 100vh; width: auto; }
 .rd-end { margin: auto; text-align: center; padding: 2em; max-width: 40em; }
 .rd-end .acts { justify-content: center; flex-wrap: wrap; }

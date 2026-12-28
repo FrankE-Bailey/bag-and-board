@@ -23,6 +23,10 @@ export function step(n, pages, spread, dir, wide = []) {
   return before < 0 ? 0 : visible(before, pages, spread, wide)[0];
 }
 
+// whether two pages go side by side: when that's picked, and the screen is wider than tall. On a tablet turned
+// upright a pair would be tiny, or run off the side, so there it's one page at a time.
+export const pairs = (two, width, height) => two && width > height;
+
 export function progressText(n, pages, spread, wide = []) {
   if (n >= pages) return "The end";
   const v = visible(n, pages, spread, wide);
