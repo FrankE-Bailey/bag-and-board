@@ -63,6 +63,7 @@ class Reader:
         self.lock = threading.Lock()
         self._books = {}  # (path, size, mtime) -> {"kind", "pages", "where"}
         self._unpacking = {}  # folder -> lock, so one book is unpacked once even when pages are asked for together
+        self._used = 0  # when a book was last opened, in ns
         self._again = set()  # folders unpacked a second time because a page was missing: once is enough
 
     def _stamp(self, path):
@@ -164,7 +165,9 @@ class Reader:
                 self.extract(path, folder)
                 with open(done, "w"):
                     pass
-            os.utime(done)  # newest first when trimming
+            with self.lock:  # newest first when trimming; a clock's step apart at least, so two opened together never tie
+                self._used = max(time.time_ns(), self._used + 1000)
+                os.utime(done, ns=(self._used, self._used))
         self._trim(keep=folder)
         return folder
 

@@ -3,6 +3,7 @@ import tempfile
 import threading
 import unittest
 import zipfile
+from unittest import mock
 
 import catalogue
 import reader
@@ -107,6 +108,15 @@ class TestRar(ReaderCase):
         self.assertEqual(len(os.listdir(self.cache)), 2)  # max_books
         self.r.page(books[0], 0)  # unpacked again
         self.assertEqual(self.extracted, books + [books[0]])
+
+    def test_books_opened_at_the_same_moment_keep_their_order(self):
+        with mock.patch("reader.time.time_ns", return_value=1_700_000_000_000_000_000):  # a clock that moves in steps
+            for _ in range(5):
+                a, b, c = (self.packed("%s%d.cbr" % (n, _)) for n in "abc")
+                self.extracted.clear()
+                for p in (a, b, c, b, c):
+                    self.r.page(p, 0)
+                self.assertEqual(self.extracted, [a, b, c])
 
     def packed(self, name, pages=1):
         files = [("p%d.jpg" % (n + 1), jpeg(n + 1, 1)) for n in range(pages)]
