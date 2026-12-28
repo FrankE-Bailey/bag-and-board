@@ -18,6 +18,11 @@ Nothing in this section: pick the next item from below.
     allows about 20 requests a minute. Not known without an account: how many of our issues it covers, and its terms for
     keeping pictures. Try a sample of issues first.
 
+11. **Extra covers with blank pictures.** Seen 2026-12-28 on Detective Comics (2016) #937 and Fantastic Four (1961) #348.
+    The app answers 415, "unrar couldn't unpack it (code 3)", and unrar's own test of both files fails the same way, so
+    the files are damaged, not the page. To do: say so on the card in place of an empty box, offer to search for a
+    better copy, and look at how many more of the library's files are damaged (nothing checks them once they're filed).
+
 ## Dropped, with reasons
 
 - **Tagging inside files, and CBR to CBZ conversion:** never alter a downloaded archive (the hubs ban repacks).
