@@ -66,7 +66,8 @@ Nothing in this section: pick the next item from below.
   Extra covers offers the issue's names to pick from. Tried on the real catalogue: 1,356 of 1,497 series, 17,864 names.
 - 2026-12-28, Soulseek: the app speaks it itself (from MuzikBot's client), off until turned on, with an account of its
   own. The same file from several users is one result, and the next user is asked when one doesn't come through; a cut-off
-  file carries on where it was. Users who ask to be paid are hidden. Folders picked in Settings can be browsed and
+  file carries on where it was. Users who ask to be paid or "verified" are
+  banned at once: nothing is taken from them or sent to them (Settings lists them, to lift a ban). Folders picked in Settings can be browsed and
   downloaded from; they don't show up in other people's searches (that needs Soulseek's relay network, not built).
   Automatic search leaves it out until allowed.
 - 2026-12-28, extra covers by hand: "Extra covers…" on every issue opens its pages to pick covers from, whatever its name

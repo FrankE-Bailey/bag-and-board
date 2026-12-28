@@ -297,6 +297,9 @@ class TestRetrier(GateCase):
         r = self.retrier(nxt, FakeGateQ(ok=False, error="Search expired — search this series again."))
         r.failed(dict(self.ITEM, issue_id="i2"), "x is damaged")
         self.assertEqual(self.again, [("A", "i2", False)])
+        r = self.retrier(nxt, FakeGateQ(ok=False, error="Everyone sharing it is banned for asking to be paid or verified: search again"))
+        r.failed(dict(self.ITEM, issue_id="i3"), "Soulseek: bob: refused")
+        self.assertEqual(self.again, [("A", "i3", False)])
 
     def test_three_retries_a_day_then_it_waits(self):
         r = self.retrier(None)

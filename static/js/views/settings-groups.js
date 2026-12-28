@@ -111,7 +111,7 @@ function indexerRows(ctx, source = "usenet") {
     }})));
 }
 
-// how the Soulseek connection is doing, and who is blocked for asking to be paid
+// how the Soulseek connection is doing, and who is banned for asking to be paid
 function soulseekNow(ctx) {
   const box = el("div", {class: "small"}), n = ctx.SRC.slsk;
   if (!n) return box;
@@ -123,8 +123,8 @@ function soulseekNow(ctx) {
       + (n.sending || n.waiting ? " Sending " + n.sending + ", " + n.waiting + " waiting." : "") : "Sharing nothing.");
   }
   for (const m of n.missing) say("Can't find " + m, true);
-  for (const b of n.blocked) box.append(el("div", {}, el("span", {text: "Blocked: " + b.user + " "}), el("span", {class: "muted", text: "(" + b.why + ") "}),
-    el("button", {type: "button", class: "linkish small", text: "unblock", "aria-label": "Unblock " + b.user, onclick: async (e) => {
+  for (const b of n.blocked) box.append(el("div", {}, el("span", {text: "Banned: " + b.user + " "}), el("span", {class: "muted", text: "(" + b.why + ") "}),
+    el("button", {type: "button", class: "linkish small", text: "lift ban", "aria-label": "Lift the ban on " + b.user, onclick: async (e) => {
       try { ctx.SRC.slsk = (await api("/api/sources/soulseek/unblock", {user: b.user})).soulseek_now; ctx.draw(); }
       catch (err) { e.target.textContent = err.message; }
     }})));

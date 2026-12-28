@@ -56,6 +56,12 @@ class TestWire(unittest.TestCase):
                   "Batman 001 (2016) (digital) (Zone-Empire).cbr"):
             self.assertFalse(w.wants_paying(s), s)
 
+    def test_what_a_refusal_demands(self):
+        for s in ("Verification required", "Please verify you're human", "Donate to unlock", "Payment required", "paid users only"):
+            self.assertTrue(w.demands(s), s)
+        for s in ("Banned", "Too many files", "File not shared.", "Queued", "Blocked country", "Share something first", "No access", ""):
+            self.assertFalse(w.demands(s), s)
+
     def test_query(self):
         self.assertEqual(query("Batman - Superman #3"), "Batman Superman 3")
         self.assertEqual(query("Spider-Man: Blue (2002) -x"), "Spider-Man Blue 2002 x")
@@ -263,6 +269,16 @@ class TestDownload(Net):
         with self.assertRaises(SourceError):
             self.get(c, "bob")
 
+    def test_asked_to_verify(self):
+        saved = []
+        c = self.client(save_blocked=saved.append)
+        self.user("bob", how="deny", say="Verification required")
+        ann = self.user("ann")
+        self.get(c, "bob", "ann")  # the next user is asked
+        self.assertEqual(self.ended(c).state, "finished")
+        self.assertEqual((len(ann.asked), [list(b) for b in saved]), (1, [["bob"]]))
+        self.assertIn("Verification required", c.blocked["bob"])
+
     def test_carries_on_after_a_restart(self):
         c = self.client()
         u = self.user("bob", how="silent")
@@ -365,6 +381,15 @@ class TestSharing(Net):
         c = self.client()
         c.download(self.folder, "notes.cbz", 7, [("bob", "My Comics\\Terra Obscura\\notes.txt")])
         self.assertIn("File not shared", self.ended(c).error)
+
+    def test_a_banned_user_gets_nothing(self):
+        bob = self.client("bob", "x", shares=[self.lib])
+        self.until(lambda: self.server.counts.get("bob") == (1, 1))
+        bob.blocked["me"] = "their profile: pay first"
+        c = self.client()
+        c.download(self.folder, BOOK, len(DATA), [("bob", self.PATH)])
+        self.assertIn("refused: Banned", self.ended(c).error)
+        self.assertEqual(c.blocked, {})  # being refused isn't being asked for money
 
 
 class TestSource(unittest.TestCase):

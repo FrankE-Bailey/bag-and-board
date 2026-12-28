@@ -248,7 +248,7 @@ class Client:
             raise SourceError("auth", "Soulseek has no username or password: add them in Settings")
         peers = [(u, p) for u, p in peers if u not in self.blocked]
         if not peers:
-            raise SourceError("other", "Nobody left to download it from")
+            raise SourceError("other", "Everyone sharing it is banned for asking to be paid or verified: search again")
         self.forget(folder)
         job = Job(folder, name, size, peers, self.clock())
         self._mark(job)
@@ -343,21 +343,26 @@ class Client:
         if self.server_w is not None:
             self.server_w.write(data)
 
-    def _block(self, user, said, what):
-        """Block a user whose words ask for money. True when they do."""
-        if not w.wants_paying(said):
+    def _block(self, user, said, what, asked=False):
+        """Ban a user whose words ask for money: nothing is taken from them or sent to them, and their results aren't
+        shown. asked: they're answering for a file, so asking for "verification" counts too. True when they do."""
+        if not (w.demands(said) if asked else w.wants_paying(said)):
             return False
         with self.lock:
             new = user not in self.blocked
             self.blocked[user] = "%s: %s" % (what, w.shown(said)[:200])
         if new:
             self.save_blocked(self._saveable())
-            self._say("%s asks to be paid for downloads, so nothing is taken from them" % w.shown(user))
+            self._say("%s is banned: they want to be paid or verified before sending files" % w.shown(user))
         for job in list(self.jobs.values()):
             a = job.asks.get(user)
             if a is not None and job.taking != user:
-                self._no(job, user, "it asked to be paid")
+                self._no(job, user, "banned for asking to be paid or verified")
+        self.upq = [(u, p) for u, p in self.upq if u != user]
         return True
+
+    def _waiting_on(self, user):
+        return any(user in job.asks for job in list(self.jobs.values()))
 
     # ---------- staying logged in ----------
     def _needed(self):
@@ -525,7 +530,7 @@ class Client:
         elif code == w.MESSAGE_USER:
             mid, _, user, said = r.u32(), r.u32(), r.text(), r.text()
             self._send(w.msg(w.MESSAGE_ACKED, w.u32(mid)))
-            if user not in self.blocked and not self._block(user, said, "a message"):
+            if user not in self.blocked and not self._block(user, said, "a message", asked=self._waiting_on(user)):
                 self._say("message from %s: %s" % (w.shown(user), w.shown(said)[:300]))
 
     # ---------- reaching other users ----------
@@ -678,7 +683,7 @@ class Client:
         elif code == w.UPLOAD_DENIED:
             path, why = r.text(), r.text() if r.left() else ""
             job = self._job(user, path)
-            if job is not None and not self._block(user, why, "refusing a file"):
+            if job is not None and not self._block(user, why, "refusing a file", asked=True):
                 if any(x in why.lower() for x in ("too many", "queued", "shutdown", "shutting")):
                     return  # asked again later
                 self._no(job, user, "refused: %s" % (w.shown(why)[:100] or "no reason given"))
@@ -940,7 +945,9 @@ class Client:
 
     def _asked_for(self, user, path, wr):
         no = None
-        if self.shares.lookup(path) is None:
+        if user in self.blocked:
+            no = "Banned"
+        elif self.shares.lookup(path) is None:
             no = "File not shared."
         elif (user, path) in self.upq or any(u["user"] == user and u["path"] == path for u in self.uploads.values()):
             return

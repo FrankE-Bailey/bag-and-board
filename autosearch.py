@@ -400,7 +400,7 @@ class Retrier:
             if res.get("ok"):
                 self.feed.add("auto", "%s: %s — trying the next result, %s" % (who, why, hit.name))
                 return
-            if "expired" not in (res.get("error") or "").lower():
+            if not re.search("expired|is banned", res.get("error") or "", re.I):
                 self.feed.add("auto", "%s: %s — the next result couldn't be queued: %s" % (who, why, res.get("error")))
                 return
         self.feed.add("auto", "%s: %s — searching for it again" % (who, why))

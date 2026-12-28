@@ -3,6 +3,7 @@
 Everything read here was written by a stranger's program, so every length is checked and nothing unpacks without a
 limit. Text is kept byte for byte (surrogateescape): a file is asked for by exactly the path its owner sent, whatever
 encoding their program uses. shown() makes it fit to print."""
+import re
 import hashlib
 import ipaddress
 import struct
@@ -165,3 +166,13 @@ def wants_paying(s: str) -> bool:
     if low & _CRYPTO and (low & _PAY or any(c in s for c in "$€£₿")):
         return True
     return any(_wallet(w) for w in words)
+
+
+# what a user's program says instead of sending a file, until it's paid or "verified". Plain refusals ("Banned", "Too many
+# files", "Share something first") aren't demands.
+_DEMAND = re.compile(r"\b(?:verif(?:y|ied|ication)|captcha|pa(?:y|id|yment|ywall)|donat\w*|purchase|buy|subscri\w*|premium|unlock)\b", re.I)
+
+
+def demands(s: str) -> bool:
+    """Whether a refusal, or a message from someone asked for a file, wants payment or verification first."""
+    return wants_paying(s) or bool(_DEMAND.search(s))
