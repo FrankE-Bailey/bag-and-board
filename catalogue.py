@@ -17,6 +17,7 @@ import comicvine
 import credits
 import cvdb
 import franchises
+import matcher
 import store
 
 log = logging.getLogger(__name__)
@@ -547,11 +548,11 @@ class Catalogue:
                 tier = (0 if d and d >= new_from else 1) if last is None else 2
                 ranked.append(((tier, d is None, last or 0, i["comic_id"]), i, last))
             ranked.sort(key=lambda x: x[0])
-            out, shapes = [], {}
+            out, shapes, names = [], {}, _all_names(c)
             for _, i, last in ranked[:limit]:
                 cid = i["comic_id"]
                 if cid not in shapes:
-                    shapes[cid] = (_volume(c, cid), _shape(c, cid))
+                    shapes[cid] = (_volume(c, cid), _shape(c, cid, names))
                 vol, shape = shapes[cid]
                 i["volume"] = None if i["annual"] else vol
                 i["last_searched"] = last
@@ -1515,12 +1516,46 @@ def manga_publisher(publisher) -> bool:
     return any(p == m or p.startswith(m + " ") for m in MANGA_PUBLISHERS)
 
 
-def _shape(c, comic_id) -> dict:
+def _names(name, alt) -> frozenset:
+    return frozenset(k for n in [name or "", *json.loads(alt or "[]")] for k in
+                     (matcher.normalise_series(n), matcher.normalise_series(n, False)) if k)
+
+
+def _all_names(c) -> dict:
+    """{comic_id: the names it can be read by} of the series of single issues."""
+    return {cid: _names(name, alt) for cid, name, alt in
+            c.execute("select comic_id, name, alt_names from series where format = 'issues'")}
+
+
+def _years(c, comic_ids) -> dict:
+    """{(annual, number): the cover and store years of that issue in any of these series}."""
+    out = {}
+    for cid in comic_ids:
+        for num, annual, idate, rdate in c.execute("select number, annual, issue_date, release_date from issues "
+                                                   "where comic_id = ? and deleted = 0", (cid,)):
+            years = {int(d[:4]) for d in (idate, rdate) if _valid(d)}
+            if years:
+                out.setdefault((bool(annual), matcher.normalise_issue(str(num))), set()).update(years)
+    return out
+
+
+def _rivals(c, comic_id, names=None):
+    """(this series' years, those of the other series in the catalogue called the same), both by issue as _years has
+    them; None when no other is. Only the year tells their files apart."""
+    names = _all_names(c) if names is None else names
+    mine = names.get(comic_id)
+    others = [cid for cid, n in names.items() if cid != comic_id and n & mine] if mine else []
+    return (_years(c, [comic_id]), _years(c, others)) if others else None
+
+
+def _shape(c, comic_id, names=None) -> dict:
+    """names: _all_names(c), when many series are read in one go."""
     r = c.execute("select format, name, publisher, alt_names from series where comic_id = ?", (comic_id,)).fetchone()
     dates = [rd if _valid(rd) else idate for rd, idate in c.execute(
         "select release_date, issue_date from issues where comic_id = ? and annual = 0", (comic_id,))]
     fmt = r[0] if r else "issues"
-    return dict(format=fmt, count=len(dates), name=r[1] if r else None, aliases=json.loads(r[3]) if r else [],
+    both = _rivals(c, comic_id, names) if fmt == "issues" else None  # books are told apart by more than the year
+    return dict(({"rivals": both} if both else {}), format=fmt, count=len(dates), name=r[1] if r else None, aliases=json.loads(r[3]) if r else [],
                 volumes=fmt == "issues" and manga_publisher(r[2] if r else None) and by_volume(dates))
 
 
@@ -1533,6 +1568,11 @@ def _with_shape(i: dict, shape: dict) -> dict:
     i["volumes"] = not annual and shape.get("volumes", False)
     if shape.get("aliases"):
         i["aliases"] = [n + " Annual" if annual else n for n in shape["aliases"]]
+    if shape.get("rivals"):
+        key = (bool(annual), matcher.normalise_issue(str(i["number"])))
+        mine, theirs = (sorted(years.get(key, ())) for years in shape["rivals"])
+        if mine and theirs:
+            i["years"], i["rivals"] = mine, theirs
     if not annual and shape["format"] != "issues" and shape["name"]:
         i["series"] = shape["name"]
     return i

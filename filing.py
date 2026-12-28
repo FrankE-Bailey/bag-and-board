@@ -243,6 +243,8 @@ def confirm(name: str, info, issue: dict):
     bundle = None
     if matcher.judge(name, issue, 0, 0)[0] is None:
         bundle = matcher.bundle_covers(name, issue)[1]  # one book of several issues, this one among them
+        if bundle is None and matcher.rival(name, issue):
+            return "going by its year, it's from another series called %s" % issue["series"]
         if bundle is None:
             return "the name doesn't match %s" % what
     # a trade's ComicInfo.xml often names the parent series and the volume number: its name decides

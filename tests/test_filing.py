@@ -212,6 +212,10 @@ BATMAN = {"series": "Batman", "number": "402", "year": 1986, "volume": None}
 
 
 class TestConfirm(unittest.TestCase):
+    def test_confirm_says_when_it_is_from_a_series_of_the_same_name(self):
+        why = filing.confirm("Batman 402 (1985).cbz", None, dict(BATMAN, years=[1986], rivals=[1985]))
+        self.assertEqual(why, "going by its year, it's from another series called Batman")
+
     def test_confirm(self):
         self.assertIsNone(filing.confirm("Batman 402 (1986) (digital).cbz", None, BATMAN))
         for name in ("Batman 403 (1986).cbz", "Batman 402 (2016).cbz", "Superman 402 (1986).cbz"):

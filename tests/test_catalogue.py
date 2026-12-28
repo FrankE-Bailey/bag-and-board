@@ -1,3 +1,4 @@
+import contextlib
 import os
 import sqlite3
 import tempfile
@@ -110,6 +111,35 @@ class TestHaveFromDisk(CatalogueCase):
         got = {s["comic_id"]: (s["missing"], s["wanted"]) for s in self.cat.list_series("all", True, TODAY)}
         self.assertEqual(got, {"A": (3, 1), "B": (1, 1)})
         self.assertEqual([s["comic_id"] for s in self.cat.list_series("wanted", True, TODAY)], ["A", "B"])
+
+
+class TestSameNamedSeries(CatalogueCase):
+    def setUp(self):
+        super().setUp()
+        with contextlib.closing(sqlite3.connect(os.path.join(self.tmp.name, "app.db"))) as c, c:
+            c.executemany("insert into series (comic_id, name, year, status, format, alt_names) values (?, ?, ?, 'Active', ?, ?)",
+                          [("H13", "Harley Quinn", "2013", "issues", "[]"), ("H16", "The Harley Quinn", "2016", "issues", "[]"),
+                           ("HT", "Harley Quinn", "2017", "trade", "[]"), ("HX", "Joker", "2017", "issues", "[]")])
+            c.executemany("insert into issues (issue_id, comic_id, series_name, number, status, issue_date, release_date, annual, source) "
+                          "values (?, ?, ?, ?, 'Wanted', ?, ?, 0, 'cv')",
+                          [("o7", "H13", "Harley Quinn", "7", "2014-08-31", "2014-06-18"),
+                           ("n7", "H16", "The Harley Quinn", "7", "2017-01-31", "2016-11-02"),
+                           ("n40", "H16", "The Harley Quinn", "40", "2018-05-31", None),
+                           ("t7", "HT", "Harley Quinn", "7", "2020-01-01", None), ("x7", "HX", "Joker", "7", "2017-01-01", None)])
+
+    def issues(self, cid):
+        return {i["issue_id"]: (i.get("years"), i.get("rivals")) for i in self.cat.missing_issues(cid, "all", True, TODAY)}
+
+    def test_an_issue_carries_the_years_of_the_other_series(self):
+        self.assertEqual(self.issues("H16"), {"n7": ([2016, 2017], [2014]), "n40": (None, None)})
+        self.assertEqual(self.issues("H13"), {"o7": ([2014], [2016, 2017])})
+        self.assertEqual(self.issues("HX"), {"x7": (None, None)})
+        self.assertEqual(self.issues("HT"), {"t7": (None, None)})  # books are told apart by more than the year
+
+    def test_filing_and_automatic_search_carry_them_too(self):
+        self.assertEqual(self.cat.filing_info("H16", "n7", 0)["rivals"], [2014])
+        got = {i["issue_id"]: i.get("rivals") for i in self.cat.auto_candidates(TODAY, True, 2e9, 1000)}
+        self.assertEqual((got["n7"], got["n40"]), ([2014], None))
 
 
 class TestDeadEnds(CatalogueCase):

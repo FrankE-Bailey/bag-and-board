@@ -184,6 +184,35 @@ class TestOtherNames(unittest.TestCase):
         self.assertIsNone(matcher.judge("Spider-Man - Miles 004 (2012).cbz", iss, 1, 1)[0])
 
 
+class TestSameNamedSeries(unittest.TestCase):
+    """Two series called Harley Quinn: #22 came out in 2015-16 in one, and in 2017 in the other."""
+    NEW = dict(series="Harley Quinn", number="22", year=2017, format="issues", count=75, years=[2017], rivals=[2015, 2016])
+    OLD = dict(series="Harley Quinn", number="22", year=2016, format="issues", count=31, years=[2015, 2016], rivals=[2017])
+
+    def fits(self, name, iss):
+        import matcher
+        return matcher.judge(name, iss, 1, 1)[0] is not None
+
+    def test_the_year_says_whose_it_is(self):
+        self.assertTrue(self.fits("Harley Quinn 022 (2016) (Digital-Empire).cbr", dict(self.NEW, rivals=None)))
+        self.assertFalse(self.fits("Harley Quinn 022 (2016) (Digital-Empire).cbr", self.NEW))
+        self.assertTrue(self.fits("Harley Quinn 022 (2016) (Digital-Empire).cbr", self.OLD))
+        self.assertTrue(self.fits("Harley Quinn 022 (2017) (Digital).cbr", self.NEW))
+        self.assertFalse(self.fits("Harley Quinn 022 (2017) (Digital).cbr", self.OLD))
+
+    def test_as_near_to_both_or_undated_is_left_to_the_other_rules(self):
+        both = dict(self.NEW, years=[2016, 2017], rivals=[2016])
+        self.assertTrue(self.fits("Harley Quinn 022 (2016).cbr", both))
+        self.assertTrue(self.fits("Harley Quinn 022.cbr", self.NEW))
+
+    def test_years_off(self):
+        import matcher
+        for name, off in (("Harley Quinn 022 (2016).cbr", 1), ("Harley Quinn 022 (2017).cbr", 0),
+                          ("Harley Quinn 022 (2015).cbr", 2), ("Harley Quinn 022.cbr", 1)):
+            self.assertEqual(matcher.years_off(name, self.NEW), off, name)
+        self.assertEqual(matcher.years_off("Harley Quinn 022 (2015).cbr", dict(series="Harley Quinn", number="22", year=2015)), 0)
+
+
 class TestBundleCovers(unittest.TestCase):
     def covers(self, name, number="3", **kw):
         import matcher

@@ -261,8 +261,32 @@ def series_names(issue: dict) -> list:
     return [issue["series"], *(issue.get("aliases") or ())]
 
 
+def _years_off(year, years):
+    return min(abs(year - y) for y in years)
+
+
+def rival(name: str, issue: dict) -> bool:
+    """True when the name's year fits the same number of another series called the same better than this issue:
+    "Harley Quinn 022 (2016)" is #22 of the 2013 series, not of the 2016 one, whose #22 came out in 2017.
+    issue["rivals"]: the years of those other issues, and issue["years"] this one's (catalogue._with_shape)."""
+    if not issue.get("rivals") or not issue.get("years"):
+        return False
+    p = parse_filename(name)
+    return p is not None and p.year is not None and _years_off(p.year, issue["rivals"]) < _years_off(p.year, issue["years"])
+
+
+def years_off(name: str, issue: dict) -> int:
+    """How many years a file's name is dated from the issue; 1 when either has no year, as nothing speaks for it."""
+    p = parse_filename(name) or parse_trade(name)
+    years = issue.get("years") or ([issue["year"]] if issue.get("year") else [])
+    return _years_off(p.year, years) if p is not None and p.year is not None and years else 1
+
+
 def judge(name: str, issue: dict, sources: int, free_slots: int):
-    """_judge by the series' name, or by the first of its other names the file matches."""
+    """_judge by the series' name, or by the first of its other names the file matches. A file dated nearer the same
+    issue of another series by the same name in the catalogue is that series', never this one's."""
+    if rival(name, issue):
+        return None, None
     for n in series_names(issue):
         got = _judge(name, dict(issue, series=n), sources, free_slots)
         if got[0] is not None:

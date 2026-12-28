@@ -222,7 +222,7 @@ class JobRunner:
                     and getattr(self.sources.get(x["hits"][r["rid"]][0]), "auto_ok", True)]
             if not rows:
                 return None
-            best = max(rows, key=lambda r: (not (r.get("pack") or r.get("bundle")), r["pick"], r["size"] or 0, r["score"]))
+            best = max(rows, key=lambda r: (not (r.get("pack") or r.get("bundle")), *self._rank(r)))
             name, hit = x["hits"][best["rid"]]
             return name, hit, dict(x["issue"])
 
@@ -381,8 +381,15 @@ class JobRunner:
                        for x in out], level="error" if bad else "info")
 
     @staticmethod
+    def _rank(x):
+        """Best last: a year that fits before one that's two out, whatever its points; then points, the nearer year,
+        size and match score."""
+        off = x.get("off", 0)
+        return off <= 1, x["pick"], -off, x["size"] or 0, x["score"]
+
+    @staticmethod
     def _mark_pick(rows):
-        """The best non-trade, non-variant result by points, then size, then match score is the one auto-download takes.
+        """The best non-trade, non-variant result (_rank) is the one auto-download takes.
         Trades/TPBs and excluded results are never the pick; a pack or a bundle is, only when no single file matched."""
         rows = list(rows)
         ok = [x for x in rows if not x.get("bad") and not x.get("excluded")]  # one that failed before is never the pick
@@ -391,7 +398,7 @@ class JobRunner:
         for x in rows:
             x["best"] = False
         if singles:
-            max(singles, key=lambda x: (x["pick"], x["size"] or 0, x["score"]))["best"] = True
+            max(singles, key=JobRunner._rank)["best"] = True
         for x in rows:
             del x["trade"]
 
@@ -432,6 +439,7 @@ class JobRunner:
             small = not pack and not bundle and variants.is_variant(name, h.size)
             out = scoring.excluded(rules, h.name, h.size, src.name, whole=not pack and not bundle and not small)
             rows[key] = dict(rid=h.rid, name=h.name, size=h.size, sources=h.sources, free_slots=h.free_slots,
+                             off=0 if pack or bundle else matcher.years_off(name, iss),
                              score=s, source=src.name, label=label, pick=pick, why=why, trade_volume=tvol, how=how,
                              # a trade is never a single issue's pick; for a trade series it's what's wanted
                              trade=matcher.is_trade(h.name) and (iss.get("format") or "issues") == "issues"

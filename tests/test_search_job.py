@@ -307,6 +307,23 @@ class TestSearchJob(unittest.TestCase):
         self.assertEqual((res["emp"]["source"], res["emp"]["label"]), ("dc", "DC"))
         self.assertEqual([k for k, v in res.items() if v["best"]], ["emp"])
 
+    def test_a_file_two_years_out_is_never_picked_over_one_that_fits(self):
+        r = self.make(answers={"Terra Obscura 003": [
+            R("far", "Terra Obscura 003 (2001) (digital-Empire).cbr", size=9000), R("fits", "Terra Obscura 003 (2003).cbr", size=10)]})
+        jid = r.submit("C1", "Terra Obscura", [issue(3)])
+        r.run_pending()
+        rows = r.get(jid)["issues"][0]["results"]
+        self.assertEqual([x["name"] for x in rows if x["best"]], ["Terra Obscura 003 (2003).cbr"])
+        self.assertEqual(r.next_result(jid, "i3", {})[1].name, "Terra Obscura 003 (2003).cbr")
+
+    def test_between_equals_the_nearer_year_is_picked(self):
+        r = self.make(answers={"Terra Obscura 003": [
+            R("near", "Terra Obscura 003 (2002) (digital).cbr", size=9000), R("fits", "Terra Obscura 003 (2003) (digital).cbr", size=10)]})
+        jid = r.submit("C1", "Terra Obscura", [issue(3)])
+        r.run_pending()
+        self.assertEqual([x["name"] for x in r.get(jid)["issues"][0]["results"] if x["best"]],
+                         ["Terra Obscura 003 (2003) (digital).cbr"])
+
     def test_pick_tie_goes_to_match_score(self):
         r = self.make(answers={"Terra Obscura 003": [
             R("few", "Terra Obscura 003 (2003) (digital) (A).cbz", sources=1),
