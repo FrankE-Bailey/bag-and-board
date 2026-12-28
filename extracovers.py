@@ -65,6 +65,23 @@ def named_covers(pages: list, letters: bool = False) -> list:
     return out if len(out) * 4 <= len(stems) * 3 else []  # a word of the comic's own title, on every page
 
 
+PACK_PAGES = 20  # a variant file with more pages than this is a comic, not covers
+_CREDIT = re.compile(r"^\W*zz", re.I)  # the scanner's own page, named to come last
+
+
+def fronts(pages: list) -> list:
+    """The front covers in a variant's file, as (page number from 0, its name or None): every page but the scanner's
+    credit page and back or inside covers. The first page alone when that leaves none, or it's no pack of covers."""
+    stems = [os.path.splitext(p.rsplit("/", 1)[-1])[0] for p in pages]
+    keep = [n for n, s in enumerate(stems) if not _CREDIT.search(s)]
+    if len(keep) > 1:
+        same = len(os.path.commonprefix([stems[n] for n in keep]))
+        keep = [n for n in keep if not _PAGE_NOT.search(stems[n][same:])]
+    if not keep or len(keep) > PACK_PAGES:
+        return [(0, None)] if pages else []
+    return [(n, variants.label(stems[n].replace("_", " ") + ".cbz")) for n in keep]
+
+
 def likely(pages: list, count, ad_second: bool = False) -> list:
     """The page numbers (from 0) to tick first: those named as covers, else the ones right after the first, as many as
     the file's name says. ad_second: the second page is an ad (DC's digital comics put one between the main cover and

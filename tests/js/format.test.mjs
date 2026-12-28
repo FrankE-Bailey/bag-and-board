@@ -72,3 +72,11 @@ test("a variant's file name without the label its card already shows", async () 
   assert.equal(withoutLabel("043 (2024) Ken Lashley Black History Month Variant (Digital).cbz", "Ken Lashley Black History Month Variant"),
     "043 (2024) (Digital).cbz");  // a label left bare
 });
+
+test("the covers in a variant's file", async () => {
+  const {coversIn} = await import("../../static/js/format.js");
+  assert.deepEqual(coversIn("Ross Variant", undefined), [{n: null, title: "Ross Variant", of: ""}]);
+  assert.deepEqual(coversIn("Jetpack Variant", [{n: 1, title: "x"}]), [{n: 1, title: "Jetpack Variant", of: ""}]);
+  assert.deepEqual(coversIn("2 Variant Covers Only", [{n: 0, title: "RI Variant"}, {n: 1, title: null}]),
+    [{n: 0, title: "RI Variant", of: " · cover 1 of 2"}, {n: 1, title: "2 Variant Covers Only", of: " · cover 2 of 2"}]);
+});

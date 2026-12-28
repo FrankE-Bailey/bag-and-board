@@ -10,6 +10,8 @@ import unittest
 import urllib.error
 import urllib.parse
 import urllib.request
+import zipfile
+from unittest import mock
 
 import catalogue
 import comicvine
@@ -1390,7 +1392,7 @@ class TestReaderRoutes(unittest.TestCase):
     """The web reader's routes and the OPDS feed, over a real .cbz in the test's folder."""
     start_server, call, tearDown = TestServer.start, TestServer.call, TestServer.tearDown
 
-    def start(self):
+    def start(self, library=None):
         import zipfile
         import reader
         import opds
@@ -1412,11 +1414,32 @@ class TestReaderRoutes(unittest.TestCase):
             c.close()
             rdr = reader.Reader(os.path.join(t.tmp.name, "cache"))
             return reader.Books(rdr, reader.ReadState(t.cat.path), opds.Shelf(t.cat.path, count_pages=lambda p: len(rdr.pages(p))))
-        self.start_server(books=build, covers=True)
+        self.start_server(books=build, covers=True, library=library)
 
     def raw(self, path):
         with urllib.request.urlopen(self.base + path, timeout=10) as r:
             return r.status, r.headers.get("Content-Type"), r.read()
+
+    def test_the_covers_inside_a_variant_file(self):
+        lib = mock.Mock()
+        self.start(lib)
+        pack = os.path.join(self.tmp.name, "Series A 001 (2 Variant Covers Only).cbz")
+        with zipfile.ZipFile(pack, "w") as z:
+            for n in ("1b-(RI Variant).jpg", "1c-(Sub Variant).jpg", "zzz-credits.jpg"):
+                z.writestr(n, JPEG)
+        rows = [dict(key=k, path=p, comic_id="A", issue_id="a1", annual=False, label="x")
+                for k, p in (("v1", pack), ("v2", self.book2), ("v3", os.path.join(self.tmp.name, "gone.cbz")))]
+        lib.variants = lambda cid=None: [r for r in rows if cid in (None, r["comic_id"])]
+        u = "/api/library/variants/inside?comic_id=A&issue_id="
+        self.assertEqual(self.call(u + "a1")[1], {"files": {"v1": [{"n": 0, "title": "RI Variant"}, {"n": 1, "title": "Sub Variant"}]}})
+        self.assertEqual(self.call(u + "a1&annual=1")[1], {"files": {}})
+        lib.row = lambda key: next((r for r in rows if r["key"] == key), None)
+        self.covers.file = lambda key, path, size, page=0, read=None: self.asked.append((key, page, read and read())) or self.covers.path
+        self.asked = []
+        for q in ("v1&n=1", "v1&n=9", "v1"):
+            self.assertEqual(self.raw("/api/cover/file?key=" + q)[0], 200)
+        self.assertEqual(self.asked, [("v1", 1, JPEG), ("v1", 9, None), ("v1", 0, None)])
+        self.assertEqual(self.call("/api/cover/file?key=v1&n=x")[0], 400)
 
     def test_read_a_book(self):
         from tests.test_library import jpeg

@@ -164,6 +164,23 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
         return autosearch.upgrade_issues(library.scans(comic_id), cat_call("series_volume", comic_id),
                                          cat_call("series_shape", comic_id))
 
+    def file_page(path, n):
+        """One page of a library file as its bytes, or None."""
+        from reader import ReadError
+        try:
+            return books.reader.page(path, n)[0] if books is not None else None
+        except ReadError:
+            return None
+
+    def variant_fronts(path):
+        """The front covers in a variant's file: [(page, name or None)]; [] when it can't be read."""
+        from extracovers import fronts
+        from reader import ReadError
+        try:
+            return fronts(books.reader.pages(path)) if books is not None else []
+        except ReadError:
+            return []
+
     def variant_series():
         info = cat_call("comics_info")
         counts = {}
@@ -268,7 +285,12 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
         if method == "GET" and path == "/api/cover/file":
             size = cover_size(q)
             row = library.row(q.get("key") or "") if library is not None and q.get("key") else None
-            p = covers.file(row["key"], row["path"], "small" if size == "thumb" else size) \
+            more = ()
+            if q.get("n") is not None:  # another page of it: a variant's file can hold several covers
+                if not re.fullmatch(r"\d{1,3}", q["n"]):
+                    raise ApiError(400, "n must be a page number")
+                more = (int(q["n"]), lambda: file_page(row["path"], int(q["n"])))
+            p = covers.file(row["key"], row["path"], "small" if size == "thumb" else size, *more) \
                 if row and covers is not None else None
             return cover_out(p, size)
         m = re.fullmatch(r"/api/cover/series/([^/]+)", path)
@@ -1298,6 +1320,15 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
             return {"issues": library.duplicates()}
         if method == "GET" and path == "/api/library/variants":
             return {"files": library.variants(q.get("comic_id") or None)}
+        if method == "GET" and path == "/api/library/variants/inside":
+            # one issue's variant files whose covers aren't just their first page: key -> [{n, title}]
+            out = {}
+            for f in library.variants(q.get("comic_id") or ""):
+                if f["issue_id"] == q.get("issue_id") and bool(f["annual"]) == (q.get("annual") == "1"):
+                    inside = variant_fronts(f["path"])
+                    if len(inside) > 1 or (inside and inside[0][0]):
+                        out[f["key"]] = [{"n": n, "title": t} for n, t in inside]
+            return {"files": out}
         if method == "GET" and path == "/api/cover-names" and cover_names is not None:
             return cover_names.status()
         if method == "GET" and path == "/api/cover-names/issue" and cover_names is not None and library is not None:
@@ -1305,7 +1336,11 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
             info = cat_call("issue_info").get((cid, iid, 0))
             if info is None:
                 raise ApiError(404, "No such issue")
-            held = [(f["key"], f["label"]) for f in library.variants(cid) if f["issue_id"] == iid and not f["annual"]]
+            held = []
+            for f in library.variants(cid):
+                if f["issue_id"] == iid and not f["annual"]:
+                    inside = variant_fronts(f["path"])
+                    held += [("%s#%d" % (f["key"], n), t) for n, t in inside] if len(inside) > 1 else [(f["key"], f["label"])]
             return cover_names.covers(cid, info["number"], held)
         if method == "POST" and path == "/api/library/assign":
             body = body if isinstance(body, dict) else {}

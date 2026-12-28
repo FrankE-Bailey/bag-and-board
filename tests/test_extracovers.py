@@ -31,6 +31,20 @@ class TestWordings(unittest.TestCase):
                      "Spawn 500 Covers.cbz", "Undercover 2 covert ops.cbz", "X 001 (Cover B Kubert Variant).cbz"):
             self.assertIsNone(count_in(name), name)
 
+    def test_the_covers_in_a_variant_file(self):
+        fronts = extracovers.fronts
+        for pages, want in (  # as real files name them
+                (["Omega01_001b-(RI Variant).jpg", "Omega01_001c-(Subscription Variant).jpg", "zzzProletariat-Novus3-indy.jpg"],
+                 [(0, "RI Variant"), (1, "Subscription Variant")]),
+                (["Alpha 002-(Exclusive Variant Cover)-(ChairmanMao-Novus-HD)-back.png", "Alpha 002-(Exclusive Variant Cover)-(ChairmanMao-Novus-HD).png"],
+                 [(1, "Exclusive Variant Cover")]),
+                (["World War Hulk 01 (2007) (sketch variant) (Ori-DCP).jpg", "zzz_Ori.jpg"], [(0, "sketch variant")]),
+                (["Back to the Future 001 a.jpg", "zzz.jpg"], [(0, None)]),
+                (["X-back.jpg", "zz.jpg"], [(0, None)]),
+                (["zzz.jpg"], [(0, None)]), (["a.jpg"], [(0, None)]), ([], [])):
+            self.assertEqual(fronts(pages), want, pages)
+        self.assertEqual(fronts(["p%02d.jpg" % n for n in range(24)]), [(0, None)])  # a short comic, not a pack of covers
+
     def test_likely_pages(self):
         plain = ["b-%03d.jpg" % n for n in range(30)]
         self.assertEqual(likely(plain, 3), [1, 2])

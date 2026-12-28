@@ -152,14 +152,15 @@ class Covers:
             return None
         return self._once(("series", comic_id), lambda: self._series(comic_id))
 
-    def file(self, key, path, size):
-        """The cover of one library file (a variant's own cover), read from the file once and cached, or None."""
+    def file(self, key, path, size, page=0, read=None):
+        """The cover of one library file (a variant's own cover), read from the file once and cached, or None.
+        page, read: another page of it, and what gives that page's bytes."""
         if size not in SIZES or not key or not path:
             return None
-        name = hashlib.sha1(str(key).encode("utf-8")).hexdigest()[:20]
+        name = hashlib.sha1((str(key) if read is None else "%s|page %d" % (key, page)).encode("utf-8")).hexdigest()[:20]
         folder = os.path.join(self.dir, "file-key")
         return self._once(("file-key", name), lambda: self._cached(folder, name) or
-                          self._store(folder, name, self.read_file(path)))
+                          self._store(folder, name, read() if read is not None else self.read_file(path)))
 
     def thumb(self, path):
         """The thumbnail of a cached cover, made once; the cover itself if none can be made; None without a cover."""

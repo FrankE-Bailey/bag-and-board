@@ -57,3 +57,10 @@ export function fromIssue(name, number) {
   const m = new RegExp("\\s((?:annual\\s+)?0*" + n + ")(?=[\\s.(]|$)", "i").exec(name);
   return m ? name.slice(m.index + 1) : name;
 }
+
+// a variant file's covers as cards: its label alone, or each cover in it by its own name. n null: its first page
+export function coversIn(label, inside) {
+  if (!inside || !inside.length) return [{n: null, title: label, of: ""}];
+  if (inside.length === 1) return [{n: inside[0].n, title: label, of: ""}];
+  return inside.map((c, i) => ({n: c.n, title: c.title || label, of: " · cover " + (i + 1) + " of " + inside.length}));
+}

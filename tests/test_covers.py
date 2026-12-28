@@ -263,6 +263,14 @@ def size_of(data):
         return im.format, im.size
 
 
+class TestPagesOfAFile(CoversCase):
+    def test_each_page_is_kept_apart(self):
+        c = self.make(FakeCat())
+        got = [c.file("k", "x.cbz", "small", n, lambda n=n: JPEG + bytes([n])) for n in (1, 2)]
+        self.assertEqual([open(p, "rb").read() for p in got], [JPEG + b"\x01", JPEG + b"\x02"])
+        self.assertEqual(c.file("k", "x.cbz", "large", 1, lambda: self.fail("read twice")), got[0])
+
+
 class TestMakeThumb(unittest.TestCase):
     def test_big_cover_becomes_small_webp(self):
         fmt, size = size_of(covers.make_thumb(picture(830, 1280)))

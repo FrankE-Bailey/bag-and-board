@@ -1,7 +1,7 @@
 // One issue's variant covers: its own cover first, then every variant file the library has tied to it.
 import {el, api, notice, store} from "../core.js";
 import {href} from "../route.js";
-import {size, fromIssue, withoutLabel} from "../format.js";
+import {size, fromIssue, withoutLabel, coversIn} from "../format.js";
 import {baseName} from "../work.js";
 import {connects} from "../connecting.js";
 
@@ -21,11 +21,14 @@ export function render(root, params) {
                                       api("/api/library/variants?comic_id=" + encodeURIComponent(id))]);
     const issue = g.issues.find(i => i.issue_id === iid && !!i.annual === annual);
     const mine = v.files.filter(f => f.issue_id === iid && !!f.annual === annual);
+    let inside = {};  // the files holding several covers, or whose first page isn't one
+    if (mine.length) try { inside = (await api("/api/library/variants/inside?comic_id=" + encodeURIComponent(id) + "&issue_id=" + encodeURIComponent(iid) + (annual ? "&annual=1" : ""))).files; } catch (e) { /* the first pages then */ }
+    const held = mine.reduce((n, f) => n + (inside[f.key] || [0]).length, 0);
     const name = g.detail ? g.detail.name : "Series";
     const num = issue ? (annual ? "Annual #" : "#") + issue.number : "";
     head.replaceChildren(el("a", {href: href("series", {id}), icon: "left", text: name}),
       el("strong", {text: " " + name + " " + num}),
-      el("span", {class: "muted small", text: " · " + mine.length + " variant cover" + (mine.length === 1 ? "" : "s")}),
+      el("span", {class: "muted small", text: " · " + held + " variant cover" + (held === 1 ? "" : "s")}),
       el("a", {icon: "variant", class: "button small right", href: href("find-variants", {series: id, issues: iid}), text: "Find variant covers",
         title: "Search for variant covers of this issue that aren't in the library yet"}),
       el("label", {class: "small"}, "Size ", el("input", {type: "range", min: 120, max: 320, step: 10, value: coverSize(),
@@ -45,10 +48,14 @@ export function render(root, params) {
       "?annual=" + (annual ? 1 : 0) + "&size=" + sz;
     cards.push({src: issueSrc, title: "Main cover", sub: issue && issue.best ? short(issue.best.path) : "", path: issue && issue.best ? issue.best.path : null});
     for (const f of mine) {
-      const src = (sz) => "/api/cover/file?key=" + encodeURIComponent(f.key) + "&size=" + sz;
-      const title = f.label && f.label !== "variant" ? f.label : "Variant";
-      const called = gcd && gcd.named[f.key];
-      cards.push({src, title, sub: withoutLabel(short(f.path), title) + (f.size ? " · " + size(f.size) : ""), path: f.path, called: called && called.toLowerCase() !== title.toLowerCase() ? called : null});
+      const label = f.label && f.label !== "variant" ? f.label : "Variant";
+      const fronts = coversIn(label, inside[f.key]);
+      for (const c of fronts) {
+        const src = (sz) => "/api/cover/file?key=" + encodeURIComponent(f.key) + "&size=" + sz + (c.n === null ? "" : "&n=" + c.n);
+        const called = gcd && gcd.named[fronts.length > 1 ? f.key + "#" + c.n : f.key];
+        cards.push({src, title: c.title, sub: withoutLabel(short(f.path), label) + (f.size ? " · " + size(f.size) : "") + c.of, path: f.path,
+          called: called && called.toLowerCase() !== c.title.toLowerCase() ? called : null});
+      }
     }
     if (gcd && gcd.known) body.after(missingCovers(gcd));
     if (!mine.length) {

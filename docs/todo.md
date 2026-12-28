@@ -84,3 +84,5 @@ Nothing in this section: pick the next item from below.
 - 2026-12-28, variant covers by series: "Find variant covers" on a series searches "<name> variant" and "<name> cover"
   once and sorts what comes back onto the issues, then opens the folders those covers came from (hubs send only some of
   each user's matches). One issue's own search is as it was, and "Search those one at a time" does the rest the old way.
+- 2026-12-28, several covers in one variant file: an issue's variants page has a card for each front cover in a file ("2
+  Variant Covers Only"), named from its page. Scanners' credit pages ("zzz...") and back covers are passed over.
