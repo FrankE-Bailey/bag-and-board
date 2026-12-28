@@ -1,6 +1,7 @@
 // The shell: nav, the router that swaps views, health, the queue panel and the activity pane.
 import {$, el, api, store, app, emit, on, agoEl, leave, seriesButton, clearOnX, notice} from "./core.js";
 import {ago} from "./format.js";
+import {icon, VIEW_ICONS} from "./icons.js";
 import {parse, href} from "./route.js";
 
 const finder = () => import("./finder.js");
@@ -94,27 +95,28 @@ async function loadQueue() {
   try { items = (await api("/api/queue")).items; } catch (e) { return; }
   const q = $("#queue");
   $("#q-sweep").disabled = !items.some(it => !it.held && (it.filed || it.state === "failed"));
-  if (!items.length) return q.replaceChildren(el("div", {class: "empty", text: "Nothing queued."}));
+  if (!items.length) return q.replaceChildren(el("div", {class: "empty", icon: "big-getting", text: "Nothing queued."}));
   q.replaceChildren(...items.map(it => {
     let st;
+    const [pic, look] = it.held || it.state === "failed" ? ["held", "bad"] : it.filed ? ["bagged", "have"] : it.state === "queued" ? ["getting", "wait"] : ["getting", "get"];
     if (it.held) {
       // the app couldn't file it: the download waits in staging until Retry filing
-      const retry = el("button", {type: "button", class: "small", text: "Retry filing", onclick: async () => {
+      const retry = el("button", {icon: "retry", type: "button", class: "small", text: "Retry filing", onclick: async () => {
         retry.disabled = true;
         try { await api("/api/filing/retry", {issue_id: it.issue_id}); loadQueue(); }
         catch (e) { retry.disabled = false; retry.title = e.message; }
       }});
       st = el("span", {class: "st-failed"}, el("span", {text: "held: " + (it.error || "") + " "}), retry);
     } else if (it.state === "failed") st = el("span", {class: "st-failed", text: "failed: " + (it.error || "")});
-    else if (it.filed) st = el("span", {class: "st-finished"}, el("span", {text: "✓ " + (it.msg || "filed") + " "}), seriesButton(it.comic_id));
+    else if (it.filed) st = el("span", {class: "st-finished"}, el("span", {text: (it.msg || "filed") + " "}), seriesButton(it.comic_id));
     else if (it.state === "finished") st = el("span", {class: it.msg ? "st-failed" : "muted", text: it.msg || "filing…"});
     else st = el("span", {class: "muted", text: it.state});
     const pct = Math.round((it.progress || 0) * 100);
-    return el("div", {class: "row"},
+    return el("div", {class: "row ink-" + look}, icon(pic, "state"), el("div", {class: "qmain"},
       el("div", {}, el("div", {text: (it.series ? it.series + " #" + it.number : "Issue " + it.issue_id) + (it.variant ? " · variant cover" : "")}),
         el("div", {class: "muted small", text: it.pack ? "in pack " + (it.pack_name || it.name || "") : it.name || ""})),
       it.filed || it.state === "failed" ? null : el("span", {class: "prog", title: pct + "%"}, el("i", {style: "width:" + pct + "%"})),
-      el("div", {class: "qst"}, st, it.since ? agoEl(it.since, "muted small") : null));
+      el("div", {class: "qst"}, st, it.since ? agoEl(it.since, "muted small") : null)));
   }));
   const newly = items.filter(it => it.filed && !filed.has(it.issue_id));
   newly.forEach(it => filed.add(it.issue_id));
@@ -128,7 +130,7 @@ function actRow(e) {
   const row = el("div", {class: "ae" + (e.level === "error" ? " error" : "") + (e.poll ? " poll" : "") + (e.detail.length ? " has" : "")},
     agoEl(e.t, "t"),
     el("span", {class: "src src-" + e.src, text: e.src}),
-    el("span", {class: "m", text: e.msg + (e.detail.length ? "  ▸" : "")}));
+    el("span", {class: "m", text: e.msg}), e.detail.length ? icon("right") : "");
   if (e.detail.length) row.addEventListener("click", () => {
     const open = row.querySelector("pre");
     if (open) { open.remove(); return; }
@@ -173,7 +175,9 @@ function actSetOpen(open) {
 
 /* ---------- wiring ---------- */
 clearOnX(document);
-$("#nav").replaceChildren(...NAV.map(([v, text]) => el("a", {href: href(v), "data-view": v, text})));
+$("#nav").replaceChildren(...NAV.map(([v, text]) => el("a", {href: href(v), "data-view": v, icon: VIEW_ICONS[v], text})));
+$("#q-sweep").prepend(icon("sweep"));
+$("#act strong").prepend(icon("activity"));
 $("#act-toggle").addEventListener("click", () => actSetOpen(!A.open));
 $("#act-clear").addEventListener("click", () => { A.all = []; $("#act-list").textContent = ""; });
 $("#act-poll").checked = A.polls;

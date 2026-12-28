@@ -13,15 +13,15 @@ export async function openFranchises({comicId, name, current, onSaved}) {
   const err = el("div", {class: "small warn"});
   const q = el("input", {type: "search", "aria-label": "Find a franchise or hero family to add", placeholder: "Star Trek, Batman…",
     maxlength: 60, oninput: draw});
-  const save = el("button", {type: "button", class: "primary", text: "Save", onclick: run});
+  const save = el("button", {icon: "save", type: "button", class: "primary", text: "Save", onclick: run});
   const dlg = el("dialog", {class: "panel popover", "aria-label": "Edit franchises"},
     el("div", {class: "bar"}, el("strong", {text: "Franchises of " + name}),
-      el("button", {type: "button", class: "right", text: "Cancel", onclick: () => dlg.close()})),
+      el("button", {icon: "close", type: "button", class: "right", text: "Cancel", onclick: () => dlg.close()})),
     el("div", {class: "pad form"}, mine, el("label", {class: "field"}, el("span", {class: "small muted", text: "Add to"}), q), found, err,
       el("div", {class: "acts-inline"}, save)));
 
   const drop = (text, off) => el("span", {class: "badge"}, text + " ",
-    el("button", {type: "button", class: "linkish", text: "×", "aria-label": "Take out of " + text, title: "Take out of " + text, onclick: off}));
+    el("button", {type: "button", class: "linkish", icon: "close", "aria-label": "Take out of " + text, title: "Take out of " + text, onclick: off}));
   function pick(change) { change(); q.value = ""; draw(); q.focus(); }
 
   function draw() {
@@ -34,7 +34,7 @@ export async function openFranchises({comicId, name, current, onSaved}) {
     const known = text && all.find((f) => goesBy(f, text));
     found.replaceChildren(...(known && known.hidden ? [el("span", {class: "muted small", text: known.name +
       " is switched off. Switch it on from its page in Explore."})] : []),
-      ...findFranchises(all, text, taken).map((f) => el("button", {type: "button", class: "small", text: "+ " + f.name,
+      ...findFranchises(all, text, taken).map((f) => el("button", {type: "button", class: "small", icon: "add", text: f.name,
         onclick: () => pick(() => { chosen.push(f); })})),
       ...(text && !known && !made ? KINDS.map(([kind, label]) => el("button", {type: "button", class: "small",
         text: "Make “" + text + "” a new " + label.toLowerCase(), onclick: () => pick(() => { made = {name: text, kind}; })})) : []));

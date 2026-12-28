@@ -1,7 +1,7 @@
 // Add series: search ComicVine by name and add the chosen volume, with its format (added from ComicVine).
 import {pictureUrl} from "./images.js";
 import {FORMATS} from "./trades.js";
-import {el, api, seriesButton} from "./core.js";
+import {el, api, seriesButton, relabel} from "./core.js";
 
 // volume: {volume_id, name} opens on that one series (Format + Add) without asking ComicVine; the box keeps prefill for a manual search
 // onAdded: called after each series added, so the page underneath can say so
@@ -22,14 +22,14 @@ export function openAddSeries(prefill = "", volume = null, onAdded = null) {
   }
   function volumeRow(v) {
     const act = v.in_catalogue ? el("span", {}, el("span", {class: "badge", text: "In library"}), " ", seriesButton(v.volume_id))
-      : el("button", {type: "button", class: "primary", text: "Add", onclick: async (e) => {
-          const b = e.target; b.disabled = true; b.textContent = "Adding…";
+      : el("button", {icon: "add", type: "button", class: "primary", text: "Add", onclick: async (e) => {
+          const b = e.target; b.disabled = true; relabel(b, "Adding…");
           try {
             const done = await api("/api/series/add", {volume_id: v.volume_id, format: fmt.value});
             b.replaceWith(el("span", {class: "st-finished small"}, el("span", {text: ((done && done.message) || "Added") + " "}),
               seriesButton(done && done.comic_id)));
             if (onAdded) onAdded();
-          } catch (err) { b.disabled = false; b.textContent = "Add"; status.textContent = err.message; }
+          } catch (err) { b.disabled = false; relabel(b, "Add"); status.textContent = err.message; }
         }});
     const fmt = el("select", {"aria-label": "Format of " + (v.name || "this series"), class: "small"},
       ...Object.entries(FORMATS).map(([k, t]) => el("option", {value: k, text: t})));
@@ -44,8 +44,8 @@ export function openAddSeries(prefill = "", volume = null, onAdded = null) {
   box.addEventListener("keydown", (e) => { if (e.key === "Enter") search(); });
   dlg.append(
     el("div", {class: "bar"}, el("strong", {text: "Add series"}), box,
-      el("button", {type: "button", class: "primary", text: "Search", onclick: search}),
-      el("button", {type: "button", class: "right", text: "Close", onclick: () => dlg.close()})),
+      el("button", {icon: "search", type: "button", class: "primary", text: "Search", onclick: search}),
+      el("button", {icon: "close", type: "button", class: "right", text: "Close", onclick: () => dlg.close()})),
     el("div", {class: "pad"}, status, list));
   dlg.addEventListener("close", () => dlg.remove());
   document.body.append(dlg);

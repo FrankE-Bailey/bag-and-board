@@ -55,25 +55,25 @@ export async function franchisePage(body, id, gone) {
     const mine = byYear(rows.filter((r) => (r.franchises || []).some((x) => x.id === id)));
     const s = franchiseSummary(mine);
     const [, kind] = KINDS.find((k) => k[0] === f.kind);
-    const switchOn = el("button", {type: "button", class: "small", text: "Switch it on", onclick: () => {
+    const switchOn = el("button", {icon: "check", type: "button", class: "small", text: "Switch it on", onclick: () => {
       switchOn.disabled = true;
       change({on: true}).catch((e) => { switchOn.disabled = false; notice(e.message); });
     }});
-    const listBtn = el("button", {type: "button", text: "Reading list", title: "Every issue by cover date, with new ones added by themselves",
+    const listBtn = el("button", {icon: "lists", type: "button", text: "Reading list", title: "Every issue by cover date, with new ones added by themselves",
       onclick: async () => {
         listBtn.disabled = true;
         try { location.hash = href("lists", {id: String((await api("/api/lists", {franchise_id: id})).list_id)}); }
         catch (e) { listBtn.disabled = false; notice(e.message); }
       }});
     const parts = [...damaged(error),
-      el("div", {class: "ex-head"}, el("div", {}, el("h2", {text: f.name}), el("span", {class: "badge", text: kind}),
+      el("div", {class: "ex-head"}, el("div", {}, el("h2", {text: f.name}), el("span", {class: "badge", icon: "franchise", text: kind}),
         s.series ? el("div", {class: "muted small", text: [seriesCount(s.series), s.have + " of " + plural(s.total, "issue"),
           s.wanted ? s.wanted + " wanted" : ""].filter(Boolean).join(" · ")}) : null,
         s.publishers.length ? el("div", {class: "muted small", text: s.publishers.map(([p, n]) => p + " " + n).join(" · ")}) : null)),
       el("div", {class: "acts-inline"},
-        s.series ? el("a", {class: "button", href: href("library", {franchise: id}), text: "Show in Library"}) : null,
+        s.series ? el("a", {icon: "library", class: "button", href: href("library", {franchise: id}), text: "Show in Library"}) : null,
         s.series ? listBtn : null,
-        el("button", {type: "button", text: "Edit", onclick: () => edit(f, change)})),
+        el("button", {icon: "edit", type: "button", text: "Edit", onclick: () => edit(f, change)})),
       f.on ? null : el("p", {class: "muted"}, f.hidden ? "You switched this off, so it isn't shown anywhere else. "
         : "This one starts switched off: series don't join it by themselves. ", switchOn),
       f.hidden ? null : adder(mine),
@@ -94,7 +94,7 @@ export async function franchisePage(body, id, gone) {
       const want = fold(q.value).trim();
       const hits = want.length < 2 ? [] : rows.filter((r) => !inIt.has(r.comic_id) && fold(r.name).includes(want));
       found.replaceChildren(...hits.slice(0, 12).map((r) => {
-        const b = el("button", {type: "button", class: "small", text: "+ " + r.name + (r.year ? " (" + r.year + ")" : ""), onclick: async () => {
+        const b = el("button", {type: "button", class: "small", icon: "add", text: r.name + (r.year ? " (" + r.year + ")" : ""), onclick: async () => {
           b.disabled = true;
           try { await api("/api/series/" + encodeURIComponent(r.comic_id) + "/franchises", {add: [id]}); }
           catch (e) { b.disabled = false; notice(e.message); return; }
@@ -122,10 +122,10 @@ function edit(f, change) {
   const words = el("textarea", {rows: 4, placeholder: "One per line"});
   words.value = f.words.join("\n");
   const err = el("div", {class: "small warn", role: "alert"});
-  const save = el("button", {type: "submit", class: "primary", text: "Save"});
+  const save = el("button", {icon: "save", type: "submit", class: "primary", text: "Save"});
   const dlg = el("dialog", {class: "panel popover", "aria-label": "Edit " + f.name},
     el("div", {class: "bar"}, el("strong", {text: "Edit " + f.name}),
-      el("button", {type: "button", class: "right", text: "Cancel", onclick: () => dlg.close()})),
+      el("button", {icon: "close", type: "button", class: "right", text: "Cancel", onclick: () => dlg.close()})),
     el("form", {class: "pad form", onsubmit: run},
       el("label", {class: "field"}, el("span", {class: "small muted", text: "Name"}), name),
       f.shipped_name !== f.name ? el("div", {class: "muted small"}, "First called " + f.shipped_name + ". ",

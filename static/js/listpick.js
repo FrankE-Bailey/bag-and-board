@@ -30,8 +30,8 @@ export async function addToList(button, issueIds) {
   };
   open = el("div", {class: "rl-menu", role: "menu"},
     ...lists.map((l) => el("button", {type: "button", role: "menuitem", class: holding.includes(l.list_id) ? "on" : "",
-      text: (holding.includes(l.list_id) ? "✓ " : "") + l.name, onclick: (e) => { e.stopPropagation(); put(l.list_id, l.name); }})),
-    el("button", {type: "button", role: "menuitem", text: "New list…", onclick: (e) => { e.stopPropagation(); fresh(); }}));
+      icon: holding.includes(l.list_id) ? "check" : "lists", text: l.name, onclick: (e) => { e.stopPropagation(); put(l.list_id, l.name); }})),
+    el("button", {icon: "add", type: "button", role: "menuitem", text: "New list…", onclick: (e) => { e.stopPropagation(); fresh(); }}));
   const r = button.getBoundingClientRect();
   open.style.left = Math.round(r.left + window.scrollX) + "px";
   open.style.top = Math.round(r.bottom + window.scrollY + 2) + "px";

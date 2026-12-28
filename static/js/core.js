@@ -1,27 +1,44 @@
 // DOM helpers shared by every view. Data from the server is only ever set as text or attributes: never as HTML.
 import {ago} from "./format.js";
 import {href} from "./route.js";
+import {icon} from "./icons.js";
 
 // a button to a series' page, shown wherever a filing or an added series is reported; null without an id
 export function seriesButton(id, text = "Open series") {
   if (id == null || id === "") return null;
-  return el("a", {class: "button small", href: href("series", {id: String(id)}), text, onclick: (e) => e.stopPropagation()});
+  return el("a", {icon: "library", class: "button small", href: href("series", {id: String(id)}), text, onclick: (e) => e.stopPropagation()});
 }
 
 export const $ = (s, root = document) => root.querySelector(s);
 
+// icon: a name from icons.svg, drawn before the text
 export function el(tag, attrs, ...kids) {
   const e = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs || {})) {
-    if (k === "text") e.textContent = v;
+    if (k === "icon") continue;
+    else if (k === "text") e.textContent = v;
     else if (k === "class") e.className = v;
     else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
     else if (v !== false && v != null) e.setAttribute(k, v === true ? "" : v);
+  }
+  if (attrs && attrs.icon) {
+    const text = attrs.text == null ? "" : String(attrs.text);
+    e.textContent = "";
+    e.append(icon(attrs.icon, text || kids.length ? "" : "alone"));
+    if (text) e.append(document.createTextNode(text));
   }
   for (const k of kids) if (k != null) e.append(k.nodeType ? k : document.createTextNode(String(k)));
   // text boxes show a clear (×) once they hold something; the CSS keys that off :placeholder-shown
   if (tag === "input" && CLEARABLE.has(e.type) && !e.hasAttribute("placeholder")) e.setAttribute("placeholder", " ");
   return e;
+}
+
+// change an element's words and keep its icon (or give it another)
+export function relabel(e, text, name) {
+  const had = [...e.childNodes].find((n) => n.nodeName === "svg");
+  const pic = name ? icon(name) : had;
+  if (pic) pic.setAttribute("class", text ? "ic" : "ic alone");
+  e.replaceChildren(...(pic ? [pic] : []), text);
 }
 
 const CLEARABLE = new Set(["text", "search"]);
@@ -80,6 +97,6 @@ export function agoEl(t, cls) {
 export function notice(text) {
   const box = $("#dlmsg");
   if (!box) return;
-  box.replaceChildren(el("span", {text}), el("button", {type: "button", onclick: () => notice(""), text: "dismiss"}));
+  box.replaceChildren(el("span", {text}), el("button", {type: "button", icon: "close", onclick: () => notice(""), text: "dismiss"}));
   box.style.display = text ? "block" : "none";
 }

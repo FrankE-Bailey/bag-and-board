@@ -1,5 +1,6 @@
 // A series: every issue as a cover (or as a list row), with badges, Open / Download / Search, and a lightbox.
-import {el, api, store, notice} from "../core.js";
+import {el, api, store, notice, relabel} from "../core.js";
+import {icon, stateIcon, BADGE_ICONS} from "../icons.js";
 import {href} from "../route.js";
 import {countLine, indexNote} from "../shelf.js";
 import {FIELD_NAMES, fieldValue, rawValue, badges, visible, isHad, searchable} from "../fields.js";
@@ -64,7 +65,7 @@ export function render(root, params) {
     const s = V.series;
     const cover = el("img", {class: "head-cover", src: "/api/cover/series/" + encodeURIComponent(id), alt: ""});
     cover.addEventListener("error", () => cover.replaceWith(placeholder(initials(s.name), "head-cover")));
-    const viewBtn = (v, text) => el("button", {type: "button", class: V.view === v ? "on" : "", text,
+    const viewBtn = (v, text) => el("button", {type: "button", icon: v === "grid" ? "dashboard" : "lists", class: V.view === v ? "on" : "", text,
       onclick: () => { V.view = v; store.set("mad.gview", v); drawHead(); draw(); }});
     const miss = el("input", {type: "checkbox", onchange: (e) => { V.missing = e.target.checked; store.set("mad.gmissing", V.missing ? "1" : "0"); draw(); }});
     miss.checked = V.missing;
@@ -83,11 +84,11 @@ export function render(root, params) {
     head.replaceChildren(cover, el("div", {class: "head-main"},
       el("div", {class: "head-text"},
         el("div", {}, el("strong", {class: "big", text: s.name}), " ", el("span", {class: "muted", text: s.year ? "(" + s.year + ")" : ""}),
-          badge(d.format) ? el("span", {class: "badge fmt", title: FORMATS[d.format], text: badge(d.format)}) : null,
-          d.paused ? el("span", {class: "badge warn", text: "Paused"}) : null),
+          badge(d.format) ? el("span", {class: "badge fmt", icon: "trade", title: FORMATS[d.format], text: badge(d.format)}) : null,
+          d.paused ? el("span", {class: "badge warn", icon: "pause", text: "Paused"}) : null),
         el("div", {class: "muted small", text: [s.publisher, countLine(s), wanted ? wanted + " to search for" : "", d.paused ? "paused: not searched" : ""].filter(Boolean).join(" · ")}),
         el("div", {class: "badges franchises"},
-          ...(s.franchises || []).map((f) => el("a", {class: "badge", href: href("explore", {kind: "franchise", id: f.id}), text: f.name,
+          ...(s.franchises || []).map((f) => el("a", {class: "badge", icon: "franchise", href: href("explore", {kind: "franchise", id: f.id}), text: f.name,
             title: "Everything in " + f.name})),
           el("button", {type: "button", class: "linkish small", text: (s.franchises || []).length ? "Edit franchises" : "Add to a franchise",
             onclick: editFranchises})),
@@ -102,17 +103,17 @@ export function render(root, params) {
           ...(() => {
             const c = continueIssue(V.issues, V.reading || {});
             return c ? [el("a", {class: "button primary", href: href("read", {key: c.best.key, issue: c.issue_id}),
-              text: "Continue reading: " + fieldValue(c, "number"), title: "Open the reader where you left off"})] : [];
+              icon: "read", text: "Continue reading: " + fieldValue(c, "number"), title: "Open the reader where you left off"})] : [];
           })(),
-          editBtn({text: d.paused ? "Resume" : "Pause", title: d.paused ? "Put this series back in Wanted and searches" : "Take this series out of Wanted and searches",
+          editBtn({icon: d.paused ? "play" : "pause", text: d.paused ? "Resume" : "Pause", title: d.paused ? "Put this series back in Wanted and searches" : "Take this series out of Wanted and searches",
                    onclick: () => editSeries({paused: !d.paused})}),
           el("label", {title: "Annuals of this series aren't wanted"}, skipAnn, " Skip annuals"),
           (d.format || "issues") === "issues" ? el("label", {title: "Off: no Trades strip. Show: list this series' trades. Collect: also add new ones as Wanted"},
             "Trades ", tradesSel) : null,
-          editBtn({text: "Edit details", title: "Name, start year, publisher, folder and format", onclick: editDetails}),
-          editBtn({text: "Skip all missing", disabled: !missing.some(searchable), onclick: () => setIssues(missing, "Skipped")}),
-          editBtn({text: "Want all missing", disabled: !missing.some(i => !searchable(i)), onclick: () => setIssues(missing, "Wanted")}),
-          editBtn({text: "Remove series…", class: "danger", title: "Take this series out of Bag & Board, and its files to the Recycle Bin if you like",
+          editBtn({icon: "edit", text: "Edit details", title: "Name, start year, publisher, folder and format", onclick: editDetails}),
+          editBtn({icon: "skip", text: "Skip all missing", disabled: !missing.some(searchable), onclick: () => setIssues(missing, "Skipped")}),
+          editBtn({icon: "wanted", text: "Want all missing", disabled: !missing.some(i => !searchable(i)), onclick: () => setIssues(missing, "Wanted")}),
+          editBtn({icon: "remove", text: "Remove series…", class: "danger", title: "Take this series out of Bag & Board, and its files to the Recycle Bin if you like",
                    onclick: removeSeries}))),
       el("div", {class: "right head-tools"},
         el("div", {class: "toggle", role: "group", "aria-label": "Grid or list"}, viewBtn("grid", "Covers"), viewBtn("list", "List")),
@@ -126,37 +127,37 @@ export function render(root, params) {
     const out = [];
     const st = (V.reading || {})[readKey(i)];
     if (isHad(i) && i.best && i.best.key) {
-      out.push(el("a", {class: "button primary", href: href("read", {key: i.best.key, issue: i.issue_id}), text: readLabel(st),
+      out.push(el("a", {class: "button primary", href: href("read", {key: i.best.key, issue: i.issue_id}), icon: "read", text: readLabel(st),
                         onclick: (e) => e.stopPropagation()}));
     }
     if (isHad(i) && i.best && !compact) {
-      out.push(el("button", {type: "button", text: "Open", title: "Open in its default program", onclick: (e) => { e.stopPropagation(); openFile(i.best.path); }}));
-      out.push(el("a", {class: "button", href: "/api/file?path=" + encodeURIComponent(i.best.path), text: "Download",
+      out.push(el("button", {icon: "open", type: "button", text: "Open", title: "Open in its default program", onclick: (e) => { e.stopPropagation(); openFile(i.best.path); }}));
+      out.push(el("a", {icon: "get", class: "button", href: "/api/file?path=" + encodeURIComponent(i.best.path), text: "Download",
                         onclick: (e) => e.stopPropagation()}));
     }
     if (searchable(i) && !(V.detail && V.detail.paused)) {
-      out.push(el("a", {class: "button primary", href: href("wanted", {series: i.comic_id, issues: i.issue_id}), text: "Search",
+      out.push(el("a", {icon: "search", class: "button primary", href: href("wanted", {series: i.comic_id, issues: i.issue_id}), text: "Search",
                         onclick: (e) => e.stopPropagation()}));
     }
     if (isHad(i) && i.best && i.best.key && !compact) {
-      out.push(el("button", {type: "button", text: i.best.bundle ? "Bundle…" : "Covers issues…",
+      out.push(el("button", {type: "button", icon: "bundle", text: i.best.bundle ? "Bundle…" : "Covers issues…",
         title: "This file holds several issues (a release group's own collection): say which, and they count as had",
         onclick: (e) => { e.stopPropagation(); editBundle(i.best.key); }}));
     }
     if (isHad(i) && i.best && i.best.key && !compact) {
-      out.push(el("a", {class: "button", href: href("extra-covers", {key: i.best.key}), text: "Extra covers…",
+      out.push(el("a", {icon: "extra", class: "button", href: href("extra-covers", {key: i.best.key}), text: "Extra covers…",
         title: "Pick pages of this comic that are other covers, and save them as variants", onclick: (e) => e.stopPropagation()}));
     }
     if (isHad(i) && i.best && !compact) {
       const done = !!(st && st.finished);
-      out.push(el("button", {type: "button", text: done ? "Mark unread" : "Mark read",
+      out.push(el("button", {type: "button", icon: done ? "unread" : "check", text: done ? "Mark unread" : "Mark read",
         onclick: (e) => { e.stopPropagation(); markRead(i, !done); }}));
     }
-    out.push(el("button", {type: "button", text: "+ List", title: "Add to a reading list", "aria-label": "Add #" + (i.number ?? "?") + " to a reading list",
+    out.push(el("button", {type: "button", icon: "add", text: "List", title: "Add to a reading list", "aria-label": "Add #" + (i.number ?? "?") + " to a reading list",
       onclick: (e) => { e.stopPropagation(); addToList(e.currentTarget, [i.issue_id]); }}));
     if (canToggle(i)) {
       const annualsOff = i.annual && V.detail && V.detail.skip_annuals;
-      out.push(editBtn({text: searchable(i) ? "Skip" : "Want", disabled: annualsOff,
+      out.push(editBtn({icon: searchable(i) ? "skip" : "wanted", text: searchable(i) ? "Skip" : "Want", disabled: annualsOff,
         title: annualsOff ? "Annuals of this series are skipped: untick Skip annuals first" : searchable(i) ? "Don't want this issue" : "Want this issue",
         onclick: (e) => { e.stopPropagation(); setIssues([i], searchable(i) ? "Skipped" : "Wanted"); }}));
     }
@@ -187,10 +188,10 @@ export function render(root, params) {
     const chosen = V.issues.filter(i => V.picked.has(issueKey(i)));
     pickBar.hidden = !chosen.length;
     pickBar.replaceChildren(el("span", {text: chosen.length + " picked (shift-click picks a range)"}),
-      el("button", {type: "button", text: "Skip " + chosen.length, onclick: () => setIssues(chosen, "Skipped")}),
-      el("button", {type: "button", text: "Want " + chosen.length, onclick: () => setIssues(chosen, "Wanted")}),
-      el("button", {type: "button", text: "Add " + chosen.length + " to list", onclick: (e) => addToList(e.currentTarget, chosen.map((i) => i.issue_id))}),
-      el("button", {type: "button", text: "Clear", onclick: () => { V.picked.clear(); V.last = null; drawPicks(); }}));
+      el("button", {type: "button", icon: "skip", text: "Skip " + chosen.length, onclick: () => setIssues(chosen, "Skipped")}),
+      el("button", {type: "button", icon: "wanted", text: "Want " + chosen.length, onclick: () => setIssues(chosen, "Wanted")}),
+      el("button", {type: "button", icon: "add", text: "Add " + chosen.length + " to list", onclick: (e) => addToList(e.currentTarget, chosen.map((i) => i.issue_id))}),
+      el("button", {icon: "close", type: "button", text: "Clear", onclick: () => { V.picked.clear(); V.last = null; drawPicks(); }}));
   }
   async function setIssues(list, status) {
     try {
@@ -230,9 +231,9 @@ export function render(root, params) {
     const err = el("div", {class: "small warn"});
     const dlg = el("dialog", {class: "panel popover", "aria-label": "Edit details"},
       el("div", {class: "bar"}, el("strong", {text: "Edit details"}),
-        el("button", {type: "button", class: "right", text: "Cancel", onclick: () => dlg.close()})),
+        el("button", {icon: "close", type: "button", class: "right", text: "Cancel", onclick: () => dlg.close()})),
       el("div", {class: "pad form"}, nameRow, altRow, yearRow, pubRow, locRow, fmtRow, err,
-        el("div", {class: "acts-inline"}, el("button", {type: "button", class: "primary", text: "Save", onclick: save}))));
+        el("div", {class: "acts-inline"}, el("button", {icon: "save", type: "button", class: "primary", text: "Save", onclick: save}))));
     async function save() {
       const body = {};
       if (name.value.trim() !== (d.name || "")) body.name = name.value;
@@ -260,11 +261,11 @@ export function render(root, params) {
     const del = el("input", {type: "checkbox"});
     del.checked = !!p.files;
     const err = el("div", {class: "small warn"});
-    const go = el("button", {type: "button", class: "danger", text: "Remove series", disabled: p.busy, onclick: run});
+    const go = el("button", {icon: "remove", type: "button", class: "danger", text: "Remove series", disabled: p.busy, onclick: run});
     const label = p.name + (p.year ? " (" + p.year + ")" : "");
     const dlg = el("dialog", {class: "panel popover", "aria-label": "Remove series"},
       el("div", {class: "bar"}, el("strong", {text: "Remove " + label + "?"}),
-        el("button", {type: "button", class: "right", text: "Cancel", onclick: () => dlg.close()})),
+        el("button", {icon: "close", type: "button", class: "right", text: "Cancel", onclick: () => dlg.close()})),
       el("div", {class: "pad form"},
         el("div", {class: "small muted", text: "It leaves the Library, Wanted and Releases. Add it again with Add series if you change your mind."}),
         p.folder ? el("div", {class: "small"}, "Folder: ", el("span", {class: "path", text: p.folder})) : null,
@@ -367,7 +368,7 @@ export function render(root, params) {
       ? `Fetching roles and arcs: ${d.have} of ${d.total} issues so far…`
       : `Roles and arcs from ${d.have} of ${d.total} issues.`});
     if (V.rolesWatch) return el("div", {class: "credit-row"}, el("span", {class: "muted small tag-head", text: ""}), line);
-    const btn = el("button", {type: "button", class: "link small", text: "Fetch the rest",
+    const btn = el("button", {icon: "get", type: "button", class: "link small", text: "Fetch the rest",
       title: "One ComicVine request per issue, in the background: who did what on each, and its story arcs"});
     btn.onclick = () => fetchTags(btn, line);
     return el("div", {class: "credit-row"}, el("span", {class: "muted small tag-head", text: ""}), line, btn);
@@ -375,7 +376,7 @@ export function render(root, params) {
   // no tags yet and ComicVine not asked for this series: one request fetches its credits now
   function fetchTagsRow() {
     const line = el("span", {class: "muted small", text: "No ComicVine credits kept for this series yet."});
-    const btn = el("button", {type: "button", text: "Get tags from ComicVine", title: "One ComicVine request: who wrote, drew and appears in this series"});
+    const btn = el("button", {icon: "get", type: "button", text: "Get tags from ComicVine", title: "One ComicVine request: who wrote, drew and appears in this series"});
     btn.onclick = () => fetchTags(btn, line);
     return el("div", {class: "credit-row"}, el("span", {class: "muted small tag-head", text: "Tags"}), btn, line);
   }
@@ -430,14 +431,14 @@ export function render(root, params) {
     strip.hidden = false;
   }
   function cvTrade(v, hidden) {
-    const add = el("button", {type: "button", class: "small", text: "Add", title: "Add it as a series, format Trade, Wanted",
+    const add = el("button", {icon: "add", type: "button", class: "small", text: "Add", title: "Add it as a series, format Trade, Wanted",
       onclick: async () => {
         add.disabled = true;
         try { notice((await api("/api/series/add", {volume_id: v.volume_id, format: "trade"})).message || "Added"); }
         catch (e) { add.disabled = false; return notice(e.message); }
         loadTrades();
       }});
-    const hide = el("button", {type: "button", class: "small", text: hidden ? "Unhide" : "Hide",
+    const hide = el("button", {type: "button", class: "small", icon: hidden ? "details" : "hide", text: hidden ? "Unhide" : "Hide",
       title: hidden ? "Show it in this strip again" : "Not this series' trade: keep it out of this strip",
       onclick: async () => {
         try { await api("/api/series/" + encodeURIComponent(id) + "/trades/hide", {volume_id: v.volume_id, hidden: !hidden}); }
@@ -452,13 +453,13 @@ export function render(root, params) {
   function badgeRow(i) {
     const row = el("div", {class: "badges"});
     const st = (V.reading || {})[readKey(i)];
-    if (st && st.finished) row.append(el("span", {class: "badge read", text: "Read"}));
-    if (i.best && i.best.bundle) row.append(el("span", {class: "badge", text: "In bundle", title: "Held in a file with other issues: " + i.best.path}));
+    if (st && st.finished) row.append(el("span", {class: "badge read", icon: "check", text: "Read"}));
+    if (i.best && i.best.bundle) row.append(el("span", {class: "badge", icon: "bundle", text: "In bundle", title: "Held in a file with other issues: " + i.best.path}));
     for (const b of badges(i)) {
       row.append(b.variants
-        ? el("a", {class: "badge " + b.cls, text: b.text, title: "See this issue's variant covers",
+        ? el("a", {class: "badge " + b.cls, icon: BADGE_ICONS[b.cls], text: b.text, title: "See this issue's variant covers",
             href: href("variants-of", {id, issue: i.issue_id, annual: i.annual ? "1" : "0"}), onclick: (e) => e.stopPropagation()})
-        : el("span", {class: "badge " + b.cls, text: b.text}));
+        : el("span", {class: "badge " + b.cls, icon: BADGE_ICONS[b.cls], text: b.text}));
     }
     return row;
   }
@@ -478,7 +479,7 @@ export function render(root, params) {
   /* ---------- list ---------- */
   function table(shown) {
     const cols = V.display.list;
-    const th = (f) => el("th", {"data-sort": f, text: FIELD_NAMES[f] + (V.sort === f ? (V.dir > 0 ? " ↑" : " ↓") : ""),
+    const th = (f) => el("th", {"data-sort": f, class: V.sort === f ? "sorted" : null, icon: V.sort === f ? (V.dir > 0 ? "up" : "down") : null, text: FIELD_NAMES[f],
       onclick: () => { if (V.sort === f) V.dir = -V.dir; else { V.sort = f; V.dir = 1; } draw(); }});
     const order = shown.map((i, n) => [i, n]);
     if (V.sort !== "number") {
@@ -491,7 +492,7 @@ export function render(root, params) {
     return el("div", {class: "scroll list"}, el("table", {},
       el("thead", {}, el("tr", {}, el("th", {}), ...cols.map(th), el("th", {text: "Status"}), el("th", {}))),
       el("tbody", {}, ...order.map(([i, n]) => el("tr", {class: isHad(i) ? "" : "faded", onclick: () => lightbox(n)},
-        el("td", {}, picker(i)),
+        el("td", {class: "pick-cell"}, picker(i), icon(...stateIcon(i))),
         ...cols.map(f => el("td", {class: f === "height" || f === "size" ? "n" : null, text: fieldValue(i, f)})),
         el("td", {}, badgeRow(i)), el("td", {}, actions(i)))))));
   }
@@ -540,12 +541,12 @@ export function render(root, params) {
       if (!d.fetched) {
         const kids = [el("div", {class: "muted small", text: "No ComicVine details for this issue yet."})];
         if (d.comicvine) {
-          const btn = el("button", {type: "button", class: "small", text: "Fetch from ComicVine"});
+          const btn = el("button", {icon: "get", type: "button", class: "small", text: "Fetch from ComicVine"});
           btn.onclick = async () => {
             btn.disabled = true;
             try { await api(detailsUrl(i.issue_id) + "/fetch", {}); }
             catch (e) { btn.disabled = false; return notice(e.message); }
-            btn.textContent = "Asked — they arrive in a minute or two";
+            relabel(btn, "Asked — they arrive in a minute or two");
             const again = (n) => setTimeout(async () => {
               if (!isCurrent()) return;
               const got = await cvFor(i.issue_id, true);
@@ -564,7 +565,7 @@ export function render(root, params) {
       if (d.credits.length) parts.push(section("Credits", el("dl", {class: "lbp-rows"}, ...d.credits.flatMap((c) =>
         [el("dt", {text: c.role}), el("dd", {}, nameList(c.people))]))));
       d.groups.forEach((g) => parts.push(section(g.label, nameList(g.items))));
-      if (d.url) parts.push(el("a", {class: "small", href: d.url, target: "_blank", rel: "noopener noreferrer", text: "View on ComicVine ↗"}));
+      if (d.url) parts.push(el("a", {class: "small", href: d.url, target: "_blank", rel: "noopener noreferrer", class: "small icon-last", icon: "external", text: "View on ComicVine"}));
       cv.replaceChildren(...parts);
     };
     cvFor(i.issue_id).then((d) => show(d, 0));
@@ -576,14 +577,14 @@ export function render(root, params) {
     const img = el("img", {alt: ""});
     const info = el("div", {class: "lb-info"});
     const panel = el("aside", {class: "lb-panel", "aria-label": "Issue details"});
-    const toggle = el("button", {type: "button", class: "lb-toggle", "aria-pressed": "true", text: "Details",
+    const toggle = el("button", {icon: "details", type: "button", class: "lb-toggle", "aria-pressed": "true", text: "Details",
       title: "Show or hide the details (i)", onclick: () => setPanel(dlg.classList.contains("no-panel"))});
     const dlg = el("dialog", {class: "lightbox", "aria-label": "Cover"},
-      el("button", {type: "button", class: "lb-nav lb-prev", "aria-label": "Previous", text: "‹", onclick: () => go(n - 1)}),
+      el("button", {type: "button", class: "lb-nav lb-prev", "aria-label": "Previous", icon: "left", onclick: () => go(n - 1)}),
       el("div", {class: "lb-body"}, el("div", {class: "lb-main"}, img, info), panel),
-      el("button", {type: "button", class: "lb-nav lb-next", "aria-label": "Next", text: "›", onclick: () => go(n + 1)}),
+      el("button", {type: "button", class: "lb-nav lb-next", "aria-label": "Next", icon: "right", onclick: () => go(n + 1)}),
       toggle,
-      el("button", {type: "button", class: "lb-close", "aria-label": "Close", text: "×", onclick: () => dlg.close()}));
+      el("button", {type: "button", class: "lb-close", "aria-label": "Close", icon: "close", onclick: () => dlg.close()}));
     function setPanel(on) {
       dlg.classList.toggle("no-panel", !on);
       toggle.setAttribute("aria-pressed", on ? "true" : "false");

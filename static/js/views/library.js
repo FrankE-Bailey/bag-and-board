@@ -1,5 +1,6 @@
 // The library home: a card per series with its cover and counts, filters, and Add series.
 import {el, api, store} from "../core.js";
+import {icon} from "../icons.js";
 import {href} from "../route.js";
 import {filterSeries, sortSeries, countLine, indexNote} from "../shelf.js";
 import {openAddSeries} from "../addseries.js";
@@ -23,9 +24,9 @@ export function seriesCard(r) {
   const img = el("img", {src: "/api/cover/series/" + encodeURIComponent(r.comic_id) + "?size=thumb", alt: "", loading: "lazy", decoding: "async"});
   img.addEventListener("error", () => img.replaceWith(placeholder(initials(r.name))));
   const badges = el("div", {class: "badges"});
-  if (badge(r.format)) badges.append(el("span", {class: "badge fmt", text: badge(r.format)}));
-  if (r.wanted) badges.append(el("span", {class: "badge wanted", text: r.wanted + " wanted"}));
-  if (r.scans) badges.append(el("span", {class: "badge scan", text: r.scans + " scans"}));
+  if (badge(r.format)) badges.append(el("span", {class: "badge fmt", icon: "trade", text: badge(r.format)}));
+  if (r.wanted) badges.append(el("span", {class: "badge wanted", icon: "wanted", text: r.wanted + " wanted"}));
+  if (r.scans) badges.append(el("span", {class: "badge scan", icon: "scan", text: r.scans + " scans"}));
   return el("a", {class: "card", href: href("series", {id: r.comic_id}), title: r.name + (r.publisher ? " — " + r.publisher : "")},
     el("div", {class: "cover"}, img),
     el("div", {class: "cap"},
@@ -73,7 +74,7 @@ export function render(root, params = {}) {
   const grid = el("div", {class: "shelf"});
   root.append(el("section", {class: "panel"},
     el("div", {class: "bar"}, q, pub, fran, run, fmt, tick("wanted", "Has wanted"), tick("scans", "Has scans"), sort, dir, tick("group", "Group by franchise"), count, note,
-      el("button", {type: "button", class: "primary right", text: "Add series", onclick: () => openAddSeries()})),
+      el("button", {icon: "add", type: "button", class: "primary right", text: "Add series", onclick: () => openAddSeries()})),
     grid));
 
   function heading(g) {
@@ -82,13 +83,14 @@ export function render(root, params = {}) {
   }
   function draw() {
     save();
-    dir.textContent = f.dir > 0 ? "↑" : "↓";
+    dir.replaceChildren(icon(f.dir > 0 ? "up" : "down", "alone"));
+    dir.setAttribute("aria-label", f.dir > 0 ? "Sorted upwards: reverse" : "Sorted downwards: reverse");
     const shown = sortSeries(filterSeries(rows, f), f.sort, f.dir);
     count.textContent = shown.length === rows.length ? rows.length + " series" : shown.length + " of " + rows.length + " series";
     grid.replaceChildren(...(f.group ? groupByFranchise(shown, f.franchise).flatMap((g) => [heading(g), ...g.rows.map(seriesCard)])
       : shown.map(seriesCard)));
-    if (!shown.length) grid.append(rows.length ? el("div", {class: "empty", text: "No series match these filters."})
-      : el("div", {class: "empty"}, "No series yet. Coming from Mylar? ",
+    if (!shown.length) grid.append(rows.length ? el("div", {class: "empty", icon: "big-search", text: "No series match these filters."})
+      : el("div", {class: "empty", icon: "big-library"}, "No series yet. Coming from Mylar? ",
           el("a", {href: href("settings", {group: "library"}), text: "Import your collection"}), " in one go, or add a series."));
   }
   (async () => {

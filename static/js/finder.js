@@ -1,6 +1,6 @@
 // The finder: Wanted, All missing and Upgrade to digital. The series table, a series' search and its results.
 // Moved here from the old single page; what it does is unchanged.
-import {el, api, store, app, on, emit, notice} from "./core.js";
+import {el, api, store, app, on, emit, notice, relabel} from "./core.js";
 import {size, day, nothingFound, hiddenLine, cancelledLine} from "./format.js";
 import {href} from "./route.js";
 import {formatWhy} from "./rules.js";
@@ -11,6 +11,7 @@ const MODES = ["wanted", "all", "upgrade", "find-variants"];
 // the finder's views by the search mode the server knows them as
 const API_MODE = {wanted: "wanted", all: "all", upgrade: "upgrade", "find-variants": "variants"};
 // what the filter box says: each view is drawn afresh, so it's kept here between them (a reload clears it)
+const MODE_ICONS = {wanted: "wanted", all: "missing", upgrade: "upgrade", "find-variants": "variant"};
 let kept = "";
 
 export function render(root, params) {
@@ -23,7 +24,7 @@ export function render(root, params) {
   const V = S.mode === "find-variants", mode = API_MODE[S.mode], fromLib = S.mode === "upgrade" || V;
 
   /* ---------- the view's markup ---------- */
-  const modeBtn = (m, text, title) => el("button", {type: "button", class: S.mode === m ? "on" : "", title,
+  const modeBtn = (m, text, title) => el("button", {type: "button", icon: MODE_ICONS[m], class: S.mode === m ? "on" : "", title,
     onclick: () => { location.hash = href(m); }, text});
   const countEl = el("span", {class: "muted small"});
   const libstat = el("span", {class: "muted small", title: "The library index: every comic file in the library, matched to its issue; one page of each is measured (digital pages are about 3056 px tall)"});
@@ -40,7 +41,7 @@ export function render(root, params) {
     } : null});
   // Wanted only: when automatic search runs next, what its last run did, and what the next would search
   const autoText = el("span", {}), autoList = el("ul", {class: "small"});
-  const runNow = el("button", {type: "button", class: "small", text: "Run now", title: "Search the issues below now, as an automatic run (downloads within today's limit)",
+  const runNow = el("button", {icon: "bolt", type: "button", class: "small", text: "Run now", title: "Search the issues below now, as an automatic run (downloads within today's limit)",
     onclick: async () => {
       runNow.disabled = true;
       try { showAuto(await api("/api/auto/run", {})); }
@@ -64,7 +65,7 @@ export function render(root, params) {
   }
   const tbody = el("tbody", {});
   const detailBox = el("section", {class: "panel detail"},
-    el("div", {class: "empty", text: V ? "Click a series to search for variant covers of the issues you have." : "Click a series to search AirDC++ for its missing issues."}));
+    el("div", {class: "empty", icon: V ? "big-variant" : "big-search", text: V ? "Click a series to search for variant covers of the issues you have." : "Click a series to search AirDC++ for its missing issues."}));
   root.append(el("div", {class: "finder"},
     el("section", {class: "panel"},
       autoBox,
@@ -74,7 +75,7 @@ export function render(root, params) {
           modeBtn("upgrade", "Upgrade to digital", "Issues you have as scans (pages under 2000 px tall) that a digital release could replace. The replaced scan goes to the Recycle Bin."),
           modeBtn("find-variants", "Variant covers", "Issues you have: search for their variant covers that aren't in the library yet. They're filed in the series' Variants folder.")),
         filter,
-        el("label", {class: "small", title: "When a search finishes, queue each issue's best pick (★): the highest total of the point rules in Settings, ties to the larger file. Trades are never picked."}, auto, V ? " Auto-download new variants" : " Auto-download best"),
+        el("label", {class: "small", title: "When a search finishes, queue each issue's best pick: the highest total of the point rules in Settings, ties to the larger file. Trades are never picked."}, auto, V ? " Auto-download new variants" : " Auto-download best"),
         el("label", {class: "small", title: "Smart Search: when a search's results also match other issues in this search, use them and skip those issues' own searches. Far fewer searches, but an issue filled this way only sees what came back for another issue's search."}, smart, " Smart Search"),
         countEl, libstat),
       el("div", {class: "scroll"},
@@ -164,7 +165,7 @@ export function render(root, params) {
       if (dead.length === issues.length) {
         return detail(head, el("div", {class: "prompt"},
           el("span", {text: "All " + issues.length + " " + what() + " are dead ends: their last two searches found nothing. They're searched again from " + back + "."}),
-          el("button", {type: "button", "data-needs-airdc": true, disabled: !app.airdcOk, text: "Search them anyway",
+          el("button", {icon: "search", type: "button", "data-needs-airdc": true, disabled: !app.airdcOk, text: "Search them anyway",
                         onclick: () => issues.length > 40 ? askRange(head, issues) : startSearch(head, issues.map(i => i.issue_id), issues.length)})));
       }
       head.append(el("span", {class: "muted small", text: "· " + dead.length + " dead end" + (dead.length === 1 ? "" : "s") + " skipped until " + back}));
@@ -178,7 +179,7 @@ export function render(root, params) {
     const to = el("input", {type: "number", min: 1, max: issues.length, value: Math.min(40, issues.length), "aria-label": "To"});
     const go = (ids) => startSearch(head, ids, ids.length);
     const mins = (n) => "about " + Math.ceil(n * 15 / 60) + "–" + Math.ceil(n * 45 / 60) + " min";
-    const btn = (text, cls, fn) => el("button", {type: "button", class: cls, "data-needs-airdc": true, disabled: !app.airdcOk, onclick: fn, text});
+    const btn = (text, cls, fn) => el("button", {type: "button", class: cls, "data-needs-airdc": true, disabled: !app.airdcOk, onclick: fn, icon: "search", text});
     detail(head, el("div", {class: "prompt"},
       el("span", {text: issues.length + " " + what() + ". Searches are paced to protect the hubs."}),
       btn("All (" + mins(issues.length) + ")", "", () => go(issues.map(i => i.issue_id))),
@@ -193,7 +194,7 @@ export function render(root, params) {
   async function startSearch(head, ids, n) {
     if (!app.airdcOk) {
       return detail(head, el("div", {class: "empty"}, el("span", {text: n + " " + what() + ". Search is off until AirDC++ is reachable. "}),
-        el("button", {type: "button", onclick: () => openSeries(S.current), text: "Retry"})));
+        el("button", {icon: "retry", type: "button", onclick: () => openSeries(S.current), text: "Retry"})));
     }
     detail(head, el("div", {class: "empty", text: "Starting search…"}));
     try {
@@ -234,17 +235,17 @@ export function render(root, params) {
       (p.held > 15 ? " — AirDC++ is holding searches back for " + (p.held >= 90 ? Math.round(p.held / 60) + " min" : p.held + " s") +
         " (its hub search queue is busy, usually while new downloads look for sources)" : "");
     else if (j.state === "done") status = "Searched " + p.total + " issue" + (p.total === 1 ? "" : "s") + ". " +
-      (S.job.auto ? (V ? "New variant covers were sent to the queue — see Activity for details." : "The best pick (★) for each issue was sent to the queue — see Activity for details.") : "Tick what you want, then Download.");
+      (S.job.auto ? (V ? "New variant covers were sent to the queue — see Activity for details." : "The best pick for each issue was sent to the queue — see Activity for details.") : "Tick what you want, then Download.");
     else if (j.state === "cancelled") status = cancelledLine(j);
     else if (j.state === "lost") status = "This search stopped because the finder was restarted. Click the series again to search.";
     else status = "Search failed: " + (j.error || "unknown error");
     const dlBtn = el("button", {type: "button", class: "primary right", "data-needs-airdc": true, "data-needs-picks": true,
-      disabled: !S.picks.size || !app.airdcOk, onclick: download, text: "Download ticked (" + S.picks.size + ")"});
+      disabled: !S.picks.size || !app.airdcOk, onclick: download, icon: "get", text: "Download ticked (" + S.picks.size + ")"});
     const going = j.state === "queued" || j.state === "running";
-    const stopBtn = going && !j.stopped ? el("button", {type: "button", text: "Stop", title: "Stop this search; what it has found so far stays",
+    const stopBtn = going && !j.stopped ? el("button", {icon: "stop", type: "button", text: "Stop", title: "Stop this search; what it has found so far stays",
       onclick: async () => {
-        stopBtn.disabled = true; stopBtn.textContent = "Stopping…";
-        try { await api("/api/jobs/" + encodeURIComponent(j.id) + "/stop", {}); } catch (e) { stopBtn.textContent = e.message; }
+        stopBtn.disabled = true; relabel(stopBtn, "Stopping…");
+        try { await api("/api/jobs/" + encodeURIComponent(j.id) + "/stop", {}); } catch (e) { relabel(stopBtn, e.message); }
         pollJob();
       }}) : null;
     const bar = el("div", {class: "bar"}, el("span", {class: "small " + (j.state === "error" || j.state === "lost" ? "st-failed" : "muted"), text: status}), stopBtn, dlBtn);
@@ -256,7 +257,7 @@ export function render(root, params) {
       box.append(el("h3", {}, el("span", {text: iss.sibling ? iss.series : label}),
         iss.sibling ? el("span", {class: "badge fmt", title: "a sibling trade: filled from this search, never searched on its own", text: "sibling"}) : null,
         el("span", {class: "muted small", text: iss.status + (iss.query.startsWith('from "') ? " · Smart Search: found in the “" + iss.query.slice(6, -1) + "” results" : " · searched “" + iss.query + "”")}),
-        S.mode === "wanted" ? el("button", {type: "button", class: "right small", text: "Skip",
+        S.mode === "wanted" ? el("button", {icon: "skip", type: "button", class: "right small", text: "Skip",
           title: "Don't want this issue (undo in Filing history). A download already sent still arrives.",
           onclick: () => skipIssue(iss)}) : null));
       if (!iss.results.length) {
@@ -267,11 +268,11 @@ export function render(root, params) {
         for (const r of (all ? iss.results : iss.results.slice(0, 5))) {
           const cb = el("input", {type: "checkbox", "aria-label": "Download " + r.name, checked: S.picks.has(r.rid), disabled: j.state === "lost", onchange: (e) => {
             if (e.target.checked) S.picks.add(r.rid); else S.picks.delete(r.rid);
-            dlBtn.textContent = "Download ticked (" + S.picks.size + ")"; dlBtn.disabled = !S.picks.size || !app.airdcOk;
+            relabel(dlBtn, "Download ticked (" + S.picks.size + ")"); dlBtn.disabled = !S.picks.size || !app.airdcOk;
           }});
           const dc = (r.source || "dc") === "dc";
           grid.append(cb, el("span", {class: "name" + (r.best ? " best" : "") + (r.excluded ? " muted" : ""), title: r.best ? "best pick — auto-download takes this one" : null,
-              text: (r.best ? "★ " : "") + r.name}),
+              icon: r.best ? "best" : null, text: r.name}),
             el("span", {class: "badge src-" + (r.source || "dc"), text: r.label || "DC"}),
             el("span", {class: "num", text: size(r.size)}),
             el("span", {class: "num", title: dc || r.source === "soulseek" ? "users sharing it" : r.source === "torrents" ? "people seeding it" : null, text: dc || r.source === "soulseek" ? r.sources + " src" : r.source === "torrents" && r.sources ? r.sources + " seeds" : ""}),

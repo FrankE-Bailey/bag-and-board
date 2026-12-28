@@ -77,7 +77,7 @@ export function render(root, params) {
       el("span", {class: "muted small", text: named.slice(0, 4).join(", ") + (named.length > 4 ? " and " + (named.length - 4) + " more" : "")}), count), inside);
     const hunt = el("div", {class: "cn-hunt"});
     if (!s.key.startsWith("saved") && s.covers.some((c) => !c.joined)) {
-      const find = el("button", {type: "button", class: "small right", text: "Find missing pieces",
+      const find = el("button", {icon: "search", type: "button", class: "small right", text: "Find missing pieces",
         title: "Search for this artist's connecting covers that you don't have", onclick: () => search(find)});
       box.firstChild.append(find);
       inside.before(hunt);
@@ -89,7 +89,7 @@ export function render(root, params) {
 
     async function search(find) {
       const said = el("span", {class: "small", role: "status", text: "Searching…"});
-      const stop = el("button", {type: "button", class: "small", text: "Stop"});
+      const stop = el("button", {icon: "stop", type: "button", class: "small", text: "Stop"});
       find.disabled = true;
       busy.add(s);
       hunt.replaceChildren(said, " ", stop);
@@ -128,20 +128,20 @@ export function render(root, params) {
       };
       const line = (p) => {
         p.say = el("span", {class: "small err"});
-        p.btn = el("button", {type: "button", class: "small", text: "Get", "aria-label": "Get " + p.name, onclick: () => get([p])});
+        p.btn = el("button", {icon: "get", type: "button", class: "small", text: "Get", "aria-label": "Get " + p.name, onclick: () => get([p])});
         return el("tr", {}, el("td", {text: p.issue.series + " " + (p.issue.annual ? "Annual #" : "#") + p.issue.number}),
           el("td", {class: "muted small path", text: p.name}), el("td", {class: "n muted small", text: size(p.size) + " · " + p.label}), el("td", {class: "n"}, p.btn, p.say));
       };
-      const all = el("button", {type: "button", class: "small primary", text: "Get all " + got.length, onclick: () => get(got.filter((p) => !p.queued))});
+      const all = el("button", {type: "button", class: "small primary", icon: "get", text: "Get all " + got.length, onclick: () => get(got.filter((p) => !p.queued))});
       if (got.length < 2) all.hidden = true;
       // a series added here can only be got after another search: its issues weren't known to this one
-      const anew = el("button", {type: "button", class: "small primary", text: "Search again", hidden: true, onclick: () => search(find)});
+      const anew = el("button", {icon: "search", type: "button", class: "small primary", text: "Search again", hidden: true, onclick: () => search(find)});
       const adder = (o) => {
-        const btn = el("button", {type: "button", class: "small", text: "Add series", "aria-label": "Add series " + o.series, onclick: () =>
+        const btn = el("button", {icon: "add", type: "button", class: "small", text: "Add series", "aria-label": "Add series " + o.series, onclick: () =>
           openAddSeries(o.series, null, () => { btn.replaceWith(el("span", {class: "small st-finished", text: "Added"})); anew.hidden = false; })});
         return btn;
       };
-      hunt.replaceChildren(said, " ", all, " ", anew, " ", el("button", {type: "button", class: "small", text: "Close", onclick: () => { busy.delete(s); hunt.replaceChildren(); if (missed) refresh(); }}),
+      hunt.replaceChildren(said, " ", all, " ", anew, " ", el("button", {icon: "close", type: "button", class: "small", text: "Close", onclick: () => { busy.delete(s); hunt.replaceChildren(); if (missed) refresh(); }}),
         el("table", {}, el("tbody", {}, ...got.map(line), ...j.others.map((o) => el("tr", {},
           el("td", {text: o.series + " #" + o.number + (o.year ? " (" + o.year + ")" : "")}), el("td", {class: "muted small path", text: o.name}),
           el("td", {class: "n muted small", text: "not in your library"}),
@@ -199,7 +199,7 @@ export function render(root, params) {
         rest.append(el("div", {class: "muted small", text: out.length ? "Not joined:" : can ? "No edges matched. You can put these together by hand." : "This piece has nothing to join yet. Its others may be out there: try Find missing pieces."}),
           el("div", {class: "cn-loose"}, ...loose.map((id) => el("a", {class: "cn-piece", href: seriesOf(id), title: byId.get(id).label},
             thumb(id), el("span", {class: "small", text: nameOf(byId.get(id))})))));
-        if (can) rest.append(el("div", {class: "acts-inline small"}, el("button", {type: "button", text: out.length ? "Arrange these" : "Arrange", onclick: () => arrange(rest, [], spare, null)})));
+        if (can) rest.append(el("div", {class: "acts-inline small"}, el("button", {type: "button", icon: "connecting", text: out.length ? "Arrange these" : "Arrange", onclick: () => arrange(rest, [], spare, null)})));
         out.push(rest);
       }
       inside.replaceChildren(...out);
@@ -226,10 +226,10 @@ export function render(root, params) {
         Object.assign(img.style, {left: pc(b.x, l.w), top: pc(b.y, l.h), width: "calc(" + pc(b.w, l.w) + " + .5px)", height: "calc(" + pc(b.h, l.h) + " + .5px)"});
         pic.append(img);
       }
-      const saveBtn = el("button", {type: "button", text: "Save picture", title: "Download the joined picture", onclick: () => download(pieces, saveBtn)});
+      const saveBtn = el("button", {icon: "get", type: "button", text: "Save picture", title: "Download the joined picture", onclick: () => download(pieces, saveBtn)});
       box2.append(l.w ? pic : gap(pieces[0].id), el("div", {class: "acts-inline small"}, l.w ? saveBtn : null,
-        ready ? null : el("button", {type: "button", text: "Arrange", onclick: () => arrange(box2, pieces, spare, savedId)}),
-        savedId ? el("button", {type: "button", text: "Let the app work it out", onclick: async (e) => {
+        ready ? null : el("button", {icon: "connecting", type: "button", text: "Arrange", onclick: () => arrange(box2, pieces, spare, savedId)}),
+        savedId ? el("button", {icon: "bolt", type: "button", text: "Let the app work it out", onclick: async (e) => {
           e.target.disabled = true;
           try { await api("/api/connecting/forget", {id: savedId}); s.saved = s.saved.filter((p) => p.id !== savedId); changed(); }
           catch (x) { notice(x.message); e.target.disabled = false; }
@@ -257,10 +257,10 @@ export function render(root, params) {
           Object.assign(a.style, {left: x * w + "px", top: y * h + "px", width: bw * w + .5 + "px", height: bh * h + .5 + "px"});
         }
       };
-      const zoom = el("button", {type: "button", class: "small", onclick: () => { zoomed = !zoomed; fit(); }});
+      const zoom = el("button", {type: "button", icon: "fit", class: "small", onclick: () => { zoomed = !zoomed; fit(); }});
       const dlg = el("dialog", {class: "cn-full", "aria-label": "Joined picture"}, el("div", {class: "cn-top"},
         el("strong", {text: s.artist || named[0] || ""}), el("span", {class: "small", text: order}), zoom),
-        el("button", {type: "button", class: "lb-close", "aria-label": "Close", text: "×", onclick: () => dlg.close()}),
+        el("button", {type: "button", class: "lb-close", "aria-label": "Close", icon: "close", onclick: () => dlg.close()}),
         el("div", {class: "cn-wide", tabindex: "0", "aria-label": "The picture: scroll sideways to see it all"}, inner));
       window.addEventListener("resize", fit);
       dlg.addEventListener("close", () => { window.removeEventListener("resize", fit); dlg.remove(); dialog = null; });
@@ -341,7 +341,7 @@ export function render(root, params) {
         node.addEventListener("keydown", keys(id));
       };
       const pick = (id) => { picked = picked === id ? null : id; show(id); };
-      const go = el("button", {type: "button", class: "primary", text: "Save", onclick: async () => {
+      const go = el("button", {icon: "save", type: "button", class: "primary", text: "Save", onclick: async () => {
         go.disabled = true;
         const out = [...at].map(([id, [x, y]]) => { const c = byId.get(id); return {comic_id: c.comic_id, issue_id: c.issue_id, annual: c.annual ? 1 : 0, label: c.label, col: x - 1, row: y - 1}; })
           .sort((a, b) => a.row - b.row || a.col - b.col);
@@ -387,7 +387,7 @@ export function render(root, params) {
       });
       show();
       where.replaceChildren(el("div", {class: "muted small", text: "Drag a piece to its place, or click it and then the place. The arrow keys move a piece; Delete takes it out. A cover saved by itself is kept apart."}),
-        el("div", {class: "cn-scroll"}, grid), tray, el("div", {class: "acts-inline small"}, go, el("button", {type: "button", text: "Cancel", onclick: draw}), said));
+        el("div", {class: "cn-scroll"}, grid), tray, el("div", {class: "acts-inline small"}, go, el("button", {icon: "close", type: "button", text: "Cancel", onclick: draw}), said));
     }
   }
 }

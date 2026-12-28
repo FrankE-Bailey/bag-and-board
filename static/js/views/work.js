@@ -1,5 +1,6 @@
 // The work pages: Dead ends, Unmatched files, Duplicates, Variants, Rename files and Filing history.
 import {el, api, notice, agoEl, store, seriesButton} from "../core.js";
+import {BADGE_ICONS} from "../icons.js";
 import {describeBatch, undoLines, opLabel, entryText} from "../filing.js";
 import {describeEdit} from "../editing.js";
 import {href} from "../route.js";
@@ -15,11 +16,11 @@ const TITLES = {"dead-ends": "Dead ends", unmatched: "Import", duplicates: "Dupl
                 rename: "Rename files", history: "Filing history"};
 const num = (i) => (i.annual ? "Annual #" : "#") + i.number;
 const open = async (path) => { try { await api("/api/open", {path}); } catch (e) { notice(e.message); } };
-const openBtn = (path) => el("button", {type: "button", text: "Open", onclick: () => open(path)});
+const openBtn = (path) => el("button", {icon: "open", type: "button", text: "Open", onclick: () => open(path)});
 // for a "no series called X" reason: a button opening Add series over this page, searching ComicVine for X
 const addSeriesLink = (reason) => {
   const name = missingSeries(reason);
-  return name ? el("button", {type: "button", class: "small", text: "Add series", "aria-label": "Add series " + name, onclick: () => openAddSeries(name)}) : null;
+  return name ? el("button", {icon: "add", type: "button", class: "small", text: "Add series", "aria-label": "Add series " + name, onclick: () => openAddSeries(name)}) : null;
 };
 const seriesLink = (cid, name) => el("a", {href: href("series", {id: cid}), text: name || "(series " + cid + ")"});
 
@@ -43,12 +44,12 @@ export function render(root, params) {
       el("div", {class: "group-head"}, seriesLink(g.comic_id, g.series),
         el("span", {class: "muted small", text: g.items.length + " dead end" + (g.items.length === 1 ? "" : "s")}),
         el("a", {class: "button right", href: href("wanted", {series: g.comic_id, issues: g.items.map(i => i.issue_id).join(",")}),
-                 text: "Search all now"})),
+                 icon: "search", text: "Search all now"})),
       el("table", {}, el("tbody", {}, ...g.items.map(i => el("tr", {},
         el("td", {text: num(i)}), el("td", {class: "muted", text: i.year || ""}),
         el("td", {class: "muted small", text: "searched " + i.searched + " times"}),
         el("td", {class: "muted small", text: "retry from " + day(i.retry_after)}),
-        el("td", {class: "n"}, el("a", {class: "button", href: href("wanted", {series: i.comic_id, issues: i.issue_id}), text: "Search now"})))))))));
+        el("td", {class: "n"}, el("a", {icon: "search", class: "button", href: href("wanted", {series: i.comic_id, issues: i.issue_id}), text: "Search now"})))))))));
   }
 
   /* ---------- unmatched ---------- */
@@ -67,7 +68,7 @@ export function render(root, params) {
     function dropPanel(d) {
       const line = dropSummary(d);
       if (!line) return null;
-      const scan = el("button", {type: "button", text: "Look now", title: "Look in the drop folder now (new files are filed once they've sat unchanged for a minute)",
+      const scan = el("button", {icon: "search", type: "button", text: "Look now", title: "Look in the drop folder now (new files are filed once they've sat unchanged for a minute)",
         onclick: async () => {
           scan.disabled = true;
           try {
@@ -82,17 +83,17 @@ export function render(root, params) {
         if (!gone && panel.isConnected) panel.replaceWith(dropPanel(fresh) || el("div"));
       };
       const paths = (files) => files.map((f) => f.path);
-      const act = (text, title, url, files, said) => {
-        const b = el("button", {type: "button", class: "small", text, title, onclick: async () => {
+      const act = (text, pic, title, url, files, said) => {
+        const b = el("button", {type: "button", class: "small", icon: pic, text, title, onclick: async () => {
           b.disabled = true;
           try { notice(said(await api(url, {paths: paths(files)}))); await redraw(); }
           catch (e) { notice(e.message); b.disabled = false; }
         }});
         return b;
       };
-      const again = (files, text) => act(text, "Look this up and check it again now, in the background", "/api/drop/retry", files,
+      const again = (files, text) => act(text, "retry", "Look this up and check it again now, in the background", "/api/drop/retry", files,
         (r) => "Trying " + r.trying + " again in the background.");
-      const aside = (files, text) => act(text, "Move to the _Unmatchable folder in the drop folder, which is never looked at. Undo it in Filing history", "/api/drop/aside", files,
+      const aside = (files, text) => act(text, "ban", "Move to the _Unmatchable folder in the drop folder, which is never looked at. Undo it in Filing history", "/api/drop/aside", files,
         (r) => r.problems.length ? r.problems.join(" ") : "Set " + r.moved + " aside. Undo it in Filing history.");
       const dropRow = (f) => {
         const row = el("div", {class: "frow"});
@@ -117,7 +118,7 @@ export function render(root, params) {
         poll();
       }
       const panel = el("div", {class: "fcard drop-panel"},
-        el("div", {class: "bar"}, el("strong", {text: "Drop folder"}), el("span", {class: "muted small", text: line}), d.ready ? scan : null),
+        el("div", {class: "bar"}, el("strong", {icon: "import", text: "Drop folder"}), el("span", {class: "muted small", text: line}), d.ready ? scan : null),
         ...dropGroups(d.waiting).map(dropGroup));
       return panel;
     }
@@ -132,7 +133,7 @@ export function render(root, params) {
       const pick = el("input", {type: "search", placeholder: "Series", "aria-label": "Series", list: lid});
       const list = el("datalist", {id: lid});
       const issue = el("select", {"aria-label": "Issue", disabled: true}, el("option", {text: "Pick a series first"}));
-      const go = el("button", {type: "button", class: "primary", text: "Match", disabled: true});
+      const go = el("button", {icon: "link", type: "button", class: "primary", text: "Match", disabled: true});
       const msg = el("span", {class: "muted small"});
       let chosen = null;
       seriesList().then(rows => list.replaceChildren(...rows.map(s => el("option", {value: s.name + " (" + (s.year || "?") + ") · " + s.comic_id}))));
@@ -331,7 +332,7 @@ export function render(root, params) {
         if (x.reason && !x.handled && p.action !== "add") {
           // the form's "done" line takes the whole row
           const slot = {replaceWith: (d) => tr.replaceChildren(el("td", {colspan: "3"}, d))};
-          const btn = el("button", {type: "button", text: "Match to…", onclick: () => btn.replaceWith(matchForm(x, slot, () => {
+          const btn = el("button", {icon: "link", type: "button", text: "Match to…", onclick: () => btn.replaceWith(matchForm(x, slot, () => {
             x.handled = true; handMatched(c);
           }))});
           acts.append(btn);
@@ -398,7 +399,7 @@ export function render(root, params) {
       q.addEventListener("input", () => { c.cvName = q.value; });
       q.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); searchCv(c, q.value); } });
       c.cvBox = q;
-      kids.push(q, el("button", {type: "button", text: "Search", disabled: !!c.searching, onclick: () => searchCv(c, q.value)}),
+      kids.push(q, el("button", {icon: "search", type: "button", text: "Search", disabled: !!c.searching, onclick: () => searchCv(c, q.value)}),
                 el("span", {class: "muted small", text: c.cvSaid || ""}));
       return el("div", {class: "match cvpick"}, ...kids);
     }
@@ -415,7 +416,7 @@ export function render(root, params) {
           c.batch ? el("a", {href: href("history"), text: "Undo in Filing history"}) : null);
         n.replaceChildren(line, ...(c.left || []).map(f => {
           const row = el("div", {class: "frow"});
-          const btn = el("button", {type: "button", text: "Match to…", onclick: () => btn.replaceWith(matchForm(f, row, () => {
+          const btn = el("button", {icon: "link", type: "button", text: "Match to…", onclick: () => btn.replaceWith(matchForm(f, row, () => {
             handMatched(c);
           }))});
           row.append(el("span", {class: "small path", text: baseName(f.path)}), el("span", {class: "muted small", text: f.reason || ""}), openBtn(f.path), btn);
@@ -426,7 +427,7 @@ export function render(root, params) {
       const chip = p.action === "add" ? guessChip(p.guess) : null;
       const head = el("div", {class: "group-head"}, el("strong", {text: folderLabel(p.folder)}),
         el("span", {class: "muted small path", text: p.folder}), el("span", {class: "muted small", text: plural(p.count, "file")}),
-        chip ? el("span", {class: "badge " + chip.cls, text: chip.text}) : null);
+        chip ? el("span", {class: "badge " + chip.cls, icon: BADGE_ICONS[chip.cls], text: chip.text}) : null);
       const pinned = p.action === "link" && p.pinned_from
         ? el("div", {class: "muted small", text: "Its files in " + tail(p.pinned_from) + " stay matched"}) : null;
       const cvErr = c.cv && c.cv.error ? el("div", {class: "small st-failed", text: c.cv.error}) : null;
@@ -438,16 +439,16 @@ export function render(root, params) {
           fmt.addEventListener("change", () => { c.fmt = fmt.value; });
           acts.append(fmt);
         }
-        const go = el("button", {type: "button", class: "primary", text: actionLabel(p),
+        const go = el("button", {type: "button", class: "primary", icon: "link", text: actionLabel(p),
           disabled: c.busy || (p.action === "add" ? !c.chosen : (p.action === "files" && !p.pairs.some(x => x.issue_id)))});
         go.addEventListener("click", () => apply(c));
         c.primary = go;
         acts.append(go);
         if (c.busy) acts.append(el("span", {class: "muted small", text: "Working…"}));
       }
-      acts.append(el("button", {type: "button", text: "Different series…", "aria-expanded": c.open ? "true" : "false",
+      acts.append(el("button", {icon: "link", type: "button", text: "Different series…", "aria-expanded": c.open ? "true" : "false",
                                 onclick: () => { c.open = !c.open; setCurrent(c); draw(c); if (c.open && c.box) c.box.focus(); }}),
-                  el("button", {type: "button", text: "Skip", onclick: () => skip(c)}));
+                  el("button", {icon: "skip", type: "button", text: "Skip", onclick: () => skip(c)}));
       n.className = "fcard" + (c === cur ? " current" : "");
       const clash = p.action !== "add" && yearClash(p), vclash = p.action === "add" && c.chosen && volumeYearClash(p, c.chosen);
       const warn = clash ? el("div", {class: "small st-failed", text: "This folder says " + clash.folder + "; " + label(p.suggestion) +
@@ -494,7 +495,7 @@ export function render(root, params) {
     const n = sureCount(plans);
     const want = el("input", {type: "checkbox", checked: wantMissing(),
       onchange: () => store.set("mad.import.want", want.checked ? "1" : "0")});
-    const sureBtn = el("button", {type: "button", class: "primary", text: "Import all sure (" + n + ")", disabled: !n,
+    const sureBtn = el("button", {type: "button", class: "primary", icon: "import", text: "Import all sure (" + n + ")", disabled: !n,
       onclick: async () => {
         sureBtn.disabled = true;
         try {
@@ -518,7 +519,7 @@ export function render(root, params) {
       const live = s.recent.filter(b => !b.undone_at).slice(0, 5);
       recent.replaceChildren(...live.map(b => {
         const row = el("div", {class: "frow small"}, el("span", {text: b.title + " "}), agoEl(b.at, "muted small"));
-        const undo = el("button", {type: "button", text: "Undo", onclick: async () => {
+        const undo = el("button", {icon: "undo", type: "button", text: "Undo", onclick: async () => {
           undo.disabled = true;
           try {
             const r = await api("/api/journal/" + encodeURIComponent(b.id) + "/undo", {});
@@ -546,7 +547,7 @@ export function render(root, params) {
                              value: store.get("mad.import.from", "")});
     const out = el("div", {});
     let timer = 0, polls = 0;
-    const look = el("button", {type: "button", text: "Look through", onclick: async () => {
+    const look = el("button", {icon: "search", type: "button", text: "Look through", onclick: async () => {
       const path = box.value.trim();
       if (!path) return;
       store.set("mad.import.from", path);
@@ -572,7 +573,7 @@ export function render(root, params) {
       const row = el("div", {class: "fcard"});
       const head = el("div", {class: "group-head"}, el("strong", {text: baseName(f.folder)}),
         el("span", {class: "muted small path", text: f.folder}), el("span", {class: "muted small", text: f.count + " file" + (f.count === 1 ? "" : "s")}),
-        chip ? el("span", {class: "badge " + chip.cls, text: chip.text}) : el("span", {class: "muted small", text: "looking up…"}));
+        chip ? el("span", {class: "badge " + chip.cls, icon: BADGE_ICONS[chip.cls], text: chip.text}) : el("span", {class: "muted small", text: "looking up…"}));
       const names = el("div", {class: "muted small path", text: f.names.join(" · ")});
       if (f.copied) {
         row.append(head, names, copiedLine(f.copied));
@@ -587,7 +588,7 @@ export function render(root, params) {
         ...cands.map(v => el("option", {value: v.volume_id, text: candidateLabel(v) + (v.volume_id === g.best ? " · likeliest" : "")})));
       sel.value = g.best || cands[0].volume_id;
       const msg = el("div", {class: "small"});
-      const go = el("button", {type: "button", class: "primary", text: "Copy into the library", onclick: async () => {
+      const go = el("button", {icon: "library", type: "button", class: "primary", text: "Copy into the library", onclick: async () => {
         go.disabled = true; msg.textContent = "Copying…";
         try {
           const r = await api("/api/import/copy", {folder: f.folder, volume_id: sel.value, want_missing: wantMissing()});
@@ -603,7 +604,7 @@ export function render(root, params) {
       const line = el("div", {class: "small st-finished", text: (text || "Copied into the library") + " "},
         el("a", {href: href("history"), text: "Undo in Filing history"}));
       if (!c.complete) return line;
-      const bin = el("button", {type: "button", text: "Send originals to Recycle Bin", onclick: async () => {
+      const bin = el("button", {icon: "remove", type: "button", text: "Send originals to Recycle Bin", onclick: async () => {
         bin.disabled = true;
         try { const r = await api("/api/import/originals", {batch: c.batch}); bin.replaceWith(el("span", {class: "small", text: r.recycled + " originals sent to the Recycle Bin"})); }
         catch (e) { notice(e.message); bin.disabled = false; }
@@ -623,7 +624,7 @@ export function render(root, params) {
     note.textContent = "· " + issues.length + " issues or variant covers with more than one copy. " +
       "Keep this sends the other copies to the Recycle Bin (undo it in Filing history). " +
       "Identical copies are removed by themselves after each scan (Settings → Library).";
-    const keepBtn = (f, box) => el("button", {type: "button", text: "Keep this", onclick: async (ev) => {
+    const keepBtn = (f, box) => el("button", {icon: "check", type: "button", text: "Keep this", onclick: async (ev) => {
       ev.target.disabled = true;
       try {
         const r = await api("/api/duplicates/keep", {key: f.key});
@@ -633,7 +634,7 @@ export function render(root, params) {
       } catch (e) { notice(e.message); ev.target.disabled = false; }
     }});
     const said = el("span", {class: "small"});
-    const sweep = el("button", {type: "button", text: "Remove identical copies", title: "Copies that are byte for byte the same file: the best-named stays", onclick: async () => {
+    const sweep = el("button", {icon: "sweep", type: "button", text: "Remove identical copies", title: "Copies that are byte for byte the same file: the best-named stays", onclick: async () => {
       sweep.disabled = true;
       said.textContent = " Comparing files…";
       try {
@@ -646,7 +647,7 @@ export function render(root, params) {
     note.append(" ", sweep, said);
     if (!issues.length) return show(el("div", {class: "empty", text: "No issue has two copies."}));
     const fileBox = (i, f, box) => el("div", {class: "dup-file" + (f.path === i.best ? " keep" : "")},
-      f.path === i.best ? el("div", {class: "badge digital", text: "would keep"}) : null,
+      f.path === i.best ? el("div", {class: "badge digital", icon: "check", text: "would keep"}) : null,
       el("div", {class: "path small", text: baseName(f.path)}),
       el("div", {class: "muted small", text: [f.kind, f.height ? f.height + " px" : "", f.grp, size(f.size), "score " + f.score].filter(Boolean).join(" · ")}),
       f.tags && f.tags.length ? el("div", {class: "muted small", text: f.tags.join(", ")}) : null,
@@ -665,7 +666,7 @@ export function render(root, params) {
     const [files, shelf] = await Promise.all([api("/api/library/variants").then(r => r.files),
                                               api("/api/shelf").then(r => r.series)]);
     const inVariants = (p) => isVariantFolder(baseName(folderOf(p)));
-    const moveBtn = (v) => inVariants(v.path) ? null : el("button", {type: "button", text: "Move to Variants", onclick: async (ev) => {
+    const moveBtn = (v) => inVariants(v.path) ? null : el("button", {icon: "variant", type: "button", text: "Move to Variants", onclick: async (ev) => {
       ev.target.disabled = true;
       try { const r = await api("/api/variants/move", {key: v.key}); ev.target.replaceWith(el("span", {class: "small st-finished", text: "moved to " + folderOf(r.path)})); }
       catch (e) { notice(e.message); ev.target.disabled = false; }
@@ -674,10 +675,10 @@ export function render(root, params) {
     note.textContent = "· " + files.length + " variant cover files, kept apart from the issues they belong to";
     const inside = el("div", {class: "group"}, el("div", {class: "group-head"}, el("strong", {text: "Extra covers"}),
       el("span", {class: "muted small", text: " · comics that hold more than one cover "}),
-      el("a", {class: "button", href: href("extra-covers"), text: "Review them"})),
+      el("a", {icon: "extra", class: "button", href: href("extra-covers"), text: "Review them"})),
       el("div", {class: "group-head"}, el("strong", {text: "Connecting covers"}),
         el("span", {class: "muted small", text: " · variants that join edge to edge into one picture "}),
-        el("a", {class: "button", href: href("connecting"), text: "See the pictures"})));
+        el("a", {icon: "connecting", class: "button", href: href("connecting"), text: "See the pictures"})));
     const collect = el("div", {}, inside, collectPanel());
     if (!files.length) return show(collect, el("div", {class: "empty", text: "No variant covers found in the library."}));
     const rows = files.map(f => ({...f, series: names.get(f.comic_id)}));
@@ -691,7 +692,7 @@ export function render(root, params) {
   /* ---------- collect variants from outside their series ---------- */
   function collectPanel() {
     const out = el("div", {class: "pad"});
-    const preview = el("button", {type: "button", text: "Look for variants", onclick: async () => {
+    const preview = el("button", {icon: "search", type: "button", text: "Look for variants", onclick: async () => {
       preview.disabled = true;
       out.replaceChildren(el("div", {class: "muted small", text: "Looking through the collect folders… (Settings → Library)"}));
       try { drawFound(await api("/api/variants/collect")); }
@@ -703,7 +704,7 @@ export function render(root, params) {
       const all = el("input", {type: "checkbox", checked: true, "aria-label": "Tick all"});
       all.addEventListener("change", () => ticks.forEach(t => { t.checked = all.checked; }));
       const said = el("div", {class: "small"});
-      const go = el("button", {type: "button", class: "primary", text: "Move ticked", onclick: async () => {
+      const go = el("button", {icon: "variant", type: "button", class: "primary", text: "Move ticked", onclick: async () => {
         const keys = r.matched.filter((_, n) => ticks[n].checked).map(m => m.key);
         if (!keys.length) return;
         go.disabled = true;
@@ -739,7 +740,7 @@ export function render(root, params) {
     const all = el("input", {type: "checkbox", checked: true, "aria-label": "Tick all"});
     all.addEventListener("change", () => ticks.forEach(t => { t.checked = all.checked; }));
     const out = el("div", {class: "small pad"});
-    const go = el("button", {type: "button", class: "primary", text: "Apply ticked", onclick: async () => {
+    const go = el("button", {icon: "check", type: "button", class: "primary", text: "Apply ticked", onclick: async () => {
       const keys = items.filter((_, n) => ticks[n].checked).map(i => i.key);
       if (!keys.length) return;
       go.disabled = true;
@@ -765,7 +766,7 @@ export function render(root, params) {
     if (!batches.length) return show(el("div", {class: "empty", text: "Nothing filed, renamed, moved or edited yet."}));
     show(...batches.map(b => {
       const msg = el("div", {class: "small"});
-      const undo = b.undone_at ? null : el("button", {type: "button", class: "right", text: "Undo", onclick: async () => {
+      const undo = b.undone_at ? null : el("button", {icon: "undo", type: "button", class: "right", text: "Undo", onclick: async () => {
         undo.disabled = true;
         try {
           const lines = undoLines((await api("/api/journal/" + encodeURIComponent(b.id) + "/undo", {})).problems);

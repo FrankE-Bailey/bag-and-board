@@ -23,10 +23,10 @@ export function render(root, params) {
     const mine = v.files.filter(f => f.issue_id === iid && !!f.annual === annual);
     const name = g.detail ? g.detail.name : "Series";
     const num = issue ? (annual ? "Annual #" : "#") + issue.number : "";
-    head.replaceChildren(el("a", {href: href("series", {id}), text: "← " + name}),
+    head.replaceChildren(el("a", {href: href("series", {id}), icon: "left", text: name}),
       el("strong", {text: " " + name + " " + num}),
       el("span", {class: "muted small", text: " · " + mine.length + " variant cover" + (mine.length === 1 ? "" : "s")}),
-      el("a", {class: "button small right", href: href("find-variants", {series: id, issues: iid}), text: "Find variant covers",
+      el("a", {icon: "variant", class: "button small right", href: href("find-variants", {series: id, issues: iid}), text: "Find variant covers",
         title: "Search for variant covers of this issue that aren't in the library yet"}),
       el("label", {class: "small"}, "Size ", el("input", {type: "range", min: 120, max: 320, step: 10, value: coverSize(),
         "aria-label": "Cover size", oninput: (e) => { store.set("mad.vsize", e.target.value); body.style.setProperty("--vcover", e.target.value + "px"); }})),
@@ -72,7 +72,7 @@ export function render(root, params) {
       let sets;
       try { sets = (await api("/api/connecting")).sets; } catch (e) { return; }
       if (!sets.some(s => s.covers.length > 1 && s.covers.some(c => c.comic_id === id && c.issue_id === iid))) return;
-      head.append(el("a", {class: "button small", href: href("connecting", {comic: id, issue: iid}), text: "Part of a bigger picture",
+      head.append(el("a", {icon: "connecting", class: "button small", href: href("connecting", {comic: id, issue: iid}), text: "Part of a bigger picture",
         title: "One of these covers joins up with others: see them together"}));
     }
 
@@ -90,7 +90,7 @@ export function render(root, params) {
         el("div", {class: "vtitle", text: c.title}),
         c.called ? el("div", {class: "small", title: "Its name in the Grand Comics Database", text: c.called}) : null,
         el("div", {class: "muted small path", text: c.sub}),
-        c.path ? el("button", {type: "button", text: "Open", onclick: () => open(c.path)}) : null);
+        c.path ? el("button", {icon: "open", type: "button", text: "Open", onclick: () => open(c.path)}) : null);
       return box;
     }
 
@@ -99,10 +99,10 @@ export function render(root, params) {
       const img = el("img", {alt: ""});
       const info = el("div", {class: "lb-info"});
       const dlg = el("dialog", {class: "lightbox", "aria-label": "Cover"},
-        el("button", {type: "button", class: "lb-nav lb-prev", "aria-label": "Previous", text: "‹", onclick: () => go(n - 1)}),
+        el("button", {type: "button", class: "lb-nav lb-prev", "aria-label": "Previous", icon: "left", onclick: () => go(n - 1)}),
         el("div", {class: "lb-main"}, img, info),
-        el("button", {type: "button", class: "lb-nav lb-next", "aria-label": "Next", text: "›", onclick: () => go(n + 1)}),
-        el("button", {type: "button", class: "lb-close", "aria-label": "Close", text: "×", onclick: () => dlg.close()}));
+        el("button", {type: "button", class: "lb-nav lb-next", "aria-label": "Next", icon: "right", onclick: () => go(n + 1)}),
+        el("button", {type: "button", class: "lb-close", "aria-label": "Close", icon: "close", onclick: () => dlg.close()}));
       function go(k) {
         n = Math.max(0, Math.min(cards.length - 1, k));
         const c = cards[n];

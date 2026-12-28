@@ -22,8 +22,8 @@ export function render(root) {
   function card(f) {
     const said = el("div", {class: "small"});
     const spec = el("input", {type: "text", value: f.spec, "aria-label": "Issues it holds", size: 10});
-    const yes = el("button", {type: "button", class: "primary", text: "Mark as a bundle"});
-    const no = el("button", {type: "button", text: "It isn't one"});
+    const yes = el("button", {icon: "bundle", type: "button", class: "primary", text: "Mark as a bundle"});
+    const no = el("button", {icon: "close", type: "button", text: "It isn't one"});
     const acts = el("div", {class: "acts-inline"}, el("label", {class: "small"}, "Holds issues ", spec), yes, no,
       el("a", {class: "small", href: href("read", {key: f.key}), text: "Look inside"}));
     const done = async (fn) => {

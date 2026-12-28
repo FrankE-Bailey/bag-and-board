@@ -1,7 +1,8 @@
 // The Settings page's six groups. Each builder edits ctx.D (the draft) and calls ctx.changed(); the page's one Save bar
 // sends what changed. Buttons that do something rather than change a setting (Test, Back up now, series credits) act at once.
 import {coverNamesLine} from "../cover-names.js";
-import {el, api} from "../core.js";
+import {el, api, relabel} from "../core.js";
+import {icon} from "../icons.js";
 import {FIELD_NAMES} from "../fields.js";
 import {TYPE_NAMES, SOURCE_NAMES, describe, checkRule, EXCLUDE, READY_MADE} from "../rules.js";
 import {estimateText} from "../filing.js";
@@ -75,10 +76,10 @@ export function sourcesBody(ctx) {
 
 function tester(name) {
   const out = el("span", {class: "small muted"});
-  const btn = el("button", {type: "button", text: "Test", title: "Searches the saved settings once for “Batman”", onclick: async () => {
+  const btn = el("button", {icon: "test", type: "button", text: "Test", title: "Searches the saved settings once for “Batman”", onclick: async () => {
     btn.disabled = true; out.textContent = "testing…"; out.className = "small muted";
-    try { const t = await api("/api/sources/" + name + "/test", {}); out.textContent = (t.ok ? "✓ " : "✗ ") + t.message; out.className = "small " + (t.ok ? "ok" : "bad"); }
-    catch (e) { out.textContent = "✗ " + e.message; out.className = "small bad"; }
+    try { const t = await api("/api/sources/" + name + "/test", {}); out.replaceChildren(icon(t.ok ? "check" : "close"), t.message); out.className = "small " + (t.ok ? "ok" : "bad"); }
+    catch (e) { out.replaceChildren(icon("close"), e.message); out.className = "small bad"; }
     btn.disabled = false;
   }});
   return el("div", {class: "test"}, btn, " ", out);
@@ -101,12 +102,12 @@ function indexerRows(ctx, source = "usenet") {
       el("div", {class: "acts-inline"},
         checkbox(ctx, ix.enabled, (v) => { ix.enabled = v; }, "Use it"),
         st ? pill(st) : null,
-        el("button", {type: "button", text: "Remove", "aria-label": "Remove " + (ix.name || "this indexer"),
+        el("button", {icon: "remove", type: "button", text: "Remove", "aria-label": "Remove " + (ix.name || "this indexer"),
           onclick: () => { us.indexers.splice(n, 1); ctx.draw(); }}))));
   });
   if (!us.indexers.length) list.append(el("div", {class: "muted small", text: "No indexers yet."}));
   return el("div", {}, list, el("div", {class: "acts-inline"},
-    el("button", {type: "button", text: "Add indexer", onclick: () => {
+    el("button", {icon: "add", type: "button", text: "Add indexer", onclick: () => {
       us.indexers.push({name: "", url: "", enabled: true, keyState: {set: false, clear: false, typed: ""}}); ctx.draw();
     }})));
 }
@@ -210,7 +211,7 @@ export function searching(ctx) {
       el("option", {value: "points", text: "gives points", selected: !out}), el("option", {value: EXCLUDE, text: "leaves it out", selected: out}));
     does.addEventListener("change", () => { r.score = does.value === EXCLUDE ? EXCLUDE : 5; ctx.draw(); });
     list.append(el("div", {class: "rule"}, label, type, value, does, out ? el("span") : score,
-      el("button", {type: "button", text: "Remove", "aria-label": "Remove rule " + r.label, onclick: () => { rules.splice(n, 1); ctx.draw(); }}), preview));
+      el("button", {icon: "remove", type: "button", text: "Remove", "aria-label": "Remove rule " + r.label, onclick: () => { rules.splice(n, 1); ctx.draw(); }}), preview));
   });
   if (!rules.length) list.append(el("div", {class: "muted small", text: "No rules: the largest file wins."}));
   const on = ctx.SRC ? Object.keys(SOURCE_NAMES).filter((n) => ctx.SRC.draft[n] && ctx.SRC.draft[n].enabled).map((n) => SOURCE_NAMES[n]) : [];
@@ -219,12 +220,12 @@ export function searching(ctx) {
       el("strong", {text: on.length ? on.join(", ") : "none"}), " (",
       el("a", {href: href("settings", {group: "connections"}), text: "change in Connections"}), ")."),
     card("Picking the best result",
-      "Every matching result scores the points of each rule it meets. The highest total is the pick (★); ties go to the larger file, then the better match. Trades are never the pick, nor is a result a rule leaves out: it stays in the list, greyed, and you can still download it.",
+      "Every matching result scores the points of each rule it meets. The highest total is the pick (the starburst); ties go to the larger file, then the better match. Trades are never the pick, nor is a result a rule leaves out: it stays in the list, greyed, and you can still download it.",
       list,
       el("div", {class: "acts"},
-        el("button", {type: "button", text: "Add rule", onclick: () => { rules.push({label: "", type: "contains", value: "", score: 5}); ctx.draw(); }}),
+        el("button", {icon: "add", type: "button", text: "Add rule", onclick: () => { rules.push({label: "", type: "contains", value: "", score: 5}); ctx.draw(); }}),
         ...READY_MADE.filter((m) => !rules.some((r) => r.type === m.type)).map((m) => el("button", {type: "button",
-          text: m.type === "words" ? "Leave out words…" : "Leave out sizes…", onclick: () => { rules.push({...m}); ctx.draw(); }})))),
+          icon: "ban", text: m.type === "words" ? "Leave out words…" : "Leave out sizes…", onclick: () => { rules.push({...m}); ctx.draw(); }})))),
     autoCard(ctx),
   ];
 }
@@ -281,7 +282,7 @@ function namingCard(ctx) {
   return card("File names",
     "How the app names the files it files, and what Rename files offers. Fields: {series} {number} {year} {cover_date} {tags} {group} {height} {source} {size}. An empty field drops out with its brackets.",
     input, preview,
-    el("div", {class: "acts"}, el("button", {type: "button", text: "Reset to default", onclick: () => {
+    el("div", {class: "acts"}, el("button", {icon: "undo", type: "button", text: "Reset to default", onclick: () => {
       input.value = D.naming = ctx.S.naming_default; ctx.changed(); show();
     }})));
 }
@@ -295,9 +296,9 @@ function variantFolders(ctx) {
     ...rows.map((v, n) => el("div", {class: "vsrc"},
       el("input", {type: "text", value: v, class: "wide", spellcheck: "false", "aria-label": "Folder " + (n + 1),
         oninput: (e) => { rows[n] = e.target.value; ctx.changed(); }}),
-      el("button", {type: "button", text: "Remove", onclick: () => { rows.splice(n, 1); ctx.draw(); }}))),
+      el("button", {icon: "remove", type: "button", text: "Remove", onclick: () => { rows.splice(n, 1); ctx.draw(); }}))),
     rows.length ? null : el("div", {class: "muted small", text: "None."}),
-    el("div", {class: "acts"}, el("button", {type: "button", text: "Add folder", onclick: () => { rows.push(""); ctx.draw(); }})));
+    el("div", {class: "acts"}, el("button", {icon: "add", type: "button", text: "Add folder", onclick: () => { rows.push(""); ctx.draw(); }})));
 }
 
 // Import from Mylar: one button; the result stays on the card until you leave Settings
@@ -307,7 +308,7 @@ function mylarCard(ctx) {
     M.folder = "";
     api("/api/mylar-import").then((r) => { if (!M.folder && r.folder) { M.folder = r.folder; ctx.draw(); } }).catch(() => {});
   }
-  const go = el("button", {type: "button", class: "primary", text: M.busy ? "Importing…" : "Import from Mylar", disabled: M.busy});
+  const go = el("button", {type: "button", class: "primary", icon: "import", text: M.busy ? "Importing…" : "Import from Mylar", disabled: M.busy});
   go.onclick = async () => {
     M.busy = true; M.error = null; M.out = null; ctx.draw();
     try {
@@ -359,14 +360,14 @@ function detailsCard(ctx) {
       : `${d.fetched} of ${d.total} issues in your library have their details; the rest take ${estimateText(d.estimate_hours)} in the background.`;
   }).catch(e => { state.textContent = e.message; });
   const budget = el("div", {});
-  const passBtn = el("button", {type: "button", text: "Start series credits", hidden: true});
-  const firstsBtn = el("button", {type: "button", text: "Look up first appearances", hidden: true,
+  const passBtn = el("button", {type: "button", icon: "play", text: "Start series credits", hidden: true});
+  const firstsBtn = el("button", {icon: "search", type: "button", text: "Look up first appearances", hidden: true,
     title: "Asks ComicVine where each character, team and story arc in the library first appeared, 100 per request"});
   const firstsLine = el("span", {class: "small muted"});
   let running = false;
   const show = (s) => {
     budget.replaceChildren(...statusLines(s).map((t) => el("div", {class: "small", text: t})));
-    if (s && s.volume_pass) { running = !!s.volume_pass.running; passBtn.textContent = running ? "Pause series credits" : "Start series credits"; passBtn.disabled = false; passBtn.hidden = false; }
+    if (s && s.volume_pass) { running = !!s.volume_pass.running; relabel(passBtn, running ? "Pause series credits" : "Start series credits", running ? "pause" : "play"); passBtn.disabled = false; passBtn.hidden = false; }
     else { passBtn.hidden = true; budget.append(el("div", {class: "small muted", text: "Series credits aren't available in this setup."})); }
     firstsBtn.hidden = !(s && s.firsts && s.firsts.todo > 0);
   };
@@ -437,9 +438,9 @@ function picker(ctx, key, title, hint) {
     list.append(el("li", {},
       el("span", {text: FIELD_NAMES[f] || f}),
       el("span", {class: "right"},
-        el("button", {type: "button", "aria-label": "Move " + FIELD_NAMES[f] + " up", text: "↑", disabled: n === 0, onclick: () => move(-1)}),
-        el("button", {type: "button", "aria-label": "Move " + FIELD_NAMES[f] + " down", text: "↓", disabled: n === chosen.length - 1, onclick: () => move(1)}),
-        el("button", {type: "button", "aria-label": "Remove " + FIELD_NAMES[f], text: "Remove", onclick: () => { chosen.splice(n, 1); ctx.draw(); }}))));
+        el("button", {type: "button", "aria-label": "Move " + FIELD_NAMES[f] + " up", icon: "up", disabled: n === 0, onclick: () => move(-1)}),
+        el("button", {type: "button", "aria-label": "Move " + FIELD_NAMES[f] + " down", icon: "down", disabled: n === chosen.length - 1, onclick: () => move(1)}),
+        el("button", {icon: "remove", type: "button", "aria-label": "Remove " + FIELD_NAMES[f], text: "Remove", onclick: () => { chosen.splice(n, 1); ctx.draw(); }}))));
   });
   if (!chosen.length) list.append(el("li", {class: "muted", text: "Nothing: only the badges and buttons show."}));
   const unused = ctx.S.fields.filter(f => !chosen.includes(f));
@@ -471,7 +472,7 @@ export const notificationsBody = (ctx) => notifyBody(ctx.NOT.draft);
 function notifyCard(ctx, p) {
   const q = ctx.NOT.draft.providers[p.id];
   const out = el("span", {class: "small muted"});
-  const test = el("button", {type: "button", text: "Send test", title: "Sends with the saved settings: save first"});
+  const test = el("button", {icon: "test", type: "button", text: "Send test", title: "Sends with the saved settings: save first"});
   test.onclick = async () => {
     test.disabled = true; out.textContent = "sending…"; out.className = "small muted";
     try { await api("/api/notifications/" + p.id + "/test", {}); out.textContent = "sent"; out.className = "small ok"; }
@@ -520,7 +521,7 @@ export function backups(ctx) {
       : "No backup yet.";
   };
   api("/api/backups").then(shown).catch(e => { state.textContent = e.message; });
-  const now = el("button", {type: "button", text: "Back up now"});
+  const now = el("button", {icon: "backup", type: "button", text: "Back up now"});
   now.onclick = async () => {
     now.disabled = true;
     try { shown(await api("/api/backups", {})); ctx.say("backed up"); } catch (e) { ctx.say(e.message); }

@@ -2,6 +2,7 @@
 // as a shelf of covers (the default) or a list.
 import {pictureUrl} from "../images.js";
 import {el, api, notice, store} from "../core.js";
+import {BADGE_ICONS} from "../icons.js";
 import {href} from "../route.js";
 import {isHad, searchable, badges} from "../fields.js";
 import {openAddSeries} from "../addseries.js";
@@ -53,17 +54,17 @@ export function render(root, params) {
 
   function drawHead() {
     const v = last;
-    const pick = (m, text) => el("button", {type: "button", text, "aria-pressed": mode === m ? "true" : "false",
+    const pick = (m, text) => el("button", {type: "button", icon: m === "shelf" ? "dashboard" : "lists", text, "aria-pressed": mode === m ? "true" : "false",
       class: mode === m ? "primary" : null, onclick: () => { mode = m; store.set(MODE_KEY, m); draw(); }});
     const slider = mode !== "shelf" ? "" : el("input", {type: "range", min: 110, max: 300, step: 10, value: size, "aria-label": "Cover size",
       oninput: (e) => { size = +e.target.value; store.set(SIZE_KEY, String(size)); body.style.setProperty("--cover", size + "px"); }});
     head.replaceChildren(
-      el("button", {type: "button", text: "‹ Previous", onclick: () => go(shiftWeek(v.week, -1))}),
-      el("button", {type: "button", text: "This week", disabled: v.week === v.this_week, onclick: () => go(null)}),
-      el("button", {type: "button", text: "Next ›", onclick: () => go(shiftWeek(v.week, 1))}),
+      el("button", {type: "button", icon: "left", text: "Previous", onclick: () => go(shiftWeek(v.week, -1))}),
+      el("button", {type: "button", icon: "releases", text: "This week", disabled: v.week === v.this_week, onclick: () => go(null)}),
+      el("button", {type: "button", class: "icon-last", icon: "right", text: "Next", onclick: () => go(shiftWeek(v.week, 1))}),
       el("strong", {text: weekLabel(v.week, v.end, v.this_week)}),
       el("span", {class: "right acts-inline"}, slider, pick("shelf", "Shelf"), pick("list", "List"),
-        el("button", {type: "button", text: "Refresh", disabled: v.fetching && !gaveUp, onclick: refresh})));
+        el("button", {icon: "retry", type: "button", text: "Refresh", disabled: v.fetching && !gaveUp, onclick: refresh})));
   }
 
   function draw() {
@@ -86,7 +87,7 @@ export function render(root, params) {
   function actions(i) {
     const acts = [];
     if (searchable(i)) {
-      acts.push(el("button", {type: "button", class: "primary small", text: "Search", onclick: async (e) => {
+      acts.push(el("button", {icon: "search", type: "button", class: "primary small", text: "Search", onclick: async (e) => {
         e.stopPropagation();
         e.target.disabled = true;
         try {
@@ -97,7 +98,7 @@ export function render(root, params) {
     }
     if (!isHad(i) && i.status !== "Not out yet") {
       const to = i.status === "Skipped" ? "Wanted" : "Skipped";
-      acts.push(el("button", {type: "button", class: "small", text: to === "Wanted" ? "Want" : "Skip", onclick: async (e) => {
+      acts.push(el("button", {type: "button", class: "small", icon: to === "Wanted" ? "wanted" : "skip", text: to === "Wanted" ? "Want" : "Skip", onclick: async (e) => {
         e.stopPropagation();
         try {
           await api("/api/series/" + encodeURIComponent(i.comic_id) + "/issues/status",
@@ -135,7 +136,7 @@ export function render(root, params) {
       el("div", {class: "cover"}, img),
       el("div", {class: "cap"}, el("div", {class: "title small", text: issueLabel(i)}),
         el("div", {class: "muted small", text: i.date || ""}),
-        el("div", {class: "badges"}, ...badges(i).map(b => el("span", {class: "badge " + b.cls, text: b.text}))),
+        el("div", {class: "badges"}, ...badges(i).map(b => el("span", {class: "badge " + b.cls, icon: BADGE_ICONS[b.cls], text: b.text}))),
         el("div", {class: "acts-inline"}, ...actions(i))));
   }
 
@@ -147,11 +148,11 @@ export function render(root, params) {
     }
     fresh.replaceChildren(...groups.map(g => groupBlock(g,
       [el("span", {class: "muted small", text: g.items.length + " issue" + (g.items.length === 1 ? "" : "s")}),
-       g.publisher === "Unknown publisher" ? "" : el("button", {type: "button", class: "small right", text: "Hide", onclick: () => hide(g.publisher, v.hidden)})],
+       g.publisher === "Unknown publisher" ? "" : el("button", {icon: "hide", type: "button", class: "small right", text: "Hide", onclick: () => hide(g.publisher, v.hidden)})],
       layout(g.items, newCard, newRow))));
   }
 
-  const addBtn = (i) => el("button", {type: "button", class: "small", text: "Add series", onclick: () => openAddSeries(i.volume.name || "", i.volume)});
+  const addBtn = (i) => el("button", {icon: "add", type: "button", class: "small", text: "Add series", onclick: () => openAddSeries(i.volume.name || "", i.volume)});
   const newMeta = (i) => [i.volume.start_year ? "(" + i.volume.start_year + ")" : "", i.store_date].filter(Boolean).join(" · ");
 
   function newRow(i) {

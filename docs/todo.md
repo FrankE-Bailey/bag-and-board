@@ -74,3 +74,7 @@ Nothing in this section: pick the next item from below.
   says. Every comic's page names are also read once in the background, and those with a page named as another cover
   ("cover-b", "Lee variant") join the Extra covers list. A bare letter ("000b") doesn't count there: in scans that's
   often an inside cover or an ad.
+- 2026-12-28, icons: "off register", an outline over a layer of ink that has slipped, like cheap comic printing. All are in
+  `static/icons.svg`; `icon: "name"` on any `el()` draws one, and the inks are at the end of `app.css`, for light and dark.
+  The menu has its icons above the words. `tests/js/icons.test.mjs` fails when a page names an icon that isn't drawn.
+  The three styles that were compared: `docs/design/icons/index.html`.

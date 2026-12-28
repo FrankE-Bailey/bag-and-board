@@ -6,11 +6,13 @@ import {wantResult} from "../lists-model.js";
 import {href} from "../route.js";
 import {TABS, ROLE_CHIPS, statusLines, roleText, newViewState, setOpen, roleMatches, rolesNote, truncatedNote, countText, bySeries, missingBySeries, pressText, MORE_TEXT, stubLabel}
   from "../explore.js";
+import {GROUP_ICONS} from "../icons.js";
 import {openAddSeries} from "../addseries.js";
 import {franchiseList, franchisePage} from "./franchise-pages.js";
 
 const GROUP_NAMES = {have: "Have", wanted: "Wanted", skipped: "Skipped", missing: "Not in catalogue"};
 const KIND_NAMES = {person: "creator", character: "character", team: "team", arc: "story arc"};
+const TAB_ICONS = {creators: "edit", characters: "person", teams: "team", arcs: "lists", franchises: "franchise", firsts: "best"};
 const https = (u) => typeof u === "string" && /^https:\/\//.test(u);
 const plural = (n, w) => n + " " + w + (n === 1 ? "" : "s");
 
@@ -21,7 +23,7 @@ export function render(root, params) {
   const kind = params.kind, id = params.id;
   const tab = kind === "franchise" ? "franchises" : kind ? (TABS.find((t) => t[2] === kind) || TABS[0])[0] : (TABS.some((t) => t[0] === params.tab) ? params.tab : "creators");
   const tabBar = el("div", {class: "bar ex-tabs"}, ...TABS.map(([key, label]) =>
-    el("a", {href: href("explore", {tab: key}), class: "ex-tab" + (key === tab ? " on" : ""), text: label})));
+    el("a", {href: href("explore", {tab: key}), class: "ex-tab" + (key === tab ? " on" : ""), icon: TAB_ICONS[key], text: label})));
   const body = el("div", {class: "pad ex-body"}, el("div", {class: "muted", text: "Loading…"}));
   const foot = el("div", {class: "pad small muted ex-foot"});
   root.append(el("section", {class: "panel explore"}, tabBar, body, foot));
@@ -56,7 +58,7 @@ export function render(root, params) {
                              "aria-label": "Search by name", class: "wide"});
     const out = el("div", {class: "ex-results"});
     const status = el("div", {class: "muted small"});
-    const cvBtn = el("button", {type: "button", text: "Search ComicVine (1 request)", disabled: true, onclick: async () => {
+    const cvBtn = el("button", {icon: "search", type: "button", text: "Search ComicVine (1 request)", disabled: true, onclick: async () => {
       cvBtn.disabled = true; status.textContent = "Searching ComicVine…";
       try {
         const r = await api("/api/explore/search-cv", {q: box.value.trim(), kind: k});
@@ -122,7 +124,7 @@ export function render(root, params) {
   /* ---------- an entity: a creator, character or team ---------- */
   function notKnown(path, label, reload) {
     const line = el("div", {class: "muted small"});
-    const b = el("button", {type: "button", class: "primary", text: "Fetch from ComicVine (1 request)", onclick: () => {
+    const b = el("button", {icon: "get", type: "button", class: "primary", text: "Fetch from ComicVine (1 request)", onclick: () => {
       b.disabled = true;
       startJob(path, line, () => reload(true));
     }});
@@ -154,7 +156,7 @@ export function render(root, params) {
       refreshBtn.disabled = true;
       startJob("/api/explore/entity/" + encodeURIComponent(kind) + "/" + encodeURIComponent(id) + "/fetch", line, () => entityPage(true));
     };
-    const refreshBtn = el("button", {type: "button", class: "small", text: "Refresh", onclick: refresh});
+    const refreshBtn = el("button", {icon: "retry", type: "button", class: "small", text: "Refresh", onclick: refresh});
     const trunc = truncatedNote(e, v.truncated);
     const info = el("div", {class: "muted small"},
       e.issue_count != null ? "ComicVine lists " + plural(e.issue_count, "issue") : "Not fetched from ComicVine yet",
@@ -210,7 +212,7 @@ export function render(root, params) {
       const stubs = () => startJob("/api/explore/entity/" + encodeURIComponent(kind) + "/" + encodeURIComponent(id) + "/stubs", mline, () => entityPage(true));
       if (!VS.showMissing) {
         open.append(el("div", {class: "muted small"}, plural(n, "issue") + " · ",
-          el("button", {type: "button", class: "small", text: m.unfetched ? "Show (" + pressText(m.unfetched) + ")" : "Show", onclick: () => {
+          el("button", {type: "button", class: "small", icon: "details", text: m.unfetched ? "Show (" + pressText(m.unfetched) + ")" : "Show", onclick: () => {
             VS.showMissing = true;
             drawGroups();
             if (m.unfetched) stubs();
@@ -218,10 +220,10 @@ export function render(root, params) {
         return open;
       }
       open.open = true;
-      const moreBtn = m.unfetched ? el("button", {type: "button", class: "small", text: MORE_TEXT, onclick: () => { moreBtn.disabled = true; stubs(); }}) : null;
+      const moreBtn = m.unfetched ? el("button", {type: "button", class: "small", icon: "get", text: MORE_TEXT, onclick: () => { moreBtn.disabled = true; stubs(); }}) : null;
       open.append(mline, el("div", {class: "ex-cols"}, ...m.series.map((s) => el("div", {class: "ex-sgroup"},
         el("strong", {text: s.name || "?"}), el("span", {class: "muted small", text: " · " + plural(s.rows.length, "issue") + " "}),
-        s.volume_id != null ? el("button", {type: "button", class: "small", text: "Add series", onclick: () => openAddSeries(s.name || "", {volume_id: s.volume_id, name: s.name || ""})}) : null,
+        s.volume_id != null ? el("button", {icon: "add", type: "button", class: "small", text: "Add series", onclick: () => openAddSeries(s.name || "", {volume_id: s.volume_id, name: s.name || ""})}) : null,
         el("div", {class: "ex-nums"}, ...s.rows.map((r) => el("span", {class: "badge", title: stubLabel(r.stub),
           text: r.stub.number != null ? "#" + r.stub.number : "no number"})))))));
       if (m.unknown && !m.unfetched) open.append(el("div", {class: "muted small", text: plural(m.unknown, "issue") + " ComicVine gave no details for"}));
@@ -245,26 +247,26 @@ export function render(root, params) {
     if (gone) return;
     const a = v.arc || {};
     const line = el("div", {class: "muted small ex-job"});
-    const refreshBtn = el("button", {type: "button", class: "small", text: "Refresh", onclick: () => {
+    const refreshBtn = el("button", {icon: "retry", type: "button", class: "small", text: "Refresh", onclick: () => {
       refreshBtn.disabled = true; startJob("/api/explore/arc/" + encodeURIComponent(id) + "/fetch", line, () => arcPage(true));
     }});
     const counts = {};
     for (const m of v.members) counts[m.group] = (counts[m.group] || 0) + 1;
     const missing = v.members.filter((m) => m.group === "missing" && m.series == null && m.number == null).length;
     const stubsLine = el("div", {class: "muted small"});
-    const stubsBtn = missing ? el("button", {type: "button", class: "small", text: "Get details (" + pressText(missing) + ")", onclick: () => {
+    const stubsBtn = missing ? el("button", {type: "button", class: "small", icon: "get", text: "Get details (" + pressText(missing) + ")", onclick: () => {
       stubsBtn.disabled = true;
       startJob("/api/explore/entity/arc/" + encodeURIComponent(id) + "/stubs", stubsLine, () => arcPage(true));
     }}) : null;
     const wantLine = el("span", {class: "muted small"});
     const lacking = (counts.skipped || 0) + (counts.missing || 0);
-    const wantBtn = el("button", {type: "button", class: "small", text: "Want missing", disabled: !lacking,
+    const wantBtn = el("button", {icon: "wanted", type: "button", class: "small", text: "Want missing", disabled: !lacking,
       title: "Every issue of the arc you don't have becomes Wanted; a series it needs is added (its other issues Skipped)",
       onclick: () => {
         wantBtn.disabled = true;
         startJob("/api/explore/arc/" + encodeURIComponent(id) + "/want", wantLine, (j) => { notice(wantResult(j.result)); arcPage(true); });
       }});
-    const keepBtn = el("button", {type: "button", class: "small", text: "Keep as a reading list", onclick: async () => {
+    const keepBtn = el("button", {icon: "lists", type: "button", class: "small", text: "Keep as a reading list", onclick: async () => {
       keepBtn.disabled = true;
       try { location.hash = href("lists", {id: String((await api("/api/explore/arc/" + encodeURIComponent(id) + "/keep", {})).list_id)}); }
       catch (e) { keepBtn.disabled = false; notice(e.message); }
@@ -278,7 +280,7 @@ export function render(root, params) {
       el("div", {class: "muted small", text: v.order === "comicvine" ? "ComicVine order" : "Ordered by cover date (not fetched from ComicVine yet)"}),
       el("div", {class: "muted small", text: ["have", "wanted", "skipped", "missing"].filter((g) => counts[g]).map((g) => GROUP_NAMES[g] + " " + counts[g]).join(" · ")}),
       el("ol", {class: "ex-arc"}, ...v.members.map((m) => el("li", {class: "ex-member " + m.group},
-        el("span", {class: "badge " + (m.group === "wanted" ? "wanted" : ""), text: GROUP_NAMES[m.group] || m.group}), " ",
+        el("span", {class: "badge " + (m.group === "wanted" ? "wanted" : ""), icon: GROUP_ICONS[m.group], text: GROUP_NAMES[m.group] || m.group}), " ",
         m.comic_id ? el("a", {href: href("series", {id: m.comic_id}), text: (m.series || "?") + " #" + (m.number == null ? "?" : m.number)})
                    : el("span", {text: m.series || m.number != null ? (m.series || "?") + " #" + (m.number == null ? "?" : m.number) : "no details"}),
         m.cover_date ? el("span", {class: "muted small", text: " · " + m.cover_date}) : null))));

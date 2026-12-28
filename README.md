@@ -173,3 +173,6 @@ macOS and Windows with every push.
 The list of franchises and hero families was researched with the
 [Grand Comics Database](https://www.comics.org/), and cover names come from it too. It is shared under
 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
+
+About half of the icons were drawn for this app; the others are recoloured from [Phosphor Icons](https://phosphoricons.com/)
+(MIT licence, kept in `static/icons.svg`).

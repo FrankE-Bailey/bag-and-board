@@ -5,6 +5,7 @@ import {href} from "../route.js";
 import {GROUPS, groupOf, settingsPatch, folders} from "../settings-model.js";
 import * as G from "./settings-groups.js";
 
+const GROUP_PICS = {connections: "test", searching: "search", library: "library", comicvine: "explore", display: "display", notifications: "bell", backups: "backup"};
 const clone = (x) => JSON.parse(JSON.stringify(x));
 
 export function render(root, params = {}) {
@@ -13,13 +14,13 @@ export function render(root, params = {}) {
                gone: false, statusTimer: null, statusGen: 0};
   const msg = el("span", {class: "muted small"});
   const body = el("div", {class: "settings-body"}, el("div", {class: "muted", text: "Loading…"}));
-  const saveBtn = el("button", {type: "button", class: "primary", text: "Save"});
-  const discardBtn = el("button", {type: "button", text: "Discard"});
+  const saveBtn = el("button", {icon: "save", type: "button", class: "primary", text: "Save"});
+  const discardBtn = el("button", {icon: "close", type: "button", text: "Discard"});
   const barMsg = el("span", {class: "small", text: "Unsaved changes"});
   const bar = el("div", {class: "savebar", hidden: true}, barMsg, el("span", {class: "acts-inline"}, discardBtn, saveBtn));
   const nav = el("nav", {class: "settings-nav", "aria-label": "Settings groups"},
     ...GROUPS.map((g) => el("a", {href: href("settings", {group: g.id}), class: g === group ? "on" : "",
-      "aria-current": g === group ? "page" : null}, el("span", {text: g.title}), el("span", {class: "muted small", text: g.hint}))));
+      "aria-current": g === group ? "page" : null}, el("span", {icon: GROUP_PICS[g.id], text: g.title}), el("span", {class: "muted small", text: g.hint}))));
   root.append(el("section", {class: "panel"},
     el("div", {class: "bar"}, el("strong", {text: "Settings"}), msg),
     el("div", {class: "settings-layout"}, nav,

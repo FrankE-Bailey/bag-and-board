@@ -1,6 +1,6 @@
 // Extra covers: comics that hold more than one cover, or (with a key in the address) one comic opened by hand. Tick the pages that are covers, name them if you
 // like, and they're saved as variant covers; the comic itself is never changed.
-import {el, api, notice} from "../core.js";
+import {el, api, notice, relabel} from "../core.js";
 import {href} from "../route.js";
 import {coversLine, lookingLine, picks, savedLine} from "../extra-covers.js";
 
@@ -12,7 +12,7 @@ export function render(root, params = {}) {
   const all = el("input", {type: "checkbox", onchange: load});
   const body = el("div", {class: "work"});
   root.append(el("section", {class: "panel"}, el("div", {class: "bar"}, el("strong", {text: "Extra covers"}), note,
-    params.key ? el("a", {class: "button small", href: href("extra-covers"), text: "All comics with extra covers"})
+    params.key ? el("a", {icon: "extra", class: "button small", href: href("extra-covers"), text: "All comics with extra covers"})
       : el("label", {class: "small"}, all, " Show the ones already reviewed")), body));
   // a comic's pages are read when it comes into view: some take a few seconds to unpack
   const seen = new IntersectionObserver((es) => es.forEach((e) => {
@@ -58,7 +58,7 @@ export function render(root, params = {}) {
         cell.classList.toggle("on", tick.checked);
         name.disabled = !tick.checked;
         if (tick.checked) ticks.set(n, name.value); else ticks.delete(n);
-        go.textContent = ticks.size ? "Save " + ticks.size + " cover" + (ticks.size === 1 ? "" : "s") : "Save covers";
+        relabel(go, ticks.size ? "Save " + ticks.size + " cover" + (ticks.size === 1 ? "" : "s") : "Save covers");
         go.disabled = !ticks.size;
       };
       tick.checked = !f.reviewed && info.likely.includes(n);
@@ -71,7 +71,7 @@ export function render(root, params = {}) {
       for (; shown < Math.min(to, info.pages); shown++) strip.append(page(shown));
       more.hidden = every.hidden = shown >= info.pages;
     };
-    const go = el("button", {type: "button", class: "primary", text: "Save covers", disabled: true, onclick: async () => {
+    const go = el("button", {icon: "save", type: "button", class: "primary", text: "Save covers", disabled: true, onclick: async () => {
       go.disabled = none.disabled = true;
       try {
         const r = await api("/api/extra-covers/save", {key: f.key, picks: picks(ticks)});
@@ -79,13 +79,13 @@ export function render(root, params = {}) {
         finish(savedLine(r), r.batch);
       } catch (e) { said.textContent = e.message; go.disabled = none.disabled = false; }
     }});
-    const none = el("button", {type: "button", text: "No extra covers", title: "Take this comic off the list without saving anything", onclick: async () => {
+    const none = el("button", {icon: "close", type: "button", text: "No extra covers", title: "Take this comic off the list without saving anything", onclick: async () => {
       none.disabled = true;
       try { await api("/api/extra-covers/reviewed", {key: f.key, reviewed: true}); finish("Taken off the list."); }
       catch (e) { notice(e.message); none.disabled = false; }
     }});
-    const more = el("button", {type: "button", text: "Show more pages", hidden: true, onclick: () => grow(shown + MORE)});
-    const every = el("button", {type: "button", text: "Show every page", hidden: true, onclick: () => grow(info.pages)});
+    const more = el("button", {icon: "add", type: "button", text: "Show more pages", hidden: true, onclick: () => grow(shown + MORE)});
+    const every = el("button", {icon: "add", type: "button", text: "Show every page", hidden: true, onclick: () => grow(info.pages)});
     const finish = (text, batch) => {
       strip.remove(); acts.remove();
       said.replaceChildren(el("span", {class: "st-finished", text: text + " "}),

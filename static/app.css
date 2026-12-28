@@ -5,9 +5,13 @@
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif}
 header{display:flex;align-items:center;gap:16px;padding:10px 20px;border-bottom:1px solid var(--line);background:var(--panel);flex-wrap:wrap}
-#nav{display:flex;gap:2px;flex-wrap:wrap}
-#nav a{color:var(--muted);text-decoration:none;padding:5px 10px;border-radius:6px}
-#nav a:hover{background:var(--sel);color:var(--ink)} #nav a.on{background:var(--accent);color:var(--accent-ink)}
+#nav{display:flex;gap:2px;flex-wrap:wrap;flex:1 1 640px}
+#nav a{display:flex;flex-direction:column;align-items:center;gap:4px;min-width:58px;color:var(--muted);text-decoration:none;
+  padding:6px 5px 5px;border-radius:7px;font-size:11px;line-height:1.2;white-space:nowrap}
+#nav a:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+@media (max-width:760px){header{gap:8px;padding:10px} #nav{display:grid;grid-template-columns:repeat(5,1fr);flex:1 1 100%} #nav a{min-width:0;padding:7px 0 5px}
+  #health{margin-left:0}}
+#nav a:hover{background:var(--sel);color:var(--ink)} #nav a.on{background:var(--accent);color:var(--accent-ink);font-weight:600}
 aside.side{position:sticky;top:16px}
 h1{font-size:17px;margin:0;font-weight:650}
 h1.brand{display:flex;align-items:center;gap:8px;line-height:0} h1.brand img{display:block;height:auto}
@@ -66,8 +70,9 @@ tbody tr{cursor:pointer} tbody tr:hover,tbody tr.cur{background:var(--sel)}
 #queue .qst{overflow-wrap:anywhere} #queue .qst .ago{display:block;margin-top:2px}
 .side .bar .hint{flex-basis:100%}
 .ae .ago{display:inline-block;min-width:118px;margin-right:6px}
-#queue .row{display:flex;flex-direction:column;gap:4px;padding:8px 12px;border-bottom:1px solid var(--line);font-size:13px}
+#queue .row{display:flex;gap:10px;padding:8px 12px;border-bottom:1px solid var(--line);font-size:13px}
 #queue .row .muted.small{overflow-wrap:anywhere} #queue .prog{width:100%;display:block}
+#queue .qmain{display:flex;flex-direction:column;gap:4px;flex:1;min-width:0}
 .right{margin-left:auto}
 #act{position:fixed;right:12px;bottom:12px;width:min(620px,calc(100vw - 24px));z-index:10;display:flex;flex-direction:column;
   box-shadow:0 6px 24px rgba(0,0,0,.18)}
@@ -168,9 +173,9 @@ dialog.lightbox[open]{display:grid;grid-template-columns:64px 1fr 64px;align-ite
 .lb-main img{max-height:calc(100vh - 190px);max-width:100%;object-fit:contain;border-radius:4px;min-height:0}
 .lb-info{display:flex;flex-direction:column;align-items:center;gap:4px;text-align:center;max-width:900px}
 .lb-info .muted{color:#98a2b3}
-.lb-nav{font-size:40px;background:none;border:0;color:#e6e9ef;height:100%;padding:0}
+.lb-nav{background:none;border:0;color:#e6e9ef;height:100%;padding:0}
 .lb-nav:hover{background:rgba(255,255,255,.06)}
-.lb-close{position:absolute;z-index:2;top:10px;right:14px;font-size:28px;background:none;border:0;color:#e6e9ef}
+.lb-close{position:absolute;z-index:2;top:10px;right:14px;background:none;border:0;color:#e6e9ef}
 .head-main{display:flex;gap:12px;align-items:center;flex:1;flex-wrap:wrap}
 /* work pages */
 .work{max-height:calc(100vh - 170px);overflow:auto}
@@ -423,3 +428,39 @@ dialog.cn-full{width:100vw;height:100vh;max-width:none;max-height:none;margin:0;
 .work.cn-page{max-height:none;overflow:visible}
 .vmissing{padding:12px 14px;border-top:1px solid var(--line)}
 .vmissing ul{margin:6px 0;columns:3 260px;padding-left:18px}
+
+/* icons (static/icons.svg, drawn by js/icons.js): an outline over a layer of ink that has slipped, like cheap comic printing.
+   --ln is the outline, --p1 and --p2 the inks, --d1 and --d2 how far each slips, --dots the big ones' halftone */
+:root{--rest:#a9c4f4;--lift:#6d9bf0;--yel:#ffd91a;--red:#e5322d;--blue:#4c7fe0;--dead:#f0a19b;--p1:var(--rest);--dots:#f2b705}
+@media (prefers-color-scheme:dark){:root{--rest:#41639f;--lift:#5a8df0;--yel:#ffe01a;--dead:#8d2f2b;--dots:#ffe01a}}
+svg.ic{width:18px;height:18px;flex:none;overflow:visible;vertical-align:-4px;margin-right:6px;pointer-events:none;
+  --mo:transform .18s cubic-bezier(.3,1.6,.6,1),fill .15s}
+svg.ic.alone{margin-right:0}
+@media (prefers-reduced-motion:reduce){svg.ic{--mo:none}}
+.icon-last{display:inline-flex;align-items:center} .icon-last svg.ic{order:2;margin:0 0 0 6px}
+#nav svg.ic{width:23px;height:23px;margin:0;--d1:2px}
+#nav a:hover{--p1:var(--lift)}
+#nav a.on,.ex-tab.on,.toggle button.on{--p1:var(--yel);--p2:var(--red);--ln:#0d1117;--d1:0px;--d2:2.2px}
+button.small svg.ic,.button.small svg.ic,.acts svg.ic{width:16px;height:16px;vertical-align:-3px;margin-right:5px}
+button.small svg.ic.alone,.acts svg.ic.alone{margin-right:0}
+button:hover:not(:disabled):not(.on),a.button:hover{--p1:var(--lift);--d1:1px}
+button.primary,a.button.primary,button.primary:hover:not(:disabled),a.button.primary:hover{--p1:color-mix(in srgb,var(--accent-ink) 45%,transparent)}
+@media (prefers-color-scheme:dark){button.primary,a.button.primary,button.primary:hover:not(:disabled),a.button.primary:hover{--p1:#fff}}
+button.danger{--p1:color-mix(in srgb,currentColor 40%,transparent)}
+.badge{--p1:color-mix(in srgb,currentColor 42%,transparent);--d1:1.5px}
+.badge svg.ic{width:14px;height:14px;vertical-align:-3px;margin-right:4px}
+.ink-have{--p1:var(--yel);--p2:var(--red);--d1:0px;--d2:1.8px} .ink-get{--p1:var(--blue);--d1:0px} .ink-want{--p1:var(--blue)}
+.ink-bad{--p1:var(--dead)} .ink-wait{--ln:var(--muted)}
+.ink-have svg.state,svg.ink-have{--ln:var(--ink)}
+@media (prefers-color-scheme:light){.ink-have svg.state,svg.ink-have{--ln:#0d1117}}
+#queue svg.state{width:26px;height:26px;margin:1px 0 0} #queue .qmain{--p1:var(--rest);--p2:none;--ln:currentColor;--d1:1.7px}
+.pick-cell{white-space:nowrap} .pick-cell svg.state{width:24px;height:24px;margin:0;vertical-align:-6px}
+.res .best{--p1:#2fa7bf;--p2:var(--yel);--d1:0px;--d2:2.2px} .res .best svg.ic{width:22px;height:22px;vertical-align:-6px}
+.bar strong svg.ic{width:22px;height:22px;vertical-align:-6px;margin-right:8px}
+.empty>svg.ic{display:block;width:72px;height:72px;margin:4px 0 14px}
+.ae svg.ic{width:12px;height:12px;margin:0 0 0 6px;vertical-align:-2px}
+.lb-nav svg.ic{width:40px;height:40px} .lb-close svg.ic{width:26px;height:26px}
+th.sorted{white-space:nowrap} th svg.ic{width:13px;height:13px;margin-right:3px;vertical-align:-2px}
+.finder .toggle button{display:flex;flex-direction:column;align-items:center;gap:4px;flex:1;padding:6px 10px;font-size:12px;white-space:nowrap}
+.finder .toggle svg.ic{width:22px;height:22px;margin:0}
+@media (max-width:760px){.finder .toggle{display:flex;width:100%} .finder .toggle button{white-space:normal;flex:1 1 0;padding:6px 4px;line-height:1.2}}

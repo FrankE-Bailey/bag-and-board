@@ -1,7 +1,7 @@
 // The reader: one issue, full window. Click or tap the right side (or →, Space) for the next page, the left side
 // (or ←) for the previous, the middle to show or hide the bar. Swipe on a touch screen. Where you were is saved;
 // reading to the last page marks the issue read, and the end offers what comes next.
-import {el, api, store} from "../core.js";
+import {el, api, store, relabel} from "../core.js";
 import {href} from "../route.js";
 import {visible, step, progressText, nextFit, swipe} from "../reader-model.js";
 
@@ -17,9 +17,9 @@ export function render(root, params) {
 
   const title = el("a", {class: "rd-title", text: "…"});
   const count = el("span", {class: "rd-count"});
-  const fitBtn = el("button", {type: "button", onclick: () => { fit = nextFit(fit); store.set(FIT_KEY, fit); draw(); }});
+  const fitBtn = el("button", {type: "button", icon: "fit", onclick: () => { fit = nextFit(fit); store.set(FIT_KEY, fit); draw(); }});
   const spreadBtn = el("button", {type: "button", onclick: () => { spread = !spread; store.set(SPREAD_KEY, spread ? "1" : "0"); draw(); }});
-  const close = el("a", {class: "button", text: "Close", href: "#/"});
+  const close = el("a", {icon: "close", class: "button", text: "Close", href: "#/"});
   const bar = el("div", {class: "rd-bar"}, title, count, el("span", {class: "rd-tools"}, fitBtn, spreadBtn, close));
   const stage = el("div", {class: "rd-stage"});
   const box = el("div", {class: "reader", tabindex: "-1", role: "dialog", "aria-label": "Reader"}, bar, stage);
@@ -48,18 +48,18 @@ export function render(root, params) {
   function endPanel() {
     const next = [];
     if (book.next_series) next.push(el("a", {class: "button primary", href: href("read", {key: book.next_series.key, issue: book.next_series.issue}),
-      text: "Next: " + book.next_series.label}));
+      icon: "read", text: "Next: " + book.next_series.label}));
     for (const l of book.next_lists) next.push(el("a", {class: "button", href: href("read", {key: l.key}),
-      text: "Next in " + l.name + ": " + l.label}));
+      icon: "lists", text: "Next in " + l.name + ": " + l.label}));
     return el("div", {class: "rd-end"}, el("h2", {text: "Finished " + book.label}),
-      el("div", {class: "acts"}, ...next, el("a", {class: "button", href: href("series", {id: book.comic_id}), text: "Back to the series"}),
-        el("button", {type: "button", text: "Start again", onclick: () => go(0)})));
+      el("div", {class: "acts"}, ...next, el("a", {icon: "left", class: "button", href: href("series", {id: book.comic_id}), text: "Back to the series"}),
+        el("button", {icon: "undo", type: "button", text: "Start again", onclick: () => go(0)})));
   }
 
   function draw() {
     if (!book) return;
-    fitBtn.textContent = FIT_NAMES[fit] || FIT_NAMES.screen;
-    spreadBtn.textContent = spread ? "Two pages" : "One page";
+    relabel(fitBtn, FIT_NAMES[fit] || FIT_NAMES.screen);
+    relabel(spreadBtn, spread ? "Two pages" : "One page", spread ? "pages" : "page");
     count.textContent = progressText(n, book.pages, spread);
     if (n >= book.pages) {
       // the last page was saved when it was shown: the issue is read

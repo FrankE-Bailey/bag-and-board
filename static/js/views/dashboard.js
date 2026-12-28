@@ -2,6 +2,7 @@
 // library in numbers. Each section loads on its own, so a slow one never holds up the rest.
 import {el, api} from "../core.js";
 import {href} from "../route.js";
+import {VIEW_ICONS} from "../icons.js";
 import {placeholder} from "./library.js";
 import {needsYou, readingLine, libraryNumbers} from "../dashboard-model.js";
 
@@ -20,37 +21,37 @@ function card(link, src, fallback, title, sub, progress) {
 
 export function render(root) {
   let gone = false;
-  const part = (title, link, linkText) => {
+  const part = (title, pic, link, linkText) => {
     const body = el("div", {}, el("div", {class: "empty", text: "Loading…"}));
     root.append(el("section", {class: "panel"},
-      el("div", {class: "bar"}, el("strong", {text: title}), link ? el("a", {class: "right small", href: link, text: linkText}) : null),
+      el("div", {class: "bar"}, el("strong", {icon: pic, text: title}), link ? el("a", {class: "right small", href: link, text: linkText}) : null),
       body));
     return (...kids) => { if (!gone) body.replaceChildren(...kids); };
   };
   const failed = (set) => (e) => set(el("div", {class: "empty", text: e.message}));
   const shelf = (cards) => el("div", {class: "shelf dash-shelf"}, ...cards);
 
-  const needs = part("Needs you");
-  const reading = part("Continue reading", href("lists"), "Reading lists");
-  const week = part("New this week in your series", href("releases"), "Releases");
-  const recent = part("Recently added", href("history"), "Filing history");
-  const numbers = part("Library", href("library"), "Library");
+  const needs = part("Needs you", "held");
+  const reading = part("Continue reading", "read", href("lists"), "Reading lists");
+  const week = part("New this week in your series", "releases", href("releases"), "Releases");
+  const recent = part("Recently added", "bagged", href("history"), "Filing history");
+  const numbers = part("Library", "library", href("library"), "Library");
 
   const got = (path) => api(path).catch(() => null);
   Promise.all([got("/api/queue"), got("/api/library"), got("/api/dead-ends"), got("/api/drop"), got("/api/dashboard/waiting")]).then(([q, lib, dead, drop, waiting]) => {
     const chips = needsYou({queue: q, library: lib, deadEnds: dead, drop, waiting});
     needs(chips.length
       ? el("div", {class: "dash-needs"}, ...chips.map((c) => c.view
-          ? el("a", {class: "dash-chip" + (c.bad ? " bad" : ""), href: href(c.view), text: c.text})
-          : el("span", {class: "dash-chip" + (c.bad ? " bad" : ""), title: c.hint || null, text: c.text})))
-      : el("div", {class: "empty", text: "Nothing needs you: no held filings, nothing to import or sort out."}));
+          ? el("a", {class: "dash-chip" + (c.bad ? " bad" : ""), href: href(c.view), icon: VIEW_ICONS[c.view], text: c.text})
+          : el("span", {class: "dash-chip" + (c.bad ? " bad" : ""), title: c.hint || null, icon: "held", text: c.text})))
+      : el("div", {class: "empty", icon: "big-best", text: "Nothing needs you: no held filings, nothing to import or sort out."}));
   });
 
   api("/api/read/home").then((r) => {
     reading(r.continue.length
       ? shelf(r.continue.map((x) => card(href("read", {key: x.key, issue: x.issue_id}), cover(x.comic_id, x.issue_id, x.annual), "?",
           x.label, readingLine(x), x.kind === "progress" ? x.progress : null)))
-      : el("div", {class: "empty", text: "Nothing on the go. Open an issue with Read on a series page and it shows here."}));
+      : el("div", {class: "empty", icon: "big-read", text: "Nothing on the go. Open an issue with Read on a series page and it shows here."}));
     recent(r.recent.length
       ? shelf(r.recent.map((x) => card(href("series", {id: x.comic_id}), cover(x.comic_id, x.issue_id, x.annual), "?",
           x.count > 1 ? x.series : x.label, x.count > 1 ? x.count + " issues added" : null)))
