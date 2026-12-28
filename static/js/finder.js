@@ -274,8 +274,8 @@ export function render(root, params) {
               text: (r.best ? "★ " : "") + r.name}),
             el("span", {class: "badge src-" + (r.source || "dc"), text: r.label || "DC"}),
             el("span", {class: "num", text: size(r.size)}),
-            el("span", {class: "num", title: dc ? "users sharing it" : r.source === "torrents" ? "people seeding it" : null, text: dc ? r.sources + " src" : r.source === "torrents" && r.sources ? r.sources + " seeds" : ""}),
-            el("span", {class: "num", title: dc ? "free upload slots" : null, text: dc ? r.free_slots + " slots" : ""}),
+            el("span", {class: "num", title: dc || r.source === "soulseek" ? "users sharing it" : r.source === "torrents" ? "people seeding it" : null, text: dc || r.source === "soulseek" ? r.sources + " src" : r.source === "torrents" && r.sources ? r.sources + " seeds" : ""}),
+            el("span", {class: "num", title: dc ? "free upload slots" : r.source === "soulseek" ? "of them, how many can send it now" : null, text: dc || r.source === "soulseek" ? r.free_slots + " slots" : ""}),
             el("span", {class: "num", title: "points: " + formatWhy(r.why), text: r.pick + " pts"}),
             el("span", {class: "num", title: "match score", text: r.score}));
           if (r.best) grid.append(el("span", {class: "why small muted", text: "↳ picked for " + formatWhy(r.why)}));

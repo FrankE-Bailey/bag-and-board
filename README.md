@@ -27,7 +27,7 @@ runs fill up.
 
 ### Fill the gaps, the easy way
 - **Wanted lists that work for you.** Mark what you're after and Bag & Board goes hunting. It searches GetComics
-  from the start, with no account needed. Add Usenet, DC++ hubs, Easynews or torrents if you have them, and it
+  from the start, with no account needed. Add Usenet, DC++ hubs, Easynews, torrents or Soulseek if you have them, and it
   checks them all and picks the best copy.
 - **Automatic search.** Every few hours it quietly looks for the issues you want most, new releases first, and
   downloads the best copies it finds. You set a daily limit, and it keeps an eye on your disk space. It can swap your
@@ -135,6 +135,12 @@ GetComics is all you need to get going. These are optional extras, and each has 
   [qBittorrent](https://www.qbittorrent.org/) to download with, its Web UI switched on. Bag & Board copies the finished
   comic and leaves the torrent alone, so seeding carries on as you've set it. Automatic search won't use torrents
   unless you say so.
+
+- **Soulseek** needs only a name and a password, typed in Settings: a name nobody has yet makes a new account. Use one
+  just for Bag & Board (a name can only be logged in once) and a password you use nowhere else, because Soulseek sends
+  it unprotected. Nothing of yours is shared until you pick folders to share; plenty of people only send to those who
+  do. Forwarding the port (2244) in your router lets you reach more people. Automatic search won't use Soulseek unless
+  you say so.
 
 ### Cover names, if you want them
 

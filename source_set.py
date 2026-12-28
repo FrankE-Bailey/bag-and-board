@@ -4,6 +4,7 @@ Settings live in the app's catalogue under "sources" (logins and keys included: 
 except to the source they belong to) and the point rules under "rules"."""
 import copy
 import json
+import os
 import threading
 import urllib.parse
 
@@ -13,10 +14,13 @@ from easynews import EasynewsSource
 from getcomics import GetComicsSource
 from newznab import Indexer, NewznabSearch, UsenetSource, redact
 from sabnzbd import SAB
+from slsk_client import Client
+from slsk_shares import problem
+from soulseek import SoulseekSource
 from sources import LABELS, DCSource
 from torrents import Qbit, TorrentSource, TorznabSearch
 
-NAMES = ("dc", "easynews", "usenet", "getcomics", "torrents")
+NAMES = ("dc", "easynews", "usenet", "getcomics", "torrents", "soulseek")
 # A new install searches GetComics alone: it's the one source that needs no account and no other program
 DEFAULTS = {
     "dc": {"enabled": False},  # on when config.ini holds an AirDC++ login: see SourceSet.settings
@@ -26,7 +30,10 @@ DEFAULTS = {
     # auto: whether automatic search may use them too
     "torrents": {"enabled": False, "auto": False, "indexers": [],
                  "qbit": {"url": "http://localhost:8080", "user": "", "password": "", "category": "bagandboard"}},
+    # shares: folders others may take comics from; nothing until they're picked. Nicotine+ and others use port 2234
+    "soulseek": {"enabled": False, "auto": False, "user": "", "password": "", "port": 2244, "shares": [], "slots": 2},
 }
+HERE = os.path.dirname(os.path.abspath(__file__))
 
 
 def merged(stored) -> dict:
@@ -45,7 +52,8 @@ def merged(stored) -> dict:
 
 def secrets(settings) -> list:
     s = merged(settings)
-    return [x for x in [s["easynews"]["password"], s["usenet"]["sab"]["key"], s["torrents"]["qbit"]["password"]]
+    return [x for x in [s["easynews"]["password"], s["usenet"]["sab"]["key"], s["torrents"]["qbit"]["password"],
+                         s["soulseek"]["password"]]
             + [i.get("key", "") for n in ("usenet", "torrents") for i in s[n]["indexers"]] if x]
 
 
@@ -53,6 +61,7 @@ def public(settings) -> dict:
     """The settings as the page sees them: every password and key replaced by {"set": bool}."""
     s = merged(settings)
     s["easynews"]["password"] = {"set": bool(s["easynews"]["password"])}
+    s["soulseek"]["password"] = {"set": bool(s["soulseek"]["password"])}
     s["usenet"]["sab"]["key"] = {"set": bool(s["usenet"]["sab"]["key"])}
     s["torrents"]["qbit"]["password"] = {"set": bool(s["torrents"]["qbit"]["password"])}
     for n in ("usenet", "torrents"):
@@ -119,6 +128,30 @@ def _indexers(stored, given) -> list:
     return new
 
 
+def _soulseek(cur, given):
+    cur["auto"] = _bool(given, "auto", cur["auto"], "Soulseek in automatic search")
+    if "user" in given:
+        user = given["user"]
+        if not isinstance(user, str) or len(user.strip()) > 30 or not user.isascii():
+            raise ValueError("A Soulseek username is up to 30 plain letters, numbers and signs")
+        cur["user"] = user.strip()
+    cur["password"] = _secret(given, "password", cur["password"], "Soulseek password")
+    for f, low, high, what in (("port", 1024, 65535, "Soulseek's port"), ("slots", 1, 10, "Soulseek uploads at once")):
+        v = given.get(f, cur[f])
+        if isinstance(v, bool) or not isinstance(v, int) or not low <= v <= high:
+            raise ValueError("%s must be a number from %d to %d" % (what, low, high))
+        cur[f] = v
+    if "shares" in given:
+        shares = given["shares"]
+        if not isinstance(shares, list) or len(shares) > 50:
+            raise ValueError("Soulseek's shared folders must be a list")
+        for s in shares:
+            why = None if s in cur["shares"] else problem(s, HERE)  # one saved before may be on a drive that's off now
+            if why:
+                raise ValueError("Soulseek sharing: %s" % why)
+        cur["shares"] = list(dict.fromkeys(s.strip() for s in shares))
+
+
 def apply(stored, body) -> dict:
     """The stored settings with a partial update from the page applied, or ValueError saying what's wrong.
     An omitted secret, or {"set": true}, keeps the stored one; "" clears it."""
@@ -169,6 +202,7 @@ def apply(stored, body) -> dict:
                     raise ValueError("qBittorrent %s must be text" % what)
                 cur[f] = qb[f].strip()
         cur["password"] = _secret(qb, "password", cur["password"], "qBittorrent password", moved=_host(cur["url"]) != old_host)
+    _soulseek(out["soulseek"], body.get("soulseek") or {})
     return out
 
 
@@ -182,6 +216,7 @@ class SourceSet:
         self.retired = []  # replaced sources that may still have downloads in flight
         self.dirty = True
         self.lock = threading.RLock()
+        self.slsk = None  # the one connection to Soulseek: a name can be logged in once, so sources share it
 
     def _build(self, name, s):
         if name == "dc":
@@ -190,6 +225,13 @@ class SourceSet:
             return EasynewsSource(s["user"], s["password"], feed=self.feed)
         if name == "getcomics":
             return GetComicsSource(feed=self.feed)
+        if name == "soulseek":
+            if self.slsk is None:
+                self.slsk = Client(getattr(self.cfg, "staging_dir", None), self.feed,
+                                   blocked=self.cat.settings_get("soulseek_blocked", {}),
+                                   save_blocked=lambda b: self.cat.settings_set("soulseek_blocked", b))
+            self.slsk.configure(s["user"], s["password"], s["port"], s["shares"], s["slots"])
+            return SoulseekSource(self.slsk, auto=s["auto"])
         indexers = [Indexer(i["name"], i["url"], i.get("key", ""), i.get("enabled", True)) for i in s["indexers"]]
         if name == "torrents":
             q = s["qbit"]
@@ -222,10 +264,12 @@ class SourceSet:
                 snap = json.dumps({k: v for k, v in s[name].items() if k != "enabled"}, sort_keys=True)
                 old = self.current.get(name)
                 if old is None or old[0] != snap:
-                    if old is not None:
+                    if old is not None and not hasattr(old[1], "switch"):  # Soulseek's goes on in the new one
                         self.retired.append(old[1])
                     self.current[name] = (snap, self.build(name, s[name]))
                 self.on[name] = bool(s[name]["enabled"])
+                if hasattr(self.current[name][1], "switch"):
+                    self.current[name][1].switch(self.on[name])
             self.dirty = False
 
     def enabled(self) -> list:
@@ -266,14 +310,24 @@ class SourceSet:
         src = self.get(name)
         return src.statuses() if src is not None and hasattr(src, "statuses") else {}
 
+    def soulseek_info(self):
+        """How the Soulseek connection and sharing are doing, for the Settings page; None when there's nothing to say."""
+        src = self.get("soulseek")
+        return src.info() if src is not None and hasattr(src, "info") else None
+
     def rules(self) -> list:
         return self.cat.settings_get("rules", scoring.DEFAULT_RULES)
 
     def test(self, name) -> dict:
-        """One small search on a freshly built source (on or off), for the Settings page's Test button."""
+        """One small search on a freshly built source (on or off), for the Settings page's Test button.
+        Soulseek's is the one in use: a second login would end the first."""
         s = self.settings()
         hide = secrets(s)
-        src = self.build(name, s[name])
+        src = self.get(name)
+        if hasattr(src, "wake"):
+            src.wake()
+        else:
+            src = self.build(name, s[name])
         try:
             b = src.search("Batman", 1, lambda: False)
             if hasattr(src, "sab"):

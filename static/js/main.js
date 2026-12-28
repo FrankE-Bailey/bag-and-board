@@ -57,7 +57,7 @@ async function health() {
   let h;
   try { h = await api("/api/health"); } catch (e) { h = {catalogue: "server not reachable", airdcpp: "?"}; }
   const box = $("#health"); box.replaceChildren();
-  const add = (label, v) => box.append(el("span", {class: "pill " + (v === "ok" ? "ok" : "bad"), text: label + ": " + v}));
+  const add = (label, v) => box.append(el("span", {class: "pill " + (v === "ok" ? "ok" : v === "connecting" ? "" : "bad"), text: label + ": " + v}));
   const src = h.sources || {dc: h.airdcpp};
   add("Catalogue", h.catalogue === "ok" ? "ok" : "error");
   if (src.dc !== "off") add("AirDC++", h.airdcpp);
@@ -65,6 +65,7 @@ async function health() {
   if (src.usenet && src.usenet !== "off") add("Usenet", src.usenet);
   if (src.getcomics && src.getcomics !== "off") add("GetComics", src.getcomics);
   if (src.torrents && src.torrents !== "off") add("Torrents", src.torrents);
+  if (src.soulseek && src.soulseek !== "off") add("Soulseek", src.soulseek);
   const msgs = [];
   if (h.catalogue !== "ok") msgs.push(h.catalogue);
   if (src.dc !== "off" && h.airdcpp !== "ok") msgs.push(AIRDC_MSG[h.airdcpp] || ("AirDC++: " + h.airdcpp));

@@ -378,7 +378,9 @@ class Retrier:
     def failed(self, item, why, bad=True):
         iid, annual = item["issue_id"], bool(item.get("annual"))
         who = "%s #%s" % (item.get("series") or "issue", item.get("number") or iid)
-        if bad:
+        # the users who had it couldn't send it: another source, or another day, still can
+        nobody = item.get("src") == "soulseek" and why.startswith("Soulseek: ")
+        if bad and not nobody:
             self.cat.record_bad_release(iid, annual, item.get("name") or "", item.get("src") or "", why, self.wall())
         self.dm.clear_slot(iid)
         day = (iid, midnight(self.wall()))
@@ -388,7 +390,10 @@ class Retrier:
         self.tries[day] = self.tries.get(day, 0) + 1
         nxt = None
         if item.get("job_id"):
-            nxt = self.runner.next_result(item["job_id"], iid, self.cat.bad_releases(iid, annual))
+            skip = self.cat.bad_releases(iid, annual)
+            if nobody:
+                skip = dict(skip, **{(item.get("name") or "").lower(): why})
+            nxt = self.runner.next_result(item["job_id"], iid, skip)
         if nxt is not None:
             name, hit, iss = nxt
             res = self.gate.queue_hit(name, hit, dict(iss, result_name=hit.name), "retry")

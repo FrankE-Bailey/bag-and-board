@@ -17,7 +17,7 @@ const clone = (x) => JSON.parse(JSON.stringify(x));
 const field = (label, input) => el("label", {class: "field"}, el("span", {class: "small", text: label}), input);
 const card = (title, hint, ...kids) => el("div", {class: "setting card-box"},
   title ? el("h3", {}, ...[].concat(title)) : null, hint ? el("div", {class: "muted small", text: hint}) : null, ...kids);
-const pill = (v) => el("span", {class: "pill " + (v === "ok" ? "ok" : v === "off" || v === "not set" ? "" : "bad"), text: v});
+const pill = (v) => el("span", {class: "pill " + (v === "ok" ? "ok" : v === "off" || v === "not set" || v === "connecting" ? "" : "bad"), text: v});
 
 // a secret input: blank keeps what the server has; "clear" sends "" to remove it
 function secret(ctx, label, state) {
@@ -51,12 +51,13 @@ export function takeSources(ctx, r) {
   d.usenet.indexers = r.usenet.indexers.map(i => ({name: i.name, was: i.name, url: i.url, enabled: i.enabled, keyState: st(i.key)}));
   d.torrents.qbit.pwState = st(r.torrents.qbit.password); delete d.torrents.qbit.password;
   d.torrents.indexers = r.torrents.indexers.map(i => ({name: i.name, was: i.name, url: i.url, enabled: i.enabled, keyState: st(i.key)}));
+  d.soulseek.pwState = st(r.soulseek.password); delete d.soulseek.password;
   for (const n of Object.keys(SOURCE_NAMES)) d[n].name = n;
-  ctx.SRC = {raw: r, draft: d, statuses: r.statuses, indexers: r.indexers || {}, torrentIndexers: r.torrent_indexers || {}};
+  ctx.SRC = {raw: r, draft: d, statuses: r.statuses, indexers: r.indexers || {}, torrentIndexers: r.torrent_indexers || {}, slsk: r.soulseek_now || null};
   ctx.SRC.saved = JSON.stringify(sourcesBody(ctx));
 }
 export function sourcesBody(ctx) {
-  const d = ctx.SRC.draft, qb = d.torrents.qbit;
+  const d = ctx.SRC.draft, qb = d.torrents.qbit, sk = d.soulseek;
   const indexers = (list) => list.map(i => ({name: i.name, was: i.was, url: i.url, enabled: i.enabled, key: secretOut(i.keyState)}));
   return {
     dc: {enabled: d.dc.enabled},
@@ -67,6 +68,8 @@ export function sourcesBody(ctx) {
     getcomics: {enabled: d.getcomics.enabled},
     torrents: {enabled: d.torrents.enabled, auto: d.torrents.auto, indexers: indexers(d.torrents.indexers),
       qbit: {url: qb.url, user: qb.user, category: qb.category, password: secretOut(qb.pwState)}},
+    soulseek: {enabled: sk.enabled, auto: sk.auto, user: sk.user, password: secretOut(sk.pwState), port: Number(sk.port),
+      slots: Number(sk.slots), shares: sk.shares},
   };
 }
 
@@ -108,6 +111,34 @@ function indexerRows(ctx, source = "usenet") {
     }})));
 }
 
+// how the Soulseek connection is doing, and who is blocked for asking to be paid
+function soulseekNow(ctx) {
+  const box = el("div", {class: "small"}), n = ctx.SRC.slsk;
+  if (!n) return box;
+  const say = (text, bad) => box.append(el("div", {class: bad ? "bad" : "muted", text}));
+  if (n.state === "ok") {
+    if (!n.listening) say("The port is in use by another program: pick another.", true);
+    else if (!n.reached) say("No other user has connected to the app's port yet. If that doesn't change, forward it to this computer in your router.");
+    say(n.scanning ? "Looking through your shared folders…" : n.files ? "Sharing " + n.files.toLocaleString() + " comics in " + n.folders.toLocaleString() + " folders."
+      + (n.sending || n.waiting ? " Sending " + n.sending + ", " + n.waiting + " waiting." : "") : "Sharing nothing.");
+  }
+  for (const m of n.missing) say("Can't find " + m, true);
+  for (const b of n.blocked) box.append(el("div", {}, el("span", {text: "Blocked: " + b.user + " "}), el("span", {class: "muted", text: "(" + b.why + ") "}),
+    el("button", {type: "button", class: "linkish small", text: "unblock", "aria-label": "Unblock " + b.user, onclick: async (e) => {
+      try { ctx.SRC.slsk = (await api("/api/sources/soulseek/unblock", {user: b.user})).soulseek_now; ctx.draw(); }
+      catch (err) { e.target.textContent = err.message; }
+    }})));
+  return box;
+}
+function sharedFolders(ctx, sk) {
+  const box = el("textarea", {rows: "3", class: "wide", spellcheck: "false", "aria-label": "Folders to share on Soulseek, one per line"});
+  box.value = sk.shares.join("\n");
+  box.addEventListener("input", () => { sk.shares = lines(box.value); ctx.changed(); });
+  return el("div", {}, field("Folders to share, one per line", box),
+    el("div", {class: "muted small", text: "Nothing is shared until you name a folder here. Then anyone on Soulseek can browse the comics in it and download them; "
+      + "nothing else in it is shown. Your files are only read, never changed. Many users only send to people who share something back."}));
+}
+
 /* ---------- 1. Connections ---------- */
 const CV_FROM = {settings: "saved here", app: "from this app's config.ini"};
 function cvKeyCard(ctx) {
@@ -144,7 +175,16 @@ export function connections(ctx) {
         textInput(ctx, "Address", d.torrents.qbit.url, v => { d.torrents.qbit.url = v; }, "url"),
         textInput(ctx, "Username", d.torrents.qbit.user, v => { d.torrents.qbit.user = v; }),
         field("Password", secret(ctx, "qBittorrent password", d.torrents.qbit.pwState)),
-        textInput(ctx, "Category", d.torrents.qbit.category, v => { d.torrents.qbit.category = v; }))),
+        textInput(ctx, "Category", d.torrents.qbit.category, v => { d.torrents.qbit.category = v; })),
+      sourceCard(ctx, "soulseek", "Soulseek", "Searches Soulseek and downloads from its users. A name nobody has yet makes a new account. Use one just for this app: a name can only be logged in once, so Nicotine+ needs its own.",
+        textInput(ctx, "Username", d.soulseek.user, v => { d.soulseek.user = v; }),
+        field("Password", secret(ctx, "Soulseek password", d.soulseek.pwState)),
+        el("div", {class: "muted small", text: "Soulseek sends passwords unprotected, so pick one you use nowhere else."}),
+        textInput(ctx, "Port", d.soulseek.port, v => { d.soulseek.port = v; }, "number"),
+        sharedFolders(ctx, d.soulseek),
+        textInput(ctx, "Uploads at once", d.soulseek.slots, v => { d.soulseek.slots = v; }, "number"),
+        checkbox(ctx, d.soulseek.auto, (v) => { d.soulseek.auto = v; }, "Automatic search may use Soulseek"),
+        soulseekNow(ctx))),
   ];
 }
 

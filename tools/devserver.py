@@ -43,6 +43,7 @@ CANNED = {  # made-up releases per source: the same digital release on two sourc
     "usenet": [("{q} (digital) (Minutemen-Thoth).cbz", 52)],
     "getcomics": [("{q} (digital) (Zone-Empire).zip", 33)],
     "torrents": [("{q} (digital) (Zone-Empire)", 31)],
+    "soulseek": [("{q} (digital) (Zone-Empire).cbz", 31)],
 }
 PACK_RANGE = (1, 12)
 
@@ -53,9 +54,12 @@ class DevSource:
     def __init__(self, name, settings):
         self.name, self.settings, self.n = name, settings, 0
         self.done = {}
+        if name == "soulseek":
+            self.info = lambda: dict(state="ok", listening=True, reached=False, scanning=False, folders=212, files=4310, missing=[],
+                                     sending=1, waiting=3, blocked=[dict(id=0, user="made-up-user", why="their profile: pay 5 USDT first")])
 
     def _ready(self):
-        if self.name == "easynews":
+        if self.name in ("easynews", "soulseek"):
             return bool(self.settings.get("user") and self.settings.get("password"))
         if self.name == "usenet":
             return any(i.get("key") for i in self.settings.get("indexers", []))
@@ -65,8 +69,8 @@ class DevSource:
         if not self._ready():
             raise SourceError("auth", "dev %s: no login saved" % self.name)
         self.n += 1
-        hits = [Hit(self.name, "%d-%d" % (self.n, k), name.format(q=pattern), mb * MB, sources=3 if self.name in ("dc", "torrents") else 0,
-                    free_slots=1 if self.name == "dc" else 0, key="%s-%d" % (pattern, k))
+        hits = [Hit(self.name, "%d-%d" % (self.n, k), name.format(q=pattern), mb * MB, sources=3 if self.name in ("dc", "torrents", "soulseek") else 0,
+                    free_slots=1 if self.name in ("dc", "soulseek") else 0, key="%s-%d" % (pattern, k))
                 for k, (name, mb) in enumerate(CANNED[self.name])]
         if pattern.endswith(" connecting") and self.name == "getcomics":  # pieces of a picture, one of them of no series here
             who = pattern[:-11].title()

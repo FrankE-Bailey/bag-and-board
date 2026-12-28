@@ -308,6 +308,14 @@ class TestRetrier(GateCase):
         r.failed(dict(self.ITEM), "x is damaged")
         self.assertEqual(len(self.again), 4)
 
+    def test_a_soulseek_user_going_offline_isnt_the_releases_fault(self):
+        r = self.retrier(None)
+        r.failed(dict(self.ITEM, src="soulseek"), "Soulseek: bob: they're offline")
+        self.assertEqual(self.cat.bad_releases("i1", False), {})
+        self.assertEqual(self.nxt.asked, [("j1", "i1", ["series a 001 (bad).cbz"])])  # but not tried again straight away
+        r.failed(dict(self.ITEM, src="soulseek"), "Series A 001 (bad).cbz is damaged")
+        self.assertEqual(list(self.cat.bad_releases("i1", False)), ["series a 001 (bad).cbz"])
+
     def test_a_stall_is_abandoned_without_marking_the_release(self):
         r = self.retrier(None)
         r.failed(dict(self.ITEM), "no progress for 12 hours", bad=False)

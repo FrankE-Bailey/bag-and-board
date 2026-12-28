@@ -1198,7 +1198,7 @@ class TestSourceSettings(unittest.TestCase):
         self.call("/api/settings/sources")
         self.call("/api/settings")
         st, h = self.call("/api/health")
-        self.assertEqual(h["sources"], {"dc": "ok", "easynews": "ok", "usenet": "ok", "getcomics": "ok", "torrents": "off"})
+        self.assertEqual(h["sources"], {"dc": "ok", "easynews": "ok", "usenet": "ok", "getcomics": "ok", "torrents": "off", "soulseek": "off"})
         for name in ("easynews", "usenet"):
             st, t = self.call("/api/sources/%s/test" % name, {})
             self.assertEqual((st, t["ok"]), (200, False))

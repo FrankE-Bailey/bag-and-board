@@ -671,7 +671,7 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
     def sources_answer():
         return dict(source_set.public(sources.settings()), statuses=sources.statuses(),
                     indexers=sources.indexer_statuses(),
-                    torrent_indexers=sources.indexer_statuses("torrents"))
+                    torrent_indexers=sources.indexer_statuses("torrents"), soulseek_now=sources.soulseek_info())
 
     def route_explore(method, path, q, body):
         """Explore: look up creators, characters, teams and story arcs from ComicVine's data kept in the database."""
@@ -812,7 +812,7 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
         return None
 
     def route_sources(method, path, body):
-        """Settings for DC, Easynews, usenet, GetComics and torrents: logins and keys go in, and only {set: true/false} comes out."""
+        """Settings for DC, Easynews, usenet, GetComics, torrents and Soulseek: logins and keys go in, and only {set: true/false} comes out."""
         if not (path == "/api/settings/sources" or path.startswith("/api/sources/")):
             return None
         if sources is None:
@@ -831,6 +831,13 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
             feed.add("search", "Source settings saved: %s on" % (
                 ", ".join(source_set.LABELS[n] for n in source_set.NAMES if new[n]["enabled"]) or "nothing"))
             return sources_answer()
+        if method == "POST" and path == "/api/sources/soulseek/unblock":
+            src, user = sources.get("soulseek"), body.get("user") if isinstance(body, dict) else None
+            if not isinstance(user, str) or not hasattr(src, "unblock"):
+                raise ApiError(400, "user must be a name")
+            if not src.unblock(user):
+                raise ApiError(404, "%s isn't blocked" % user)
+            return {"soulseek_now": sources.soulseek_info()}
         m = re.fullmatch(r"/api/sources/([^/]+)/test", path)
         if method == "POST" and m:
             if m.group(1) not in source_set.NAMES:
