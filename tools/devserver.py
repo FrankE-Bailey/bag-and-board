@@ -123,6 +123,9 @@ class Downloads:
     def items(self):
         return []
 
+    def sweep(self):
+        return 0
+
     def retry(self, issue_id):
         return False
 

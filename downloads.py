@@ -559,7 +559,23 @@ class DownloadManager:
         with self.lock:
             old = [i for i in self.items_by_issue.values()
                    if i["filed"] and i["state"] != "failed" and now - i.get("filed_at", now) >= self.keep_done]
-        for item in old:
+        for item in self._drop(old):
+            self._said(item, "cleared from the queue")
+
+    def sweep(self) -> int:
+        """Drop every row there's nothing left to do about: filed, or failed with no file in staging. Downloads under
+        way and held ones stay. Returns how many went."""
+        with self.lock:
+            over = [i for i in self.items_by_issue.values() if not i.get("held") and (i["filed"] or i["state"] == "failed")]
+        n = len(self._drop(over))
+        if n:
+            self.feed.add("download", "Swept %d finished row%s from the queue" % (n, "" if n == 1 else "s"))
+        return n
+
+    def _drop(self, items) -> list:
+        """Take rows out of the queue, except any with a file still in staging. Returns those that went."""
+        out = []
+        for item in items:
             sub = self._sub(item["issue_id"])
             if _comic_files(sub):
                 continue  # still in staging: keep the row so that shows
@@ -568,8 +584,11 @@ class DownloadManager:
             except OSError:
                 pass
             with self.lock:
-                self.items_by_issue.pop(item["issue_id"], None)
-            self._said(item, "cleared from the queue")
+                if self.items_by_issue.get(item["issue_id"]) is not item:
+                    continue  # queued again meanwhile
+                del self.items_by_issue[item["issue_id"]]
+            out.append(item)
+        return out
 
     def _loop(self):
         while True:

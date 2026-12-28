@@ -63,7 +63,8 @@ tbody tr{cursor:pointer} tbody tr:hover,tbody tr.cur{background:var(--sel)}
 .prog i{display:block;height:100%;background:var(--accent)}
 .st-failed{color:var(--bad)} .st-finished{color:var(--ok)}
 .prompt{padding:12px;background:var(--warn-bg);border-bottom:1px solid var(--line);display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-#queue .qst{display:flex;align-items:baseline;gap:8px;overflow-wrap:anywhere} #queue .qst .ago{margin-left:auto;white-space:nowrap}
+#queue .qst{overflow-wrap:anywhere} #queue .qst .ago{display:block;margin-top:2px}
+.side .bar .hint{flex-basis:100%}
 .ae .ago{display:inline-block;min-width:118px;margin-right:6px}
 #queue .row{display:flex;flex-direction:column;gap:4px;padding:8px 12px;border-bottom:1px solid var(--line);font-size:13px}
 #queue .row .muted.small{overflow-wrap:anywhere} #queue .prog{width:100%;display:block}

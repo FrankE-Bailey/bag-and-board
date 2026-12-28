@@ -1391,6 +1391,8 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
             return {"results": downloads.queue(str(body["job"]), [str(p) for p in body["picks"]])}
         if method == "GET" and path == "/api/queue":
             return {"items": downloads.items()}
+        if method == "POST" and path == "/api/queue/sweep":
+            return {"swept": downloads.sweep()}
         if method == "GET" and path == "/api/activity":
             try:
                 after = int(q.get("after") or 0)

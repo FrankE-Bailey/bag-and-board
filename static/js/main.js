@@ -1,5 +1,5 @@
 // The shell: nav, the router that swaps views, health, the queue panel and the activity pane.
-import {$, el, api, store, app, emit, on, agoEl, leave, seriesButton, clearOnX} from "./core.js";
+import {$, el, api, store, app, emit, on, agoEl, leave, seriesButton, clearOnX, notice} from "./core.js";
 import {ago} from "./format.js";
 import {parse, href} from "./route.js";
 
@@ -84,10 +84,16 @@ async function health() {
 
 /* ---------- queue ---------- */
 const filed = new Set();
+$("#q-sweep").addEventListener("click", async (e) => {
+  e.target.disabled = true;
+  try { await api("/api/queue/sweep", {}); } catch (err) { notice("Couldn't sweep the queue: " + err.message); }
+  loadQueue();
+});
 async function loadQueue() {
   let items;
   try { items = (await api("/api/queue")).items; } catch (e) { return; }
   const q = $("#queue");
+  $("#q-sweep").disabled = !items.some(it => !it.held && (it.filed || it.state === "failed"));
   if (!items.length) return q.replaceChildren(el("div", {class: "empty", text: "Nothing queued."}));
   q.replaceChildren(...items.map(it => {
     let st;

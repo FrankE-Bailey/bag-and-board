@@ -122,6 +122,9 @@ class FakeDownloads:
     def items(self):
         return []
 
+    def sweep(self):
+        return 3
+
     def retry(self, issue_id):
         return issue_id in ("a2", "4000-123.v1a2b3c4d")
 
@@ -555,6 +558,7 @@ class TestServer(unittest.TestCase):
         self.assertEqual((st, b["results"][0]["ok"]), (200, True))
         self.assertEqual(self.dl.queued, [("j1", ["1:R1"])])
         self.assertEqual(self.call("/api/queue"), (200, {"items": []}))
+        self.assertEqual(self.call("/api/queue/sweep", {}), (200, {"swept": 3}))
 
     def test_activity_feed(self):
         self.start()

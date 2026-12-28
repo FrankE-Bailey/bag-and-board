@@ -834,3 +834,22 @@ class TestFailedReleases(unittest.TestCase):
         self.assertEqual(self.recycled, [self.sub()])
         self.assertEqual(self.forgot, [self.sub()])
         self.assertFalse(self.dm.in_pipeline("a2"))
+
+
+class TestSweep(unittest.TestCase):
+    def test_only_what_is_over_goes(self):
+        with tempfile.TemporaryDirectory() as staging:
+            feed = Activity()
+            dm = DownloadManager(FakeAir(), FakeRunner(), staging, feed=feed)
+            rows = {"going": ("downloading", False, False), "waiting": ("queued", False, False), "filing": ("finished", False, False),
+                    "filed": ("finished", True, False), "failed": ("failed", False, False), "held": ("failed", True, True),
+                    "kept": ("failed", False, False)}
+            for iid, (state, filed, held) in rows.items():
+                dm.items_by_issue[iid] = dict(issue_id=iid, state=state, filed=filed, held=held, series="S", number="1")
+                os.makedirs(os.path.join(staging, iid))
+            with open(os.path.join(staging, "kept", "a.cbz"), "wb"):
+                pass  # failed, but its file is still there
+            self.assertEqual(dm.sweep(), 2)
+            self.assertEqual([i["issue_id"] for i in dm.items()], ["going", "waiting", "filing", "held", "kept"])
+            self.assertEqual(feed.since(0)[-1]["msg"], "Swept 2 finished rows from the queue")
+            self.assertEqual(dm.sweep(), 0)
