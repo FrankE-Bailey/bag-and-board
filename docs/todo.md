@@ -86,3 +86,5 @@ Nothing in this section: pick the next item from below.
   each user's matches). One issue's own search is as it was, and "Search those one at a time" does the rest the old way.
 - 2026-12-28, several covers in one variant file: an issue's variants page has a card for each front cover in a file ("2
   Variant Covers Only"), named from its page. Scanners' credit pages ("zzz...") and back covers are passed over.
+- 2026-12-28, Recycle Bin: Windows deletes for good, without a word, anything whose path is over 259 characters, or a
+  folder with such a file in it. The app now leaves those where they are and says so.

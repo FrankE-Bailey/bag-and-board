@@ -7,6 +7,7 @@ import sys
 import urllib.parse
 
 TIMEOUT = 120
+BIN_LONGEST = 259  # characters in a path: Windows deletes a longer one for good, without a word (measured)
 
 
 def recycle(path):
@@ -31,7 +32,25 @@ def open_file(path):
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
 
+def _longest(path) -> int:
+    """The length of the longest path in what would go to the bin. OSError when a folder can't be looked through."""
+    path = os.path.abspath(path)
+    most = len(path)
+    if most <= BIN_LONGEST and os.path.isdir(path) and not os.path.islink(path):
+        with os.scandir(path) as found:
+            for e in found:
+                most = max(most, _longest(e.path) if e.is_dir(follow_symlinks=False) else len(e.path))
+                if most > BIN_LONGEST:
+                    break
+    return most
+
+
 def trash_windows(path):
+    n = _longest(path)
+    if n > BIN_LONGEST:
+        raise OSError("%s %d characters long, and Windows deletes anything over %d for good instead of keeping it in the bin, "
+                      "so it was left where it is" % ("something in it has a path" if os.path.isdir(path) else "its path is",
+                                                     n, BIN_LONGEST))
     ps = ("Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::%s("
           "$env:RECYCLE_PATH, 'OnlyErrorDialogs', 'SendToRecycleBin')" % ("DeleteDirectory" if os.path.isdir(path) else "DeleteFile"))
     subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps], check=True, timeout=TIMEOUT,

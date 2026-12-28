@@ -1,4 +1,5 @@
 import os
+import shutil
 import tempfile
 import unittest
 import urllib.parse
@@ -89,6 +90,35 @@ class TestDispatch(Temp):
             desktop.trash_windows(self.d)
         self.assertIn("DeleteFile(", calls[0])
         self.assertIn("DeleteDirectory(", calls[1])
+
+    @unittest.skipUnless(os.name == "nt", "Windows' Recycle Bin")
+    def test_what_windows_would_delete_for_good_is_left_alone(self):
+        long = lambda p: "\\\\?\\" + p  # how Windows takes a path of any length
+        sub = os.path.join(self.d, "s" * 60, "t" * 60)
+        self.addCleanup(shutil.rmtree, long(os.path.dirname(sub)), True)
+        os.makedirs(long(sub))
+        fits, over = (os.path.join(sub, c * (n - len(sub) - 5) + ".cbz") for c, n in (("a", 259), ("b", 260)))
+        for p in (fits, over):
+            with open(long(p), "wb") as f:
+                f.write(b"x")
+        with mock.patch.object(desktop.subprocess, "run") as run:
+            for p in (over, sub, os.path.dirname(sub)):  # a folder goes for good with everything in it
+                with self.assertRaisesRegex(OSError, "260 characters.*259.*for good"):
+                    desktop.recycle(p)
+            run.assert_not_called()
+            desktop.trash_windows(fits)
+            run.assert_called_once()
+        os.remove(long(over))
+        with mock.patch.object(desktop.subprocess, "run") as run:
+            desktop.trash_windows(sub)
+            run.assert_called_once()
+
+    @unittest.skipUnless(os.name == "nt", "Windows' Recycle Bin")
+    def test_a_folder_that_cant_be_looked_through_is_left_alone(self):
+        with mock.patch.object(desktop.subprocess, "run") as run, \
+                mock.patch.object(desktop.os, "scandir", side_effect=PermissionError(13, "no")), self.assertRaises(OSError):
+            desktop.trash_windows(self.d)
+        run.assert_not_called()
 
     def test_a_file_that_stays_is_an_error(self):
         p = self.write("x.cbz")
