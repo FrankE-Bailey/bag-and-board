@@ -102,6 +102,14 @@ class TestGate(GateCase):
         self.gate.queue("j3", ["r3"], "auto")
         self.assertEqual(self.dm.queued, ["r1", "r2", "r3"])
 
+    def test_a_replacement_is_no_new_download(self):
+        self.cat.settings_set("auto_daily_downloads", 1)
+        self.gate.queue("j1", ["r1"], "auto")
+        self.gate.replacing("i2")
+        out = self.gate.queue("j2", ["r2", "r3"], "auto")
+        self.assertEqual(([x["ok"] for x in out], self.gate.today_count()), ([True, False], 1))
+        self.assertFalse(self.gate.queue("j3", ["r2"], "auto")[0]["ok"])  # once
+
     def test_low_free_space_stops_queueing(self):
         self.cat.settings_set("min_free_gb", 10)
         self.free = 9e9
@@ -263,7 +271,8 @@ class FakeNext:
 
 class FakeGateQ:
     def __init__(self, ok=True, error=None):
-        self.ok, self.error, self.queued = ok, error, []
+        self.ok, self.error, self.queued, self.replaced = ok, error, [], []
+        self.replacing = self.replaced.append
 
     def queue_hit(self, name, hit, iss, how):
         self.queued.append((hit.name, iss["issue_id"], how))
@@ -328,6 +337,7 @@ class TestRetrier(GateCase):
         r.slow(rows)
         self.assertEqual(self.slots.cleared, ["i1", "i2", "i3", "i4"])
         self.assertEqual(self.again, [("A", ["i1", "i2"], False), ("A", ["i3"], True), ("B", ["i4"], False)])  # one search a series
+        self.assertEqual(self.gq.replaced, ["i1", "i2", "i3", "i4"])  # past the daily limit too: they were on their way already
         self.assertEqual((self.nxt.asked, self.gq.queued, self.cat.bad_releases("i1", False)), ([], [], {}))
 
     def test_long_queues_search_again_three_times_a_day(self):

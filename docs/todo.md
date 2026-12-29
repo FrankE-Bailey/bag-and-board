@@ -13,7 +13,8 @@ Nothing in this section: pick the next item from below.
 
 ## Smaller follow-ups
 
-10. **Metron**, for pictures of the variant covers you don't have (the names come from the Grand Comics Database now).
+10. **Metron** (tried 2026-12-29 on 40 issues from the library: it knows 37, with variant pictures for 21; about half of the
+    listed covers, nearly all from 2015 on, but most are named only "Variant Cover"), for pictures of the variant covers you don't have (the names come from the Grand Comics Database now).
     Its published client shows a name, a barcode and a picture for each variant. Needs a free account and its token, and
     allows about 20 requests a minute. Not known without an account: how many of our issues it covers, and its terms for
     keeping pictures. Try a sample of issues first.
@@ -27,6 +28,7 @@ Nothing in this section: pick the next item from below.
 
 ## Done
 
+- 2026-12-29, a download taking the place of one cancelled for a long queue isn't stopped by, or counted in, the daily limit.
 - 2026-12-29, a long queue found in the first seconds after a restart is searched for again too (it was only cancelled).
 - 2026-12-29, a Soulseek download with 20 or more others ahead is cancelled, that user is left out for 24 hours (Settings
   lists them) and the comic is searched for again, up to three times a day.

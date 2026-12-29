@@ -41,6 +41,7 @@ class Gate:
         self.wall = wall
         self.free_bytes = free_bytes or (lambda p: shutil.disk_usage(p).free)
         self._said = {}  # what -> the day it was last said, so each stop is said once a day
+        self._again = set()  # issues whose download was cancelled to be found elsewhere
 
     def today_count(self) -> int:
         """Today's automatic downloads of missing issues; upgrades are counted by themselves."""
@@ -49,6 +50,10 @@ class Gate:
 
     def upgrades_today(self) -> int:
         return self.cat.auto_queued_since(midnight(self.wall()), "upgrade")
+
+    def replacing(self, issue_id):
+        """The next download of this issue takes the place of one cancelled here: the daily limits don't stop or count it."""
+        self._again.add(issue_id)
 
     def _say_once(self, what, msg):
         day = midnight(self.wall())
@@ -61,9 +66,10 @@ class Gate:
         if self.dm.in_pipeline(issue_id):
             return "already on its way"
         cap = int(setting(self.cat, "auto_upgrade_daily" if upgrade else "auto_daily_downloads"))
-        if upgrade and self.upgrades_today() >= cap:
+        again = issue_id in self._again
+        if upgrade and not again and self.upgrades_today() >= cap:
             return "today's limit of %d automatic upgrades is reached" % cap
-        if not upgrade and self.today_count() >= cap:
+        if not upgrade and not again and self.today_count() >= cap:
             self._say_once("cap", "Automatic downloads: today's limit of %d is reached — they start again after "
                                   "midnight (Settings → Searching)" % cap)
             return "today's limit of %d automatic downloads is reached" % cap
@@ -79,7 +85,9 @@ class Gate:
         return None
 
     def _record(self, res, issue_id, source, how):
-        if res.get("ok"):
+        if res.get("ok") and issue_id in self._again:
+            self._again.discard(issue_id)
+        elif res.get("ok"):
             self.cat.record_auto_download(self.wall(), issue_id, source, how)
         return res
 
@@ -392,6 +400,7 @@ class Retrier:
                 continue
             self.tries[day] = self.tries.get(day, 0) + 1
             self.feed.add("auto", "%s: %s — cancelled, and searching for it again" % (who, why))
+            self.gate.replacing(iid)
             again.setdefault((item["comic_id"], annual), []).append(iid)
         if self.search_again is not None:
             for (cid, annual), iids in again.items():
