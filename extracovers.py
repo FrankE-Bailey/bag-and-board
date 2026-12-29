@@ -192,5 +192,5 @@ class ExtraCovers:
 def cover_label(name):
     """A cover's name as its file says it ("Kubert Variant"), or None when it wasn't given one."""
     s = re.sub(r"\s+", " ", re.sub(r'[()\[\]<>:"/\\|?*\x00-\x1f]+', "", name or "")).strip(" .")[:60].strip()
-    s = re.sub(r"(?:\s*\bvariant)?(?:\s+cover)?$", "", s, flags=re.I).strip(" .-")
+    s = re.sub(r"(?:\s*\bvariant(?:\s+covers?)?(?:\s+only)?|\s+cover|(?:^|\s+)covers?\s+only)$", "", s, flags=re.I).strip(" .-")
     return s + " Variant" if s else None

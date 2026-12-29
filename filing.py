@@ -26,6 +26,8 @@ import naming
 import trades
 import variants
 
+ONLY = "cover only"  # how release groups mark a file that holds a cover and no comic
+
 log = logging.getLogger(__name__)
 HOLD_MARK = ".held"
 VARIANT_SUB = re.compile(r"\.v[0-9a-f]{8}$")  # staging\\<issue id>.v<8 hex>: a variant cover's own folder
@@ -938,7 +940,7 @@ class Filer:
             if room is not None and not room(folder):
                 raise ValueError("There isn't enough free space on the library's drive")
             held, named = _single_pages(folder), None
-            tags = ["digital"] if row.get("kind") == "digital" else []
+            tags = [ONLY] + (["digital"] if row.get("kind") == "digital" else [])
             saved, failed, skipped, batch = 0, 0, [], None
             for it in items:
                 mark = (len(it["data"]), zlib.crc32(it["data"]))
@@ -947,10 +949,10 @@ class Filer:
                     continue
                 values = dict(series=series, number=number, year=info["year"], cover_date=info["cover_date"],
                               tags=[it["label"]] + tags, group=None, height=it["height"], source="", size=len(it["data"]))
-                n, name = 1, naming.fit(self.template(), values, ".cbz", folder, MAX_PATH, [it["label"]])
+                n, name = 1, naming.fit(self.template(), values, ".cbz", folder, MAX_PATH, [it["label"], ONLY])
                 while os.path.exists(os.path.join(folder, name)):
                     n += 1
-                    name = naming.fit(self.template(), values, ".cbz", folder, MAX_PATH, [it["label"]], suffix=" (%d)" % n)
+                    name = naming.fit(self.template(), values, ".cbz", folder, MAX_PATH, [it["label"], ONLY], suffix=" (%d)" % n)
                 target = os.path.join(folder, name)
                 buf = io.BytesIO()
                 with zipfile.ZipFile(buf, "w", zipfile.ZIP_STORED) as z:

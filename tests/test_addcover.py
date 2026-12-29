@@ -36,12 +36,17 @@ class TestAddCover(FilerCase):
 
     def test_saved_as_a_one_page_comic_named_like_the_others(self):
         got = self.save()
-        want = os.path.join(self.folder, "Variants", "X 001 (2011) (Cover B Hack Variant) (digital).cbz")
+        want = os.path.join(self.folder, "Variants", "X 001 (2011) (Cover B Hack Variant) (cover only) (digital).cbz")
         self.assertEqual((got["saved"], got["name"]), (1, os.path.basename(want)))
         with zipfile.ZipFile(want) as z:
             self.assertEqual((z.namelist(), z.read("0001.png")), (["0001.png"], png(1800)))
         self.assertEqual(self.lib.noted, [("i1", want, 1800, "X", False)])
         self.assertIn("added", " ".join(self.said()))
+
+    def test_only_isnt_said_twice(self):
+        for typed in ("Cover B Hack variant cover only", "Cover B Hack (Cover Only)", "Cover B Hack Variant Only"):
+            self.assertEqual(addcover.cover_label(typed), "Cover B Hack Variant", typed)
+        self.assertEqual(addcover.cover_label("Members Only"), "Members Only Variant")
 
     def test_undone_like_any_other(self):
         got = self.save()

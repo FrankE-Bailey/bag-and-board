@@ -25,3 +25,7 @@ export const startName = (p) => p.called || (/^(?:variant|cover|\s)*$/i.test(p.n
 
 // whether it can be added yet: a picture, a name, and the search for copies already shared done
 export const canAdd = (picture, name, checked) => !!picture && !!name.trim() && !!checked;
+
+// said while the search for copies already shared goes on, or waits for one started before it
+export const checking = (waiting) => waiting ? "Waiting for your other search to finish, then checking whether someone already shares it…"
+  : "Checking whether someone already shares it: up to a minute. You can add yours after that…";

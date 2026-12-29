@@ -98,8 +98,8 @@ class FakeRunner:
     def __init__(self):
         self.submitted, self.auto, self.smart, self.upgrade, self.variants = [], [], [], [], []
 
-    def submit(self, comic_id, series, issues, auto=False, smart=False, upgrade=False, variants=False, whole=False, replace=False):
-        self.whole = whole
+    def submit(self, comic_id, series, issues, auto=False, smart=False, upgrade=False, variants=False, whole=False, replace=False, aside=False):
+        self.whole, self.aside = whole, aside
         self.submitted.append((comic_id, series, issues))
         self.upgrade.append(upgrade)
         self.variants.append(variants)
@@ -393,6 +393,9 @@ class TestServer(unittest.TestCase):
         self.assertEqual(st, 200)
         self.assertEqual((self.runner.variants, self.runner.upgrade), ([True], [False]))
         self.assertFalse(self.runner.whole)  # one issue: searched by its number
+        self.assertFalse(self.runner.aside)
+        self.call("/api/series/B/search", {"mode": "variants", "issue_ids": ["b2"], "aside": True})
+        self.assertTrue(self.runner.aside)
         self.assertEqual([i["issue_id"] for i in self.runner.submitted[0][2]], ["b2"])  # no sibling trades
         st, b = self.call("/api/series/A/search", {"mode": "variants"})
         self.assertEqual((st, b["error"]), (400, "No issues of this series in the library"))

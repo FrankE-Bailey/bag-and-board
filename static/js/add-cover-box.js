@@ -1,18 +1,18 @@
 // The Add a cover box: a picture you found (dropped, pasted, or by its address) saved as one of an issue's variants.
 import {el, api, app, notice} from "./core.js";
 import {href} from "./route.js";
-import {yandexUrl, sizeLine, checkLine, startName, canAdd} from "./add-cover.js";
+import {yandexUrl, sizeLine, checkLine, startName, canAdd, checking} from "./add-cover.js";
 
 // issue: {comic_id, issue_id, annual, title}; from: Metron's picture {image, src, name, called} or null; names: covers not in the library
 export function addCover(issue, from, names, onSaved) {
-  let got = null, gone = false, checked = false, metron = null;
+  let got = null, gone = false, job = null, checked = false, metron = null;
   const drop = el("div", {class: "ac-drop", tabindex: 0}, el("div", {class: "muted", text: "Drop the picture here, or paste it (Ctrl+V)"}));
   const file = el("input", {type: "file", accept: "image/jpeg,image/png,image/webp", "aria-label": "Picture file", onchange: () => take(file.files[0])});
   const address = el("input", {type: "text", "aria-label": "The picture's address", spellcheck: "false", onkeydown: (e) => { if (e.key === "Enter") fetchIt(); }});
   const get = el("button", {type: "button", icon: "get", text: "Get it", onclick: () => fetchIt()});
   const name = el("input", {type: "text", maxlength: 60, "aria-label": "Which cover it is", list: "ac-names", value: from ? startName(from) : "", oninput: () => ready()});
   const line = el("div", {class: "small", role: "status"}), err = el("div", {class: "small bad", role: "alert"});
-  const check = el("div", {class: "small"}, el("span", {class: "muted", text: "Checking whether someone already shares it: up to a minute. You can add yours after that…"}));
+  const check = el("div", {class: "small"}, el("span", {class: "muted", text: checking(false)}));
   const go = el("button", {type: "button", icon: "save", class: "primary", text: "Add it", disabled: true, onclick: save});
   const dlg = el("dialog", {class: "panel popover", "aria-label": "Add a cover"},
     el("div", {class: "bar"}, el("strong", {text: "Add a cover: " + issue.title}),
@@ -64,11 +64,14 @@ export function addCover(issue, from, names, onSaved) {
   async function look() {
     let found = null;
     try {
-      const {job} = await api("/api/series/" + encodeURIComponent(issue.comic_id) + "/search", {mode: "variants", issue_ids: [issue.issue_id], auto: false});
-      for (let n = 0; n < 60 && !gone; n++) {
+      ({job} = await api("/api/series/" + encodeURIComponent(issue.comic_id) + "/search", {mode: "variants", issue_ids: [issue.issue_id], auto: false, aside: true}));
+      if (gone) return stop();
+      for (let n = 0; n < 60 && !gone;) {
         const j = await api("/api/jobs/" + encodeURIComponent(job));
         if (j.state === "done") { found = j.issues[0] || null; break; }
         if (j.state === "error" || j.state === "cancelled") break;
+        if (j.state === "running") n++;  // time spent waiting for another search doesn't count
+        check.firstChild.textContent = checking(j.state === "queued");
         await new Promise((r) => setTimeout(r, 2000));
       }
     } catch (e) { /* said below */ }
@@ -88,7 +91,8 @@ export function addCover(issue, from, names, onSaved) {
     const f = e.dataTransfer.files[0], u = e.dataTransfer.getData("text/uri-list").split("\n")[0];
     if (f) take(f); else if (u) { address.value = u.trim(); fetchIt(); }
   });
-  dlg.addEventListener("close", () => { gone = true; dlg.remove(); });
+  const stop = () => api("/api/jobs/" + encodeURIComponent(job) + "/stop", {}).catch(() => {});
+  dlg.addEventListener("close", () => { gone = true; if (job && !checked) stop(); dlg.remove(); });
   document.body.append(dlg);
   dlg.showModal();
   look();

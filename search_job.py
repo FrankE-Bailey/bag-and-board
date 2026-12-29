@@ -112,7 +112,7 @@ class JobRunner:
 
     def submit(self, comic_id: str, series: str, issues: list, auto: bool = False, smart: bool = False,
                upgrade: bool = False, variants: bool = False, scheduled: bool = False, pieces=None,
-               whole: bool = False, replace: bool = False) -> str:
+               whole: bool = False, replace: bool = False, aside: bool = False) -> str:
         """smart: Smart Search — results that also match a later issue of this job fill that issue in,
         and it skips its own search. upgrade: Upgrade mode — only digital releases count as matches.
         variants: a variant search of issues already had — only variant covers not yet in the library count.
@@ -120,12 +120,14 @@ class JobRunner:
         replace: a better copy of issues already had, whose copies are damaged — finding none makes no dead end.
         scheduled: automatic search's job — it cancels no other job, waits behind people's searches, and only a
         person's search of the same series cancels it.
+        aside: a look on the side of a person's own search: it cancels nothing, waits its turn, and no new search
+        cancels it.
         pieces: (patterns, sort) — search these patterns, then sort(pairs) says which issue each hit belongs to:
         ([(issue, source, hit)], others). The job starts with no issues and ends with the ones found."""
         self.prune()
         jid = "j%d-%s" % (next(self.ids), self.run)
         job = dict(id=jid, comic_id=comic_id, series=series, state="queued", error=None, cancel=False, auto=auto,
-                   scheduled=scheduled, pieces=pieces, whole=whole, others=[], settled=False,
+                   scheduled=scheduled, aside=aside, pieces=pieces, whole=whole, others=[], settled=False,
                    smart=smart, upgrade=upgrade, variants=variants, replace=replace, errored=False, pooled=0, stopped=False,
                    progress=dict(done=0, total=sum(1 for i in issues if not i.get("sibling")), current=None), batches=[],
                    issues=[dict(issue=i, query=None, results=[], hidden=0, rows={}, hits={}) for i in issues])
@@ -134,7 +136,7 @@ class JobRunner:
             # hold up the queue unseen) and any earlier one for the same series. Finished ones for other
             # series stay, so their picks can still be downloaded.
             for old in self.jobs.values():
-                if scheduled or (old.get("scheduled") and old["comic_id"] != comic_id):
+                if scheduled or aside or old.get("aside") or (old.get("scheduled") and old["comic_id"] != comic_id):
                     continue
                 if old["state"] in ("queued", "running") or (old["comic_id"] == comic_id and old["state"] == "done"):
                     old["cancel"] = True

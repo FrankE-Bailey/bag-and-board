@@ -916,6 +916,23 @@ class TestScheduledJobs(unittest.TestCase):
         self.assertEqual([r.get(j)["state"] for j in (s1, s2, m)], ["queued", "cancelled", "queued"])
         self.assertTrue(r.get(s1)["scheduled"])
 
+    def test_a_search_on_the_side_waits_its_turn(self):
+        r = self.make()
+        m = r.submit("C1", "Terra Obscura", [issue(1)])
+        s = r.submit("C2", "Top 10", [issue(1, series="Top 10")], scheduled=True)
+        a = r.submit("C1", "Terra Obscura", [issue(2)], variants=True, aside=True)
+        self.assertEqual([r.get(j)["state"] for j in (m, s, a)], ["queued"] * 3)
+        r.run_pending()
+        self.assertEqual([r.get(j)["state"] for j in (m, a)], ["done", "done"])
+        r.submit("C1", "Terra Obscura", [issue(3)], aside=True)
+        self.assertEqual(r.get(m)["state"], "done")  # what a person's search found is still there to pick from
+
+    def test_a_persons_search_leaves_one_on_the_side_alone(self):
+        r = self.make()
+        a = r.submit("C1", "Terra Obscura", [issue(2)], variants=True, aside=True)
+        r.submit("C1", "Terra Obscura", [issue(1)])
+        self.assertEqual(r.get(a)["state"], "queued")
+
     def test_manual_searches_go_before_waiting_scheduled_ones(self):
         r = self.make()
         r.submit("C2", "Top 10", [issue(1, series="Top 10")], scheduled=True)

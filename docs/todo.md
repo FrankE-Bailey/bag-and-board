@@ -24,6 +24,8 @@ None waiting.
 
 ## Done
 
+- 2026-12-29, covers the app saves are marked "(cover only)", the commonest wording on DC; Add a cover's check waits
+  behind a running search instead of cancelling it.
 - 2026-12-29, Add a cover: a picture found on the web (Yandex's image search opens on Metron's picture) saved as a new
   one-page variant, after a search for copies already shared (`addcover.py`). Released variants in the library: half are
   1500 to 3056 tall, a tenth under 1405.

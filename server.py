@@ -1532,6 +1532,7 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                                      smart=body.get("smart") is True, upgrade=mode == "upgrade",
                                      variants=mode == "variants", replace=mode == "damaged",
                                      # covers are searched for by series, unless asked for one issue at a time
+                                     aside=body.get("aside") is True,
                                      whole=mode == "variants" and len(issues) > 1 and body.get("each") is not True)}
         m = re.fullmatch(r"/api/jobs/([^/]+)/stop", path)
         if method == "POST" and m:

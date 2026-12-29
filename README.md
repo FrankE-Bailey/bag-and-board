@@ -161,7 +161,7 @@ API token on your profile page there and paste it in **Settings → Connections 
 also shows pictures of covers you may not have.
 
 Under each of those, **Find and add…** opens Yandex's image search for a bigger copy in a new tab. Paste, drop or give the
-address of the one you like, and it's saved as a one-page comic in the series' `Variants` folder, named like the others.
+address of the one you like, and it's saved as a one-page comic in the series' `Variants` folder, named like the others and marked `(cover only)`.
 Bag & Board looks first whether someone already shares it.
 
 ## Keeping things safe

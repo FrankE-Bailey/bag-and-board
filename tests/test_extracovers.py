@@ -155,8 +155,8 @@ class TestExtraCovers(FilerCase):
         out = self.x.save("k", [{"n": 1, "name": "Kubert"}, {"n": 3, "name": ""}])
         self.assertEqual((out["saved"], out["skipped"]), (2, []))
         away = os.path.join(self.folder, "Variants")
-        self.assertEqual(sorted(os.listdir(away)), ["X 001 (2011) (Extra Cover 2 Variant) (digital).cbz", "X 001 (2011) (Kubert Variant) (digital).cbz"])
-        with zipfile.ZipFile(os.path.join(away, "X 001 (2011) (Kubert Variant) (digital).cbz")) as z:
+        self.assertEqual(sorted(os.listdir(away)), ["X 001 (2011) (Extra Cover 2 Variant) (cover only) (digital).cbz", "X 001 (2011) (Kubert Variant) (cover only) (digital).cbz"])
+        with zipfile.ZipFile(os.path.join(away, "X 001 (2011) (Kubert Variant) (cover only) (digital).cbz")) as z:
             self.assertEqual((z.namelist(), z.read(z.namelist()[0])), (["0001.png"], png(3001)))  # the page's own bytes
         with open(self.path, "rb") as f:
             self.assertEqual(f.read(), before)
@@ -166,7 +166,7 @@ class TestExtraCovers(FilerCase):
     def test_undo_brings_it_back(self):
         out = self.x.save("k", [{"n": 1, "name": "Kubert"}])
         self.assertEqual(self.filer.undo(out["batch"]), [])
-        self.assertEqual(self.binned, ["X 001 (2011) (Kubert Variant) (digital).cbz"])
+        self.assertEqual(self.binned, ["X 001 (2011) (Kubert Variant) (cover only) (digital).cbz"])
         self.assertTrue(os.path.isfile(self.path))
         self.assertEqual(self.keys(), ["k"])
 
@@ -175,11 +175,11 @@ class TestExtraCovers(FilerCase):
         out = self.x.save("k", [{"n": 1, "name": "Other"}, {"n": 2, "name": "Kubert"}])
         self.assertEqual((out["saved"], len(out["skipped"])), (1, 1))
         self.assertEqual(sorted(os.listdir(os.path.join(self.folder, "Variants"))),
-                         ["X 001 (2011) (Kubert Variant) (digital) (2).cbz", "X 001 (2011) (Kubert Variant) (digital).cbz"])
+                         ["X 001 (2011) (Kubert Variant) (cover only) (digital) (2).cbz", "X 001 (2011) (Kubert Variant) (cover only) (digital).cbz"])
 
     def test_names_are_made_safe(self):
         self.x.save("k", [{"n": 1, "name": " ..\\a/b: (Lee) variant "}])
-        self.assertEqual(os.listdir(os.path.join(self.folder, "Variants")), ["X 001 (2011) (ab Lee Variant) (digital).cbz"])
+        self.assertEqual(os.listdir(os.path.join(self.folder, "Variants")), ["X 001 (2011) (ab Lee Variant) (cover only) (digital).cbz"])
 
     def test_nothing_to_save(self):
         self.x.dismiss("k", True)
