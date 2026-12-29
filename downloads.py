@@ -692,9 +692,10 @@ class DownloadManager:
 
     @staticmethod
     def _coming_from(per_source, key):
-        """(source name, Progress) of the source still downloading into this folder; (None, None) for none."""
-        return next(((name, got[key]) for name, got in per_source.items() if key in got and got[key].state in ACTIVE),
-                    (None, None))
+        """(source name, Progress) of the source still downloading into this folder, or that just cancelled it for a
+        long queue; (None, None) for none."""
+        return next(((name, got[key]) for name, got in per_source.items()
+                     if key in got and (got[key].state in ACTIVE or got[key].slow)), (None, None))
 
     def _orphans(self, per_source):
         """Staging folders without a row (after a restart): held, left there finished, or still being downloaded into.
@@ -746,8 +747,8 @@ class DownloadManager:
                         progress=1.0, error=None, filed=False, msg=None, since=self.wall(), upgrade_from=None,
                         annual=annual)
             if b:
-                item.update(name=b.name or item["name"], state=b.state, progress=b.progress, src=src,
-                            source=LABELS.get(src, src), moved_at=self.wall())
+                item.update(name=b.name or item["name"], state="queued" if b.slow else b.state, progress=b.progress,
+                            src=src, source=LABELS.get(src, src), moved_at=self.wall())
             if real != iid:
                 item.update(of_issue=real, variant=self._label(sub))
             try:
@@ -759,6 +760,8 @@ class DownloadManager:
                 if iid in self.items_by_issue:
                     continue  # queued meanwhile
                 self.items_by_issue[iid] = item
+            if b and b.slow:
+                continue  # the next pass has it searched for again
             if b:
                 self._said(item, "still coming from %s" % item["source"])
                 continue

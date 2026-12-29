@@ -219,6 +219,16 @@ class TestDownloads(unittest.TestCase):
         self.dm.tick()
         self.assertEqual(self.filer.calls, [("a3", "A", False, None, "dc")])
 
+    def test_a_long_queue_found_before_the_row_is_back_is_still_searched_for(self):
+        os.makedirs(self.sub("a3"))
+        slow = []
+        self.dm.on_slow = lambda rows: slow.append([(i["issue_id"], i["comic_id"], why) for i, why in rows])
+        p = Progress("failed", 0.0, "Soulseek: 500 ahead", slow="500 ahead")
+        self.dm._progress = lambda: ({"soulseek": {folder_key(self.sub("a3")): p}}, {})
+        for _ in range(3):
+            self.dm.tick()
+        self.assertEqual(slow, [[("a3", "A", "500 ahead")]])
+
     def test_a_row_back_after_a_restart_can_be_cancelled(self):
         os.makedirs(self.sub("a3"))
         self.air.bundle_list = [Bundle(id=9, name="Series A 003.cbz", target=os.path.join(self.sub("a3"), "x.cbz"),
