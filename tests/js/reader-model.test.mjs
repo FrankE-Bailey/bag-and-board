@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {visible, step, pansFirst, progressText, nextFit, swipe, FITS, readLabel, continueIssue, pairs} from "../../static/js/reader-model.js";
+import {visible, step, pansFirst, progressText, nextFit, swipe, FITS, readLabel, continueIssue, resetAsk, resetSaid, pairs} from "../../static/js/reader-model.js";
 
 test("one page at a time", () => {
   assert.deepEqual(visible(0, 10, false), [0]);
@@ -88,6 +88,14 @@ test("Continue reading: the issue you're in the middle of, else the first one no
                                       "2:0": {page: 2, pages: 20, finished: false, updated: 7}}).issue_id, "3");
   const all = Object.fromEntries(["1", "2", "3"].map((id) => [id + ":0", {page: 19, pages: 20, finished: true}]));
   assert.equal(continueIssue(issues, all), null);
+});
+
+test("resetting a series' reading says how many issues and that the files stay", () => {
+  assert.equal(resetAsk("Saga", 12), "Reset reading for Saga? 12 issues lose their Read mark and the page you were on. The comics themselves aren't touched. This can't be undone.");
+  assert.match(resetAsk("Saga", 1), / 1 issue loses its Read mark /);
+  assert.equal(resetSaid(12), "Reading reset for 12 issues.");
+  assert.equal(resetSaid(1), "Reading reset for 1 issue.");
+  assert.equal(resetSaid(0), "Nothing to reset.");
 });
 
 test("two pages side by side only while the screen is wider than tall", () => {

@@ -1095,6 +1095,10 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                     raise ApiError(400, "Expected {comic_id, issue_id, annual, read: true or false}")
                 books.state.mark(b["comic_id"], b["issue_id"], bool(b.get("annual")), b["read"])
                 return {"ok": True}
+            if method == "POST" and path == "/api/read/reset":  # a whole series: nothing read, no page remembered
+                if not isinstance(b.get("comic_id"), str) or not b["comic_id"]:
+                    raise ApiError(400, "Expected {comic_id}")
+                return {"reset": books.state.reset(b["comic_id"])}
             if method == "GET" and path == "/api/read/home":  # the dashboard: continue reading, recently added
                 import dashboard
                 return {"continue": dashboard.continue_reading(books.state, books.shelf, books.lists),

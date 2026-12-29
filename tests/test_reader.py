@@ -263,7 +263,23 @@ class TestReadState(unittest.TestCase):
         self.assertEqual(sorted(got), ["101:0", "101:1", "102:0"])
         self.assertEqual((got["101:0"]["finished"], got["102:0"]["finished"]), (False, True))
         self.s.mark("10", "102", 0, False)
-        self.assertFalse(self.s.series("10")["102:0"]["finished"])
+        self.assertNotIn("102:0", self.s.series("10"))
+
+    def test_unread_forgets_the_issue_altogether(self):
+        self.s.save("10", "101", 0, 7, 20)
+        self.s.mark("10", "101", 0, False)
+        self.assertIsNone(self.s.get("10", "101", 0))
+        self.assertEqual(self.s.recent(), [])  # so Continue reading doesn't offer it
+
+    def test_reset_forgets_one_series_only(self):
+        self.s.save("10", "101", 0, 2, 20)
+        self.s.mark("10", "102", 0, True)
+        self.s.mark("10", "101", 1, True)
+        self.s.save("20", "201", 0, 1, 5)
+        self.assertEqual(self.s.reset("10"), 3)
+        self.assertEqual(self.s.series("10"), {})
+        self.assertEqual(list(self.s.series("20")), ["201:0"])
+        self.assertEqual(self.s.reset("10"), 0)
 
 
 if __name__ == "__main__":

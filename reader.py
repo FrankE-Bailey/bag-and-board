@@ -288,7 +288,7 @@ class ReadState:
         return self._q(w, write=True)
 
     def mark(self, comic_id, issue_id, annual, finished: bool) -> None:
-        """Mark an issue read or unread by hand (unread also forgets where it was left)."""
+        """Mark an issue read by hand, or forget its reading altogether: read or not, and where it was left."""
         key = (str(comic_id), str(issue_id), 1 if annual else 0)
         if finished:
             self._q(lambda c: c.execute(
@@ -296,8 +296,12 @@ class ReadState:
                 "values (?, ?, ?, 0, 1, 1, ?) on conflict (comic_id, issue_id, annual) do update set finished = 1, "
                 "updated = excluded.updated", key + (self.clock(),)), write=True)
         else:
-            self._q(lambda c: c.execute("update reading set finished = 0, page = 0, updated = ? where comic_id = ? "
-                                        "and issue_id = ? and annual = ?", (self.clock(),) + key), write=True)
+            self._q(lambda c: c.execute("delete from reading where comic_id = ? and issue_id = ? and annual = ?", key),
+                    write=True)
+
+    def reset(self, comic_id) -> int:
+        """Forget the reading of a whole series; how many issues that was."""
+        return self._q(lambda c: c.execute("delete from reading where comic_id = ?", (str(comic_id),)).rowcount, write=True)
 
     def recent(self, limit: int = 50) -> list:
         """The issues the reader touched most lately, newest first, with where each was left."""

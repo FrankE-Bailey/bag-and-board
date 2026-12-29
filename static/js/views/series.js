@@ -11,7 +11,7 @@ import {tagRows} from "../explore.js";
 import {filesLine, keptLine, doneText} from "../removing.js";
 import {addToList} from "../listpick.js";
 import {openFranchises} from "../franchise-edit.js";
-import {readLabel, continueIssue, readKey} from "../reader-model.js";
+import {readLabel, continueIssue, readKey, resetAsk, resetSaid} from "../reader-model.js";
 import {fileRows, dateLine, detailsUrl, EXPLORE_KINDS, seriesAbout} from "../issue-panel.js";
 
 const DEFAULT_DISPLAY = {cards: ["number", "year", "group", "height"], list: ["number", "year", "cover_date", "group", "height", "size", "tags"]};
@@ -114,6 +114,8 @@ export function render(root, params) {
           editBtn({icon: "edit", text: "Edit details", title: "Name, start year, publisher, folder and format", onclick: editDetails}),
           editBtn({icon: "skip", text: "Skip all missing", disabled: !missing.some(searchable), onclick: () => setIssues(missing, "Skipped")}),
           editBtn({icon: "wanted", text: "Want all missing", disabled: !missing.some(i => !searchable(i)), onclick: () => setIssues(missing, "Wanted")}),
+          ...(Object.keys(V.reading || {}).length ? [editBtn({icon: "unread", text: "Reset reading…",
+            title: "Start this series afresh: nothing read, no page remembered", onclick: resetReading})] : []),
           editBtn({icon: "remove", text: "Remove series…", class: "danger", title: "Take this series out of Bag & Board, and its files to the Recycle Bin if you like",
                    onclick: removeSeries}))),
       el("div", {class: "right head-tools"},
@@ -123,7 +125,7 @@ export function render(root, params) {
   }
 
   /* ---------- buttons shared by cards, rows and the lightbox ---------- */
-  // compact (a cover card): Read, Download and + List; rows and the big view add Open and Mark read
+  // compact (a cover card): Read, Download and + List; rows and the big view add Open, Mark read and Reset reading
   function actions(i, compact) {
     const out = [];
     const st = (V.reading || {})[readKey(i)];
@@ -150,9 +152,11 @@ export function render(root, params) {
         title: "Pick pages of this comic that are other covers, and save them as variants", onclick: (e) => e.stopPropagation()}));
     }
     if (isHad(i) && i.best && !compact) {
-      const done = !!(st && st.finished);
-      out.push(el("button", {type: "button", icon: done ? "unread" : "check", text: done ? "Mark unread" : "Mark read",
-        onclick: (e) => { e.stopPropagation(); markRead(i, !done); }}));
+      if (!(st && st.finished)) out.push(el("button", {type: "button", icon: "check", text: "Mark read",
+        onclick: (e) => { e.stopPropagation(); markRead(i, true); }}));
+      if (st) out.push(el("button", {type: "button", icon: "unread", text: "Reset reading",
+        title: "Forget that you read this issue, and the page you were on",
+        onclick: (e) => { e.stopPropagation(); markRead(i, false); }}));
     }
     out.push(el("button", {type: "button", icon: "add", text: "List", title: "Add to a reading list", "aria-label": "Add #" + (i.number ?? "?") + " to a reading list",
       onclick: (e) => { e.stopPropagation(); addToList(e.currentTarget, [i.issue_id]); }}));
@@ -302,9 +306,16 @@ export function render(root, params) {
     notice(r.covers.length ? "It now counts for #" + r.covers.join(", #") : "It counts for its own issue only");
     reload();
   }
-  async function markRead(i, read) {
+  function markRead(i, read) {
+    return changeReading(() => api("/api/read/mark", {comic_id: i.comic_id, issue_id: i.issue_id, annual: !!i.annual, read}));
+  }
+  function resetReading() {
+    if (!confirm(resetAsk(V.series.name, Object.keys(V.reading).length))) return;
+    return changeReading(async () => notice(resetSaid((await api("/api/read/reset", {comic_id: id})).reset)));
+  }
+  async function changeReading(change) {
     try {
-      await api("/api/read/mark", {comic_id: i.comic_id, issue_id: i.issue_id, annual: !!i.annual, read});
+      await change();
       V.reading = (await api("/api/read/series/" + encodeURIComponent(id))).reading;
     } catch (e) { return notice(e.message); }
     if (V.gone) return;

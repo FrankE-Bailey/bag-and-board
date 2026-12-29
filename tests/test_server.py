@@ -1466,8 +1466,18 @@ class TestReaderRoutes(unittest.TestCase):
         self.assertEqual((st, b["finished"]), (200, True))
         self.assertTrue(self.call("/api/read/series/A")[1]["reading"]["a1:0"]["finished"])
         self.assertEqual(self.call("/api/read/mark", {"comic_id": "A", "issue_id": "a1", "annual": False, "read": False})[0], 200)
-        self.assertFalse(self.call("/api/read/series/A")[1]["reading"]["a1:0"]["finished"])
+        self.assertEqual(self.call("/api/read/series/A")[1]["reading"], {})
+        self.assertEqual(self.call("/api/read/home")[1]["continue"], [])
         self.assertEqual(self.call("/api/read/position", {"key": "k1", "page": 9})[0], 400)
+
+    def test_reset_a_series_reading(self):
+        self.start()
+        self.call("/api/read/position", {"key": "k1", "page": 2})
+        self.assertEqual(self.call("/api/read/reset", {"comic_id": "B"}), (200, {"reset": 0}))
+        self.assertEqual(self.call("/api/read/reset", {"comic_id": "A"}), (200, {"reset": 1}))
+        self.assertEqual(self.call("/api/read/series/A")[1]["reading"], {})
+        for bad in ({}, {"comic_id": 5}, {"comic_id": ""}):
+            self.assertEqual(self.call("/api/read/reset", bad)[0], 400)
 
     def test_reading_home(self):
         self.start()

@@ -58,6 +58,15 @@ export function readLabel(st) {
   return st && st.finished ? "Read again" : "Read";
 }
 
+const issues = (n) => n + (n === 1 ? " issue" : " issues");
+
+// what resetting a whole series' reading asks first, and says after; n: issues with something to forget
+export function resetAsk(name, n) {
+  return "Reset reading for " + name + "? " + issues(n) + (n === 1 ? " loses its" : " lose their") +
+    " Read mark and the page you were on. The comics themselves aren't touched. This can't be undone.";
+}
+export const resetSaid = (n) => (n ? "Reading reset for " + issues(n) + "." : "Nothing to reset.");
+
 // the issue "Continue reading" opens: the one last read midway, else the first one you have and haven't read
 export function continueIssue(issues, reading) {
   const had = issues.filter((i) => i.best && i.best.key);
