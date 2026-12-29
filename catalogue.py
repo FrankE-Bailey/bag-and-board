@@ -465,6 +465,22 @@ class Catalogue:
             return out
         return self._read(q)
 
+    def release_days(self) -> list:
+        """Every series of single issues that isn't paused, with its description and the day each issue came out (its
+        store date alone: a cover date can be two months off). For guessing the next one (coming.py)."""
+        def q(c):
+            out = {}
+            for cid, name, pub, deck, text in c.execute(
+                    "select s.comic_id, s.name, s.publisher, a.deck, a.description from series s left join cv_volume_about a "
+                    "on a.volume_id = s.comic_id where coalesce(s.status, '') <> 'Paused' and s.format = 'issues'"):
+                out[cid] = dict(comic_id=cid, series=name, publisher=pub, about=" ".join(t for t in (deck, text) if t), issues=[])
+            for cid, iid, num, day in c.execute("select comic_id, issue_id, number, release_date from issues "
+                                                "where annual = 0 and deleted = 0"):
+                if cid in out:
+                    out[cid]["issues"].append(dict(issue_id=iid, number=num, date=day if _valid(day) else None))
+            return list(out.values())
+        return self._read(q)
+
     def publisher_names(self) -> list:
         """Every publisher as ComicVine writes it, the most used first."""
         return self._read(lambda c: [r[0] for r in c.execute(

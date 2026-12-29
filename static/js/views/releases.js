@@ -7,6 +7,7 @@ import {href} from "../route.js";
 import {isHad, searchable, badges} from "../fields.js";
 import {openAddSeries} from "../addseries.js";
 import {placeholder} from "./library.js";
+import {render as renderComing} from "./coming.js";
 import {shiftWeek, weekLabel, fetchedNote, earlyNote, newMeta, issueLabel, viewMode} from "../releases.js";
 
 const POLL_MS = 5000, POLL_MAX = 24;
@@ -18,6 +19,7 @@ function yourCover(i) {
 }
 
 export function render(root, params) {
+  if (params.coming) return renderComing(root);
   let week = params.week || null, timer = null, polls = 0, gone = false, last = null, gaveUp = false;
   let mode = viewMode(store.get(MODE_KEY, "shelf"));
   let size = Number(store.get(SIZE_KEY, "160")) || 160;
@@ -63,6 +65,7 @@ export function render(root, params) {
       el("button", {type: "button", icon: "left", text: "Previous", onclick: () => go(shiftWeek(v.week, -1))}),
       el("button", {type: "button", icon: "releases", text: "This week", disabled: v.week === v.this_week, onclick: () => go(null)}),
       el("button", {type: "button", class: "icon-last", icon: "right", text: "Next", onclick: () => go(shiftWeek(v.week, 1))}),
+      el("a", {class: "button", icon: "history", href: href("releases", {coming: 1}), text: "Coming up", title: "When the next issue of each of your series is due"}),
       el("strong", {text: weekLabel(v.week, v.end, v.this_week)}),
       el("span", {class: "right acts-inline"}, slider, pick("shelf", "Shelf"), pick("list", "List"),
         el("button", {icon: "retry", type: "button", text: "Refresh", disabled: v.fetching && !gaveUp, onclick: refresh})));

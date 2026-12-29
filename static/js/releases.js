@@ -10,7 +10,7 @@ export function shiftWeek(mon, by) {
   return new Date(Date.UTC(y, m - 1, d + 7 * by)).toISOString().slice(0, 10);
 }
 
-function dates(mon, sun) {
+export function dates(mon, sun) {
   const [y1, m1, d1] = parts(mon), [y2, m2, d2] = parts(sun);
   if (y1 === y2 && m1 === m2) return `${d1}–${d2} ${MONTHS[m2 - 1]} ${y2}`;
   if (y1 === y2) return `${d1} ${MONTHS[m1 - 1]} – ${d2} ${MONTHS[m2 - 1]} ${y2}`;

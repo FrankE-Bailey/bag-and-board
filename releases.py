@@ -13,6 +13,7 @@ import threading
 import time
 
 import comicvine
+import coming
 import talkhard
 import trades
 from catalogue import CatalogueError
@@ -278,6 +279,17 @@ class Releases:
                                   annual=0, number=i["number"], date=i["store_date"], cover_url=None,
                                   status="Announced"))
         return yours, others
+
+    def coming(self) -> dict:
+        """Coming up: the next issue of each of your series, on its listed day or a guessed one. Asks nobody anything."""
+        today = self.today()
+        this = week_of(today)
+        mine = self.cat.catalogue_volume_ids()
+        announced = []
+        for mon in (this, _next(this)):
+            w = self.cat.week_cached(mon)
+            announced += self._early_only(mon, w["issues"] if w is not None else [], mine)[0]
+        return {"today": today, "this_week": this, "items": coming.rows(self.cat.release_days(), today, announced)}
 
     def hidden(self) -> list:
         h = self.cat.settings_get("releases_hidden_publishers", [])

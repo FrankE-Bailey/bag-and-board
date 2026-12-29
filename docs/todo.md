@@ -27,6 +27,9 @@ Nothing in this section: pick the next item from below.
 
 ## Done
 
+- 2026-12-29, Coming up (a button on Releases): the next issue of each series by week, on its listed day or a guess from
+  its last six issues, saying how far to trust it (coming.py has how well that did on past issues). A series whose
+  description gives its length stops there; one eight weeks late is taken for finished.
 - 2026-12-29, a Soulseek download in a long queue no longer goes round in circles when the other result can't be fetched
   (it was dropped and asked for again every ten seconds); downloads still coming after a restart are listed in the queue
   again. The reader's bar goes after a second instead of three, or as long as its Bar button says.

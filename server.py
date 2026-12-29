@@ -897,10 +897,12 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
 
     def route_releases(method, path, q, body):
         """The Releases page: one week of the catalogue's issues and ComicVine's new ones."""
-        if path not in ("/api/releases", "/api/releases/refresh"):
+        if path not in ("/api/releases", "/api/releases/refresh", "/api/releases/coming"):
             return None
         if releases is None:
             raise ApiError(503, "Releases aren't set up")
+        if path == "/api/releases/coming":
+            return releases.coming() if method == "GET" else None
         import releases as releases_mod
         try:
             mon = releases_mod.week_of(q.get("week") or today())

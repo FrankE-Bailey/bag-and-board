@@ -2295,6 +2295,13 @@ class TestReleasesRoutes(unittest.TestCase):
         st, b = self.call("/api/releases?week=last-tuesday")
         self.assertEqual((st, b["error"]), (400, "week must be a date like 2026-12-21"))
 
+    def test_coming_up(self):
+        self.start(stale=True)
+        self.rel.coming = lambda: {"today": "2026-12-29", "this_week": "2026-12-28", "items": []}
+        self.assertEqual(self.call("/api/releases/coming"), (200, self.rel.coming()))
+        self.assertEqual(self.rel.fetches, [])  # it only uses what's here
+        self.assertEqual(self.call("/api/releases/coming", {})[0], 404)
+
     def test_stale_week_fetches_first(self):
         self.start(stale=True)
         st, b = self.call("/api/releases?week=2026-12-21")
