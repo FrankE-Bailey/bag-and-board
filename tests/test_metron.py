@@ -127,6 +127,32 @@ class TestCoverPictures(Case):
         self.assertEqual([p["n"] for p in got["pictures"]], [1])
         self.assertEqual([p["n"] for p in self.get(held=["Cover B"])["pictures"]], [1])  # nothing listed: by the file's own name
 
+    def test_told_by_comicvines_list_of_covers(self):
+        self.site.pages["issue/9/"] = {"variants": [{"name": "Variant Cover", "image": IMG % c} for c in "abc"]}
+        table = (["Stadium Comics Julius Ohta", "Cover B Laura Braga", "Cover C Rebekah Isaacs"], True)
+        ask = lambda known, missing, held: [(p["called"], p["guess"], p["both"], p["have"]) for p in
+                                            self.pics.issue("7", "55", known, missing, held, table)["pictures"]]
+        # by the order alone it is only a guess; both: the other database lists that cover too
+        known = ["Cover C Rebekah Isaacs", "Cover B Laura Braga", "Stadium Comics - Julius Ohta Virgin", "Stadium Comics - Julius Ohta"]
+        self.assertEqual(ask(known, known, []), [(None, "Stadium Comics - Julius Ohta", True, False), (None, "Cover B Laura Braga", True, False),
+                                                 (None, "Cover C Rebekah Isaacs", True, False)])
+        self.assertEqual([h for *_, h in ask(known, [k for k in known if "Braga" not in k], ["Cover B Laura Braga Variant"])], [False, True, False])
+        # without the other database, by the files' own names
+        self.assertEqual(ask([], [], ["Cover B Laura Braga Variant"]), [(None, "Stadium Comics Julius Ohta", False, False),
+                                                                        (None, "Cover B Laura Braga", False, True), (None, "Cover C Rebekah Isaacs", False, False)])
+
+    def test_a_name_comicvine_lists_is_sure(self):
+        self.site.pages["issue/9/"] = {"variants": [{"name": "Quinones Variant", "image": IMG % "a"}, {"name": "Variant", "image": IMG % "b"}]}
+        table = (["Joe Quinones", "Jen Bartel"], True)
+        got = self.pics.issue("7", "55", [], [], [], table)["pictures"]
+        self.assertEqual([(p["called"], p["guess"]) for p in got], [("Joe Quinones", None), (None, "Jen Bartel")])
+        self.assertEqual([p["n"] for p in self.pics.issue("7", "55", [], [], ["Joe Quinones Variant"], table)["pictures"]], [1])
+
+    def test_a_guess_never_takes_a_cover_another_picture_is_named_for(self):
+        self.site.pages["issue/9/"] = {"variants": [{"name": "Cover B", "image": IMG % "a"}, {"name": "Variant", "image": IMG % "b"}]}
+        got = self.pics.issue("7", "55", ["Cover B Jen Bartel"], ["Cover B Jen Bartel"], [], (["Mark Brooks", "Jen Bartel"], True))["pictures"]
+        self.assertEqual([(p["called"], p["guess"]) for p in got], [("Cover B Jen Bartel", None), (None, None)])
+
     def test_asked_once_and_kept(self):
         self.get()
         self.get()

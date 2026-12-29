@@ -40,6 +40,8 @@ from catalogue import DEAD_END, CatalogueError
 from downloads import CancelError
 from editing import EditError, Editor
 from unmatched import ApplyError, UnmatchedFolders
+import covertable
+import lookalike
 import comicvine
 from comicvine import ComicVineBusy, ComicVineError
 
@@ -639,6 +641,32 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                 inside = variant_fronts(f["path"])
                 held += [("%s#%d" % (f["key"], n), t) for n, t in inside] if len(inside) > 1 else [(f["key"], f["label"])]
         return held
+
+    def cover_sign(p):
+        """What a cached cover is compared by (lookalike), from its small copy; None without one."""
+        p = covers.thumb(p) if p and covers is not None else None
+        try:
+            with open(p or "", "rb") as f:
+                return lookalike.sign(f.read())
+        except OSError:
+            return None
+
+    def metron_sign(iid, n):
+        url = metron_covers.url(iid, n) if metron_covers is not None else None
+        return cover_sign(covers.metron(url)) if url and covers is not None else None
+
+    def held_signs(cid, iid, annual, main=False):
+        """[(name, signature)] of the covers the library has of an issue; main: the issue's own cover too."""
+        out = []
+        for f in library.variants(cid) if covers is not None else ():
+            if f["issue_id"] == iid and bool(f["annual"]) == annual:
+                inside = variant_fronts(f["path"])
+                for n, t in inside if len(inside) > 1 else [(None, f["label"])]:
+                    more = () if n is None else (n, lambda p=f["path"], n=n: file_page(p, n))
+                    out.append((t or f["label"], cover_sign(covers.file(f["key"], f["path"], "small", *more))))
+        if main and covers is not None:
+            out.append(("Main cover", cover_sign(covers.issue(cid, iid, 1 if annual else 0, "small"))))
+        return out
 
     def route_filing(method, path, q, body):
         """The library tools, the undo journal and Retry filing."""
@@ -1472,7 +1500,35 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
             if cover_names is not None and not annual:
                 known = cover_names.names(cid, info["number"])
                 missing = cover_names.covers(cid, info["number"], held)["missing"]
-            return dict(metron_covers.issue(cid, iid, known, missing, [label for _, label in held]), credit=metron.CREDIT)
+            table = covertable.read((cat_call("cv_issue_cached", iid) or {}).get("description"))
+            names = [label for _, label in held]
+            mine = gcd.pair(names, table[0]).values()
+            return dict(metron_covers.issue(cid, iid, known, missing, names, table), credit=metron.CREDIT,
+                        listed=[t for m, t in enumerate(table[0]) if m not in mine])
+        if method == "GET" and path == "/api/cover-pictures/same" and metron_covers is not None and library is not None:
+            cid, iid, annual = q.get("comic_id") or "", q.get("issue_id") or "", q.get("annual") == "1"
+            if (cid, iid, 1 if annual else 0) not in cat_call("issue_info"):
+                raise ApiError(404, "No such issue")
+            mine, same = held_signs(cid, iid, annual), {}
+            for n in range(metron_covers.count(iid) if any(s for _, s in mine) else 0):
+                near = lookalike.nearest(metron_sign(iid, n), mine)
+                if near:
+                    same[str(n)] = {"name": near[0], "how": near[1]}
+            return {"same": same}
+        if method == "POST" and path == "/api/covers/compare" and library is not None:
+            b = body if isinstance(body, dict) else {}
+            n = b.get("n")
+            if not all(isinstance(b.get(k), str) and b[k] for k in ("comic_id", "issue_id", "data")) or not (n is None or type(n) is int):
+                raise ApiError(400, "Expected {comic_id, issue_id, annual, n, data}")
+            try:
+                it = lookalike.sign(base64.b64decode(b["data"], validate=True))
+            except ValueError:
+                raise ApiError(400, "That picture didn't arrive whole")
+            annual = b.get("annual") is True
+            mine = held_signs(b["comic_id"], b["issue_id"], annual, main=True) if it else []
+            near = lookalike.nearest(it, mine)
+            return {"metron": lookalike.compare(it, metron_sign(b["issue_id"], n)) if it and n is not None else None,
+                    "have": {"name": near[0], "how": near[1]} if near else None}
         if method == "POST" and path == "/api/library/assign":
             body = body if isinstance(body, dict) else {}
             if not all(isinstance(body.get(k), str) and body.get(k) for k in ("path", "comic_id", "issue_id")):

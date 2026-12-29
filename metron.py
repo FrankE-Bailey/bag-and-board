@@ -12,6 +12,7 @@ import urllib.error
 import urllib.request
 
 import agent
+import covertable
 import gcd
 import store
 
@@ -138,10 +139,15 @@ class CoverPictures:
         kept, _ = self._kept(issue_id)
         return kept[n]["image"] if kept and 0 <= n < len(kept) else None
 
-    def issue(self, comic_id, issue_id, known, missing, held) -> dict:
-        """The pictures of covers that aren't in the library: {on, pictures: [{n, name, image, called}], error}. known: the listed
-        names of the issue's covers, missing: those not in the library, held: what the library's own are called. called: the
-        listed name a picture can be tied to, else None (it may then be one the library has)."""
+    def count(self, issue_id) -> int:
+        return len(self._kept(issue_id)[0] or [])
+
+    def issue(self, comic_id, issue_id, known, missing, held, table=((), False)) -> dict:
+        """The pictures of covers that aren't in the library: {on, pictures: [{n, name, image, called, guess, both, have}], error}.
+        known: the listed names of the issue's covers, missing: those not in the library, held: what the library's own are
+        called, table: ComicVine's list of them (covertable.read). called: the listed name a picture can be tied to, else
+        None (it may then be one the library has); guess: the name it probably has, by its place in ComicVine's list; both:
+        known has that one too; have: the library seems to have it."""
         if not self.client.token_fn():
             return {"on": False, "pictures": [], "error": None}
         kept, at = self._kept(issue_id)
@@ -159,8 +165,29 @@ class CoverPictures:
         ties = gcd.pair(names, known)
         if len(kept) == len(known) == 1 and not ties and gcd.says_nothing(names[0]):
             ties = {0: 0}  # one picture, one listed cover, and nothing said against it
-        rest = [n for n in range(len(kept)) if n not in ties]
-        have = {rest[i] for i in gcd.pair([names[n] for n in rest], held)}
+        called, guess = {n: known[m] for n, m in ties.items()}, {}
+        for n, (m, sure) in covertable.tie(names, *table).items():
+            k = _listed(table[0][m], known)
+            if n in called or k in called.values():  # that cover is another picture's
+                continue
+            if sure:
+                called[n] = k or table[0][m]
+            else:
+                guess[n] = (k or table[0][m], k is not None)
+        rest = [n for n in range(len(kept)) if called.get(n) not in known]
+        have = {rest[i] for i in gcd.pair([called.get(n) or names[n] for n in rest], held)}
+
+        def got(name):
+            return name not in missing if name in known else bool(gcd.pair([name], held))
         return {"on": True, "error": error, "pictures": [
-            {"n": n, "name": names[n], "image": kept[n]["image"], "called": known[ties[n]] if n in ties else None} for n in range(len(kept))
-            if n not in have and (n not in ties or known[ties[n]] in missing)]}
+            {"n": n, "name": names[n], "image": kept[n]["image"], "called": called.get(n), "guess": guess.get(n, (None,))[0],
+             "both": n in guess and guess[n][1], "have": n in guess and got(guess[n][0])} for n in range(len(kept))
+            if n not in have and (called.get(n) not in known or called[n] in missing)]}
+
+
+def _listed(name, known):
+    """The one of the known names that means this cover, or None: the same words first, then the likest."""
+    same = [k for k in known if gcd._read(k) == gcd._read(name)]
+    if len(same) == 1:
+        return same[0]
+    return next((known[m] for m in gcd.pair([name], known).values()), None)

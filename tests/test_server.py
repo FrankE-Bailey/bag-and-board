@@ -19,6 +19,7 @@ import config
 import cvdb
 import explore as explore_mod
 import franchises
+import lookalike
 import scoring
 from activity import Activity
 from downloads import CancelError
@@ -989,10 +990,55 @@ class TestServer(unittest.TestCase):
         self.covers.metron = lambda url: self.covers.cv_image("https://comicvine.gamespot.com/a/uploads/x/1/a.jpg") if url else None
         st, b = self.call("/api/cover-pictures/issue?comic_id=A&issue_id=a1")
         self.assertEqual((st, b["pictures"][0]["name"], "Metron" in b["credit"]), (200, "Cover B", True))
-        self.assertEqual(asked, [("A", "a1", [], [], ["Cover C"])])
+        self.assertEqual(asked, [("A", "a1", [], [], ["Cover C"], ([], False))])
+        self.assertEqual(b["listed"], [])
+        self.cat.cache_cv_issue("a1", {"description": "<h4>List of covers</h4><table><tr><th>Cover</th><th>Name</th><th>Creator(s)</th><th>Place</th></tr>"
+                                       "<tr><td>A</td><td>Cover A</td><td>X</td><td>1</td></tr><tr><td>B</td><td>Cover B</td><td>Jen Bartel</td><td>2</td></tr>"
+                                       "<tr><td>C</td><td>Cover C</td><td>Joe Q</td><td>3</td></tr></table>"}, 1)
+        b = self.call("/api/cover-pictures/issue?comic_id=A&issue_id=a1")[1]
+        self.assertEqual(asked[-1][-1], (["Cover B Jen Bartel", "Cover C Joe Q"], True))
+        self.assertEqual(b["listed"], ["Cover B Jen Bartel"])  # Cover C is in the library
         self.assertEqual(self.call("/api/cover-pictures/issue?comic_id=A&issue_id=nope")[0], 404)
         for bad in ("issue_id=a1&n=5", "issue_id=a1&n=x", "issue_id=a1", "issue_id=zz&n=0"):
             self.assertEqual(self.call("/api/cover/metron?size=small&" + bad)[0], 404, bad)
+
+    @unittest.skipIf(lookalike._Image is None, "Pillow isn't installed")
+    def test_covers_compared_by_their_pictures(self):
+        import base64
+        from tests.test_lookalike import art, data
+
+        class Pictures:
+            def url(self, issue_id, n):
+                return {("a1", 0): "one", ("a1", 1): "two"}.get((issue_id, n))
+
+            def count(self, issue_id):
+                return 2 if issue_id == "a1" else 0
+
+        class Lib(FakeLibrary):
+            def variants(self, comic_id=None):
+                return [dict(key="k", path="x.cbz", comic_id="A", issue_id="a1", annual=False, label="Extra Cover 2")]
+        self.start(library=Lib(), covers=True, metron_covers=lambda t: Pictures())
+        folder, self.covers.thumb = self.tmp.name, lambda p: p
+
+        def put(name, im):
+            p = os.path.join(folder, name + ".jpg")
+            with open(p, "wb") as f:
+                f.write(data(im))
+            return p
+        main, held, one, two = put("main", art(9)), put("held", art(1, (800, 1230))), put("one", art(1)), put("two", art(2))
+        self.covers.metron = lambda url: {"one": one, "two": two}.get(url)
+        self.covers.file = lambda key, path, size, *a: held if key == "k" else None
+        self.covers.issue = lambda *a: main
+        at = "/api/cover-pictures/same?comic_id=A&issue_id="
+        self.assertEqual(self.call(at + "a1"), (200, {"same": {"0": {"name": "Extra Cover 2", "how": "same"}}}))
+        self.assertEqual(self.call(at + "nope")[0], 404)
+        b64 = lambda im: base64.b64encode(data(im)).decode()
+        b = {"comic_id": "A", "issue_id": "a1", "annual": False, "n": 1, "data": b64(art(2, (1171, 1800)))}
+        self.assertEqual(self.call("/api/covers/compare", b), (200, {"metron": "same", "have": None}))
+        self.assertEqual(self.call("/api/covers/compare", dict(b, data=b64(art(1))))[1], {"metron": "different", "have": {"name": "Extra Cover 2", "how": "same"}})
+        self.assertEqual(self.call("/api/covers/compare", dict(b, n=None, data=b64(art(9))))[1], {"metron": None, "have": {"name": "Main cover", "how": "same"}})
+        for bad in (dict(b, data="%%%"), dict(b, data=5), dict(b, n="1"), dict(b, n=True), dict(b, comic_id=None), []):
+            self.assertEqual(self.call("/api/covers/compare", bad)[0], 400, str(bad)[:60])
 
     def test_add_series_uses_comicvine(self):
         self.start(cv=FakeCV(), library=FakeLibrary())

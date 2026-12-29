@@ -62,10 +62,11 @@ export function render(root, params) {
           called: called && called.toLowerCase() !== c.title.toLowerCase() ? called : null});
       }
     }
+    let listed = [];  // ComicVine's list of the covers not in the library, for when the database has none
     const names = gcd && gcd.known ? missingCovers(gcd) : null;
     if (names) body.after(names);
     function add(from) {
-      addCover({comic_id: id, issue_id: iid, annual, title: name + " " + num}, from, gcd ? gcd.missing : [], () => { root.replaceChildren(); render(root, params); });
+      addCover({comic_id: id, issue_id: iid, annual, title: name + " " + num}, from, gcd && gcd.known ? gcd.missing : listed, () => { root.replaceChildren(); render(root, params); });
     }
     pictures(names);
     if (!mine.length) {
@@ -88,18 +89,31 @@ export function render(root, params) {
     async function pictures(names) {
       let p;
       try { p = await api("/api/cover-pictures/issue?comic_id=" + encodeURIComponent(id) + "&issue_id=" + encodeURIComponent(iid) + (annual ? "&annual=1" : "")); } catch (e) { return; }
+      listed = p.listed || [];
       if (!p.on || !root.isConnected || !(p.pictures.length || p.error)) return;
-      const shown = missingPictures(p.pictures, mine.length > 0).map((c) => ({...c, path: null, called: null, from: p.pictures.find((x) => x.n === c.n),
-        src: (sz) => "/api/cover/metron?issue_id=" + encodeURIComponent(iid) + "&n=" + c.n + "&size=" + sz}));
       const first = cards.length;
-      cards.push(...shown);
-      const box = el("div", {class: "vmissing"}, el("strong", {text: mine.length ? "Pictures of covers you may not have" : "Pictures of covers you don't have"}),
-        p.error ? el("div", {class: "muted small", text: p.error}) : null,
-        shown.length ? el("div", {class: "vgrid flush"}, ...shown.map((c, k) => card(c, first + k))) : null,
-        shown.length ? el("div", {class: "muted small", text: p.credit}) : null);
-      box.style.setProperty("--vcover", coverSize() + "px");
-      extra = box;
-      (names || body).after(box);
+      draw({});
+      if (!mine.length || !p.pictures.length) return;
+      let same;  // the ones that look like a cover in the library, whatever it's called
+      try { ({same} = await api("/api/cover-pictures/same?comic_id=" + encodeURIComponent(id) + "&issue_id=" + encodeURIComponent(iid) + (annual ? "&annual=1" : ""))); } catch (e) { return; }
+      if (root.isConnected && Object.keys(same).length) draw(same);
+
+      function draw(same) {
+        const shown = missingPictures(p.pictures, mine.length > 0, same).map((c) => ({...c, path: null, called: null, from: p.pictures.find((x) => x.n === c.n),
+          src: (sz) => "/api/cover/metron?issue_id=" + encodeURIComponent(iid) + "&n=" + c.n + "&size=" + sz}));
+        cards.length = first;
+        cards.push(...shown);
+        if (extra) extra.remove();
+        extra = null;
+        if (!shown.length && !p.error) return;
+        const box = el("div", {class: "vmissing"}, el("strong", {text: mine.length ? "Pictures of covers you may not have" : "Pictures of covers you don't have"}),
+          p.error ? el("div", {class: "muted small", text: p.error}) : null,
+          shown.length ? el("div", {class: "vgrid flush"}, ...shown.map((c, k) => card(c, first + k))) : null,
+          shown.length ? el("div", {class: "muted small", text: p.credit}) : null);
+        box.style.setProperty("--vcover", coverSize() + "px");
+        extra = box;
+        (names || body).after(box);
+      }
     }
 
     // one of its covers joins up with others in the library: a link to the picture

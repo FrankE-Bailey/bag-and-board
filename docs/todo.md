@@ -24,6 +24,10 @@ None waiting.
 
 ## Done
 
+- 2026-12-29, Metron's unnamed pictures get their artist: by ComicVine's list of covers (`covertable.py`), checked against the
+  Grand Comics Database and marked "Probably" when only the order says so. Covers are also compared by their pictures
+  (`lookalike.py`, needs Pillow): one you already have is left out whatever it's called, and Add a cover says whether
+  yours is Metron's, and what is still needed before it can be added.
 - 2026-12-29, Coming up is cards instead of a list, with quiet weeks side by side.
 - 2026-12-29, covers the app saves are marked "(cover only)", the commonest wording on DC; Add a cover's check waits
   behind a running search instead of cancelling it.

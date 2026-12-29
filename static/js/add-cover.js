@@ -21,10 +21,31 @@ export function checkLine(issue, dcOk) {
 }
 
 // Metron's name for a picture as a start for the box: "Variant Cover" says nothing, so it's left empty
-export const startName = (p) => p.called || (/^(?:variant|cover|\s)*$/i.test(p.name || "") ? "" : p.name);
+export const startName = (p) => p.called || p.guess || (/^(?:variant|cover|\s)*$/i.test(p.name || "") ? "" : p.name);
 
 // whether it can be added yet: a picture, a name, and the search for copies already shared done
 export const canAdd = (picture, name, checked) => !!picture && !!name.trim() && !!checked;
+
+// what it's still waiting for, said beside the button; "" when it can be added
+export function needs(picture, name, checked) {
+  const want = [picture ? "" : "a picture", name.trim() ? "" : "which cover it is"].filter(Boolean);
+  if (want.length) return "Still needed: " + want.join(", and ") + ".";
+  return checked ? "" : "Waiting for the check above to finish.";
+}
+
+// where a guessed name comes from
+export const guessLine = (from) => from && from.guess ? "Probably " + from.guess + ", by its place in ComicVine's list of covers" +
+  (from.both ? "; the Grand Comics Database lists it too" : "") + ". Check it against the signature if you can see one." : "";
+
+// what comparing the picture with Metron's and with the library's covers found: [{text, warn}]
+export function compareLines(c) {
+  const out = [];
+  if (c.metron === "same") out.push({text: "It's the same picture as Metron's.", warn: false});
+  if (c.metron === "art") out.push({text: "It's the same art as Metron's, in another version: look for a missing or added logo, or other colours.", warn: true});
+  if (c.metron === "different") out.push({text: "It doesn't look like Metron's picture.", warn: true});
+  if (c.have) out.push({text: c.have.how === "same" ? "You already have this one: " + c.have.name + "." : "It's the same art as your " + c.have.name + ", in another version.", warn: c.have.how === "same"});
+  return out;
+}
 
 // said while the search for copies already shared goes on, or waits for one started before it
 export const checking = (waiting) => waiting ? "Waiting for your other search to finish, then checking whether someone already shares it…"

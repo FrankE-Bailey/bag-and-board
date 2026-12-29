@@ -162,11 +162,13 @@ minute, and keeps them. Then an issue's variants page says what each cover is ca
 
 [Metron](https://metron.cloud/) has pictures of many of them, mostly for comics from 2015 on. With a free account, make an
 API token on your profile page there and paste it in **Settings → Connections → Metron**: an issue's variants page then
-also shows pictures of covers you may not have.
+also shows pictures of covers you may not have. Many come without a name, so Bag & Board works out the artist from ComicVine's
+list of the issue's covers, and says "Probably" when it can't be sure. It compares the pictures with your own covers too,
+and leaves out the ones you already have.
 
 Under each of those, **Find and add…** opens Yandex's image search for a bigger copy in a new tab. Paste, drop or give the
 address of the one you like, and it's saved as a one-page comic in the series' `Variants` folder, named like the others and marked `(cover only)`.
-Bag & Board looks first whether someone already shares it.
+Bag & Board looks first whether someone already shares it, and tells you if your picture isn't the same as Metron's or is one you have.
 
 ## Keeping things safe
 
