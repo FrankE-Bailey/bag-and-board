@@ -41,7 +41,7 @@ class TestTalkHard(unittest.TestCase):
                                         "publisher": "Image Comics"}])
         req = self.asked[0]
         self.assertEqual(req.full_url, "https://talkhard.notaninja.party/newcomics.php?week=52&year=2026")
-        self.assertEqual(req.get_header("User-agent"), "BagAndBoard")
+        self.assertEqual(req.get_header("User-agent"), "BagAndBoard/1.0")
 
     def test_week_numbers_count_from_the_years_first_sunday(self):
         for mon, want in (("2026-12-21", "week=51&year=2026"), ("2027-01-04", "week=1&year=2027"),

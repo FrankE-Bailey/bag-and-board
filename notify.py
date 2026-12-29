@@ -17,6 +17,8 @@ import urllib.parse
 import urllib.request
 from email.message import EmailMessage
 
+import agent
+
 log = logging.getLogger("mylar-airdcpp")
 
 EVENTS = ("filed", "failed", "new_issues", "auto_report", "backup_failed", "source_down")
@@ -140,7 +142,7 @@ def apply(stored, body) -> dict:
 # ---------- sending ---------------------------------------------------------------------------------------------
 
 def _post(url, data, headers):
-    req = urllib.request.Request(url, data=data, headers=headers, method="POST")
+    req = agent.request(url, data=data, headers=headers, method="POST")
     try:
         with urllib.request.urlopen(req, timeout=20) as r:
             return r.status

@@ -17,6 +17,7 @@ import urllib.parse
 import urllib.request
 
 import activity
+import agent
 import matcher
 import packs
 from newznab import NewznabSearch, redact
@@ -79,7 +80,7 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def _urllib_http(method, url, headers, data):
-    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    req = agent.request(url, data=data, headers=headers, method=method)
     try:
         with urllib.request.build_opener(_NoRedirect).open(req, timeout=TIMEOUT) as r:
             return r.status, dict(r.headers), r.read()

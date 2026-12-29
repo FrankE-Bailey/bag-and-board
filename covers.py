@@ -22,6 +22,7 @@ import threading
 import time
 import urllib.request
 
+import agent
 import library
 
 try:
@@ -37,7 +38,6 @@ TIMEOUT = 15  # seconds for a whole fetch, not only for each read
 DOWN_AFTER = 3  # network failures in a row before fetching pauses
 DOWN_FOR = 60
 MAX_BYTES = 20 << 20
-USER_AGENT = "bag-and-board/1.0"
 _CV = re.compile(r"^https?://(?:comicvine\d*\.cbsistatic\.com|comicvine\.gamespot\.com/a|static\.comicvine\.com)"
                  r"/uploads/[^/]+/(.+)$")
 _SAFE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
@@ -108,7 +108,7 @@ def _read_all(r, deadline, clock):
 
 
 def _fetch(url):
-    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    req = agent.request(url)
     with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
         return _read_all(r, time.monotonic() + TIMEOUT, time.monotonic)
 

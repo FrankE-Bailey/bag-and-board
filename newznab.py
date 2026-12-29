@@ -15,6 +15,7 @@ import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 
 import activity
+import agent
 import matcher
 from sources import Batch, Hit, Progress, SourceError, folder_key
 
@@ -46,11 +47,8 @@ class Indexer:
     enabled: bool = True
 
 
-USER_AGENT = "bag-and-board/1.0"  # Cloudflare, in front of most indexers, refuses Python's default with a 403
-
-
 def _urllib_http(url, headers):
-    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, **headers})
+    req = agent.request(url, headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
             return r.status, dict(r.headers), r.read()

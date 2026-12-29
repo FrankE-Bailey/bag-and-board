@@ -17,6 +17,7 @@ import urllib.parse
 import urllib.request
 
 import activity
+import agent
 import matcher
 from easynews import safe_name
 from sources import Batch, Hit, Progress, SourceError, folder_key
@@ -25,7 +26,6 @@ log = logging.getLogger(__name__)
 
 BASE = "https://getcomics.org"
 PIXELDRAIN = "https://pixeldrain.com"
-UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
 GAP = 2.0  # seconds between any two requests to GetComics
 SEARCH_GAP = 10.0  # seconds between two search pages (Mylar used 15)
 MAX_POSTS = 4  # post pages read per search
@@ -148,7 +148,7 @@ _NO_FOLLOW = urllib.request.build_opener(_NoRedirect)
 
 
 def _urllib_http(method, url, headers, follow=True):
-    req = urllib.request.Request(url, headers=headers, method=method)
+    req = agent.request(url, headers=headers, method=method)
     opener = urllib.request.urlopen if follow else _NO_FOLLOW.open
     try:
         with opener(req, timeout=TIMEOUT) as r:
@@ -158,7 +158,7 @@ def _urllib_http(method, url, headers, follow=True):
 
 
 def _urllib_open(url, headers):
-    return urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=TIMEOUT)
+    return urllib.request.urlopen(agent.request(url, headers=headers), timeout=TIMEOUT)
 
 
 def _header(headers, name):
@@ -201,7 +201,7 @@ class GetComicsSource:
     def _get(self, method, url, cancelled, search=False, follow=True):
         self._wait(cancelled, search)
         try:
-            status, headers, body = self.http(method, url, {"User-Agent": UA, "Referer": BASE + "/"}, follow)
+            status, headers, body = self.http(method, url, {"Referer": BASE + "/"}, follow)
         except Exception as e:  # noqa: BLE001 - urllib/socket errors
             self.last, self.down_until = "unreachable", self.clock() + UNREACHABLE_PAUSE
             raise SourceError("unreachable", "GetComics didn't answer (%s)" % type(e).__name__) from None
@@ -407,7 +407,7 @@ class GetComicsSource:
     def _attempt(self, url, part, key):
         """One request: True once the .part holds the whole file, False if the stream ended short."""
         have = os.path.getsize(part) if os.path.exists(part) else 0
-        headers = {"User-Agent": UA, "Referer": BASE + "/"}
+        headers = {"Referer": BASE + "/"}
         if have:
             headers["Range"] = "bytes=%d-" % have
         try:

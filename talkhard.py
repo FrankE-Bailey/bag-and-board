@@ -7,6 +7,8 @@ import re
 import urllib.error
 import urllib.request
 
+import agent
+
 log = logging.getLogger(__name__)
 
 URL = "https://talkhard.notaninja.party/newcomics.php?week=%d&year=%d"
@@ -56,8 +58,7 @@ class TalkHard:
 
     def week(self, mon: str) -> list:
         """The issues out in the week starting mon (a Monday). Raises TalkHardError."""
-        req = urllib.request.Request(URL % week_number(mon), headers={"User-Agent": "BagAndBoard",
-                                                                      "Accept": "application/json"})
+        req = agent.request(URL % week_number(mon), headers={"Accept": "application/json"})
         try:
             with self.opener(req, timeout=TIMEOUT) as r:
                 raw = r.read(MAX_BYTES + 1)

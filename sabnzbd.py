@@ -6,6 +6,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+import agent
 from newznab import redact
 from sources import SourceError
 
@@ -13,7 +14,7 @@ TIMEOUT = 15
 
 
 def _urllib_http(url, headers):
-    req = urllib.request.Request(url, headers=headers)
+    req = agent.request(url, headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
             return r.status, dict(r.headers), r.read()

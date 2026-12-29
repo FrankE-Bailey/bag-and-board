@@ -16,6 +16,7 @@ import urllib.parse
 import urllib.request
 
 import activity
+import agent
 from sources import Batch, Hit, Progress, SourceError, folder_key
 
 log = logging.getLogger(__name__)
@@ -45,7 +46,7 @@ def safe_name(name: str) -> str:
 
 
 def _urllib_http(url, headers):
-    req = urllib.request.Request(url, headers=headers)
+    req = agent.request(url, headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
             return r.status, dict(r.headers), r.read()
@@ -235,7 +236,7 @@ class EasynewsSource:
         headers = {"Authorization": self._auth}
         if have:
             headers["Range"] = "bytes=%d-" % have
-        req = urllib.request.Request(hit.link, headers=headers)
+        req = agent.request(hit.link, headers=headers)
         try:
             r = urllib.request.urlopen(req, timeout=TIMEOUT)
         except urllib.error.HTTPError as e:

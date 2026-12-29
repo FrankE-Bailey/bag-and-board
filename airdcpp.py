@@ -9,6 +9,7 @@ import urllib.request
 from dataclasses import dataclass
 
 import activity
+import agent
 from sources import SourceError
 
 
@@ -102,7 +103,7 @@ class AirDC:
 
     def _send(self, method, path, body, auth):
         data = json.dumps(body).encode() if body is not None else None
-        req = urllib.request.Request(self.base + path, data=data, method=method)
+        req = agent.request(self.base + path, data=data, method=method)
         req.add_header("Content-Type", "application/json")
         if auth and self.token:
             req.add_header("Authorization", self.token)

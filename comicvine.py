@@ -13,8 +13,9 @@ import urllib.parse
 import urllib.request
 import threading
 
+import agent
+
 BASE = "https://comicvine.gamespot.com/api"
-USER_AGENT = "bag-and-board/1.0"
 PAGE = 100
 _LEADING = re.compile(r"^-?\d+(\.\d+)?")
 LAST = 10 ** 9  # sort position for issue numbers that aren't numbers
@@ -66,7 +67,7 @@ def int_number(number) -> int:
 
 
 def _fetch(url: str, timeout: float = 30) -> dict:
-    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
+    req = agent.request(url, headers={"Accept": "application/json"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return json.load(r)
 
