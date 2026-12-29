@@ -110,6 +110,7 @@ class TestCoverPictures(Case):
 
     def test_named_where_it_can_be_told(self):
         got = self.get(["Cover B Francesco Francavilla", "Jen Bartel", "Mark Brooks"])
+        self.assertEqual(got["pictures"][0]["image"], IMG % "b")
         self.assertEqual([(p["n"], p["name"], p["called"]) for p in got["pictures"]],
                          [(0, "Cover B", "Cover B Francesco Francavilla"), (1, "Variant Cover", None)])
 

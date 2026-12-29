@@ -139,7 +139,7 @@ class CoverPictures:
         return kept[n]["image"] if kept and 0 <= n < len(kept) else None
 
     def issue(self, comic_id, issue_id, known, missing, held) -> dict:
-        """The pictures of covers that aren't in the library: {on, pictures: [{n, name, called}], error}. known: the listed
+        """The pictures of covers that aren't in the library: {on, pictures: [{n, name, image, called}], error}. known: the listed
         names of the issue's covers, missing: those not in the library, held: what the library's own are called. called: the
         listed name a picture can be tied to, else None (it may then be one the library has)."""
         if not self.client.token_fn():
@@ -162,5 +162,5 @@ class CoverPictures:
         rest = [n for n in range(len(kept)) if n not in ties]
         have = {rest[i] for i in gcd.pair([names[n] for n in rest], held)}
         return {"on": True, "error": error, "pictures": [
-            {"n": n, "name": names[n], "called": known[ties[n]] if n in ties else None} for n in range(len(kept))
+            {"n": n, "name": names[n], "image": kept[n]["image"], "called": known[ties[n]] if n in ties else None} for n in range(len(kept))
             if n not in have and (n not in ties or known[ties[n]] in missing)]}

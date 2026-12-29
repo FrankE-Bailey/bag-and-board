@@ -12,6 +12,8 @@ import uuid
 
 import store
 
+ADDED = "a picture you added"  # a new file's source when it came from no other file
+
 PARTIAL = ".partial"
 KINDS = ("file", "rename", "duplicate", "variant", "edit", "import", "remove", "aside", "covers")
 _NOT_SAME_DEVICE = 17  # Windows' ERROR_NOT_SAME_DEVICE
@@ -344,7 +346,7 @@ class Journal:
                 # the copy goes only while its original is still there to fall back on
                 if not os.path.isfile(dst):
                     continue
-                if not os.path.isfile(src):
+                if src != ADDED and not os.path.isfile(src):
                     problems.append("Kept %s: its original is gone" % dst)
                     continue
                 try:

@@ -1,4 +1,6 @@
 """Bag & Board: HTTP server (JSON API + static page)."""
+import base64
+import binascii
 import datetime
 import issue_info
 import json
@@ -30,6 +32,7 @@ import trades
 import variant_collect
 import gcd
 import metron
+from covers import TYPES as PICTURE_TYPES
 import desktop
 import variants
 import volume_pass
@@ -128,6 +131,8 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
     run_id = secrets.token_hex(4)  # changes on every start, so an open page can tell the finder restarted
     health_cache = {"t": 0.0, "v": None}
     health_lock = threading.Lock()
+    from addcover import AddCover
+    adder = AddCover(filer) if filer is not None else None
 
     def today():
         return datetime.date.today().isoformat()
@@ -325,6 +330,8 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
         if method == "GET" and m:
             size = cover_size(q)
             return cover_out(covers.series(m.group(1)) if covers is not None else None, size)
+        if method == "POST" and path in ("/api/covers/fetch", "/api/covers/add"):
+            return add_cover(path, body if isinstance(body, dict) else {})
         if method == "GET" and path == "/api/cover/metron":
             size = cover_size(q)
             url = metron_covers.url(q.get("issue_id") or "", int(q["n"])) \
@@ -608,6 +615,21 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
         cat_call("settings_set", metron.SETTING, v)
         feed.add("catalogue", "Metron token %s" % ("saved" if v else "cleared"))
         return {"metron": bool(v)}
+
+    def add_cover(path, b):
+        """A picture found for one of an issue's covers: got from its address to look at, or saved as a variant."""
+        from filing import FilingError
+        if adder is None:
+            raise ApiError(503, "Filing isn't set up")
+        try:
+            if path == "/api/covers/fetch":
+                data, ext = adder.fetch(b.get("url"))
+                return {"data": base64.b64encode(data).decode("ascii"), "type": PICTURE_TYPES[ext]}
+            if not all(isinstance(b.get(k), str) and b[k] for k in ("comic_id", "issue_id", "data")):
+                raise ApiError(400, "Expected {comic_id, issue_id, annual, name, data}")
+            return adder.save(b["comic_id"], b["issue_id"], b.get("annual") is True, b.get("name"), base64.b64decode(b["data"], validate=True))
+        except (ValueError, FilingError) as e:
+            raise ApiError(400, "That picture didn't arrive whole" if isinstance(e, binascii.Error) else str(e))
 
     def held_covers(cid, iid, annual):
         """[(key, name)] of every variant cover the library has of an issue."""

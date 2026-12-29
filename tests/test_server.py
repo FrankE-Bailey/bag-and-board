@@ -946,6 +946,28 @@ class TestServer(unittest.TestCase):
         self.assertEqual(self.cat.settings_get(metron.SETTING, ""), tok)  # the old one stays
         self.assertEqual(self.call("/api/settings/metron", {"token": ""}), (200, {"metron": False}))
 
+    def test_adding_a_cover(self):
+        import base64
+        from tests.test_filing import png
+        saved = []
+
+        class Filer(FakeFiler):
+            def save_covers(self, row, items, room=None):
+                saved.append((row, items[0]["label"], items[0]["ext"], items[0]["data"]))
+                return dict(saved=1, skipped=[], failed=0, batch="b", name="n.cbz")
+        self.start(filer=Filer())
+        b = dict(comic_id="A", issue_id="a1", annual=False, name="Cover B Mok", data=base64.b64encode(png(1800)).decode())
+        self.assertEqual(self.call("/api/covers/add", b)[1]["name"], "n.cbz")
+        self.assertEqual(saved, [(dict(comic_id="A", issue_id="a1", annual=False, kind="digital", path=None), "Cover B Mok Variant", ".png", png(1800))])
+        for bad in (dict(b, name=""), dict(b, data="%%%"), dict(b, data=5), dict(b, comic_id=None), {}, []):
+            self.assertEqual(self.call("/api/covers/add", bad)[0], 400, str(bad)[:60])
+        for url in ("http://127.0.0.1/a.jpg", "http://localhost/a.jpg", None):
+            self.assertEqual(self.call("/api/covers/fetch", {"url": url})[0], 400)
+        self.assertEqual(len(saved), 1)
+        self.tearDown()
+        self.start()
+        self.assertEqual(self.call("/api/covers/add", b)[0], 503)
+
     def test_metrons_pictures_of_an_issue(self):
         asked = []
 

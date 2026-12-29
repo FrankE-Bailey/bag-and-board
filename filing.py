@@ -923,10 +923,11 @@ class Filer:
                 self.lib.note(row["issue_id"], target, row.get("height"), row["comic_id"], row["annual"])
             return dict(path=target, batch=batch)
 
-    def save_covers(self, row: dict, items: list) -> dict:
+    def save_covers(self, row: dict, items: list, room=None) -> dict:
         """Write covers taken from a comic (row: its index row) into its series' Variants folder, each a one-page .cbz,
         as one undoable batch. items: {data, ext, label, height}. A cover already there is skipped.
-        {saved, skipped: [why], failed: how many couldn't be written, batch}."""
+        {saved, skipped: [why], failed: how many couldn't be written, batch, name: the last one's file}. row's path is None
+        for a picture a person added. room: whether a folder's drive has space for them."""
         with self.lock:
             info = self.cat.filing_info(row["comic_id"], row["issue_id"], row["annual"])
             if info is None:
@@ -934,7 +935,9 @@ class Filer:
             what = "%s #%s" % (info["series"], info["number"])
             series, number = trades.file_series(info, info.get("trade_volume"))
             folder = os.path.join(self._series_folder(info), VARIANTS)
-            held = _single_pages(folder)
+            if room is not None and not room(folder):
+                raise ValueError("There isn't enough free space on the library's drive")
+            held, named = _single_pages(folder), None
             tags = ["digital"] if row.get("kind") == "digital" else []
             saved, failed, skipped, batch = 0, 0, [], None
             for it in items:
@@ -953,21 +956,22 @@ class Filer:
                 with zipfile.ZipFile(buf, "w", zipfile.ZIP_STORED) as z:
                     z.writestr("0001" + it["ext"], it["data"])
                 if batch is None:
-                    batch = self.journal.batch("covers", "Saved extra covers of %s" % what)
+                    batch = self.journal.batch("covers", ("Saved extra covers of %s" if row["path"] else "Added a cover of %s") % what)
                 try:
                     if len(target) >= MAX_PATH:
                         raise OSError("path too long")
-                    self.journal.create(batch, target, buf.getvalue(), row["path"])
+                    self.journal.create(batch, target, buf.getvalue(), row["path"] or journal_mod.ADDED)
                 except OSError as e:
                     failed += 1
                     skipped.append("%s: %s" % (it["label"], e.strerror or e))
                     continue
                 saved += 1
-                held[mark] = name
+                held[mark] = named = name
                 self.lib.note(row["issue_id"], target, it["height"], row["comic_id"], row["annual"])
             if saved:
-                self._say(what, "saved %d extra cover%s from the comic" % (saved, "" if saved == 1 else "s"))
-            return dict(saved=saved, skipped=skipped, failed=failed, batch=batch if saved else None)
+                self._say(what, "saved %d extra cover%s from the comic" % (saved, "" if saved == 1 else "s")
+                          if row["path"] else "added a variant cover: %s" % named)
+            return dict(saved=saved, skipped=skipped, failed=failed, batch=batch if saved else None, name=named)
 
     def collect_variants(self, items: list) -> dict:
         """Move found variant covers (variant_collect.find's matched rows) into their series' Variants folders, as

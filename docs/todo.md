@@ -24,6 +24,9 @@ None waiting.
 
 ## Done
 
+- 2026-12-29, Add a cover: a picture found on the web (Yandex's image search opens on Metron's picture) saved as a new
+  one-page variant, after a search for copies already shared (`addcover.py`). Released variants in the library: half are
+  1500 to 3056 tall, a tenth under 1405.
 - 2026-12-29, pictures from Metron of the variant covers you don't have, on an issue's variants page (`metron.py`): asked once
   for each issue opened, then kept. A sample of 40 issues: it knew 37 and had pictures for 21, about half of the listed covers;
   many are named only "Variant Cover", so those are shown without saying which they are. Its terms for keeping pictures

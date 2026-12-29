@@ -160,6 +160,10 @@ minute, and keeps them. Then an issue's variants page says what each cover is ca
 API token on your profile page there and paste it in **Settings → Connections → Metron**: an issue's variants page then
 also shows pictures of covers you may not have.
 
+Under each of those, **Find and add…** opens Yandex's image search for a bigger copy in a new tab. Paste, drop or give the
+address of the one you like, and it's saved as a one-page comic in the series' `Variants` folder, named like the others.
+Bag & Board looks first whether someone already shares it.
+
 ## Keeping things safe
 
 Your catalogue is backed up every night to `data/backups`. To restore one, stop the app, copy the backup over

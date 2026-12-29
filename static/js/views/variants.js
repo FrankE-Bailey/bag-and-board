@@ -5,6 +5,7 @@ import {size, fromIssue, withoutLabel, coversIn} from "../format.js";
 import {baseName} from "../work.js";
 import {connects} from "../connecting.js";
 import {missingPictures} from "../cover-pictures.js";
+import {addCover} from "../add-cover-box.js";
 
 const coverSize = () => Number(store.get("mad.vsize", "200")) || 200;
 const spanWide = () => store.get("mad.vwide", "1") === "1";
@@ -34,6 +35,7 @@ export function render(root, params) {
       el("span", {class: "muted small", text: " · " + held + " variant cover" + (held === 1 ? "" : "s")}),
       el("a", {icon: "variant", class: "button small right", href: href("find-variants", {series: id, issues: iid}), text: "Find variant covers",
         title: "Search for variant covers of this issue that aren't in the library yet"}),
+      issue ? el("button", {type: "button", icon: "add", class: "small", text: "Add a cover…", title: "Save a picture you found as one of this issue's variant covers", onclick: () => add(null)}) : null,
       el("label", {class: "small"}, "Size ", el("input", {type: "range", min: 120, max: 320, step: 10, value: coverSize(),
         "aria-label": "Cover size", oninput: (e) => { store.set("mad.vsize", e.target.value); for (const b of [body, extra]) if (b) b.style.setProperty("--vcover", e.target.value + "px"); }})),
       el("label", {class: "small", title: "A cover wider than it is tall (a wraparound) takes two spaces in the grid"},
@@ -62,6 +64,9 @@ export function render(root, params) {
     }
     const names = gcd && gcd.known ? missingCovers(gcd) : null;
     if (names) body.after(names);
+    function add(from) {
+      addCover({comic_id: id, issue_id: iid, annual, title: name + " " + num}, from, gcd ? gcd.missing : [], () => { root.replaceChildren(); render(root, params); });
+    }
     pictures(names);
     if (!mine.length) {
       body.replaceChildren(card(cards[0], 0), el("div", {class: "empty", text: "No variant covers of this issue in the library."}));
@@ -84,7 +89,7 @@ export function render(root, params) {
       let p;
       try { p = await api("/api/cover-pictures/issue?comic_id=" + encodeURIComponent(id) + "&issue_id=" + encodeURIComponent(iid) + (annual ? "&annual=1" : "")); } catch (e) { return; }
       if (!p.on || !root.isConnected || !(p.pictures.length || p.error)) return;
-      const shown = missingPictures(p.pictures, mine.length > 0).map((c) => ({...c, path: null, called: null,
+      const shown = missingPictures(p.pictures, mine.length > 0).map((c) => ({...c, path: null, called: null, from: p.pictures.find((x) => x.n === c.n),
         src: (sz) => "/api/cover/metron?issue_id=" + encodeURIComponent(iid) + "&n=" + c.n + "&size=" + sz}));
       const first = cards.length;
       cards.push(...shown);
@@ -120,7 +125,9 @@ export function render(root, params) {
         el("div", {class: "vtitle", text: c.title}),
         c.called ? el("div", {class: "small", title: "Its name in the Grand Comics Database", text: c.called}) : null,
         el("div", {class: "muted small path", text: c.sub}),
-        c.path ? el("button", {icon: "open", type: "button", text: "Open", onclick: () => open(c.path)}) : null);
+        c.path ? el("button", {icon: "open", type: "button", text: "Open", onclick: () => open(c.path)}) : null,
+        c.from ? el("button", {icon: "search", type: "button", text: "Find and add…", title: "Look for a bigger copy of this cover and add it to your library",
+          onclick: () => add({...c.from, src: c.src("large")})}) : null);
       return box;
     }
 
