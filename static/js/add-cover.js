@@ -22,3 +22,6 @@ export function checkLine(issue, dcOk) {
 
 // Metron's name for a picture as a start for the box: "Variant Cover" says nothing, so it's left empty
 export const startName = (p) => p.called || (/^(?:variant|cover|\s)*$/i.test(p.name || "") ? "" : p.name);
+
+// whether it can be added yet: a picture, a name, and the search for copies already shared done
+export const canAdd = (picture, name, checked) => !!picture && !!name.trim() && !!checked;

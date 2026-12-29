@@ -1,18 +1,18 @@
 // The Add a cover box: a picture you found (dropped, pasted, or by its address) saved as one of an issue's variants.
 import {el, api, app, notice} from "./core.js";
 import {href} from "./route.js";
-import {yandexUrl, sizeLine, checkLine, startName} from "./add-cover.js";
+import {yandexUrl, sizeLine, checkLine, startName, canAdd} from "./add-cover.js";
 
 // issue: {comic_id, issue_id, annual, title}; from: Metron's picture {image, src, name, called} or null; names: covers not in the library
 export function addCover(issue, from, names, onSaved) {
-  let got = null, gone = false, metron = null;
+  let got = null, gone = false, checked = false, metron = null;
   const drop = el("div", {class: "ac-drop", tabindex: 0}, el("div", {class: "muted", text: "Drop the picture here, or paste it (Ctrl+V)"}));
   const file = el("input", {type: "file", accept: "image/jpeg,image/png,image/webp", "aria-label": "Picture file", onchange: () => take(file.files[0])});
   const address = el("input", {type: "text", "aria-label": "The picture's address", spellcheck: "false", onkeydown: (e) => { if (e.key === "Enter") fetchIt(); }});
   const get = el("button", {type: "button", icon: "get", text: "Get it", onclick: () => fetchIt()});
   const name = el("input", {type: "text", maxlength: 60, "aria-label": "Which cover it is", list: "ac-names", value: from ? startName(from) : "", oninput: () => ready()});
   const line = el("div", {class: "small", role: "status"}), err = el("div", {class: "small bad", role: "alert"});
-  const check = el("div", {class: "small"}, el("span", {class: "muted", text: "Checking whether someone already shares it…"}));
+  const check = el("div", {class: "small"}, el("span", {class: "muted", text: "Checking whether someone already shares it: up to a minute. You can add yours after that…"}));
   const go = el("button", {type: "button", icon: "save", class: "primary", text: "Add it", disabled: true, onclick: save});
   const dlg = el("dialog", {class: "panel popover", "aria-label": "Add a cover"},
     el("div", {class: "bar"}, el("strong", {text: "Add a cover: " + issue.title}),
@@ -31,7 +31,7 @@ export function addCover(issue, from, names, onSaved) {
       el("div", {class: "acts-inline"}, go)));
 
   const say = () => { line.textContent = got ? sizeLine(got, metron) : ""; };
-  const ready = () => { go.disabled = !(got && name.value.trim()); };
+  const ready = () => { go.disabled = !canAdd(got, name.value, checked); };
   function show(url) {
     const img = el("img", {src: url, alt: "The picture to add"});
     img.onload = () => { got.w = img.naturalWidth; got.h = img.naturalHeight; drop.replaceChildren(img); err.textContent = ""; say(); ready(); };
@@ -73,6 +73,8 @@ export function addCover(issue, from, names, onSaved) {
       }
     } catch (e) { /* said below */ }
     if (gone) return;
+    checked = true;
+    ready();
     const c = checkLine(found, app.airdcOk);
     check.replaceChildren(el("div", {class: c.found ? "warn" : "", text: c.text}),
       c.found ? el("ul", {}, ...c.names.slice(0, 12).map((t) => el("li", {class: "path", text: t}))) : "",
