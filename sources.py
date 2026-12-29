@@ -56,6 +56,7 @@ class Progress:
     progress: float
     error: str | None = None
     slow: str | None = None  # why a queued download is better had from another source, when there is one
+    place: tuple | None = field(default=None, compare=False)  # (number in line, whose queue), while it waits its turn
     name: str = field(default="", compare=False)  # the file's name where the source knows it, for a row rebuilt after a restart
 
 

@@ -3,7 +3,7 @@ import {$, el, api, store, app, emit, on, agoEl, leave, seriesButton, clearOnX, 
 import {ago} from "./format.js";
 import {icon, VIEW_ICONS} from "./icons.js";
 import {parse, href} from "./route.js";
-import {canCancel, cancelLabel, cancelAsk, cancelSaid, sourcePill} from "./queue-model.js";
+import {canCancel, cancelLabel, cancelAsk, cancelSaid, sourcePill, placeWords} from "./queue-model.js";
 
 const finder = () => import("./finder.js");
 const work = () => import("./views/work.js");
@@ -112,7 +112,7 @@ async function loadQueue() {
     } else if (it.state === "failed") st = el("span", {class: "st-failed", text: "failed: " + (it.error || "")});
     else if (it.filed) st = el("span", {class: "st-finished"}, el("span", {text: (it.msg || "filed") + " "}), seriesButton(it.comic_id));
     else if (it.state === "finished") st = el("span", {class: it.msg ? "st-failed" : "muted", text: it.msg || "filing…"});
-    else st = el("span", {class: "muted", text: it.state});
+    else st = el("span", {class: "muted", text: placeWords(it) || it.state, title: placeWords(it) ? "Asked again every two minutes" : null});
     const stop = !canCancel(it) ? null : el("button", {icon: "stop", type: "button", class: "small", text: cancelLabel(it), onclick: async () => {
       const ask = cancelAsk(it, items);
       if (ask && !confirm(ask)) return;

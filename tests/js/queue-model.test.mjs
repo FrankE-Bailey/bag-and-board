@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {canCancel, cancelLabel, cancelAsk, cancelSaid, sourcePill} from "../../static/js/queue-model.js";
+import {canCancel, cancelLabel, cancelAsk, cancelSaid, sourcePill, placeWords} from "../../static/js/queue-model.js";
 
 const row = (o = {}) => ({issue_id: "1", series: "Die", number: "3", state: "queued", filed: false, src: "dc", ...o});
 
@@ -16,6 +16,14 @@ test("the pill naming where it comes from, as in search results", () => {
   assert.deepEqual(sourcePill(row({source: undefined})), {cls: "badge src-dc", text: "dc"});
   assert.equal(sourcePill(row({src: null, source: "GetComics"})).text, "GetComics");  // a pack found after a restart
   assert.equal(sourcePill(row({src: undefined})), null);  // found in the staging folder: nobody knows
+});
+
+test("says where in someone's queue it is, only while it waits", () => {
+  assert.equal(placeWords(row({place: [469, "bob"]})), "number 469 in bob's queue");
+  assert.equal(placeWords(row({place: [1, "bob"]})), "next in bob's queue");
+  assert.equal(placeWords(row({place: [2380, "bob"]})), "number 2,380 in bob's queue");
+  for (const o of [{}, {place: null}, {place: [3, "bob"], state: "downloading"}, {place: [3, "bob"], state: "failed"}])
+    assert.equal(placeWords(row(o)), "");
 });
 
 test("a pack is cancelled whole, and asks first when it brings more than one", () => {

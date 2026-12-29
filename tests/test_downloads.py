@@ -381,6 +381,16 @@ class TestDownloadsFromSources(unittest.TestCase):
         item = self.dm.items()[0]
         self.assertEqual((item["state"], item["progress"]), ("downloading", 0.4))
 
+    def test_a_row_carries_its_place_in_line(self):
+        item = self.dm.items_by_issue["PLACED"] = dict(issue_id="PLACED", comic_id="1", series="Die", number="3", name="x.cbz",
+                                                       state="queued", progress=0.0, error=None, filed=False, msg=None,
+                                                       src="soulseek", source="Soulseek", since=0)
+        for place in ((12, "bob"), (7, "bob"), None):
+            p = Progress("queued", 0.0, place=place)
+            self.dm._progress = lambda p=p: ({"soulseek": {folder_key(self.dm._sub("PLACED")): p}}, {})
+            self.dm.tick()
+            self.assertEqual(item["place"], place)
+
     def test_source_progress_failure_skipped(self):
         self.dm.queue("j1", ["1:R1"])
         sub = os.path.join(self.staging, "a2")

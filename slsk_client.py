@@ -40,6 +40,7 @@ class Ask:
     def __init__(self, path):
         self.path, self.at, self.tries, self.dead, self.token = path, 0.0, 0, None, None
         self.ahead = 0  # other people's files in front of it in their queue
+        self.place, self.placed, self.place_asked = 0, 0.0, 0.0  # its number there, when they said so, when last asked
 
 
 class Job:
@@ -70,6 +71,8 @@ class Client:
     AGAIN = 600.0  # and before the same one is asked again: a restarted program forgets its queue
     GIVE_UP = 12 * 3600.0  # nobody has started sending it
     STALL = 90.0
+    PLACE_EVERY = 120.0  # seconds between asking where in someone's queue a file is
+    PLACE_LASTS = 600.0  # an answer older than this isn't shown
     LONG_QUEUE = 20  # with this many files ahead of it, a download is looked for elsewhere
     TRIES = 3
     RETRY, RETRY_MAX = 15.0, 1800.0  # seconds between tries to log in
@@ -284,7 +287,8 @@ class Client:
         with self.lock:
             out = dict(self.done)
             for key, j in self.jobs.items():
-                out[key] = Progress("downloading" if j.taking and j.last else "queued", min(j.last, 0.99), slow=self._slow(j), name=j.name)
+                out[key] = Progress("downloading" if j.taking and j.last else "queued", min(j.last, 0.99), slow=self._slow(j),
+                                    place=self._place(j), name=j.name)
             return out
 
     def busy(self):
@@ -494,6 +498,7 @@ class Client:
         while self._needed() and self.gen == gen and self.cfg["user"]:
             for job in list(self.jobs.values()):
                 self._tend(job)
+            self._ask_places()
             if self.clock() - pinged > 300:
                 pinged = self.clock()
                 self._send(w.msg(w.PING))
@@ -800,9 +805,36 @@ class Client:
         user, a = min(live, key=lambda x: x[1].ahead)
         return "%d others are ahead in %s's queue" % (a.ahead, w.shown(user))
 
+    def _place(self, job):
+        """(number, user): the best place in line anyone said lately, or None."""
+        now = self.clock()
+        said = [(a.place, w.shown(u)) for u, a in list(job.asks.items())
+                if a.place and not a.dead and now - a.placed < self.PLACE_LASTS]
+        return min(said) if said and not job.taking and self.state == "ok" else None
+
+    def _ask_places(self):
+        """Ask again where every waiting file is in line. The files keep their turns, and nobody is given up on for it."""
+        now, due = self.clock(), {}
+        for job in list(self.jobs.values()):
+            for user, a in job.asks.items():
+                if not a.dead and not job.taking and now - a.place_asked >= self.PLACE_EVERY:
+                    a.place_asked = now
+                    due.setdefault(user, []).append(a.path)
+
+        async def go(user, paths):
+            try:
+                wr = await self._peer(user)
+                for path in paths:
+                    wr.write(w.msg(w.PLACE_REQUEST, w.text(path)))
+            except (OSError, asyncio.TimeoutError):
+                pass  # asked again next time
+        for user, paths in due.items():
+            self._spawn(go(user, paths))
+
     def _placed(self, job, user, place):
         """A user says where in their queue a file is. Our own files ahead of it don't make a queue long."""
         a = job.asks[user]
+        a.place, a.placed = place, self.clock()
         ours = [j.asks.get(user) for j in list(self.jobs.values()) if j is not job and not j.taking]
         a.ahead = max(0, place - 1 - sum(1 for o in ours if o is not None and not o.dead and o.at <= a.at))
         if a.ahead >= self.LONG_QUEUE:
@@ -833,7 +865,7 @@ class Client:
         if self.state != "ok":
             a.at = self.clock() - self.AGAIN - 1
             return
-        a.at = self.clock()
+        a.at = a.place_asked = self.clock()
 
         async def go():
             try:

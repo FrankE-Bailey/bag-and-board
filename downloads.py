@@ -579,7 +579,7 @@ class DownloadManager:
                     if self._gone(item):
                         continue
                     was, before = item["state"], item["progress"]
-                    item.update(state=b.state, progress=b.progress, error=b.error)
+                    item.update(state=b.state, progress=b.progress, error=b.error, place=b.place)
                     if was != b.state or before != b.progress:
                         item["moved_at"] = self.wall()
                 if was != b.state:

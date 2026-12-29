@@ -267,6 +267,51 @@ class TestDownload(Net):
         self.until(lambda: any("number 20 in" in m for m in self.feed))
         self.assertIsNone(self.slow(c))
 
+    def place(self, c):
+        p = c.progress().get(folder_key(self.folder))
+        return p and p.place
+
+    def test_the_place_in_line_is_known_and_asked_again(self):
+        c = self.client()
+        c.PLACE_EVERY = 0.2
+        bob = self.user("bob", how="silent", place=12)
+        self.get(c, "bob")
+        self.until(lambda: self.place(c) == (12, "bob"))
+        bob.place = 7
+        self.until(lambda: self.place(c) == (7, "bob"))
+        self.assertEqual(len(bob.asked), 1)  # only its place is asked for again: the file keeps its turn
+
+    def test_the_best_place_is_the_one_told(self):
+        c = self.client()
+        self.user("bob", how="silent", place=500)
+        self.user("ann", how="silent", place=30)
+        self.get(c, "bob", "ann")
+        self.until(lambda: self.place(c) == (30, "ann"))
+
+    def test_a_place_nobody_confirms_any_more_goes(self):
+        c = self.client()
+        c.PLACE_EVERY, c.PLACE_LASTS = 0.2, 0.6
+        bob = self.user("bob", how="silent", place=12)
+        self.get(c, "bob")
+        self.until(lambda: self.place(c) == (12, "bob"))
+        bob.place = 0  # says nothing
+        self.until(lambda: self.place(c) is None)
+        self.assertEqual(c.progress()[folder_key(self.folder)].state, "queued")
+
+    def test_someone_out_of_reach_when_asked_their_place_is_not_given_up_on(self):
+        c = self.client()
+        c.PLACE_EVERY = 0.2
+        bob = self.user("bob", how="silent", place=12)
+        self.get(c, "bob")
+        self.until(lambda: self.place(c) == (12, "bob"))
+        self.server.ports["bob"] = 0
+        c.loop.call_soon_threadsafe(lambda: [wr.close() for wr in list(c.peers.values())])
+        time.sleep(1)
+        self.assertEqual(c.progress()[folder_key(self.folder)].state, "queued")
+        self.server.ports["bob"] = bob.port
+        bob.place = 9
+        self.until(lambda: self.place(c) == (9, "bob"))
+
     def test_our_own_files_in_the_queue_dont_make_it_long(self):
         order = []
         def place(path):

@@ -6,6 +6,13 @@ export function sourcePill(it) {
   return {cls: "badge src-" + (it.src || it.source.toLowerCase()), text: it.source || it.src};
 }
 
+// a download waiting its turn in someone's Soulseek queue: where it is, as they last said
+export function placeWords(it) {
+  if (!it.place || it.state !== "queued" || it.filed || it.held) return "";
+  const [n, user] = it.place;
+  return (n > 1 ? "number " + n.toLocaleString("en") : "next") + " in " + user + "'s queue";
+}
+
 // still on its way: once it has finished, filing has it (and a held one waits for Retry filing)
 export const canCancel = (it) => !it.filed && !it.held && (it.state === "queued" || it.state === "downloading");
 
