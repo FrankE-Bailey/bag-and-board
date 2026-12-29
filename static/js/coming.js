@@ -36,3 +36,8 @@ export function comingNote(i) {
     i.kind === "listed" ? "date announced" : i.trust === "new" ? "new, so taken for monthly" : "comes out " + i.every,
     i.last ? "#" + i.last.number + " was " + short(i.last.date) : ""].filter(Boolean).join(" · ");
 }
+
+// the next issue has no cover yet, so the last one's stands in, marked as that
+export const comingCover = (i) => i.last
+  ? {url: "/api/cover/issue/" + encodeURIComponent(i.comic_id) + "/" + encodeURIComponent(i.last.issue_id) + "?annual=0&size=small", tag: "#" + i.last.number + "'s cover"}
+  : {url: "/api/cover/series/" + encodeURIComponent(i.comic_id), tag: ""};

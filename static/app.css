@@ -137,6 +137,12 @@ a.button.primary{background:var(--accent);color:var(--accent-ink);border-color:v
 .icard:hover,.icard:focus-visible{border-color:var(--accent);outline:none}
 .icard.faded .cover{opacity:.35}
 .icard .noimg{font-size:22px}
+/* coming up: a week with one or two cards shares its row with the next */
+.cu-weeks{display:flex;flex-wrap:wrap;gap:22px 28px;padding:14px;align-items:flex-start}
+.cu-week{max-width:100%;min-width:0} .cu-cards{display:flex;flex-wrap:wrap;gap:14px;align-items:stretch} .cu-cards .icard{width:180px;color:inherit;text-decoration:none}
+.cu-head{display:flex;flex-direction:column;gap:1px;padding-bottom:8px}
+.cu-cards .cover{position:relative} .cu-tag{position:absolute;left:6px;bottom:6px;padding:1px 7px;border-radius:99px;font-size:11px;background:rgba(10,12,16,.78);color:#e6e9ef}
+@media (max-width:600px){.cu-week{width:100%} .cu-cards .icard{width:calc(50% - 7px)}}
 .acts{display:flex;gap:6px;flex-wrap:wrap;margin-top:4px}
 .acts button,.acts .button{padding:2px 8px;font-size:12px}
 button.badge{background:none;font:inherit;font-size:11px;padding:0 6px}

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {comingGroups, comingWhen, comingNote} from "../../static/js/coming.js";
+import {comingGroups, comingWhen, comingNote, comingCover} from "../../static/js/coming.js";
 
 const THIS = "2026-12-28";
 const row = (date, more = {}) => ({comic_id: "1", series: "Saga", number: "6", date, kind: "guess", trust: "steady", every: "monthly",
@@ -30,4 +30,9 @@ test("what a guess rests on", () => {
   assert.equal(comingNote(row("2027-01-27", {trust: "new"})), "new, so taken for monthly · #5 was 23 Dec");
   assert.equal(comingNote(row("2027-01-27", {kind: "listed"})), "date announced · #5 was 23 Dec");
   assert.equal(comingNote(row("2027-01-27", {kind: "listed", last: null})), "date announced");
+});
+
+test("the picture is the last issue's, and says so", () => {
+  assert.deepEqual(comingCover(row("2027-01-27", {comic_id: "a/b"})), {url: "/api/cover/issue/a%2Fb/i5?annual=0&size=small", tag: "#5's cover"});
+  assert.deepEqual(comingCover(row("2027-01-27", {last: null})), {url: "/api/cover/series/1", tag: ""});
 });
