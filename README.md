@@ -5,7 +5,7 @@
 **Your comic collection, finally having as much fun as you are.**
 
 Remember the thrill of finding the one issue you were missing in a back-issue bin? Bag & Board brings that feeling
-home. It knows every series you love, shows you what's on your shelf and what isn't, goes out and finds the gaps,
+home. It knows every series you love, shows you what's on your shelf and what isn't, helps you fill the gaps,
 and files every new arrival neatly into place. You get the fun part: browsing covers, reading, and watching your
 runs fill up.
 
@@ -26,16 +26,13 @@ runs fill up.
 - **Know what you have.** Digital or scan, file size, page quality, and duplicates spotted for you.
 
 ### Fill the gaps, the easy way
-- **Wanted lists that work for you.** Mark what you're after and Bag & Board goes hunting. It searches GetComics
-  from the start, with no account needed. Add Usenet, DC++ hubs, Easynews, torrents or Soulseek if you have them, and it
-  checks them all and picks the best copy.
+- **Wanted lists that work for you.** Mark what you're after and Bag & Board looks for it in the places you've
+  switched on, then picks the best copy. What you download is up to you, so stick to
+  [comics you're allowed to have](#what-you-download-is-up-to-you).
 - **Automatic search.** Every few hours it quietly looks for the issues you want most, new releases first, and
   downloads the best copies it finds. You set a daily limit, and it keeps an eye on your disk space. It can swap your
   old scans for digital copies too, and tells you after each run what it got and what it couldn't find.
-- **New releases, caught as they land.** With Usenet switched on, new digital releases of your Wanted issues
-  are picked up within minutes of appearing.
-- **Whole runs in one go.** When someone is sharing a complete run, Bag & Board takes the lot from them: one
-  search, a few seconds, dozens of issues.
+- **Whole runs in one go.** When one place has a complete run, Bag & Board can fetch the lot with a single search.
 - **Smart picks.** It prefers clean digital releases and the best-quality files, skips trades when you want
   single issues, and never tries a broken download twice. Tell it words or sizes to leave out, and it does.
 - **Changed your mind?** Cancel any download from the queue while it's still on its way.
@@ -80,8 +77,8 @@ runs fill up.
 ## Getting started
 
 **All you need to sign up for is a free [ComicVine](https://comicvine.gamespot.com/api/) API key.** That's where the
-series, issues and covers come from, so it's the one account Bag & Board can't do without. Downloads work straight
-away through GetComics, with no other accounts, subscriptions or download programs.
+series, issues and covers come from, so it's the one account Bag & Board can't do without. Everything to do with
+downloading is optional: it organises and reads the comics you already have without it.
 
 Bag & Board runs on **Windows, Linux and macOS** with Python 3.10 or newer, plus a small tool for opening `.cbr`
 comics. Set up your system first, then follow the four steps below.
@@ -125,14 +122,23 @@ comics. Set up your system first, then follow the four steps below.
 `http://<your computer's name or address>:8095` from any device at home. There's no login, so only do this on a
 network you trust.
 
-### More places to search, if you want them
+### What you download is up to you
 
-GetComics is all you need to get going. These are optional extras, and each has its own switch in
-**Settings → Connections**:
+Bag & Board is a tool for looking after a comic collection. It comes with no comics, hosts none, and can't tell whether
+you're allowed to download something it finds. That part is yours: use it for comics that are in the public domain, that
+their makers give away, or that you otherwise have the right to download, and share only what you have the right to
+share. The rules differ from country to country. If you enjoy a comic that's on sale, buy it: that's how there gets to be
+a next issue.
 
-- **Usenet** is the best one to add first. You'll need an account with a Usenet provider, an indexer that speaks
-  Newznab, and [SABnzbd](https://sabnzbd.org/) to do the downloading.
-- **DC++ hubs** are great for older comics and whole runs. Install [AirDC++](https://airdcpp.net/), turn on its Web
+### Places to search
+
+Each has its own switch in **Settings → Connections**. One is on from the start: **GetComics**, a website that needs no
+account. Switch it off there if you don't want it. Automatic search is on from the start too, and looks for whatever you
+mark as Wanted; its switch is in **Settings → Searching**. The other places do nothing until you set them up:
+
+- **Usenet** needs an account with a Usenet provider, an indexer that speaks Newznab, and [SABnzbd](https://sabnzbd.org/)
+  to do the downloading.
+- **DC++ hubs** need a program of their own. Install [AirDC++](https://airdcpp.net/), turn on its Web
   Server and put its login under `[airdcpp]` in `config.ini`. There's no macOS version yet, but it can run on another
   computer at home: share your downloads folder between the two, and put the name AirDC++ knows it by in
   `staging_dir` under `[airdcpp]`.
@@ -141,13 +147,11 @@ GetComics is all you need to get going. These are optional extras, and each has 
   [qBittorrent](https://www.qbittorrent.org/) to download with, its Web UI switched on. Bag & Board copies the finished
   comic and leaves the torrent alone, so seeding carries on as you've set it. Automatic search won't use torrents
   unless you say so.
-
 - **Soulseek** needs only a name and a password, typed in Settings: a name nobody has yet makes a new account. Use one
   just for Bag & Board (a name can only be logged in once) and a password you use nowhere else, because Soulseek sends
-  it unprotected. Nothing of yours is shared until you pick folders to share; plenty of people only send to those who
-  do. Forwarding the port (2244) in your router lets you reach more people. Automatic search won't use Soulseek unless
-  you say so. Someone with 20 or more others waiting ahead of you is left out for a day, and the comic is searched for
-  again.
+  it unprotected. Nothing of yours is shared until you pick folders to share. Forwarding the port (2244) in
+  your router lets you reach more people. Automatic search won't use Soulseek unless you say so. Someone with 20 or more
+  others waiting ahead of you is left out for a day, and the comic is searched for again.
 
 ### Cover names, if you want them
 
