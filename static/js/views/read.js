@@ -3,9 +3,10 @@
 // reading to the last page marks the issue read, and the end offers what comes next.
 import {el, api, store, relabel} from "../core.js";
 import {href} from "../route.js";
-import {visible, step, progressText, nextFit, swipe, pansFirst, pairs} from "../reader-model.js";
+import {visible, step, progressText, nextFit, swipe, pansFirst, pairs, barTime, nextBarTime, barName} from "../reader-model.js";
 
-const FIT_KEY = "mad.reader.fit", SPREAD_KEY = "mad.reader.spread";
+const FIT_KEY = "mad.reader.fit", SPREAD_KEY = "mad.reader.spread", BAR_KEY = "mad.reader.bar";
+const ASKED = 3;  // seconds the bar stays when it was asked for: a click in the middle, or one of its own buttons
 const FIT_NAMES = {screen: "Fit screen", width: "Fit width", height: "Fit height"};
 
 export function render(root, params) {
@@ -22,8 +23,11 @@ export function render(root, params) {
   const count = el("span", {class: "rd-count"});
   const fitBtn = el("button", {type: "button", icon: "fit", onclick: () => { fit = nextFit(fit); store.set(FIT_KEY, fit); draw(); }});
   const spreadBtn = el("button", {type: "button", onclick: () => { two = !two; store.set(SPREAD_KEY, two ? "1" : "0"); spread = paired(); draw(); findWide(); }});
+  let hold = barTime(store.get(BAR_KEY, "")), mouse = "";
+  const holdBtn = el("button", {type: "button", icon: "hide", text: barName(hold), title: "How long this bar stays up while you read",
+    onclick: () => { hold = nextBarTime(hold); store.set(BAR_KEY, String(hold)); relabel(holdBtn, barName(hold)); }});
   const close = el("a", {icon: "close", class: "button", text: "Close", href: "#/"});
-  const bar = el("div", {class: "rd-bar"}, title, count, el("span", {class: "rd-tools"}, fitBtn, spreadBtn, close));
+  const bar = el("div", {class: "rd-bar"}, title, count, el("span", {class: "rd-tools"}, fitBtn, spreadBtn, holdBtn, close));
   const stage = el("div", {class: "rd-stage"});
   const box = el("div", {class: "reader", tabindex: "-1", role: "dialog", "aria-label": "Reader"}, bar, stage);
   document.body.classList.add("reading");
@@ -43,10 +47,17 @@ export function render(root, params) {
     }).catch(() => { wide = null; });
   }
 
-  function showBar() {
+  function showBar(secs) {
     bar.classList.remove("hide");
     clearTimeout(hideTimer);
-    hideTimer = setTimeout(() => bar.classList.add("hide"), 3000);
+    hideTimer = setTimeout(() => bar.classList.add("hide"), secs * 1000);
+  }
+  function onMouse(e) {
+    const at = e.clientX + "," + e.clientY;
+    if (at === mouse) return;  // it didn't move: the browser says so whenever a new page appears under it
+    mouse = at;
+    if (bar.contains(e.target)) return clearTimeout(hideTimer);  // stays while the mouse is on it
+    if (hold || !bar.classList.contains("hide")) showBar(hold || 1);
   }
 
   function go(to) {
@@ -121,7 +132,7 @@ export function render(root, params) {
     const x = e.clientX / window.innerWidth;
     if (x > 0.65) turn(1);
     else if (x < 0.35) turn(-1);
-    else showBar();
+    else showBar(ASKED);
   });
   let touch = null;
   stage.addEventListener("touchstart", (e) => { touch = e.touches.length === 1 ? [e.touches[0].clientX, e.touches[0].clientY, stage.scrollLeft] : null; }, {passive: true});
@@ -132,7 +143,9 @@ export function render(root, params) {
     touch = null;
     if (dir && !pans) turn(dir);
   });
-  box.addEventListener("mousemove", showBar);
+  box.addEventListener("mousemove", onMouse);
+  box.addEventListener("mouseleave", () => { if (!bar.classList.contains("hide")) showBar(hold || 1); });
+  bar.addEventListener("click", () => showBar(ASKED));
   document.addEventListener("keydown", onKey);
   window.addEventListener("resize", onResize);
   showTools();
@@ -148,7 +161,7 @@ export function render(root, params) {
     const s = b.state;
     n = s && !(s.finished && s.page >= b.pages - 1) && s.page < b.pages ? s.page : 0;  // a finished one starts over
     box.focus();
-    showBar();
+    showBar(ASKED);
     draw();
     findWide();
   }).catch((e) => { if (!gone) stage.replaceChildren(el("div", {class: "rd-end"}, el("p", {text: e.message}), close)); });

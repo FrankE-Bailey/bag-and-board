@@ -38,6 +38,12 @@ export function nextFit(fit) {
   return FITS[(i + 1) % FITS.length] || FITS[0];
 }
 
+// how many seconds the reader's bar stays up after the mouse moves or a page is tapped; 0: only a click in the middle shows it
+const BAR_TIMES = [0.5, 1, 2, 3, 0];
+export const barTime = (saved) => (saved && BAR_TIMES.includes(Number(saved)) ? Number(saved) : 1);
+export const nextBarTime = (s) => BAR_TIMES[(BAR_TIMES.indexOf(s) + 1) % BAR_TIMES.length];
+export const barName = (s) => "Bar: " + (s ? (s === 0.5 ? "½" : s) + " s" : "on click");
+
 // a finished touch: 1 for the next page (finger moved left), -1 for the previous, 0 for neither
 export function swipe(dx, dy) {
   if (Math.abs(dx) < 50 || Math.abs(dy) > Math.abs(dx)) return 0;

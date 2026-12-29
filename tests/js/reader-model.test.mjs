@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {visible, step, pansFirst, progressText, nextFit, swipe, FITS, readLabel, continueIssue, resetAsk, resetSaid, pairs} from "../../static/js/reader-model.js";
+import {visible, step, pansFirst, progressText, nextFit, swipe, FITS, readLabel, continueIssue, resetAsk, resetSaid, pairs, barTime, nextBarTime, barName} from "../../static/js/reader-model.js";
 
 test("one page at a time", () => {
   assert.deepEqual(visible(0, 10, false), [0]);
@@ -96,6 +96,15 @@ test("resetting a series' reading says how many issues and that the files stay",
   assert.equal(resetSaid(12), "Reading reset for 12 issues.");
   assert.equal(resetSaid(1), "Reading reset for 1 issue.");
   assert.equal(resetSaid(0), "Nothing to reset.");
+});
+
+test("how long the bar stays up: a second unless another time was picked", () => {
+  assert.equal(barTime(null), 1);
+  assert.equal(barTime("2"), 2);
+  assert.equal(barTime("0"), 0);
+  for (const bad of ["", "x", "99", "-1"]) assert.equal(barTime(bad), 1);
+  assert.deepEqual([0.5, 1, 2, 3, 0].map(nextBarTime), [1, 2, 3, 0, 0.5]);
+  assert.deepEqual([0.5, 2, 0].map(barName), ["Bar: ½ s", "Bar: 2 s", "Bar: on click"]);
 });
 
 test("two pages side by side only while the screen is wider than tall", () => {
