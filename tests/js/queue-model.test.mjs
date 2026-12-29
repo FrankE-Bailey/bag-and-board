@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {canCancel, cancelLabel, cancelAsk, cancelSaid} from "../../static/js/queue-model.js";
+import {canCancel, cancelLabel, cancelAsk, cancelSaid, sourcePill} from "../../static/js/queue-model.js";
 
 const row = (o = {}) => ({issue_id: "1", series: "Die", number: "3", state: "queued", filed: false, src: "dc", ...o});
 
@@ -9,6 +9,13 @@ test("only a download still on its way can be cancelled", () => {
   assert.equal(canCancel(row({state: "downloading"})), true);
   for (const o of [{state: "finished"}, {filed: true}, {state: "failed"}, {state: "failed", held: true}, {held: true}])
     assert.equal(canCancel(row(o)), false);
+});
+
+test("the pill naming where it comes from, as in search results", () => {
+  assert.deepEqual(sourcePill(row({src: "soulseek", source: "Soulseek"})), {cls: "badge src-soulseek", text: "Soulseek"});
+  assert.deepEqual(sourcePill(row({source: undefined})), {cls: "badge src-dc", text: "dc"});
+  assert.equal(sourcePill(row({src: null, source: "GetComics"})).text, "GetComics");  // a pack found after a restart
+  assert.equal(sourcePill(row({src: undefined})), null);  // found in the staging folder: nobody knows
 });
 
 test("a pack is cancelled whole, and asks first when it brings more than one", () => {

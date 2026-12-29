@@ -27,6 +27,7 @@ Nothing in this section: pick the next item from below.
 
 ## Done
 
+- 2026-12-29, the queue names each download's source in a coloured pill, as search results do.
 - 2026-12-29, Coming up (a button on Releases): the next issue of each series by week, on its listed day or a guess from
   its last six issues, saying how far to trust it (coming.py has how well that did on past issues). A series whose
   description gives its length stops there; one eight weeks late is taken for finished.

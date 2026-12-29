@@ -3,7 +3,7 @@ import {$, el, api, store, app, emit, on, agoEl, leave, seriesButton, clearOnX, 
 import {ago} from "./format.js";
 import {icon, VIEW_ICONS} from "./icons.js";
 import {parse, href} from "./route.js";
-import {canCancel, cancelLabel, cancelAsk, cancelSaid} from "./queue-model.js";
+import {canCancel, cancelLabel, cancelAsk, cancelSaid, sourcePill} from "./queue-model.js";
 
 const finder = () => import("./finder.js");
 const work = () => import("./views/work.js");
@@ -121,9 +121,11 @@ async function loadQueue() {
       catch (e) { notice("Couldn't cancel " + it.series + " #" + it.number + ": " + e.message); }
       loadQueue();
     }});
+    const from = sourcePill(it);
     const pct = Math.round((it.progress || 0) * 100);
     return el("div", {class: "row ink-" + look}, icon(pic, "state"), el("div", {class: "qmain"},
-      el("div", {}, el("div", {text: (it.series ? it.series + " #" + it.number : "Issue " + it.issue_id) + (it.variant ? " · variant cover" : "")}),
+      el("div", {}, el("div", {text: (it.series ? it.series + " #" + it.number : "Issue " + it.issue_id) + (it.variant ? " · variant cover" : "") + " "},
+        from ? el("span", {class: from.cls, text: from.text}) : null),
         el("div", {class: "muted small", text: it.pack ? "in pack " + (it.pack_name || it.name || "") : it.name || ""})),
       it.filed || it.state === "failed" ? null : el("span", {class: "prog", title: pct + "%"}, el("i", {style: "width:" + pct + "%"})),
       el("div", {class: "qst"}, st, it.since ? agoEl(it.since, "muted small") : null, stop)));

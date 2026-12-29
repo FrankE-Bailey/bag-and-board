@@ -1,4 +1,10 @@
-// Pure: cancelling a download in the queue panel. No DOM.
+// Pure: words for the queue panel's rows, and cancelling a download there. No DOM.
+
+// where a download comes from, in the search results' colours; null when that isn't known (found in the staging folder)
+export function sourcePill(it) {
+  if (!it.src && !it.source) return null;
+  return {cls: "badge src-" + (it.src || it.source.toLowerCase()), text: it.source || it.src};
+}
 
 // still on its way: once it has finished, filing has it (and a held one waits for Retry filing)
 export const canCancel = (it) => !it.filed && !it.held && (it.state === "queued" || it.state === "downloading");
