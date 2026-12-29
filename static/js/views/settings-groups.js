@@ -124,11 +124,13 @@ function soulseekNow(ctx) {
       + (n.sending || n.waiting ? " Sending " + n.sending + ", " + n.waiting + " waiting." : "") : "Sharing nothing.");
   }
   for (const m of n.missing) say("Can't find " + m, true);
-  for (const b of n.blocked) box.append(el("div", {}, el("span", {text: "Banned: " + b.user + " "}), el("span", {class: "muted", text: "(" + b.why + ") "}),
-    el("button", {type: "button", class: "linkish small", text: "lift ban", "aria-label": "Lift the ban on " + b.user, onclick: async (e) => {
-      try { ctx.SRC.slsk = (await api("/api/sources/soulseek/unblock", {user: b.user})).soulseek_now; ctx.draw(); }
+  const out = (user, label, why, lift, aria) => box.append(el("div", {}, el("span", {text: label + user + " "}), el("span", {class: "muted", text: "(" + why + ") "}),
+    el("button", {type: "button", class: "linkish small", text: lift, "aria-label": aria + user, onclick: async (e) => {
+      try { ctx.SRC.slsk = (await api("/api/sources/soulseek/unblock", {user})).soulseek_now; ctx.draw(); }
       catch (err) { e.target.textContent = err.message; }
     }})));
+  for (const b of n.blocked) out(b.user, "Banned: ", b.why, "lift ban", "Lift the ban on ");
+  for (const r of n.resting || []) out(r.user, "Left out: ", "a long queue, until " + new Date(r.until * 1000).toLocaleString([], {weekday: "short", hour: "2-digit", minute: "2-digit"}), "use again", "Use again: ");
   return box;
 }
 function sharedFolders(ctx, sk) {

@@ -51,6 +51,8 @@ class Job:
         self.part_from = None  # whose bytes the .part holds: only they can carry on from it
         self.task, self.said_place, self.last = None, False, 0.0
         self.why = "nobody sharing it could send it"
+        self.long = None  # (how many are ahead, whose queue): the shortest of the queues found too long
+        self.adopted = False  # from before a restart: whoever it waited for then is asked again
 
     @property
     def final(self):
@@ -73,7 +75,8 @@ class Client:
     STALL = 90.0
     PLACE_EVERY = 120.0  # seconds between asking where in someone's queue a file is
     PLACE_LASTS = 600.0  # an answer older than this isn't shown
-    LONG_QUEUE = 20  # with this many files ahead of it, a download is looked for elsewhere
+    LONG_QUEUE = 20  # with this many files ahead of it, a download is cancelled and looked for elsewhere
+    REST = 24 * 3600.0  # how long a user with such a queue is left out
     TRIES = 3
     RETRY, RETRY_MAX = 15.0, 1800.0  # seconds between tries to log in
     RESCAN = 24 * 3600.0
@@ -82,10 +85,12 @@ class Client:
     USER_QUEUE, WHOLE_QUEUE = 100, 1000
 
     def __init__(self, staging=None, feed=None, server=SERVER, blocked=None, save_blocked=None, clock=time.monotonic,
-                 local_ok=False):
+                 local_ok=False, resting=None, save_resting=None, wall=time.time):
         self.staging, self.feed, self.server, self.clock, self.local_ok = staging, feed, server, clock, local_ok
         self.blocked = dict(blocked or {})  # user -> why
         self.save_blocked = save_blocked or (lambda b: None)
+        self.wall, self.save_resting = wall, save_resting or (lambda r: None)
+        self.resting = {u: t for u, t in (resting or {}).items() if t > wall()}  # user with a long queue -> until when
         self.lock = threading.RLock()
         self.cfg = {"user": "", "password": "", "port": 0, "shares": [], "slots": 2}
         self.gen = 0
@@ -240,9 +245,9 @@ class Client:
             if cancelled():
                 return None
             with self.lock:
-                return [(name, size, sorted(((u,) + p for u, p in users.items() if u not in self.blocked),
+                return [(name, size, sorted(((u,) + p for u, p in users.items() if not self._out(u)),
                                             key=lambda p: (not p[2], p[3], -p[4])))
-                        for name, size, users in found.values() if set(users) - set(self.blocked)]
+                        for name, size, users in found.values() if any(not self._out(u) for u in users)]
         finally:
             with self.lock:
                 self.searches.pop(token, None)
@@ -252,6 +257,9 @@ class Client:
         if not (self.cfg["user"] and self.cfg["password"]):
             raise SourceError("auth", "Soulseek has no username or password: add them in Settings")
         peers = [(u, p) for u, p in peers if u not in self.blocked]
+        if peers and all(self._out(u) for u, _ in peers):
+            raise SourceError("other", "Everyone sharing it has a long queue: search again")
+        peers = [(u, p) for u, p in peers if not self._out(u)]
         if not peers:
             raise SourceError("other", "Everyone sharing it is banned for asking to be paid or verified: search again")
         self.forget(folder)
@@ -287,7 +295,7 @@ class Client:
         with self.lock:
             out = dict(self.done)
             for key, j in self.jobs.items():
-                out[key] = Progress("downloading" if j.taking and j.last else "queued", min(j.last, 0.99), slow=self._slow(j),
+                out[key] = Progress("downloading" if j.taking and j.last else "queued", min(j.last, 0.99),
                                     place=self._place(j), name=j.name)
             return out
 
@@ -304,16 +312,22 @@ class Client:
         return {"state": self.state, "listening": self.listening, "reached": self.reached, "scanning": self.scanning,
                 "folders": folders, "files": files, "missing": list(self.shares.missing),
                 "sending": sum(1 for u in list(self.uploads.values()) if u["started"]), "waiting": len(self.upq),
-                "blocked": [{"user": w.shown(u), "id": n, "why": why} for n, (u, why) in enumerate(sorted(self.blocked.items()))]}
+                "blocked": [{"user": w.shown(u), "id": n, "why": why} for n, (u, why) in enumerate(sorted(self.blocked.items()))],
+                "resting": [{"user": w.shown(u), "until": t} for u, t in sorted(self.resting.items()) if t > self.wall()]}
 
     def unblock(self, name):
         with self.lock:
             hit = [u for u in self.blocked if w.shown(u) == name]
             for u in hit:
                 del self.blocked[u]
+            rested = [u for u in self.resting if w.shown(u) == name]
+            for u in rested:
+                del self.resting[u]
         if hit:
             self.save_blocked(self._saveable())
-        return bool(hit)
+        if rested:
+            self.save_resting({w.shown(u): t for u, t in self.resting.items()})
+        return bool(hit or rested)
 
     # ---------- small things ----------
     def _saveable(self):
@@ -773,7 +787,7 @@ class Client:
                     m = json.load(f)
                 job = Job(folder, os.path.basename(str(m["name"])), int(m["size"]), [(str(u), str(p)) for u, p in m["peers"]],
                           self.clock())
-                job.part_from = m.get("part_from")
+                job.part_from, job.adopted = m.get("part_from"), True
             except (OSError, ValueError, KeyError, TypeError):
                 continue
             self.jobs[folder_key(folder)] = job
@@ -788,22 +802,28 @@ class Client:
     def _live(self, job):
         return self.jobs.get(folder_key(job.folder)) is job
 
-    def _finish(self, job, error=None):
+    def _finish(self, job, error=None, slow=None):
         if not self._live(job):
             return
         self._clean(job, part=error is not None)
         with self.lock:
             self.jobs.pop(folder_key(job.folder), None)
-            self.done[folder_key(job.folder)] = Progress("failed", 0.0, "Soulseek: " + error) if error else Progress("finished", 1.0)
+            self.done[folder_key(job.folder)] = Progress("failed", 0.0, "Soulseek: " + error, slow=slow) if error else Progress("finished", 1.0)
 
-    def _slow(self, job):
-        """What to say when everyone able to send it has a long queue, or None."""
-        live = [(u, a) for u, a in list(job.asks.items()) if not a.dead]
-        if job.taking or not live or any(a.ahead < self.LONG_QUEUE for _, a in live) or \
-                any(u not in job.asks and u not in self.blocked for u, _ in job.peers):
-            return None
-        user, a = min(live, key=lambda x: x[1].ahead)
-        return "%d others are ahead in %s's queue" % (a.ahead, w.shown(user))
+    def _rest(self, user, ahead):
+        """A user with a long queue is left out for a day: nothing new is asked of them, and their results aren't shown."""
+        now = self.wall()
+        with self.lock:
+            new = self.resting.get(user, 0) <= now
+            self.resting = {u: t for u, t in self.resting.items() if t > now}
+            if new:
+                self.resting[user] = now + self.REST
+        if new:
+            self.save_resting({w.shown(u): t for u, t in self.resting.items()})
+            self._say("%s has %d others waiting: left out for %d hours" % (w.shown(user), ahead, self.REST / 3600))
+
+    def _out(self, user):
+        return user in self.blocked or self.resting.get(user, 0) > self.wall()
 
     def _place(self, job):
         """(number, user): the best place in line anyone said lately, or None."""
@@ -832,12 +852,16 @@ class Client:
             self._spawn(go(user, paths))
 
     def _placed(self, job, user, place):
-        """A user says where in their queue a file is. Our own files ahead of it don't make a queue long."""
+        """A user says where in their queue a file is. A long queue is left, and its user for a day; our own files
+        ahead of it don't make one long."""
         a = job.asks[user]
         a.place, a.placed = place, self.clock()
         ours = [j.asks.get(user) for j in list(self.jobs.values()) if j is not job and not j.taking]
         a.ahead = max(0, place - 1 - sum(1 for o in ours if o is not None and not o.dead and o.at <= a.at))
-        if a.ahead >= self.LONG_QUEUE:
+        if a.ahead >= self.LONG_QUEUE and job.taking != user:
+            a.dead = "a long queue"
+            job.long = min(job.long or (a.ahead, user), (a.ahead, user))
+            self._rest(user, a.ahead)
             self._tend(job)
 
     def _tend(self, job):
@@ -851,15 +875,15 @@ class Client:
         for user, a in live:
             if now - a.at > self.AGAIN:
                 self._ask(job, user, a)
-        quick = [a.at for _, a in live if a.ahead < self.LONG_QUEUE]
-        if quick and now - max(quick) < self.STAGGER:
+        if live and now - max(a.at for _, a in live) < self.STAGGER:
             return
         for user, path in job.peers:
-            if user not in job.asks and user not in self.blocked:
+            if user not in job.asks and (user not in self.blocked if job.adopted else not self._out(user)):
                 a = job.asks[user] = Ask(path)
                 return self._ask(job, user, a)
         if not live:
-            self._finish(job, job.why)
+            why = "%d others are ahead in %s's queue" % (job.long[0], w.shown(job.long[1])) if job.long else None
+            self._finish(job, why or job.why, why)
 
     def _ask(self, job, user, a):
         if self.state != "ok":

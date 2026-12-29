@@ -229,7 +229,9 @@ class SourceSet:
             if self.slsk is None:
                 self.slsk = Client(getattr(self.cfg, "staging_dir", None), self.feed,
                                    blocked=self.cat.settings_get("soulseek_blocked", {}),
-                                   save_blocked=lambda b: self.cat.settings_set("soulseek_blocked", b))
+                                   save_blocked=lambda b: self.cat.settings_set("soulseek_blocked", b),
+                                   resting=self.cat.settings_get("soulseek_resting", {}),
+                                   save_resting=lambda r: self.cat.settings_set("soulseek_resting", r))
             self.slsk.configure(s["user"], s["password"], s["port"], s["shares"], s["slots"])
             return SoulseekSource(self.slsk, auto=s["auto"])
         indexers = [Indexer(i["name"], i["url"], i.get("key", ""), i.get("enabled", True)) for i in s["indexers"]]

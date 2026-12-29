@@ -146,7 +146,8 @@ GetComics is all you need to get going. These are optional extras, and each has 
   just for Bag & Board (a name can only be logged in once) and a password you use nowhere else, because Soulseek sends
   it unprotected. Nothing of yours is shared until you pick folders to share; plenty of people only send to those who
   do. Forwarding the port (2244) in your router lets you reach more people. Automatic search won't use Soulseek unless
-  you say so.
+  you say so. Someone with 20 or more others waiting ahead of you is left out for a day, and the comic is searched for
+  again.
 
 ### Cover names, if you want them
 

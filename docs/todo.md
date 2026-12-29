@@ -27,6 +27,8 @@ Nothing in this section: pick the next item from below.
 
 ## Done
 
+- 2026-12-29, a Soulseek download with 20 or more others ahead is cancelled, that user is left out for 24 hours (Settings
+  lists them) and the comic is searched for again, up to three times a day.
 - 2026-12-29, a Soulseek download waiting its turn shows its number in the user's queue, asked again every two minutes.
 - 2026-12-29, the queue names each download's source in a coloured pill, as search results do.
 - 2026-12-29, Coming up (a button on Releases): the next issue of each series by week, on its listed day or a guess from

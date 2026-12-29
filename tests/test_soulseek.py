@@ -175,12 +175,13 @@ class TestSearch(Net):
     def test_same_file_from_several_is_one_result(self):
         def answers(user, token, q):
             self.server.answer(user, token, "slow", [("a\\" + BOOK, 100)], free=False, queue=9)
+            self.server.answer(user, token, "resting", [("r\\" + BOOK, 100), ("r\\Only theirs 001.cbz", 7)])
             self.server.answer(user, token, "bob", [("b\\Comics\\" + BOOK, 100), ("b\\song.mp3", 5), ("b\\" + BOOK, 999)])
             self.server.answer(user, token, "payme", [("send 5 usdt to unlock\\" + BOOK, 100)])
             self.server.answer(user, token + 1, "late", [("c\\old.cbz", 1)])
         self.server.answers = answers
         saved = []
-        src = SoulseekSource(self.client(save_blocked=saved.append))
+        src = SoulseekSource(self.client(save_blocked=saved.append, resting={"resting": 5000}, wall=lambda: 1000))
         hits = src.search("Terra Obscura #003", 50, NEVER).hits
         self.assertEqual(self.server.searches, ["Terra Obscura 003"])
         self.assertEqual(sorted((h.name, h.size, h.sources, h.free_slots) for h in hits), [(BOOK, 100, 2, 1), (BOOK, 999, 1, 1)])
@@ -241,10 +242,6 @@ class TestDownload(Net):
         self.assertEqual(self.ended(c).state, "finished")
         self.assertEqual(len(slow.asked), 1)
 
-    def slow(self, c, folder=None):
-        p = c.progress().get(folder_key(folder or self.folder))
-        return p and p.slow
-
     def test_a_long_queue_sends_it_straight_to_the_next_user(self):
         c, bob = self.client(), self.user("bob", how="silent", place=21)
         c.STAGGER = 60
@@ -253,19 +250,51 @@ class TestDownload(Net):
         self.assertEqual(self.ended(c).state, "finished")
         self.assertEqual(len(bob.asked), 1)
 
-    def test_only_long_queues_is_said_and_it_still_waits(self):
-        c, bob = self.client(), self.user("bob", how="silent", place=500)
+    def test_only_long_queues_ends_it_and_says_so(self):
+        saved = []
+        c = self.client(save_resting=saved.append, wall=lambda: 1000)
+        self.user("bob", how="silent", place=500)
         self.user("ann", how="silent", place=30)
         self.get(c, "bob", "ann")
-        self.assertEqual(self.until(lambda: self.slow(c)), "29 others are ahead in ann's queue")
-        self.assertEqual(c.progress()[folder_key(self.folder)].state, "queued")
-        self.assertTrue(c.busy())
+        p = self.ended(c)
+        self.assertEqual((p.state, p.slow, p.error), ("failed", "29 others are ahead in ann's queue",
+                                                      "Soulseek: 29 others are ahead in ann's queue"))
+        self.assertEqual(saved[-1], {"bob": 1000 + 86400, "ann": 1000 + 86400})
+        self.assertEqual([r["user"] for r in c.info()["resting"]], ["ann", "bob"])
+        self.assertEqual(c.info()["blocked"], [])
+
+    def test_a_long_queue_leaves_its_user_out_for_a_day(self):
+        now = [1000]
+        c = self.client(resting={"bob": 1000 + 86400, "old": 999}, wall=lambda: now[0])
+        self.assertEqual([r["user"] for r in c.info()["resting"]], ["bob"])
+        bob = self.user("bob", place=1)
+        with self.assertRaises(SourceError) as e:
+            self.get(c, "bob")
+        self.assertIn("long queue", str(e.exception))
+        now[0] += 86401
+        self.get(c, "bob")
+        self.assertEqual((self.ended(c).state, len(bob.asked)), ("finished", 1))
+
+    def test_a_user_left_out_can_be_let_back_in(self):
+        saved = []
+        c = self.client(resting={"bob": 5000}, save_resting=saved.append, wall=lambda: 1000)
+        self.assertTrue(c.unblock("bob"))
+        self.assertEqual((c.info()["resting"], saved), ([], [{}]))
+
+    def test_their_other_files_keep_a_short_wait(self):
+        c = self.client()
+        self.user("bob", how="silent", place=lambda path: 5 if "Near" in path else 90)
+        near, far = os.path.join(self.staging, "near"), os.path.join(self.staging, "far")
+        c.download(near, "Near.cbz", 100, [("bob", "@@x\\Near.cbz")])
+        c.download(far, "Far.cbz", 100, [("bob", "@@x\\Far.cbz")])
+        self.until(lambda: c.progress()[folder_key(far)].state == "failed")
+        self.assertEqual(c.progress()[folder_key(near)].state, "queued")
 
     def test_a_queue_of_twenty_is_waited_in(self):
         c, bob = self.client(), self.user("bob", how="silent", place=20)
         self.get(c, "bob")
         self.until(lambda: any("number 20 in" in m for m in self.feed))
-        self.assertIsNone(self.slow(c))
+        self.assertEqual((c.progress()[folder_key(self.folder)].state, c.info()["resting"]), ("queued", []))
 
     def place(self, c):
         p = c.progress().get(folder_key(self.folder))
@@ -283,10 +312,10 @@ class TestDownload(Net):
 
     def test_the_best_place_is_the_one_told(self):
         c = self.client()
-        self.user("bob", how="silent", place=500)
-        self.user("ann", how="silent", place=30)
+        self.user("bob", how="silent", place=15)
+        self.user("ann", how="silent", place=3)
         self.get(c, "bob", "ann")
-        self.until(lambda: self.place(c) == (30, "ann"))
+        self.until(lambda: self.place(c) == (3, "ann"))
 
     def test_a_place_nobody_confirms_any_more_goes(self):
         c = self.client()
@@ -323,7 +352,7 @@ class TestDownload(Net):
         for n, f in enumerate(folders):
             c.download(f, "Book %02d.cbz" % n, 100, [("bob", "@@x\\Book %02d.cbz" % n)])
         self.until(lambda: len(order) == 25 and any("number 25 in" in m for m in self.feed))
-        self.assertEqual([f for f in folders if self.slow(c, f)], [])
+        self.assertEqual({p.state for p in c.progress().values()}, {"queued"})
 
     def test_a_cut_off_file_carries_on_where_it_was(self):
         c, u = self.client(), self.user("bob", how="short")

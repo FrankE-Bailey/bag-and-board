@@ -7,9 +7,7 @@ import time
 
 import activity
 import library_index
-import matcher
 from catalogue import CatalogueError, _with_shape
-from sources import LABELS
 
 log = logging.getLogger(__name__)
 
@@ -226,14 +224,16 @@ class AutoSearch:
         groups = choose([i for _, i in cands], int(setting(self.cat, "auto_upgrade_batch")), MAX_UPGRADE_SERIES)
         return [(cid, upgrade_issues(g, self.cat.series_volume(cid), self.cat.series_shape(cid))) for cid, g in groups]
 
-    def search_one(self, comic_id, issue_id, annual):
-        """A retry: search one issue now, as a scheduled job (after any manual search) that downloads its pick."""
-        issues = [i for i in self.cat.search_issues(comic_id, [issue_id], self.annuals_on, self.today())
+    def search_these(self, comic_id, issue_ids, annual):
+        """A retry: search some issues of a series now, as a scheduled job (after any manual search) that downloads
+        its picks."""
+        issues = [i for i in self.cat.search_issues(comic_id, list(issue_ids), self.annuals_on, self.today())
                   if bool(i["annual"]) == bool(annual)]
         if issues:
             self.runner.submit(comic_id, issues[0]["series"], issues, auto=True, smart=False, scheduled=True)
-        elif self.scans is not None:  # not missing: it was a digital copy for a scan
-            ups = [i for i in self.scans(comic_id) if i["issue_id"] == issue_id and bool(i["annual"]) == bool(annual)]
+        rest = set(issue_ids) - {i["issue_id"] for i in issues}
+        if rest and self.scans is not None:  # not missing: it was a digital copy for a scan
+            ups = [i for i in self.scans(comic_id) if i["issue_id"] in rest and bool(i["annual"]) == bool(annual)]
             if ups:
                 self.runner.submit(comic_id, ups[0]["series"], upgrade_issues(
                     ups, self.cat.series_volume(comic_id), self.cat.series_shape(comic_id)),
@@ -376,38 +376,26 @@ class Retrier:
         self.feed = feed or activity.FEED
         self.wall, self.search_again = wall, search_again
         self.tries = {}  # (issue_id, local midnight) -> retries today
-        self.left = {}  # (issue_id, job_id) -> {(source, lowercased name)}: too long a queue, or couldn't be queued
 
-    def slow(self, item, why) -> bool:
-        """A download waiting in a long queue: the job's best other result that can be queued takes its place. With
-        none, or only a scan for a digital copy, it waits where it was. Whether it moved."""
-        iid = item["issue_id"]
-        if not item.get("job_id"):
-            return False
-        who = "%s #%s" % (item.get("series") or "issue", item.get("number") or iid)
-        left = self.left.setdefault((iid, item["job_id"]), set())
-        left.add((item.get("src") or "", (item.get("name") or "").lower()))
-        digital, cleared = matcher.is_digital(item.get("name") or ""), False
-        while True:
-            nxt = self.runner.next_result(item["job_id"], iid, self.cat.bad_releases(iid, bool(item.get("annual"))), left)
-            if nxt is None or (nxt[0], nxt[1].name.lower()) in left or \
-                    (digital and not matcher.is_digital(matcher.as_comic(nxt[1].name))):
-                break
-            name, hit, iss = nxt
-            if not cleared:
-                self.dm.clear_slot(iid)
-                cleared = True
-            res = self.dm.queue_hit(name, hit, dict(iss, result_name=hit.name), item["job_id"])  # in its place: no new download
-            if res.get("ok"):
-                self.feed.add("auto", "%s: %s — getting it from %s instead" % (who, why, LABELS.get(name, name)))
-                return True
-            left.add((name, hit.name.lower()))  # or it's offered again as soon as this one is back in its queue
-            self.feed.add("auto", "%s: %s — %s couldn't take it: %s" % (who, why, LABELS.get(name, name), res.get("error")))
-        if cleared:
-            self.dm.queue(item["job_id"], [item["rid"]])
-        else:
-            self.feed.add("auto", "%s: %s — no other source has it, so it waits" % (who, why))
-        return False
+    def slow(self, rows):
+        """Downloads [(item, why)] cancelled because everyone who has them has a long queue: searched for again, one
+        search a series, up to RETRIES_A_DAY a day per issue. The Soulseek users left out don't come up again."""
+        again = {}
+        for item, why in rows:
+            iid, annual = item["issue_id"], bool(item.get("annual"))
+            who = "%s #%s" % (item.get("series") or "issue", item.get("number") or iid)
+            self.dm.clear_slot(iid)
+            day = ("long queue", iid, midnight(self.wall()))
+            if self.tries.get(day, 0) >= RETRIES_A_DAY:
+                self.feed.add("auto", "%s: %s — searched again %d times today already, so it waits for its normal turn" % (
+                    who, why, RETRIES_A_DAY))
+                continue
+            self.tries[day] = self.tries.get(day, 0) + 1
+            self.feed.add("auto", "%s: %s — cancelled, and searching for it again" % (who, why))
+            again.setdefault((item["comic_id"], annual), []).append(iid)
+        if self.search_again is not None:
+            for (cid, annual), iids in again.items():
+                self.search_again(cid, iids, annual)
 
     def failed(self, item, why, bad=True):
         iid, annual = item["issue_id"], bool(item.get("annual"))
@@ -432,9 +420,9 @@ class Retrier:
             if res.get("ok"):
                 self.feed.add("auto", "%s: %s — trying the next result, %s" % (who, why, hit.name))
                 return
-            if not re.search("expired|is banned", res.get("error") or "", re.I):
+            if not re.search("expired|is banned|long queue", res.get("error") or "", re.I):
                 self.feed.add("auto", "%s: %s — the next result couldn't be queued: %s" % (who, why, res.get("error")))
                 return
         self.feed.add("auto", "%s: %s — searching for it again" % (who, why))
         if self.search_again is not None:
-            self.search_again(item["comic_id"], iid, annual)
+            self.search_again(item["comic_id"], [iid], annual)

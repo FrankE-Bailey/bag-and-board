@@ -871,14 +871,27 @@ class TestFailedReleases(unittest.TestCase):
         self.dm.tick()
         self.assertEqual(self.calls, [("a2", "Disk full", True)])
 
-    def test_a_long_queue_is_handed_over_once(self):
-        slow = []
-        self.dm.on_slow = lambda item, why: slow.append((item["issue_id"], why))
+    def long_queue(self, **row):
         self.dm.queue("j1", ["1:R1"])
-        self.dm._progress = lambda: ({"dc": {folder_key(self.sub("a2")): Progress("queued", 0.0, slow="500 ahead")}}, {})
+        self.dm.items_by_issue["a2"].update(row)
+        why = "500 others are ahead in bob's queue"
+        self.dm._progress = lambda: ({"dc": {folder_key(self.sub("a2")): Progress("failed", 0.0, "Soulseek: " + why, slow=why)}}, {})
         self.dm.tick()
-        self.dm.tick()
-        self.assertEqual((slow, self.calls), ([("a2", "500 ahead")], []))
+        return why
+
+    def test_a_long_queue_is_handed_over(self):
+        slow = []
+        self.dm.on_slow = lambda rows: slow.append([(i["issue_id"], why) for i, why in rows])
+        why = self.long_queue()
+        self.assertEqual((slow, self.calls), ([[("a2", why)]], []))
+        self.dm.tick()  # still there: whoever took it over couldn't, so it's a failed download like any other
+        self.assertEqual((len(slow), [c[0] for c in self.calls]), (1, ["a2"]))
+
+    def test_a_variants_long_queue_is_a_failure_to_see(self):
+        self.dm.on_slow = lambda rows: self.fail("variant covers are left for you")
+        why = self.long_queue(of_issue="a1", variant="Cover B")
+        row = self.dm.items()[0]
+        self.assertEqual((row["state"], row["error"], self.calls), ("failed", "Soulseek: " + why, []))
 
     def test_a_damaged_file_is_the_releases_fault(self):
         self.filer.hold = "Series A 002 (2020).cbz is damaged"

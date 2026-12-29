@@ -55,7 +55,7 @@ class DownloadManager:
         self.items_by_issue = {}
         self._rowless = set()  # staging folders still being downloaded into that had no row at the last pass
         self.recycle = recycle  # where a split pack's leftovers go (the Recycle Bin)
-        self.on_slow = None  # on_slow(item, why): one waiting in a long queue (another source is tried)
+        self.on_slow = None  # on_slow([(item, why)]): cancelled for the long queues they were in, to be searched for again
         self.on_failed = None  # on_failed(item, why, bad): a download that failed or stalled (automatic search retries)
         self.stall_for = lambda: None  # seconds with no progress before a download is given up on; None: never
         self.lock = threading.Lock()
@@ -439,16 +439,12 @@ class DownloadManager:
         except Exception:  # noqa: BLE001 - a retry going wrong never stalls the watcher
             log.exception("retrying %s failed", item["issue_id"])
 
-    def _slow_row(self, item, why) -> bool:
-        """Hand a download in a long queue to automatic search, once: whether it went to another source."""
+    def _slow_row(self, item) -> bool:
+        """Whether a download cancelled for a long queue goes to automatic search, which it does once."""
         if self.on_slow is None or item.get("slow_said") or item.get("of_issue") or item.get("pack"):
             return False
         item["slow_said"] = True
-        try:
-            return bool(self.on_slow(dict(item), why))
-        except Exception:  # noqa: BLE001 - it only keeps its place
-            log.exception("finding %s elsewhere failed", item["issue_id"])
-            return False
+        return True
 
     def _stalled_row(self, item):
         limit = self.stall_for()
@@ -564,6 +560,7 @@ class DownloadManager:
         self._packs(per_source, by_folder)
         with self.lock:
             tracked = list(self.items_by_issue.values())
+        slow = []
         for item in tracked:
             if item.get("pack"):
                 continue  # follows its pack until that is split
@@ -574,6 +571,9 @@ class DownloadManager:
             sub = self._sub(item["issue_id"])
             # a row follows its own source: another source may remember an earlier, failed try for the same folder
             b = (per_source.get(item["src"], {}) if item.get("src") else by_folder).get(folder_key(sub))
+            if b and b.slow and not self._gone(item) and self._slow_row(item):
+                slow.append((dict(item), b.slow))
+                continue
             if b:
                 with self.lock:
                     if self._gone(item):
@@ -588,8 +588,6 @@ class DownloadManager:
                     if b.state == "failed":
                         self._release_failed(item, b.error or "the download failed", True)
                         continue
-                if b.slow and b.state == "queued" and self._slow_row(item, b.slow):
-                    continue
                 self._stalled_row(item)
             elif self._staged(sub):
                 with self.lock:
@@ -601,6 +599,11 @@ class DownloadManager:
                     self._said(item, "finished (file is in the staging folder)")
             if item["state"] == "finished":
                 self._finish(item)
+        if slow:
+            try:
+                self.on_slow(slow)
+            except Exception:  # noqa: BLE001 - what it left behind is a failed download on the next pass
+                log.exception("searching again for downloads in long queues failed")
         self._orphans(per_source)
         self._clear_done()
 

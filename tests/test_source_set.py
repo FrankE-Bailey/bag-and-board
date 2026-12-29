@@ -218,6 +218,12 @@ class TestSoulseekSettings(unittest.TestCase):
         self.set.enabled()
         self.assertEqual(said, [True, "wake", False])
 
+    def test_users_with_long_queues_are_kept(self):
+        self.save(user="me", password=self.PW)
+        self.set.get("soulseek").client._rest("bob", 500)
+        again = SourceSet(self.cat, FakeAir(), Cfg())
+        self.assertEqual([r["user"] for r in again.soulseek_info()["resting"]], ["bob"])
+
     def test_blocked_users_are_kept(self):
         self.save(user="me", password=self.PW)
         self.set.get("soulseek").client._block("payme", "send 5 usdt to unlock", "a file name")

@@ -198,8 +198,8 @@ class TestAutoSearch(GateCase):
 
     def test_search_one_issue_now(self):
         a = self.auto()
-        a.search_one("A", "A2", False)
-        a.search_one("A", "gone", False)
+        a.search_these("A", ["A2"], False)
+        a.search_these("A", ["gone"], False)
         self.assertEqual([(s[0], s[2], s[3]) for s in self.jobs.submitted],
                          [("A", ["A2"], dict(auto=True, smart=False, scheduled=True))])
 
@@ -251,15 +251,6 @@ class FakeSlots:
     def clear_slot(self, iid):
         self.cleared.append(iid)
 
-    queued, again, ok = (), (), True
-
-    def queue_hit(self, name, hit, iss, job_id=None, rid=None):
-        self.queued += ((name, hit.name, iss["issue_id"], job_id),)
-        return dict(ok=self.ok, error=None if self.ok else "it's turned off")
-
-    def queue(self, job_id, rids):
-        self.again += ((job_id, rids),)
-
 
 class FakeNext:
     def __init__(self, nxt):
@@ -286,7 +277,7 @@ class TestRetrier(GateCase):
     def retrier(self, nxt=None, gate=None):
         self.slots, self.nxt, self.gq, self.again = FakeSlots(), FakeNext(nxt), gate or FakeGateQ(), []
         return Retrier(self.cat, self.slots, self.nxt, self.gq, self.feed, wall=lambda: self.now,
-                       search_again=lambda cid, iid, annual: self.again.append((cid, iid, annual)))
+                       search_again=lambda cid, iids, annual: self.again.append((cid, iids, annual)))
 
     def test_bad_release_recorded_slot_cleared_next_result_queued(self):
         nxt = ("dc", Hit("dc", "2:b", "Series A 001 (good).cbz", 1), iss("i1"))
@@ -301,14 +292,14 @@ class TestRetrier(GateCase):
     def test_no_next_result_or_its_search_expired_searches_again(self):
         r = self.retrier(None)
         r.failed(dict(self.ITEM), "x is damaged")
-        self.assertEqual(self.again, [("A", "i1", False)])
+        self.assertEqual(self.again, [("A", ["i1"], False)])
         nxt = ("dc", Hit("dc", "2:b", "Series A 001 (good).cbz", 1), iss("i1"))
         r = self.retrier(nxt, FakeGateQ(ok=False, error="Search expired — search this series again."))
         r.failed(dict(self.ITEM, issue_id="i2"), "x is damaged")
-        self.assertEqual(self.again, [("A", "i2", False)])
+        self.assertEqual(self.again, [("A", ["i2"], False)])
         r = self.retrier(nxt, FakeGateQ(ok=False, error="Everyone sharing it is banned for asking to be paid or verified: search again"))
         r.failed(dict(self.ITEM, issue_id="i3"), "Soulseek: bob: refused")
-        self.assertEqual(self.again, [("A", "i3", False)])
+        self.assertEqual(self.again, [("A", ["i3"], False)])
 
     def test_three_retries_a_day_then_it_waits(self):
         r = self.retrier(None)
@@ -330,82 +321,41 @@ class TestRetrier(GateCase):
 
     LONG = dict(ITEM, src="soulseek", rid="r1")
 
-    def test_a_long_queue_is_left_for_another_source(self):
+    def test_a_long_queue_is_left_and_searched_for_again(self):
         r = self.retrier(("easynews", Hit("easynews", "e", "Series A 001 (bad).cbz", 1), iss("i1")))
-        self.assertTrue(r.slow(dict(self.LONG), "500 others are ahead in bob's queue"))
-        self.assertEqual(self.nxt.asked, [("j1", "i1", [], [("soulseek", "series a 001 (bad).cbz")])])
-        self.assertEqual((self.slots.cleared, self.slots.queued), (["i1"], (("easynews", "Series A 001 (bad).cbz", "i1", "j1"),)))
-        self.assertEqual((self.cat.bad_releases("i1", False), self.again), ({}, []))
+        rows = [(dict(self.LONG, issue_id=i, comic_id=c, annual=a), "500 others are ahead in bob's queue")
+                for i, c, a in (("i1", "A", False), ("i2", "A", False), ("i3", "A", True), ("i4", "B", False))]
+        r.slow(rows)
+        self.assertEqual(self.slots.cleared, ["i1", "i2", "i3", "i4"])
+        self.assertEqual(self.again, [("A", ["i1", "i2"], False), ("A", ["i3"], True), ("B", ["i4"], False)])  # one search a series
+        self.assertEqual((self.nxt.asked, self.gq.queued, self.cat.bad_releases("i1", False)), ([], [], {}))
 
-    def test_with_nowhere_else_it_keeps_its_place(self):
-        r = self.retrier(None)
-        self.assertFalse(r.slow(dict(self.LONG), "500 others are ahead in bob's queue"))
-        self.assertFalse(r.slow(dict(self.LONG, job_id=None), "500 others are ahead in bob's queue"))
-        self.assertEqual((self.slots.cleared, self.slots.queued, self.again), ([], (), []))
+    def test_long_queues_search_again_three_times_a_day(self):
+        r = self.retrier()
+        for _ in range(4):
+            r.slow([(dict(self.LONG), "500 others are ahead in bob's queue")])
+        self.assertEqual((len(self.again), len(self.slots.cleared)), (3, 4))
+        self.now += 86400
+        r.slow([(dict(self.LONG), "500 others are ahead in bob's queue")])
+        self.assertEqual(len(self.again), 4)
 
-    def test_a_scan_isnt_taken_for_a_digital_copy(self):
-        r = self.retrier(("dc", Hit("dc", "d", "Series A 001 (2020) (c2c).cbz", 1), iss("i1")))
-        self.assertFalse(r.slow(dict(self.LONG, name="Series A 001 (2020) (digital).cbz"), "500 others are ahead in bob's queue"))
-        self.assertEqual(self.slots.cleared, [])
-
-    def test_two_long_queues_are_never_swapped_back_and_forth(self):
-        r = self.retrier(("soulseek", Hit("soulseek", "s", "Series A 001 (other).cbz", 1), iss("i1")))
-        r.slow(dict(self.LONG), "500 others are ahead in bob's queue")
-        r.slow(dict(self.LONG, name="Series A 001 (other).cbz"), "90 others are ahead in ann's queue")
-        self.assertEqual(self.nxt.asked[1][3], [("soulseek", "series a 001 (bad).cbz"), ("soulseek", "series a 001 (other).cbz")])
-
-    def test_a_source_that_wont_take_it_gives_the_place_back(self):
-        r = self.retrier(("easynews", Hit("easynews", "e", "Series A 001 (bad).cbz", 1), iss("i1")))
-        self.slots.ok = False
-        self.assertFalse(r.slow(dict(self.LONG), "500 others are ahead in bob's queue"))
-        self.assertEqual(self.slots.again, (("j1", ["r1"]),))
-
-    def pick_from(self, *results):
-        """A job with these results, offering the first not set aside, as the real one does."""
-        def nxt(job, iid, bad, skip=()):
-            return next(((n, Hit(n, "x", name, 1), iss("i1")) for n, name in results if (n, name.lower()) not in skip), None)
-        self.nxt.next_result = nxt
-
-    def test_an_expired_result_is_never_tried_again_in_a_loop(self):
-        r = self.retrier(None)
-        self.pick_from(("dc", "Series A 001 (2020).cbz"))
-        self.slots.ok = False
-        self.assertFalse(r.slow(dict(self.LONG), "500 others are ahead in bob's queue"))
-        self.assertFalse(r.slow(dict(self.LONG), "500 others are ahead in bob's queue"))  # given its place back: a new row
-        self.assertEqual((self.slots.cleared, len(self.slots.queued), self.slots.again), (["i1"], 1, (("j1", ["r1"]),)))
-
-    def test_after_one_that_wont_take_it_the_next_is_tried(self):
-        r = self.retrier(None)
-        self.pick_from(("dc", "Series A 001 (2020).cbz"), ("easynews", "Series A 001 (2020).cbz"))
-        take, tried = self.slots.queue_hit, []
-
-        def queue_hit(name, *a, **k):
-            tried.append(name)
-            self.slots.ok = name == "easynews"
-            return take(name, *a, **k)
-        self.slots.queue_hit = queue_hit
-        self.assertTrue(r.slow(dict(self.LONG), "500 others are ahead in bob's queue"))
-        self.assertEqual((tried, self.slots.cleared, self.slots.again), (["dc", "easynews"], ["i1"], ()))
-
-    def test_a_new_search_may_offer_the_same_name_again(self):
-        r = self.retrier(None)
-        self.pick_from(("dc", "Series A 001 (2020).cbz"))
-        self.slots.ok = False
-        r.slow(dict(self.LONG), "500 others are ahead in bob's queue")
-        self.slots.ok = True
-        self.assertTrue(r.slow(dict(self.LONG, job_id="j2"), "500 others are ahead in bob's queue"))
+    def test_everyone_left_out_for_long_queues_searches_again(self):
+        nxt = ("soulseek", Hit("soulseek", "s", "Series A 001 (good).cbz", 1), iss("i1"))
+        r = self.retrier(nxt, FakeGateQ(ok=False, error="Everyone sharing it has a long queue: search again"))
+        r.failed(dict(self.ITEM), "x is damaged")
+        self.assertEqual(self.again, [("A", ["i1"], False)])
 
     def test_a_stall_is_abandoned_without_marking_the_release(self):
         r = self.retrier(None)
         r.failed(dict(self.ITEM), "no progress for 12 hours", bad=False)
         self.assertEqual(self.cat.bad_releases("i1", False), {})
-        self.assertEqual((self.slots.cleared, self.again), (["i1"], [("A", "i1", False)]))
+        self.assertEqual((self.slots.cleared, self.again), (["i1"], [("A", ["i1"], False)]))
 
     def test_a_download_with_no_job_searches_again(self):
         nxt = ("dc", Hit("dc", "2:b", "x", 1), iss("i1"))
         r = self.retrier(nxt)
         r.failed(dict(self.ITEM, job_id=None), "x is damaged")
-        self.assertEqual((self.nxt.asked, self.again), ([], [("A", "i1", False)]))
+        self.assertEqual((self.nxt.asked, self.again), ([], [("A", ["i1"], False)]))
 
 
 def scan(cid, n, year=2010, path=None):
@@ -460,7 +410,7 @@ class TestUpgrades(GateCase):
         self.assertEqual(self.auto.status()["preview"], [])
 
     def test_a_failed_upgrade_is_looked_for_again_as_one(self):
-        self.auto.search_one("A", "A2", False)
+        self.auto.search_these("A", ["A2"], False)
         [(cid, _, ids, kw)] = self.jobs.submitted
         self.assertEqual((cid, ids, kw["upgrade"]), ("A", ["A2"], True))
 
