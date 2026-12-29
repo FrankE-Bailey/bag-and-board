@@ -20,6 +20,13 @@ test("each filter", () => {
   assert.deepEqual(ids(filterSeries(rows, {...ANY, run: "ended"})), ["1", "2", "4"]);
   assert.deepEqual(ids(filterSeries(rows, {...ANY, wanted: true})), ["1", "3", "4"]);
   assert.deepEqual(ids(filterSeries(rows, {...ANY, scans: true})), ["1", "4"]);
+  assert.deepEqual(ids(filterSeries(rows, {...ANY, missing: true})), ["1", "3", "4"]);  // out already and not had
+});
+
+test("has missing counts what isn't wanted too, and not a series with nothing out", () => {
+  const r = [{comic_id: "a", name: "A", total: 5, have: 4, wanted: 0}, {comic_id: "b", name: "B", total: 0, have: 0, wanted: 0}];
+  assert.deepEqual(ids(filterSeries(r, {missing: true})), ["a"]);
+  assert.deepEqual(ids(filterSeries(r, {missing: true, wanted: true})), []);
 });
 
 test("filters combine", () => {

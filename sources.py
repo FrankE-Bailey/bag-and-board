@@ -4,6 +4,7 @@ A source searches a pattern (at its own pace), downloads a hit into a folder, re
 says how it is. Hits from every source go into one pool; the matcher and the point rules pick from it."""
 import logging
 import os
+import threading
 import time
 from dataclasses import dataclass
 
@@ -60,6 +61,94 @@ class Progress:
 def folder_key(path: str) -> str:
     """The progress() key for a download folder (with or without a trailing separator)."""
     return os.path.normcase(os.path.normpath(path.rstrip("\\/")))
+
+
+class Stopped(Exception):
+    """This download was given up on while it ran."""
+
+
+class _Transfer:
+    def __init__(self, key):
+        self.key, self.part = key, None  # part: the half-made file, once there is one
+        self.started = self.stopped = False
+        self.idle = threading.Event()  # set once its worker has let go of its files
+
+
+class WebDownloads:
+    """The downloads a source fetches itself, a few at a time (Easynews, GetComics). The source gives lock, state,
+    jobs, workers, parallel and _fetch(hit, folder, transfer), which reports with _set(transfer, ...)."""
+    LET_GO = 5  # seconds to wait for a stopped download to close its file
+
+    def download(self, hit, target_dir):
+        """Queue the hit for download into target_dir; returns at once. At most `parallel` run together."""
+        t = _Transfer(folder_key(target_dir))
+        with self.lock:
+            self.state[t.key] = Progress("queued", 0.0)
+            self.live[t.key] = t
+            while len(self.workers) < self.parallel:
+                w = threading.Thread(target=self._work, daemon=True, name="%s-dl-%d" % (self.name, len(self.workers)))
+                self.workers.append(w)
+                w.start()
+        self.jobs.put((hit, target_dir.rstrip("\\/") or target_dir, t))
+
+    def forget(self, folder):
+        """Stop the download into folder, waiting or under way, and drop its half-made file."""
+        with self.lock:
+            t = self.live.pop(folder_key(folder), None)
+            self.state.pop(folder_key(folder), None)
+            if t is None:
+                return
+            t.stopped = True
+            started = t.started
+        if started:
+            t.idle.wait(self.LET_GO)  # a server gone quiet can take longer: the worker then tidies up by itself
+
+    def progress(self):
+        with self.lock:
+            return dict(self.state)
+
+    def busy(self):
+        with self.lock:
+            return any(p.state in ("queued", "downloading") for p in self.state.values())
+
+    def _set(self, t, state, progress, error=None):
+        with self.lock:
+            if t.stopped:
+                raise Stopped()
+            self.state[t.key] = Progress(state, progress, error)
+
+    def _still_wanted(self, t):
+        if t.stopped:
+            raise Stopped()
+
+    def _work(self):
+        while True:
+            hit, folder, t = self.jobs.get()
+            with self.lock:
+                if t.stopped:
+                    continue
+                t.started = True
+            try:
+                try:
+                    self._fetch(hit, folder, t)
+                except Stopped:
+                    raise
+                except Exception as e:  # noqa: BLE001 - keep the worker alive
+                    log.exception("%s download crashed", LABELS.get(self.name, self.name))
+                    self._set(t, "failed", 0.0, "Download failed: %s" % type(e).__name__)
+            except Stopped:
+                self._tidy(t)
+            finally:
+                t.idle.set()
+
+    def _tidy(self, t):
+        with self.lock:
+            if t.key in self.live or not t.part:  # the folder has a new download by now: leave it alone
+                return
+        try:
+            os.remove(t.part)
+        except OSError:
+            pass
 
 
 class OneSource:

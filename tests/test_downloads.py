@@ -7,7 +7,7 @@ import unittest
 
 from activity import Activity
 from airdcpp import AirDCError, Bundle
-from downloads import DownloadManager
+from downloads import CancelError, DownloadManager
 from sources import DCSource, Hit, Progress, SourceError, folder_key
 from tests.fakes import make_fixture_db
 from tests.fixture_catalogue import seed
@@ -455,6 +455,14 @@ class TestPackDownloads(unittest.TestCase):
         m = packs.read_manifest(self.pdir)
         self.assertEqual(([i["issue_id"] for i in m["issues"]], m["comic_id"]), (["a2", "a4"], "A"))
 
+    def test_cancelling_one_row_cancels_the_whole_pack(self):
+        forgot, binned = [], []
+        self.gc.forget = forgot.append
+        self.dm.recycle = lambda p: (binned.append(p), shutil.rmtree(p))
+        self.dm.queue("j1", ["getcomics:5-0"])
+        self.assertEqual(self.dm.cancel("a4"), 2)
+        self.assertEqual((self.dm.items(), forgot, binned), ([], [self.pdir], [self.pdir]))
+
     def test_rows_follow_the_packs_progress(self):
         self.dm.queue("j1", ["getcomics:5-0"])
         self.gc.prog = {folder_key(self.pdir): Progress("downloading", 0.3)}
@@ -875,6 +883,71 @@ class TestFailedReleases(unittest.TestCase):
         self.assertEqual(self.recycled, [self.sub()])
         self.assertEqual(self.forgot, [self.sub()])
         self.assertFalse(self.dm.in_pipeline("a2"))
+
+    # --- cancelled by a person
+    def test_cancel_stops_it_and_empties_its_slot(self):
+        self.dm.queue("j1", ["1:R1"])
+        self.finish(state="downloading")
+        self.dm.tick()
+        self.assertEqual(self.dm.cancel("a2"), 1)
+        self.assertEqual((self.dm.items(), self.forgot, self.recycled), ([], [self.sub()], [self.sub()]))
+        self.assertEqual(self.calls, [])  # not a failure: nothing is retried or marked bad
+        self.assertTrue(self.dm.queue("j1", ["1:R1"])[0]["ok"])
+
+    def test_cancel_keeps_the_row_when_the_source_cant_be_told(self):
+        def away(folder):
+            raise AirDCError("unreachable")
+        self.air.forget = away
+        self.dm.queue("j1", ["1:R1"])
+        with self.assertRaises(CancelError):
+            self.dm.cancel("a2")
+        self.assertEqual(([i["state"] for i in self.dm.items()], self.recycled), (["queued"], []))
+
+    def test_only_downloads_under_way_can_be_cancelled(self):
+        self.dm.queue("j1", ["1:R1"])
+        for change in (dict(state="finished"), dict(filed=True), dict(state="failed", held=True)):
+            row = self.dm.items_by_issue["a2"]
+            was = dict(row)
+            row.update(change)
+            with self.assertRaises(CancelError):
+                self.dm.cancel("a2")
+            row.clear()
+            row.update(was)
+        with self.assertRaises(CancelError):
+            self.dm.cancel("nope")
+        self.assertEqual((self.forgot, self.recycled), ([], []))
+
+    def test_finishing_while_being_cancelled_keeps_the_comic(self):
+        self.dm.queue("j1", ["1:R1"])
+        self.air.forget = lambda folder: self.dm.items_by_issue["a2"].update(state="finished")
+        with self.assertRaises(CancelError):
+            self.dm.cancel("a2")
+        self.assertEqual((len(self.dm.items()), self.recycled), (1, []))
+
+    def test_a_pass_under_way_never_files_a_cancelled_one(self):
+        self.dm.queue("j1", ["1:R1"])
+        self.finish()
+        real = self.dm._packs
+
+        def packs_then_cancel(*a):
+            real(*a)
+            tracked = list(self.dm.items_by_issue.values())
+            self.dm.items_by_issue = Vanishing(tracked)
+        self.dm._packs = packs_then_cancel
+        self.dm._orphans = lambda by_folder: None
+        self.dm.tick()
+        self.assertEqual(self.filer.calls, [])
+
+
+class Vanishing(dict):
+    """Rows as the watcher listed them, each cancelled right after."""
+    def __init__(self, rows):
+        super().__init__()
+        self.rows = rows
+
+    def values(self):
+        rows, self.rows = self.rows, []
+        return rows
 
 
 class TestSweep(unittest.TestCase):

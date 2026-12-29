@@ -41,7 +41,7 @@ export function render(root, params = {}) {
   }
   let saved = {};
   try { saved = JSON.parse(store.get(KEY, "{}")) || {}; } catch (e) { saved = {}; }
-  const ALL = {q: "", publisher: "", franchise: "", run: "any", format: "all", wanted: false, scans: false};
+  const ALL = {q: "", publisher: "", franchise: "", run: "any", format: "all", wanted: false, missing: false, scans: false};
   const f = Object.assign({...ALL, sort: "name", dir: 1, group: false}, saved);
   if (params.franchise) {  // from a franchise's page: everything in it
     history.replaceState(null, "", "#/library");
@@ -73,7 +73,7 @@ export function render(root, params = {}) {
   const note = el("span", {class: "muted small"});
   const grid = el("div", {class: "shelf"});
   root.append(el("section", {class: "panel"},
-    el("div", {class: "bar"}, q, pub, fran, run, fmt, tick("wanted", "Has wanted"), tick("scans", "Has scans"), sort, dir, tick("group", "Group by franchise"), count, note,
+    el("div", {class: "bar"}, q, pub, fran, run, fmt, tick("wanted", "Has wanted"), tick("missing", "Has missing"), tick("scans", "Has scans"), sort, dir, tick("group", "Group by franchise"), count, note,
       el("button", {icon: "add", type: "button", class: "primary right", text: "Add series", onclick: () => openAddSeries()})),
     grid));
 

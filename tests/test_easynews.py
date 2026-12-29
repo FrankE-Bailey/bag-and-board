@@ -322,6 +322,31 @@ class TestEasynewsDownloads(unittest.TestCase):
         self.assertNotIn("s3cret", p.error)
         self.assertEqual(len(self.server.requests), 1)
 
+    def test_forget_stops_one_under_way_and_one_waiting(self):
+        self.server.gate.clear()
+        folders = [self.folder("i%d" % n) for n in range(4)]
+        for n, d in enumerate(folders):
+            self.src.download(self.hit(h="h%d" % n), d)
+        end = time.monotonic() + 5
+        while self.server.active < 2 and time.monotonic() < end:
+            time.sleep(0.02)
+        self.src.forget(folders[2] + os.sep)  # waiting: its turn never comes
+        stop = threading.Thread(target=self.src.forget, args=(folders[0],))  # under way: waits for it to let go
+        stop.start()
+        time.sleep(0.1)
+        self.server.gate.set()
+        stop.join(5)
+        self.assertFalse(stop.is_alive())
+        for d in (folders[1], folders[3]):
+            self.assertEqual(self.wait(d).state, "finished")
+        self.assertEqual(sorted(self.src.progress()), sorted(folder_key(f) for f in (folders[1], folders[3])))
+        for d in (folders[0], folders[2]):
+            self.assertEqual(os.listdir(d) if os.path.isdir(d) else [], [])
+        self.assertFalse([r for r in self.server.requests if "/h2.cbz" in r["path"]])
+        self.assertFalse(self.src.busy())
+        self.src.download(self.hit(), self.folder("i0"))  # and the same folder can be used again
+        self.assertEqual(self.wait(folders[0]).state, "finished")
+
     def test_two_at_a_time(self):
         self.server.gate.clear()
         folders = [self.folder("i%d" % n) for n in range(3)]

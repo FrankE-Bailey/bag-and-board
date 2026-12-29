@@ -21,6 +21,7 @@ import explore as explore_mod
 import franchises
 import scoring
 from activity import Activity
+from downloads import CancelError
 import server
 import store
 import volume_pass
@@ -127,6 +128,11 @@ class FakeDownloads:
 
     def sweep(self):
         return 3
+
+    def cancel(self, issue_id):
+        if issue_id != "a2":
+            raise CancelError("That download is over already")
+        return 1
 
     def retry(self, issue_id):
         return issue_id in ("a2", "4000-123.v1a2b3c4d")
@@ -563,6 +569,10 @@ class TestServer(unittest.TestCase):
         self.assertEqual(self.dl.queued, [("j1", ["1:R1"])])
         self.assertEqual(self.call("/api/queue"), (200, {"items": []}))
         self.assertEqual(self.call("/api/queue/sweep", {}), (200, {"swept": 3}))
+        self.assertEqual(self.call("/api/queue/cancel", {"issue_id": "a2"}), (200, {"cancelled": 1}))
+        st, b = self.call("/api/queue/cancel", {"issue_id": "gone"})
+        self.assertEqual((st, b["error"]), (409, "That download is over already"))
+        self.assertEqual(self.call("/api/queue/cancel", {})[0], 400)
 
     def test_activity_feed(self):
         self.start()

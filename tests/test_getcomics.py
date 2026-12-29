@@ -1,5 +1,6 @@
 import os
 import tempfile
+import threading
 import time
 import unittest
 
@@ -285,6 +286,26 @@ class TestDownload(unittest.TestCase):
         with open(os.path.join(self.folder, "Foo 001 (2020).cbz"), "rb") as f:
             self.assertEqual(f.read(), b"PK\x03\x04data")
         self.assertFalse(src.busy())
+
+    def test_forget_stops_one_under_way(self):
+        reading, go = threading.Event(), threading.Event()
+
+        class Slow(FakeResponse):
+            def read(self, n=-1):
+                reading.set()
+                go.wait(5)
+                return b"x" * 10  # it would never end by itself
+        src, _ = source(FakeHTTP({}), opener=lambda url, headers: Slow(200, b"", {}))
+        src.download(self.hit([("main", "https://getcomics.org/dls/a")]), self.folder)
+        self.assertTrue(reading.wait(5))
+        stop = threading.Thread(target=src.forget, args=(self.folder,))
+        stop.start()
+        time.sleep(0.1)
+        go.set()
+        stop.join(5)
+        self.assertFalse(stop.is_alive())
+        self.assertEqual((src.progress(), src.busy()), ({}, False))
+        self.assertEqual(os.listdir(self.folder) if os.path.isdir(self.folder) else [], [])
 
     def test_falls_back_to_mirror_then_pixeldrain(self):
         op = FakeOpen({"https://getcomics.org/dls/a": [OSError("reset")],

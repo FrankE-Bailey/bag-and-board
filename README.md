@@ -38,6 +38,7 @@ runs fill up.
   search, a few seconds, dozens of issues.
 - **Smart picks.** It prefers clean digital releases and the best-quality files, skips trades when you want
   single issues, and never tries a broken download twice. Tell it words or sizes to leave out, and it does.
+- **Changed your mind?** Cancel any download from the queue while it's still on its way.
 - **Any name it goes by.** Give a series its other names and Bag & Board searches those too. One file holding
   issues 1 to 4? It knows, and counts all four.
 - **Upgrades.** Swap scans for digital editions when they turn up.
@@ -179,3 +180,8 @@ The list of franchises and hero families was researched with the
 
 About half of the icons were drawn for this app; the others are recoloured from [Phosphor Icons](https://phosphoricons.com/)
 (MIT licence, kept in `static/icons.svg`).
+
+## Licence
+
+Bag & Board is free to use, change and share under the [MIT licence](LICENSE). The one exception is the franchise list,
+`franchises.json`, which stays under CC BY-SA 4.0 like the database it was researched with.

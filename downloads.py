@@ -34,6 +34,10 @@ def _comic_files(folder):
             and os.path.isfile(os.path.join(folder, n))]
 
 
+class CancelError(Exception):
+    """A download that can't be cancelled, said for the page."""
+
+
 class DownloadManager:
     def __init__(self, airdc, runner, staging_dir: str, poll: float = 10, feed=None, clock=time.monotonic,
                  keep_done: float = KEEP_DONE, stall_after: float = STALL_AFTER, wall=time.time, store=None,
@@ -255,6 +259,12 @@ class DownloadManager:
                 continue
             if not b and not [n for n in filing.staged(pdir)]:
                 continue  # not there yet (or after a restart, never finished)
+            with self.lock:  # finished from here on: too late to cancel
+                rows = [i for i in rows if not self._gone(i)]
+                for i in rows:
+                    i["state"] = "finished"
+            if not rows:
+                continue
             self._split(pname, pdir, rows)
 
     def _split(self, pname, pdir, rows):
@@ -459,11 +469,48 @@ class DownloadManager:
                 src.forget(sub)
             except Exception as e:  # noqa: BLE001 - a source that can't drop its entry only leaves it listed
                 log.info("couldn't remove %s's entry for %s: %s", item["src"], issue_id, e)
+        self._bin_folder(sub)
+
+    def cancel(self, issue_id: str) -> int:
+        """Stop a download under way: its source drops it, its staging folder goes to the Recycle Bin and its row
+        goes. A pack is one download, so all its rows go. The issue's status is left alone. Returns how many rows
+        went; CancelError, with the row kept, when there's nothing to stop or the source can't be told."""
+        with self.lock:
+            item = self.items_by_issue.get(issue_id)
+            if item is None or item["filed"] or item["state"] not in ACTIVE:
+                raise CancelError("That download isn't under way any more")
+            folder, src_name = item.get("pack") or issue_id, item.get("src")
+        what = item.get("pack_name") or item.get("name") or issue_id
+        label = LABELS.get(src_name, src_name or "its source")
+        src = self.sources.get(src_name) if src_name else None
+        if src is not None and hasattr(src, "forget"):
+            try:
+                src.forget(self._sub(folder))
+            except Exception as e:  # noqa: BLE001 - still coming, so the row stays
+                log.info("couldn't cancel %s on %s: %s", folder, label, e)
+                raise CancelError("%s couldn't stop it: %s" % (label, e)) from None
+        with self.lock:
+            rows = [i for i in self.items_by_issue.values() if (i.get("pack") or i["issue_id"]) == folder and not i["filed"]]
+            if not rows or any(i["state"] not in ACTIVE for i in rows):
+                raise CancelError("It finished before it could be cancelled")
+            for i in rows:
+                del self.items_by_issue[i["issue_id"]]
+        self._bin_folder(self._sub(folder))
+        self.feed.add("download", "Cancelled %s #%s: %s%s" % (
+            item["series"], ", #".join(str(i["number"]) for i in rows), what,
+            " (the torrent stays in qBittorrent)" if src_name == "torrents" else ""))
+        return len(rows)
+
+    def _bin_folder(self, sub):
         if os.path.isdir(sub):
             try:
                 self.recycle(sub)
             except OSError as e:
                 log.warning("couldn't recycle %s: %s", sub, e)
+
+    def _gone(self, item):
+        """Taken out of the queue since this pass began (lock held)."""
+        return self.items_by_issue.get(item["issue_id"]) is not item
 
     def start(self):
         self.last_tick = self.clock()
@@ -526,6 +573,8 @@ class DownloadManager:
             b = (per_source.get(item["src"], {}) if item.get("src") else by_folder).get(folder_key(sub))
             if b:
                 with self.lock:
+                    if self._gone(item):
+                        continue
                     was, before = item["state"], item["progress"]
                     item.update(state=b.state, progress=b.progress, error=b.error)
                     if was != b.state or before != b.progress:
@@ -541,6 +590,8 @@ class DownloadManager:
                 self._stalled_row(item)
             elif self._staged(sub):
                 with self.lock:
+                    if self._gone(item):
+                        continue
                     was = item["state"]
                     item.update(state="finished", progress=1.0)
                 if was != "finished":

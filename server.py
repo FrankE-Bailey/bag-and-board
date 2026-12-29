@@ -33,6 +33,7 @@ import desktop
 import variants
 import volume_pass
 from catalogue import DEAD_END, CatalogueError
+from downloads import CancelError
 from editing import EditError, Editor
 from unmatched import ApplyError, UnmatchedFolders
 import comicvine
@@ -1493,6 +1494,13 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
             return {"items": downloads.items()}
         if method == "POST" and path == "/api/queue/sweep":
             return {"swept": downloads.sweep()}
+        if method == "POST" and path == "/api/queue/cancel":
+            if not isinstance(body, dict) or not isinstance(body.get("issue_id"), str) or not body["issue_id"]:
+                raise ApiError(400, "Expected {issue_id}")
+            try:
+                return {"cancelled": downloads.cancel(body["issue_id"])}
+            except CancelError as e:
+                raise ApiError(409, str(e))
         if method == "GET" and path == "/api/activity":
             try:
                 after = int(q.get("after") or 0)

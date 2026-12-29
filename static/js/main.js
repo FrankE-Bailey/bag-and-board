@@ -3,6 +3,7 @@ import {$, el, api, store, app, emit, on, agoEl, leave, seriesButton, clearOnX, 
 import {ago} from "./format.js";
 import {icon, VIEW_ICONS} from "./icons.js";
 import {parse, href} from "./route.js";
+import {canCancel, cancelLabel, cancelAsk, cancelSaid} from "./queue-model.js";
 
 const finder = () => import("./finder.js");
 const work = () => import("./views/work.js");
@@ -112,12 +113,20 @@ async function loadQueue() {
     else if (it.filed) st = el("span", {class: "st-finished"}, el("span", {text: (it.msg || "filed") + " "}), seriesButton(it.comic_id));
     else if (it.state === "finished") st = el("span", {class: it.msg ? "st-failed" : "muted", text: it.msg || "filing…"});
     else st = el("span", {class: "muted", text: it.state});
+    const stop = !canCancel(it) ? null : el("button", {icon: "stop", type: "button", class: "small", text: cancelLabel(it), onclick: async () => {
+      const ask = cancelAsk(it, items);
+      if (ask && !confirm(ask)) return;
+      stop.disabled = true;
+      try { await api("/api/queue/cancel", {issue_id: it.issue_id}); notice(cancelSaid(it)); }
+      catch (e) { notice("Couldn't cancel " + it.series + " #" + it.number + ": " + e.message); }
+      loadQueue();
+    }});
     const pct = Math.round((it.progress || 0) * 100);
     return el("div", {class: "row ink-" + look}, icon(pic, "state"), el("div", {class: "qmain"},
       el("div", {}, el("div", {text: (it.series ? it.series + " #" + it.number : "Issue " + it.issue_id) + (it.variant ? " · variant cover" : "")}),
         el("div", {class: "muted small", text: it.pack ? "in pack " + (it.pack_name || it.name || "") : it.name || ""})),
       it.filed || it.state === "failed" ? null : el("span", {class: "prog", title: pct + "%"}, el("i", {style: "width:" + pct + "%"})),
-      el("div", {class: "qst"}, st, it.since ? agoEl(it.since, "muted small") : null)));
+      el("div", {class: "qst"}, st, it.since ? agoEl(it.since, "muted small") : null, stop)));
   }));
   const newly = items.filter(it => it.filed && !filed.has(it.issue_id));
   newly.forEach(it => filed.add(it.issue_id));

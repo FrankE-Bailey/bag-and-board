@@ -20,7 +20,7 @@ import activity
 import agent
 import matcher
 from easynews import safe_name
-from sources import Batch, Hit, Progress, SourceError, folder_key
+from sources import Batch, Hit, SourceError, WebDownloads
 
 log = logging.getLogger(__name__)
 
@@ -165,7 +165,7 @@ def _header(headers, name):
     return next((v for k, v in (headers or {}).items() if k.lower() == name.lower()), None)
 
 
-class GetComicsSource:
+class GetComicsSource(WebDownloads):
     name = "getcomics"
 
     def __init__(self, parallel=2, http=None, opener=None, sleep=time.sleep, clock=time.monotonic, feed=None):
@@ -184,6 +184,7 @@ class GetComicsSource:
         self.jobs = queue.Queue()
         self.state = {}
         self.workers = []
+        self.live = {}
 
     # --- requests ------------------------------------------------------------
     def _wait(self, cancelled, search=False):
@@ -326,37 +327,6 @@ class GetComicsSource:
         return self.last
 
     # --- downloads -------------------------------------------------------------
-    def download(self, hit, target_dir):
-        key = folder_key(target_dir)
-        with self.lock:
-            self.state[key] = Progress("queued", 0.0)
-            while len(self.workers) < self.parallel:
-                t = threading.Thread(target=self._work, daemon=True, name="getcomics-dl-%d" % len(self.workers))
-                self.workers.append(t)
-                t.start()
-        self.jobs.put((hit, target_dir.rstrip("\\/") or target_dir, key))
-
-    def progress(self):
-        with self.lock:
-            return dict(self.state)
-
-    def busy(self):
-        with self.lock:
-            return any(p.state in ("queued", "downloading") for p in self.state.values())
-
-    def _set(self, key, state, progress, error=None):
-        with self.lock:
-            self.state[key] = Progress(state, progress, error)
-
-    def _work(self):
-        while True:
-            hit, folder, key = self.jobs.get()
-            try:
-                self._fetch(hit, folder, key)
-            except Exception as e:  # noqa: BLE001 - keep the worker alive
-                log.exception("GetComics download crashed")
-                self._set(key, "failed", 0.0, "Download failed: %s" % type(e).__name__)
-
     def _url(self, kind, link):
         if kind != "pixeldrain":
             return link
@@ -365,14 +335,14 @@ class GetComicsSource:
             raise SourceError("other", "Pixeldrain's link didn't lead to a file")
         return "%s/api/file/%s?download" % (PIXELDRAIN, pid)
 
-    def _fetch(self, hit, folder, key):
+    def _fetch(self, hit, folder, t):
         name = safe_name(hit.name)
         final = os.path.abspath(os.path.join(folder, name))
         if os.path.commonpath([final, os.path.abspath(folder)]) != os.path.abspath(folder):
-            return self._set(key, "failed", 0.0, "Unsafe file name: %s" % name)
+            return self._set(t, "failed", 0.0, "Unsafe file name: %s" % name)
         if os.path.exists(final):
-            return self._set(key, "failed", 0.0, "%s is already in the staging folder" % name)
-        part = final + ".part"
+            return self._set(t, "failed", 0.0, "%s is already in the staging folder" % name)
+        part = t.part = final + ".part"
         why = "no answer"
         for kind, link in (hit.mirrors or (("main", hit.link),)):
             if os.path.exists(part):
@@ -385,8 +355,9 @@ class GetComicsSource:
             for attempt in range(RETRIES):
                 if attempt:
                     self.sleep(min(2 ** attempt, 30))
+                self._still_wanted(t)
                 try:
-                    done = self._attempt(url, part, key)
+                    done = self._attempt(url, part, t)
                 except SourceError as e:
                     why = "%s: %s" % (kind, e)
                     break  # the server said no: the next link
@@ -395,16 +366,16 @@ class GetComicsSource:
                     continue
                 if done:
                     if os.path.exists(final):
-                        return self._set(key, "failed", 0.0, "%s is already in the staging folder" % name)
+                        return self._set(t, "failed", 0.0, "%s is already in the staging folder" % name)
                     os.replace(part, final)
                     self.feed.add("download", "GetComics: downloaded %s (%s)" % (name, kind))
-                    return self._set(key, "finished", 1.0)
+                    return self._set(t, "finished", 1.0)
                 why = "%s: the download ended early" % kind
         if os.path.exists(part):
             os.remove(part)
-        self._set(key, "failed", 0.0, "Gave up on every GetComics link: %s" % why)
+        self._set(t, "failed", 0.0, "Gave up on every GetComics link: %s" % why)
 
-    def _attempt(self, url, part, key):
+    def _attempt(self, url, part, t):
         """One request: True once the .part holds the whole file, False if the stream ended short."""
         have = os.path.getsize(part) if os.path.exists(part) else 0
         headers = {"Referer": BASE + "/"}
@@ -424,7 +395,7 @@ class GetComicsSource:
                 have = 0
             length = _header(r.headers, "Content-Length")
             total = have + int(length) if length and str(length).isdigit() else None
-            self._set(key, "downloading", have / total if total else 0.0)
+            self._set(t, "downloading", have / total if total else 0.0)
             with open(part, "ab" if have else "wb") as f:
                 while True:
                     chunk = r.read(CHUNK)
@@ -432,5 +403,5 @@ class GetComicsSource:
                         break
                     f.write(chunk)
                     have += len(chunk)
-                    self._set(key, "downloading", min(have / total, 0.99) if total else 0.0)
+                    self._set(t, "downloading", min(have / total, 0.99) if total else 0.0)
         return total is None or have >= total

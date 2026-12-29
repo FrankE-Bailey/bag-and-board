@@ -16,6 +16,7 @@ export function filterSeries(rows, f = {}) {
     (!f.publisher || r.publisher === f.publisher) &&
     (!f.run || f.run === "any" || (f.run === "ongoing") === !!r.ongoing) &&
     (!f.wanted || r.wanted > 0) &&
+    (!f.missing || r.total > r.have) &&  // out already and not had, wanted or not: the series page's Missing only
     (!f.scans || r.scans > 0) &&
     formatFits(r.format || "issues", f.format));
 }

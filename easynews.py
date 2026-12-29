@@ -17,7 +17,7 @@ import urllib.request
 
 import activity
 import agent
-from sources import Batch, Hit, Progress, SourceError, folder_key
+from sources import Batch, Hit, Progress, SourceError, WebDownloads
 
 log = logging.getLogger(__name__)
 
@@ -54,7 +54,7 @@ def _urllib_http(url, headers):
         return e.code, dict(e.headers or {}), b""
 
 
-class EasynewsSource:
+class EasynewsSource(WebDownloads):
     name = "easynews"
 
     def __init__(self, user, password, staging_parallel=2, http=None, sleep=time.sleep, clock=time.monotonic,
@@ -73,6 +73,7 @@ class EasynewsSource:
         self.jobs = queue.Queue()
         self.state = {}  # folder_key(target_dir) -> Progress
         self.workers = []
+        self.live = {}  # the same keys -> the download itself, to stop it by
 
     # --- search ------------------------------------------------------------
     def _wait(self, cancelled):
@@ -166,55 +167,24 @@ class EasynewsSource:
         return "not configured" if not self.configured else self.last
 
     # --- downloads -----------------------------------------------------------
-    def download(self, hit, target_dir):
-        """Queue the hit for download into target_dir; returns at once. At most `parallel` run together."""
-        key = folder_key(target_dir)
-        with self.lock:
-            self.state[key] = Progress("queued", 0.0)
-            while len(self.workers) < self.parallel:
-                t = threading.Thread(target=self._work, daemon=True, name="easynews-dl-%d" % len(self.workers))
-                self.workers.append(t)
-                t.start()
-        self.jobs.put((hit, target_dir.rstrip("\\/") or target_dir, key))
-
-    def progress(self):
-        with self.lock:
-            return dict(self.state)
-
-    def busy(self):
-        with self.lock:
-            return any(p.state in ("queued", "downloading") for p in self.state.values())
-
-    def _set(self, key, state, progress, error=None):
-        with self.lock:
-            self.state[key] = Progress(state, progress, error)
-
-    def _work(self):
-        while True:
-            hit, folder, key = self.jobs.get()
-            try:
-                self._fetch(hit, folder, key)
-            except Exception as e:  # noqa: BLE001 - keep the worker alive
-                log.exception("Easynews download crashed")
-                self._set(key, "failed", 0.0, "Download failed: %s" % type(e).__name__)
-
-    def _fetch(self, hit, folder, key):
+    def _fetch(self, hit, folder, t):
         name = safe_name(hit.name)
         final = os.path.abspath(os.path.join(folder, name))
         if os.path.commonpath([final, os.path.abspath(folder)]) != os.path.abspath(folder):
-            return self._set(key, "failed", 0.0, "Unsafe file name: %s" % name)
+            return self._set(t, "failed", 0.0, "Unsafe file name: %s" % name)
         if os.path.exists(final):
-            return self._set(key, "failed", 0.0, "%s is already in the staging folder" % name)
-        part = final + ".part"
+            return self._set(t, "failed", 0.0, "%s is already in the staging folder" % name)
+        part = t.part = final + ".part"
         why = "no answer"
         for attempt in range(RETRIES):
             if attempt:
                 self.sleep(min(2 ** attempt, 30))
+            self._still_wanted(t)
             try:
-                done = self._attempt(hit, part, key)
+                done = self._attempt(hit, part, t)
             except SourceError as e:
                 if e.kind == "auth":
-                    return self._set(key, "failed", 0.0, str(e))
+                    return self._set(t, "failed", 0.0, str(e))
                 why = str(e)
                 continue
             except (OSError, http.client.HTTPException) as e:
@@ -222,15 +192,15 @@ class EasynewsSource:
                 continue
             if done:
                 if os.path.exists(final):
-                    return self._set(key, "failed", 0.0, "%s is already in the staging folder" % name)
+                    return self._set(t, "failed", 0.0, "%s is already in the staging folder" % name)
                 os.replace(part, final)
                 self.feed.add("download", "Easynews: downloaded %s" % name)
-                return self._set(key, "finished", 1.0)
+                return self._set(t, "finished", 1.0)
             why = "the download ended early"
-        self._set(key, "failed", self.progress().get(key, Progress("failed", 0.0)).progress,
+        self._set(t, "failed", self.progress().get(t.key, Progress("failed", 0.0)).progress,
                   "Gave up after %d tries: %s" % (RETRIES, why))
 
-    def _attempt(self, hit, part, key):
+    def _attempt(self, hit, part, t):
         """One request: True once the .part holds the whole file, False if the stream ended short."""
         have = os.path.getsize(part) if os.path.exists(part) else 0
         headers = {"Authorization": self._auth}
@@ -250,7 +220,7 @@ class EasynewsSource:
                 have = 0
             length = r.headers.get("Content-Length")
             total = have + int(length) if length and length.isdigit() else None
-            self._set(key, "downloading", have / total if total else 0.0)
+            self._set(t, "downloading", have / total if total else 0.0)
             with open(part, "ab" if have else "wb") as f:
                 while True:
                     chunk = r.read(CHUNK)
@@ -258,5 +228,5 @@ class EasynewsSource:
                         break
                     f.write(chunk)
                     have += len(chunk)
-                    self._set(key, "downloading", min(have / total, 0.99) if total else 0.0)
+                    self._set(t, "downloading", min(have / total, 0.99) if total else 0.0)
         return total is None or have >= total

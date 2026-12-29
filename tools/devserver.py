@@ -86,6 +86,9 @@ class DevSource:
         """Made up at once in scratch staging: a pack is a zip of tiny comics, anything else one tiny comic."""
         import zipfile
         folder = target.rstrip("\\/")
+        if self.name == "soulseek":  # never ends, so there's one to cancel
+            self.done[folder_key(folder)] = Progress("downloading", 0.4)
+            return
         if hit.pack:
             series = re.sub(r"\s+\d+-\d+.*$", "", hit.name)
             tmp = os.path.join(folder, "tmp.cbz")
@@ -100,6 +103,9 @@ class DevSource:
 
     def progress(self):
         return dict(self.done)
+
+    def forget(self, folder):
+        self.done.pop(folder_key(folder), None)
 
     def release(self, handle):
         pass
@@ -125,6 +131,10 @@ class Downloads:
 
     def sweep(self):
         return 0
+
+    def cancel(self, issue_id):
+        from downloads import CancelError
+        raise CancelError("dev server: nothing is downloaded")
 
     def retry(self, issue_id):
         return False
