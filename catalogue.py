@@ -441,6 +441,36 @@ class Catalogue:
             return None if r is None else {"issues": json.loads(r[0]), "truncated": bool(r[1]), "fetched_at": r[2]}
         return self._read(q)
 
+    def save_early_week(self, week: str, issues: list, now: float):
+        """TalkHard's list for the week starting `week`, replacing any earlier copy."""
+        self._read(lambda c: c.execute("insert or replace into early_week (week, json, fetched_at) values (?, ?, ?)",
+                                       (week, json.dumps(issues), now)))
+
+    def early_week(self, week: str):
+        """{"issues", "fetched_at"} as TalkHard last listed the week, or None."""
+        def q(c):
+            r = c.execute("select json, fetched_at from early_week where week = ?", (week,)).fetchone()
+            return None if r is None else {"issues": json.loads(r[0]), "fetched_at": r[1]}
+        return self._read(q)
+
+    def series_numbers(self, ids: list) -> dict:
+        """comic_id -> its name, publisher, whether it's paused, and every issue number it has."""
+        def q(c):
+            out = {}
+            for cid in ids:
+                r = c.execute("select name, publisher, status from series where comic_id = ?", (cid,)).fetchone()
+                if r is not None:
+                    out[cid] = {"name": r[0], "publisher": r[1], "paused": r[2] == "Paused", "numbers":
+                                {str(n[0]) for n in c.execute("select number from issues where comic_id = ?", (cid,))}}
+            return out
+        return self._read(q)
+
+    def publisher_names(self) -> list:
+        """Every publisher as ComicVine writes it, the most used first."""
+        return self._read(lambda c: [r[0] for r in c.execute(
+            "select publisher from (select publisher from cv_volume_publisher union all select publisher from series) "
+            "where publisher <> '' group by publisher order by count(*) desc, publisher")])
+
     VOLUME_KEEP = ("publisher", "name", "start_year", "issues", "deck", "cover_url")
 
     def volumes_cached(self, ids: list) -> dict:

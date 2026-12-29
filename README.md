@@ -65,7 +65,8 @@ runs fill up.
   file holds several issues.
 - **Bring your favourite reader app.** Bag & Board serves your collection over OPDS, which most comic reader
   apps understand, with folders for publishers, franchises and hero families.
-- **Releases.** A weekly look at what's coming out for the series you collect.
+- **Releases.** A weekly look at what's coming out for the series you collect. Turn on the second source in
+  **Settings → ComicVine** to see comics before ComicVine lists them.
 
 ### Peace of mind
 - **Nightly backups** of your catalogue, kept for a month.

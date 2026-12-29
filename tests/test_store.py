@@ -204,6 +204,13 @@ class TestStore(unittest.TestCase):
         finally:
             c.close()
 
+    def test_migration_34_second_release_list(self):
+        c = store.open_db(os.path.join(self.tmp.name, "app.db"))
+        try:
+            self.assertEqual([r[1] for r in c.execute("pragma table_info(early_week)")], ["week", "json", "fetched_at"])
+        finally:
+            c.close()
+
     def test_reopen_is_idempotent(self):
         p = os.path.join(self.tmp.name, "app.db")
         store.open_db(p).close()

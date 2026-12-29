@@ -30,6 +30,13 @@ export function fetchedNote(fetchedAt, fetching, truncated, now = new Date(), er
   return "Checked " + ago(fetchedAt, now) + (truncated ? " · ComicVine's list was cut short at 500 issues" : "");
 }
 
+// What TalkHard, the second source, adds to that line: only when it failed
+export const earlyNote = (v) => v.early_error ? " · " + v.early_error + ", so some comics may be missing" : "";
+
+// The line under a new issue: its series' year, its day, and whether only TalkHard lists it so far
+export const newMeta = (i) => [i.volume.start_year ? "(" + i.volume.start_year + ")" : "", i.store_date,
+  i.early ? "not on ComicVine yet" : ""].filter(Boolean).join(" · ");
+
 // "Batman #12", "Batman Annual #2"; a new ComicVine issue goes by its volume's name
 export function issueLabel(i) {
   const name = i.volume ? i.volume.name : i.series;

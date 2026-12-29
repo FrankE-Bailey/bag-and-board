@@ -266,6 +266,10 @@ MIGRATIONS = [
     create table file_checks (key text primary key, size integer not null, mtime integer not null, wrong text, at real not null,
                               left_alone integer not null default 0);
     """,
+    # 34: a week's releases as TalkHard lists them (talkhard.py), beside ComicVine's in cv_week
+    """
+    create table early_week (week text primary key, json text not null, fetched_at real not null);
+    """,
 ]
 
 

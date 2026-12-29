@@ -27,6 +27,10 @@ Nothing in this section: pick the next item from below.
 
 ## Done
 
+- 2026-12-29, a second source for Releases: ComicVine lists most comics only around the day they come out, so TalkHard (the
+  weekly list Mylar moved to when Walksoftly died) can fill in this week and next. Off until it's switched on in Settings >
+  ComicVine: its volunteers haven't been asked about other apps using it. Its cover pictures come from League of Comic
+  Geeks and are left out.
 - 2026-12-28, damaged comics: a library check, off until it's started on the Damaged page, reads every comic once in the
   background and lists the ones with bad or missing pages, saying which. "Search for a better copy" searches for that
   issue, and any sound copy then takes the damaged one's place when it's filed (even a scan for a digital copy; the old

@@ -7,6 +7,7 @@ import unittest
 import catalogue
 import comicvine
 import releases
+import talkhard
 from tests.fakes import make_fixture_db
 from tests.fixture_catalogue import seed
 
@@ -265,6 +266,136 @@ class TestReviewFixes(ReleasesCase):
         self.cv.weeks[NEXT] = [wi("nx", "A", "52", store="2026-12-30")]
         self.r.fetch(NEXT)
         self.assertEqual(self.sql("select count(*) from issues where issue_id = 'nx'"), [(1,)])
+
+
+def early(vol, num="1", store="2026-12-23", name=None, publisher="Image Comics", iid=None, year="2026"):
+    return {"issue_id": iid, "number": num, "store_date": store, "volume_id": vol, "volume_name": name or "Vol %s" % vol,
+            "start_year": year, "publisher": publisher}
+
+
+class FakeTalkHard:
+    def __init__(self):
+        self.weeks, self.calls, self.fail = {}, [], None
+
+    def week(self, mon):
+        self.calls.append(mon)
+        if self.fail is not None:
+            raise self.fail
+        return self.weeks.get(mon, [])
+
+
+class TestSecondSource(ReleasesCase):
+    def setUp(self):
+        super().setUp()
+        self.th = self.r.early = FakeTalkHard()
+        self.cat.settings_set("releases_talkhard", True)
+
+    def new(self, mon=MON):
+        return {i["volume"]["name"]: i for g in self.r.view(mon)["new"] for i in g["items"]}
+
+    def test_off_unless_switched_on(self):
+        self.cat.settings_set("releases_talkhard", False)
+        self.th.weeks[MON] = [early("900")]
+        self.r.fetch(MON)
+        self.assertEqual((self.th.calls, self.new()), ([], {}))
+
+    def test_switching_it_off_hides_what_it_listed(self):
+        self.th.weeks[MON] = [early("900")]
+        self.r.fetch(MON)
+        self.assertEqual(len(self.new()), 1)
+        self.cat.settings_set("releases_talkhard", False)
+        self.assertEqual(self.new(), {})
+
+    def test_adds_what_comicvine_lacks(self):
+        self.cv.weeks[MON] = [wi("x1", "900", "3"), dict(wi("x2", "901", "1"), volume_name="The Department of Truth")]
+        self.cv.vols = {"900": vol("900", name="Saga"), "901": vol("901", name="The Department of Truth"),
+                        "902": vol("902", name="Radiant Red")}
+        self.th.weeks[MON] = [early("900", "003", name="Saga"),              # same series and number
+                              early(None, "1", name="Department of Truth"),  # same name and number
+                              early("555", "9", iid="x2"),                   # same ComicVine issue
+                              early("902", "4"), early(None, "2", name="Brand New")]
+        self.r.fetch(MON)
+        got = self.new()
+        self.assertEqual(sorted(got), ["Brand New", "Radiant Red", "Saga", "The Department of Truth"])
+        self.assertEqual((got["Radiant Red"]["early"], got["Radiant Red"]["volume"]["volume_id"]), (True, "902"))
+        self.assertEqual((got["Brand New"]["volume"]["volume_id"], got["Brand New"]["volume"]["start_year"]), (None, "2026"))
+        self.assertNotIn("early", got["Saga"])
+
+    def test_the_same_issue_twice_shows_once(self):
+        self.th.weeks[MON] = [early(None, "2", name="Brand New"), early(None, "2", name="Brand New")]
+        self.r.fetch(MON)
+        self.assertEqual(sum(len(g["items"]) for g in self.r.view(MON)["new"]), 1)
+
+    def test_publishers_go_by_comicvines_names(self):
+        self.cv.weeks[MON] = [wi("x1", "900"), wi("x2", "901")]
+        self.cat.save_volumes([vol("950", "Marvel")], 1000.0)
+        self.cv.vols = {"900": vol("900", "Image", "One"), "901": vol("901", "Boom! Studios", "Two")}
+        self.th.weeks[MON] = [early(None, name="Three"), early(None, name="Four", publisher="BOOM! Studios"),
+                              early(None, name="Five", publisher="Other"), early(None, name="Six", publisher="Marvel Comics")]
+        self.r.fetch(MON)
+        self.assertEqual([(g["publisher"], len(g["items"])) for g in self.r.view(MON)["new"]],
+                         [("Boom! Studios", 2), ("Image", 2), ("Marvel", 1), (releases.UNKNOWN, 1)])
+        self.cat.settings_set("releases_hidden_publishers", ["Image", "Marvel"])
+        self.assertEqual([g["publisher"] for g in self.r.view(MON)["new"]], ["Boom! Studios", releases.UNKNOWN])
+
+    def test_your_series_early(self):
+        self.th.weeks[NEXT] = [early("A", "51", "2026-12-30")]
+        self.r.fetch(NEXT)
+        v = self.r.view(NEXT)
+        self.assertEqual(v["new"], [])
+        i = [i for g in v["yours"] for i in g["items"] if i["number"] == "51"][0]
+        self.assertEqual((i["comic_id"], i["issue_id"], i["status"], i["date"], i["annual"]),
+                         ("A", None, "Announced", "2026-12-30", 0))
+        self.assertEqual(i["series"], self.sql("select name from series where comic_id = 'A'")[0][0])
+        self.cv.weeks[NEXT] = [wi("n51", "A", "51", "2026-12-30")]  # ComicVine has it now: the real one takes its place
+        self.now[0] += 90000
+        self.r.fetch(NEXT)
+        got = [i for g in self.r.view(NEXT)["yours"] for i in g["items"] if i["number"] == "51"]
+        self.assertEqual([i["issue_id"] for i in got], ["n51"])
+
+    def test_asked_once_a_day_and_only_for_this_week_and_next(self):
+        self.r.fetch(MON)
+        self.r.fetch(MON)
+        self.r.fetch("2026-12-14")
+        self.assertEqual(self.th.calls, [MON])
+        self.now[0] += 86400
+        self.r.fetch(MON)
+        self.assertEqual(self.th.calls, [MON, MON])
+
+    def test_its_failure_never_holds_up_comicvine(self):
+        self.cv.weeks[MON] = [wi("x1", "900")]
+        self.cv.vols["900"] = vol("900")
+        self.th.weeks[MON] = [early(None, name="Early")]
+        self.r.fetch(MON)
+        self.th.fail = talkhard.TalkHardError("TalkHard didn't answer")
+        self.now[0] += 86400
+        self.r.fetch(MON)
+        v = self.r.view(MON)
+        self.assertEqual((v["error"], v["early_error"]), (None, "TalkHard didn't answer"))
+        self.assertEqual(sorted(self.new()), ["Early", "New Thing"])  # its last list stays
+        self.r.fetch(MON)  # not asked again at once
+        self.assertEqual(len(self.th.calls), 2)
+        self.th.fail = None
+        self.now[0] += releases.EARLY_RETRY
+        self.r.fetch(MON)
+        self.assertIsNone(self.r.view(MON)["early_error"])
+
+    def test_comicvine_failing_still_shows_its_list(self):
+        self.cv.fail = comicvine.ComicVineError("down")
+        self.th.weeks[MON] = [early(None, name="Early")]
+        self.assertFalse(self.r._run(MON, "releases"))
+        self.assertEqual(sorted(self.new()), ["Early"])
+
+    def test_opening_the_page_after_switching_on_fetches(self):
+        self.cat.settings_set("releases_talkhard", False)
+        self.r.fetch(MON)
+        self.r.fetch("2026-12-14")
+        self.assertFalse(self.r.stale(MON))
+        self.cat.settings_set("releases_talkhard", True)
+        self.assertTrue(self.r.stale(MON))
+        self.assertFalse(self.r.stale("2026-12-14"))  # only this week and next are asked for
+        self.r.fetch(MON)
+        self.assertFalse(self.r.stale(MON))
 
 
 if __name__ == "__main__":

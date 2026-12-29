@@ -2300,6 +2300,13 @@ class TestReleasesRoutes(unittest.TestCase):
         TestServer.start(self)
         self.assertEqual(self.call("/api/releases")[0], 503)
 
+    def test_second_source_setting(self):
+        self.start()
+        self.assertIs(self.call("/api/settings")[1]["releases_talkhard"], False)
+        self.assertEqual(self.call("/api/settings", {"releases_talkhard": True})[1]["releases_talkhard"], True)
+        self.assertIs(self.call("/api/settings")[1]["releases_talkhard"], True)
+        self.assertEqual(self.call("/api/settings", {"releases_talkhard": "yes"})[0], 400)
+
     def test_hidden_publishers_setting(self):
         self.start()
         self.assertEqual(self.call("/api/settings")[1]["releases_hidden_publishers"], [])

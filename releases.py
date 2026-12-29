@@ -2,15 +2,21 @@
 
 A week runs Monday to Sunday and is known by its Monday ("2026-12-21"). This week and next are fetched once a day
 at the "releases" priority; the page fetches a week older than a day when it opens it.
+
+ComicVine lists an issue about the day it comes out. With the releases_talkhard setting on, TalkHard's list (talkhard.py)
+of this week and next fills in what ComicVine doesn't have yet; each of those gives way to ComicVine's own once it's there.
 """
 import datetime
 import logging
+import re
 import threading
 import time
 
 import comicvine
+import talkhard
 import trades
 from catalogue import CatalogueError
+from matcher import normalise_issue, normalise_series
 
 log = logging.getLogger(__name__)
 
@@ -19,7 +25,9 @@ STALE = 86400.0  # a cached week older than this is fetched again when the page 
 FIRST_AFTER = 600.0  # the first scheduled fetch waits this long after start
 RETRY = 1800.0  # a scheduled fetch that was busy or failed is tried again this soon, not a day later
 FAIL_WAIT = 600.0  # after a failed fetch, opening the page doesn't start another one for this long
+EARLY_RETRY = 3600.0  # after TalkHard fails it's left alone this long
 UNKNOWN = "Unknown publisher"
+_COMPANY = re.compile(r"\s+(comics|publishing|entertainment|media|press)$")
 
 
 def _day(s: str) -> datetime.date:
@@ -49,11 +57,28 @@ def _groups(items, key):
     return [{"publisher": p, "items": by[p]} for p in names]
 
 
+def _publisher(name, known: dict):
+    """TalkHard's publisher in ComicVine's words ("Image Comics" is "Image"); its "Other" is nobody's name."""
+    if not name or name.lower() == "other":
+        return None
+    low = name.lower()
+    return known.get(low) or known.get(_COMPANY.sub("", low)) or name
+
+
+def _known_publishers(names: list) -> dict:
+    out = {n.lower(): n for n in reversed(names)}
+    for n in names:
+        out.setdefault(_COMPANY.sub("", n.lower()), n)
+    return out
+
+
 class Releases:
     def __init__(self, cat, cv, feed, annuals_on: bool, clock=time.time,
                  today=lambda: datetime.date.today().isoformat()):
         self.cat, self.cv, self.feed, self.annuals_on = cat, cv, feed, annuals_on
         self.clock, self.today = clock, today
+        self.early = talkhard.TalkHard()
+        self._early_failed = None  # (message, when) of TalkHard's last failure, until it answers
         self._next_tick = clock() + FIRST_AFTER  # in memory, so a restart fetches again
         self._said = None  # the last error said in the feed, so each is said once
         self._failed = {}  # week -> (message, when) of its last failed fetch, until one succeeds
@@ -66,17 +91,48 @@ class Releases:
         """Fetch one week from ComicVine, cache it and the publishers of its new series, and add the catalogue's
         series' issues in it (the pull list). Raises ComicVine errors to the caller."""
         now = self.clock()
+        early = self._fetch_early(mon)
         issues, truncated = self.cv.week_issues(mon, week_end(mon), priority)
         mine = self.cat.catalogue_volume_ids()
         this = week_of(self.today())
         if mon in (this, _next(this)):  # the pull list first: a failed publisher lookup never holds it up
             self._pull(issues, mine, now)
-        others = sorted({i["volume_id"] for i in issues if i["volume_id"] not in mine})
+        others = sorted({i["volume_id"] for i in issues + early if i["volume_id"] and i["volume_id"] not in mine})
         known = self.cat.volumes_cached(others)
         ask = [v for v in others if v not in known]
         if ask:
             self.cat.save_volumes(self.cv.volumes_by_ids(ask, priority), now)
         self.cat.save_week(mon, issues, truncated, now)  # last: a week is fresh only when all of it worked
+
+    def early_on(self) -> bool:
+        return bool(self.cat.settings_get("releases_talkhard", False))
+
+    def _early_due(self, mon: str) -> bool:
+        """TalkHard is asked for this week and next, once a day each, and left alone a while after it fails."""
+        this = week_of(self.today())
+        if not self.early_on() or mon not in (this, _next(this)):
+            return False
+        with self._lock:
+            failed = self._early_failed
+        if failed is not None and self.clock() - failed[1] < EARLY_RETRY:
+            return False
+        w = self.cat.early_week(mon)
+        return w is None or self.clock() - w["fetched_at"] >= STALE
+
+    def _fetch_early(self, mon: str) -> list:
+        """TalkHard's list of the week, fetched when due. Its failure is kept for the page and never holds up
+        ComicVine's list; the last list it gave stays."""
+        if self._early_due(mon):
+            failed = None
+            try:
+                self.cat.save_early_week(mon, self.early.week(mon), self.clock())
+            except talkhard.TalkHardError as e:
+                log.warning("%s", e)
+                failed = (str(e), self.clock())
+            with self._lock:
+                self._early_failed = failed
+        w = self.cat.early_week(mon) if self.early_on() else None
+        return w["issues"] if w else []
 
     def _pull(self, issues, mine, now):
         by_volume = {}
@@ -188,7 +244,40 @@ class Releases:
         if failed is not None and self.clock() - failed[1] < FAIL_WAIT:
             return False
         w = self.cat.week_cached(mon)
-        return w is None or self.clock() - w["fetched_at"] >= STALE
+        return w is None or self.clock() - w["fetched_at"] >= STALE or self._early_due(mon)
+
+    def _early_only(self, mon: str, listed: list, mine: set) -> tuple:
+        """(for your series, for the others): what TalkHard lists for the week and neither ComicVine's list nor the
+        catalogue has. An issue is the same one by its ComicVine id, or by its number and its series' id or name."""
+        w = self.cat.early_week(mon) if self.early_on() else None
+        if w is None:
+            return [], []
+        ids, seen = set(), set()
+
+        def keys(i):
+            n = normalise_issue(str(i.get("number") or ""))
+            out = {("name", normalise_series(i.get("volume_name") or ""), n)}
+            if i.get("volume_id"):
+                out.add(("id", i["volume_id"], n))
+            return out
+        for i in listed:
+            ids.add(i["issue_id"])
+            seen |= keys(i)
+        own = self.cat.series_numbers(sorted({i["volume_id"] for i in w["issues"] if i["volume_id"] in mine}))
+        yours, others = [], []
+        for i in w["issues"]:
+            k = keys(i)
+            if i["issue_id"] in ids or k & seen:
+                continue
+            seen |= k
+            s = own.get(i["volume_id"])
+            if s is None:
+                others.append(i)
+            elif not s["paused"] and normalise_issue(i["number"]) not in {normalise_issue(n) for n in s["numbers"]}:
+                yours.append(dict(comic_id=i["volume_id"], series=s["name"], publisher=s["publisher"], issue_id=None,
+                                  annual=0, number=i["number"], date=i["store_date"], cover_url=None,
+                                  status="Announced"))
+        return yours, others
 
     def hidden(self) -> list:
         h = self.cat.settings_get("releases_hidden_publishers", [])
@@ -201,17 +290,26 @@ class Releases:
         hidden = self.hidden()
         off = {p.strip().lower() for p in hidden}
         new = []
-        if w is not None:
-            mine = self.cat.catalogue_volume_ids()
-            items = [i for i in w["issues"] if i.get("volume_id") not in mine]
-            vols = self.cat.volumes_cached(sorted({i["volume_id"] for i in items}))
+        mine = self.cat.catalogue_volume_ids()
+        listed = w["issues"] if w is not None else []
+        early_yours, early = self._early_only(mon, listed, mine)
+        if early_yours:
+            yours = sorted(yours + early_yours, key=lambda i: (
+                (i["series"] or "").lower(), i["annual"], comicvine.int_number(i["number"]) or 0))
+        items = [i for i in listed if i.get("volume_id") not in mine]
+        if items or early:
+            known = _known_publishers(self.cat.publisher_names()) if early else {}
+            items += [dict(i, early=True, name=None, cover_date=None, cover_url=None,
+                           publisher=_publisher(i["publisher"], known)) for i in early]
+            vols = self.cat.volumes_cached(sorted({i["volume_id"] for i in items if i["volume_id"]}))
             for i in items:
                 v = vols.get(i["volume_id"]) or {}
-                pub = v.get("publisher")
+                pub = v.get("publisher") or i.get("publisher")
                 if pub and pub.strip().lower() in off:
                     continue
                 name = v.get("name") or i.get("volume_name")
-                volume = dict(volume_id=i["volume_id"], name=name, start_year=v.get("start_year"), publisher=pub,
+                volume = dict(volume_id=i["volume_id"], name=name, start_year=v.get("start_year") or i.get("start_year"),
+                              publisher=pub,
                               issues=v.get("issues"), cover_url=v.get("cover_url"), deck=v.get("deck"),
                               format=trades.guess_format(name, v.get("deck"), v.get("issues")))
                 new.append(dict(i, volume=volume))
@@ -220,7 +318,12 @@ class Releases:
                 "yours": _groups(yours, lambda i: i.get("publisher")),
                 "new": _groups(new, lambda i: i["volume"]["publisher"]),
                 "truncated": bool(w and w["truncated"]), "fetched_at": w["fetched_at"] if w else None,
-                "fetching": self.fetching(mon), "hidden": hidden, "error": self._error(mon)}
+                "fetching": self.fetching(mon), "hidden": hidden, "error": self._error(mon),
+                "early": self.early_on(), "early_error": self._early_error()}
+
+    def _early_error(self):
+        with self._lock:
+            return self._early_failed[0] if self._early_failed and self.early_on() else None
 
     def _error(self, mon: str):
         with self._lock:

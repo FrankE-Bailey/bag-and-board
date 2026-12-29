@@ -35,6 +35,14 @@ test("fetchedNote says a failed fetch", () => {
   assert.equal(fetchedNote(null, true, false, now, "busy"), "Fetching from ComicVine…");
 });
 
+test("the second source's notes", async () => {
+  const {earlyNote, newMeta} = await import("../../static/js/releases.js");
+  assert.equal(earlyNote({early: true, early_error: null}), "");
+  assert.equal(earlyNote({early: true, early_error: "TalkHard didn't answer"}), " · TalkHard didn't answer, so some comics may be missing");
+  assert.equal(newMeta({volume: {start_year: "2026"}, store_date: "2026-12-30", early: true}), "(2026) · 2026-12-30 · not on ComicVine yet");
+  assert.equal(newMeta({volume: {}, store_date: "2026-12-30"}), "2026-12-30");
+});
+
 test("issueLabel and viewMode", async () => {
   const {issueLabel, viewMode} = await import("../../static/js/releases.js");
   assert.equal(issueLabel({series: "Batman", number: "12", annual: 0}), "Batman #12");

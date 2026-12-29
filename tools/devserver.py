@@ -291,6 +291,8 @@ def main():
     import releases as releases_mod
     mine = sorted(cat.catalogue_volume_ids())
     rel = releases_mod.Releases(cat, DevWeekCV(mine[0] if mine else None), activity.FEED, cfg.annuals_on)
+    rel.early = DevTalkHard(mine[0] if mine else None)
+    cat.settings_set("releases_talkhard", True)
     for week in (releases_mod.week_of(datetime.date.today().isoformat()),):
         rel.fetch(week)  # the made-up week, cached in the copy; no thread, so ComicVine is never asked
     # import over the copy: a made-up ComicVine, never automatic, and Import from... copies into a scratch library
@@ -383,6 +385,21 @@ class DevImportCV:
         n = self._names[vid]["issues"]
         return [{"issue_id": "%s-%d" % (vid, i), "number": str(i), "cover_date": "2000-01-01", "store_date": None,
                  "cover_url": None, "name": None} for i in range(1, n + 1)]
+
+
+class DevTalkHard:
+    """A made-up TalkHard: an issue of one catalogue series, one ComicVine's made-up week also has, and one it hasn't."""
+    def __init__(self, mine):
+        self.mine = mine
+
+    def week(self, mon):
+        import datetime
+        day = (datetime.date.fromisoformat(mon) + datetime.timedelta(days=2)).isoformat()
+        rows = [(None, "7", "Not Listed Yet", "Image Comics"), ("dev-901", "1", "Made Up Heroes", "Image Comics")]
+        if self.mine:
+            rows.append((self.mine, "1000", "announced", None))
+        return [{"issue_id": None, "number": n, "store_date": day, "volume_id": v, "volume_name": name,
+                 "start_year": "2026", "publisher": pub} for v, n, name, pub in rows]
 
 
 class DevWeekCV:

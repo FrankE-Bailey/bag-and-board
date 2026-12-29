@@ -425,7 +425,9 @@ export function comicvine(ctx) {
   box.addEventListener("input", () => { D.releases_hidden_publishers = lines(box.value); ctx.changed(); });
   return [
     detailsCard(ctx),
-    card("Releases: publishers left out", "Left out of New on ComicVine, one per line. Your own series always show.", box),
+    card("Releases: a second source", "ComicVine lists most comics only around the day they come out. TalkHard is the weekly list Mylar uses, run by its volunteers, and fills in this week and next until ComicVine catches up. It needs no account, and is asked only for the week, once a day.",
+      checkbox(ctx, D.releases_talkhard, (v) => { D.releases_talkhard = v; }, "Also use TalkHard")),
+    card("Releases: publishers left out", "Left out of the Releases page, one per line. Your own series always show.", box),
     coverNamesCard(ctx),
   ];
 }

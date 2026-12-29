@@ -390,6 +390,7 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                     "start_dashboard": bool(cat_call("settings_get", "start_dashboard", True)),
                     "variant_sources": variant_sources(), "gcd_dump": cat_call("settings_get", "gcd_dump", "") or "",
                     "releases_hidden_publishers": cat_call("settings_get", "releases_hidden_publishers", []),
+                    "releases_talkhard": bool(cat_call("settings_get", "releases_talkhard", False)),
                     "drop_folder": cat_call("settings_get", "drop_folder", "") or "",
                     "franchises_error": getattr(catalogue, "franchise_error", None),
                     **{k: cat_call("settings_get", k, d) for k, d in autosearch.DEFAULTS.items()}}
@@ -406,7 +407,7 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                     raise ApiError(400, str(e))
                 cat_call("settings_set", "naming", body["naming"])
                 out["naming"] = body["naming"]
-            for key in ("fetch_details", "import_auto", "dups_auto", "start_dashboard"):
+            for key in ("fetch_details", "import_auto", "dups_auto", "start_dashboard", "releases_talkhard"):
                 if isinstance(body, dict) and key in body:
                     if not isinstance(body[key], bool):
                         raise ApiError(400, "%s must be true or false" % key)

@@ -1,4 +1,4 @@
-// Releases: one week at a time — this week's issues of your series, and everything else new on ComicVine,
+// Releases: one week at a time — this week's issues of your series, and everything else new,
 // as a shelf of covers (the default) or a list.
 import {pictureUrl} from "../images.js";
 import {el, api, notice, store} from "../core.js";
@@ -7,7 +7,7 @@ import {href} from "../route.js";
 import {isHad, searchable, badges} from "../fields.js";
 import {openAddSeries} from "../addseries.js";
 import {placeholder} from "./library.js";
-import {shiftWeek, weekLabel, fetchedNote, issueLabel, viewMode} from "../releases.js";
+import {shiftWeek, weekLabel, fetchedNote, earlyNote, newMeta, issueLabel, viewMode} from "../releases.js";
 
 const POLL_MS = 5000, POLL_MAX = 24;
 const MODE_KEY = "mad.releases.view", SIZE_KEY = "mad.releases.size";
@@ -25,8 +25,9 @@ export function render(root, params) {
   const note = el("div", {class: "muted small"});
   const yours = el("div", {});
   const fresh = el("div", {});
+  const freshTitle = el("strong", {text: "New on ComicVine"});
   const body = el("div", {}, el("div", {class: "panel"}, el("div", {class: "bar"}, el("strong", {text: "Your series"})), yours),
-    el("div", {class: "panel"}, el("div", {class: "bar"}, el("strong", {text: "New on ComicVine"})), fresh));
+    el("div", {class: "panel"}, el("div", {class: "bar"}, freshTitle), fresh));
   body.style.setProperty("--cover", size + "px");
   root.append(el("div", {class: "panel"}, head, el("div", {class: "pad"}, note)), body);
 
@@ -46,7 +47,7 @@ export function render(root, params) {
     week = v.week;
     gaveUp = v.fetching && polls >= POLL_MAX;  // stop waiting: say so and let Refresh be pressed
     note.textContent = (gaveUp ? "Still fetching from ComicVine — press Refresh to check again"
-      : fetchedNote(v.fetched_at, v.fetching, v.truncated, new Date(), v.error)) +
+      : fetchedNote(v.fetched_at, v.fetching, v.truncated, new Date(), v.error)) + earlyNote(v) +
       (v.hidden.length ? " · hiding " + v.hidden.join(", ") : "");
     draw();
     if (v.fetching && !gaveUp) { polls++; timer = setTimeout(load, POLL_MS); }
@@ -96,7 +97,7 @@ export function render(root, params) {
         } catch (err) { e.target.disabled = false; notice(err.message); }
       }}));
     }
-    if (!isHad(i) && i.status !== "Not out yet") {
+    if (!isHad(i) && i.status !== "Not out yet" && i.issue_id) {  // an announced one has no ComicVine issue to mark yet
       const to = i.status === "Skipped" ? "Wanted" : "Skipped";
       acts.push(el("button", {type: "button", class: "small", icon: to === "Wanted" ? "wanted" : "skip", text: to === "Wanted" ? "Want" : "Skip", onclick: async (e) => {
         e.stopPropagation();
@@ -123,13 +124,16 @@ export function render(root, params) {
   function yourRow(i) {
     return el("div", {class: "cv-row"}, thumb(i.cover_url),
       el("div", {}, el("a", {href: href("series", {id: i.comic_id}), text: issueLabel(i)}),
-        el("div", {class: "muted small", text: [i.status, i.date].filter(Boolean).join(" · ")})),
+        el("div", {class: "muted small", text: [i.status, i.date, i.issue_id ? "" : "not on ComicVine yet"].filter(Boolean).join(" · ")})),
       el("div", {class: "acts-inline"}, ...actions(i)));
   }
 
   function yourCard(i) {
-    const img = el("img", {src: yourCover(i), alt: "", loading: "lazy", decoding: "async"});
-    img.addEventListener("error", () => img.replaceWith(noCover(i)));
+    let img = noCover(i);
+    if (i.issue_id) {
+      img = el("img", {src: yourCover(i), alt: "", loading: "lazy", decoding: "async"});
+      img.addEventListener("error", () => img.replaceWith(noCover(i)));
+    }
     const open = () => { location.hash = href("series", {id: i.comic_id}); };
     return el("div", {class: "icard" + (isHad(i) ? "" : " faded"), tabindex: 0, role: "link", "aria-label": issueLabel(i) + " — " + i.status,
                       onclick: open, onkeydown: (e) => { if (e.key === "Enter" && e.target === e.currentTarget) open(); }},
@@ -140,8 +144,9 @@ export function render(root, params) {
         el("div", {class: "acts-inline"}, ...actions(i))));
   }
 
-  /* ---------- New on ComicVine ---------- */
+  /* ---------- everything else ---------- */
   function drawNew(groups, v) {
+    freshTitle.textContent = v.early ? "Everything else" : "New on ComicVine";
     if (!groups.length) {
       fresh.replaceChildren(el("div", {class: "empty", text: v.fetched_at == null ? "Nothing listed yet." : "Nothing else new this week."}));
       return;
@@ -152,8 +157,7 @@ export function render(root, params) {
       layout(g.items, newCard, newRow))));
   }
 
-  const addBtn = (i) => el("button", {icon: "add", type: "button", class: "small", text: "Add series", onclick: () => openAddSeries(i.volume.name || "", i.volume)});
-  const newMeta = (i) => [i.volume.start_year ? "(" + i.volume.start_year + ")" : "", i.store_date].filter(Boolean).join(" · ");
+  const addBtn = (i) => el("button", {icon: "add", type: "button", class: "small", text: "Add series", onclick: () => openAddSeries(i.volume.name || "", i.volume.volume_id ? i.volume : null)});
 
   function newRow(i) {
     return el("div", {class: "cv-row"}, thumb(i.cover_url),
