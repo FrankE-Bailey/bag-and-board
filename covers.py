@@ -24,6 +24,7 @@ import urllib.request
 
 import agent
 import library
+import metron
 
 try:
     from PIL import Image as _Image
@@ -187,6 +188,22 @@ class Covers:
             data = self._get(cv_url(url, SIZES["small"]))
             return self._store(folder, key, make_thumb(data) or data)
         return self._once(("cv", key), lambda: self._cached(folder, key) or fetch())
+
+    def metron(self, url):
+        """One of Metron's cover pictures, fetched once and kept; None for other addresses or when it can't be had."""
+        if not isinstance(url, str) or not metron.PICTURE.match(url):
+            return None
+        key = hashlib.sha1(url.encode("utf-8")).hexdigest()[:20]
+        folder = os.path.join(self.dir, "metron")
+
+        def fetch():
+            try:
+                data = self.fetch(url)
+            except Exception as e:  # not _get: Metron being away mustn't pause ComicVine's covers
+                log.info("cover fetch failed: %s (%s)", url, e)
+                return None
+            return self._store(folder, key, data)
+        return self._once(("metron", key), lambda: self._cached(folder, key) or fetch())
 
     # ---------- the work ----------
 

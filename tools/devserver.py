@@ -226,7 +226,7 @@ def main():
     src.backup(dst)
     # the real source settings hold passwords and keys: never carry them into a scratch copy
     dst.execute("delete from meta where key in ('setting:sources', 'setting:comicvine_key', 'setting:notifications', "
-                "'setting:drop_folder')")
+                "'setting:metron_token', 'setting:drop_folder')")
     # the live filing history points at real library files: an Undo in the dev server must never move them
     dst.execute("delete from journal")
     dst.execute("delete from journal_batches")
@@ -346,6 +346,8 @@ def main():
                               activity.FEED)
     box.start()
     names = CoverNames(cat.path, cat)
+    import metron
+    pictures = metron.CoverPictures(cat.path, metron.Metron(lambda: cat.settings_get(metron.SETTING, "") or ""))
     extra = ExtraCovers(cat, lib, filer or NoFiling(), books.reader, journal)
     from cover_finder import CoverFinder
     extra.finder = CoverFinder(cat.path)  # its thread isn't started: reading the whole library's archives is the app's job
@@ -363,7 +365,7 @@ def main():
                              mylar=MylarImport(cat, journal, sources=srcs, library=lib, cv=None, feed=activity.FEED)
                              if journal is not None else None,
                              lists=lists, books=books, auto=auto,
-                             extra=extra, bundle_finder=BundleFinder(cat.path), checker=checker, cover_names=names,
+                             extra=extra, bundle_finder=BundleFinder(cat.path), checker=checker, cover_names=names, metron_covers=pictures,
                              connecting=Connecting(cat, lib, runner))
     print("dev server on http://127.0.0.1:%d (catalogue copy %s)" % (port, copy), flush=True)
     srv.serve_forever()

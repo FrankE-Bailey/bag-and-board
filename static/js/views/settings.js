@@ -10,7 +10,7 @@ const clone = (x) => JSON.parse(JSON.stringify(x));
 
 export function render(root, params = {}) {
   const group = groupOf(params.group);
-  const ctx = {S: null, D: null, SRC: null, CV: {set: false, clear: false, typed: ""},
+  const ctx = {S: null, D: null, SRC: null, CV: {set: false, clear: false, typed: ""}, MT: {set: false, clear: false, typed: ""},
                gone: false, statusTimer: null, statusGen: 0};
   const msg = el("span", {class: "muted small"});
   const body = el("div", {class: "settings-body"}, el("div", {class: "muted", text: "Loading…"}));
@@ -29,6 +29,7 @@ export function render(root, params = {}) {
   const say = (text) => { msg.textContent = text ? "· " + text : ""; };
   const sourcesDirty = () => group.sources && ctx.SRC && JSON.stringify(G.sourcesBody(ctx)) !== ctx.SRC.saved;
   const cvDirty = () => group.cvKey && !!(ctx.CV.typed || ctx.CV.clear);
+  const metronDirty = () => group.cvKey && !!(ctx.MT.typed || ctx.MT.clear);
   const notifyDirty = () => group.notify && ctx.NOT && JSON.stringify(G.notificationsBody(ctx)) !== ctx.NOT.saved;
   const patch = () => {
     if (!ctx.S) return {};
@@ -36,7 +37,7 @@ export function render(root, params = {}) {
     if (group.keys.includes("variant_sources")) d.variant_sources = folders(d.variant_sources);
     return settingsPatch(ctx.S, d, group.keys);
   };
-  const dirty = () => !!ctx.S && (Object.keys(patch()).length > 0 || sourcesDirty() || cvDirty() || notifyDirty());
+  const dirty = () => !!ctx.S && (Object.keys(patch()).length > 0 || sourcesDirty() || cvDirty() || metronDirty() || notifyDirty());
 
   function changed() {
     const was = bar.hidden;
@@ -52,6 +53,7 @@ export function render(root, params = {}) {
   function takeSaved() {
     ctx.D = clone(ctx.S);
     ctx.CV.typed = ""; ctx.CV.clear = false;
+    ctx.MT.typed = ""; ctx.MT.clear = false;
   }
   discardBtn.onclick = () => {
     takeSaved();
@@ -70,6 +72,7 @@ export function render(root, params = {}) {
       if (sourcesDirty()) G.takeSources(ctx, await api("/api/settings/sources", G.sourcesBody(ctx)));
       if (notifyDirty()) G.takeNotifications(ctx, await api("/api/settings/notifications", G.notificationsBody(ctx)));
       if (cvDirty()) Object.assign(ctx.S, await api("/api/settings/comicvine", {key: ctx.CV.typed ? ctx.CV.typed : ""}));
+      if (metronDirty()) Object.assign(ctx.S, await api("/api/settings/metron", {token: ctx.MT.typed || ""}));
       takeSaved();
       draw(); say(group.title + " saved");
     } catch (e) {  // what did save stays saved; the rest stays in the draft to fix and save again

@@ -4,6 +4,7 @@ import {href} from "../route.js";
 import {size, fromIssue, withoutLabel, coversIn} from "../format.js";
 import {baseName} from "../work.js";
 import {connects} from "../connecting.js";
+import {missingPictures} from "../cover-pictures.js";
 
 const coverSize = () => Number(store.get("mad.vsize", "200")) || 200;
 const spanWide = () => store.get("mad.vwide", "1") === "1";
@@ -15,6 +16,8 @@ export function render(root, params) {
   const body = el("div", {class: "vgrid"}, el("div", {class: "empty", text: "Loading…"}));
   root.append(el("section", {class: "panel"}, head, body));
   load().catch(e => body.replaceChildren(el("div", {class: "empty", text: e.message})));
+
+  let extra = null;  // Metron's pictures, once they're here
 
   async function load() {
     const [g, v] = await Promise.all([api("/api/series/" + encodeURIComponent(id) + "/gallery"),
@@ -32,7 +35,7 @@ export function render(root, params) {
       el("a", {icon: "variant", class: "button small right", href: href("find-variants", {series: id, issues: iid}), text: "Find variant covers",
         title: "Search for variant covers of this issue that aren't in the library yet"}),
       el("label", {class: "small"}, "Size ", el("input", {type: "range", min: 120, max: 320, step: 10, value: coverSize(),
-        "aria-label": "Cover size", oninput: (e) => { store.set("mad.vsize", e.target.value); body.style.setProperty("--vcover", e.target.value + "px"); }})),
+        "aria-label": "Cover size", oninput: (e) => { store.set("mad.vsize", e.target.value); for (const b of [body, extra]) if (b) b.style.setProperty("--vcover", e.target.value + "px"); }})),
       el("label", {class: "small", title: "A cover wider than it is tall (a wraparound) takes two spaces in the grid"},
         el("input", {type: "checkbox", checked: spanWide(), onchange: (e) => {
           store.set("mad.vwide", e.target.checked ? "1" : "0"); body.classList.toggle("spanwide", e.target.checked);
@@ -57,7 +60,9 @@ export function render(root, params) {
           called: called && called.toLowerCase() !== c.title.toLowerCase() ? called : null});
       }
     }
-    if (gcd && gcd.known) body.after(missingCovers(gcd));
+    const names = gcd && gcd.known ? missingCovers(gcd) : null;
+    if (names) body.after(names);
+    pictures(names);
     if (!mine.length) {
       body.replaceChildren(card(cards[0], 0), el("div", {class: "empty", text: "No variant covers of this issue in the library."}));
       return;
@@ -72,6 +77,24 @@ export function render(root, params) {
         n && g.unnamed ? el("div", {class: "muted small", text: (g.unnamed === 1 ? "One of your covers has" : g.unnamed + " of your covers have") +
           " a name that doesn't say which it is, so it may be one of these."}) : null,
         el("div", {class: "muted small", text: g.credit}));
+    }
+
+    // the covers not in the library that Metron has a picture of: it may take some seconds the first time
+    async function pictures(names) {
+      let p;
+      try { p = await api("/api/cover-pictures/issue?comic_id=" + encodeURIComponent(id) + "&issue_id=" + encodeURIComponent(iid) + (annual ? "&annual=1" : "")); } catch (e) { return; }
+      if (!p.on || !root.isConnected || !(p.pictures.length || p.error)) return;
+      const shown = missingPictures(p.pictures, mine.length > 0).map((c) => ({...c, path: null, called: null,
+        src: (sz) => "/api/cover/metron?issue_id=" + encodeURIComponent(iid) + "&n=" + c.n + "&size=" + sz}));
+      const first = cards.length;
+      cards.push(...shown);
+      const box = el("div", {class: "vmissing"}, el("strong", {text: mine.length ? "Pictures of covers you may not have" : "Pictures of covers you don't have"}),
+        p.error ? el("div", {class: "muted small", text: p.error}) : null,
+        shown.length ? el("div", {class: "vgrid flush"}, ...shown.map((c, k) => card(c, first + k))) : null,
+        shown.length ? el("div", {class: "muted small", text: p.credit}) : null);
+      box.style.setProperty("--vcover", coverSize() + "px");
+      extra = box;
+      (names || body).after(box);
     }
 
     // one of its covers joins up with others in the library: a link to the picture

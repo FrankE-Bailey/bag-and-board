@@ -104,6 +104,11 @@ def _read(name) -> tuple:
     return letter, printing, ratio, words
 
 
+def says_nothing(name) -> bool:
+    """Whether a cover's name ("Variant Cover") gives nothing to tell it by."""
+    return not any(_read(name))
+
+
 def likeness(a, b) -> float:
     """How sure it is that two names mean the same cover: 0 for not at all."""
     (la, pa, ra, wa), (lb, pb, rb, wb) = _read(a), _read(b)

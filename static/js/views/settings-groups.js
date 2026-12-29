@@ -154,12 +154,21 @@ function cvKeyCard(ctx) {
     el("div", {class: "muted small", text: "Your key is on comicvine.gamespot.com/api while signed in."}));
 }
 
+function metronCard(ctx) {
+  const on = ctx.MT.set = !!ctx.S.metron;
+  return card([el("span", {text: "Metron "}), pill(on ? "ok" : "not set")],
+    "Pictures of the variant covers you don't have, on each issue's variants page. It's asked only about an issue whose covers you open, and each answer is kept.",
+    field("API token", secret(ctx, "Metron API token", ctx.MT)),
+    el("div", {class: "muted small", text: "Make a token on your profile page at metron.cloud (a free account). It's tried when you press Save."}));
+}
+
 export function connections(ctx) {
-  if (!ctx.SRC) return [cvKeyCard(ctx), el("div", {class: "muted small", text: "Sources aren't available."})];
+  if (!ctx.SRC) return [cvKeyCard(ctx), metronCard(ctx), el("div", {class: "muted small", text: "Sources aren't available."})];
   const d = ctx.SRC.draft;
   return [
     el("div", {class: "cards"},
       cvKeyCard(ctx),
+      metronCard(ctx),
       sourceCard(ctx, "getcomics", "GetComics", "Searches getcomics.org and downloads directly from its servers (Pixeldrain as the last mirror). A pack fills every wanted issue of the search it covers. No account needed."),
       sourceCard(ctx, "usenet", "Usenet indexers", "Newznab indexers to search; SABnzbd (next) downloads what they find.",
         indexerRows(ctx)),

@@ -296,7 +296,7 @@ class TestServer(unittest.TestCase):
     def start(self, airdc_status="ok", library=None, refresh=None, cv=None, covers=False, sources=False, filer=None,
               journal=None, editing=False, backup=None, details=None, explore=None, vpass=None, releases=None,
               importer=None, remover=None, allowed_hosts=None, mylar=None, notifier=None, lists=None, books=None,
-              drop=None, auto=None, extra=None, connecting=None, checker=None):
+              drop=None, auto=None, extra=None, connecting=None, checker=None, metron_covers=None):
         self.tmp = tempfile.TemporaryDirectory()
         db = os.path.join(self.tmp.name, "fixture.db")
         make_fixture_db(db)
@@ -332,7 +332,8 @@ class TestServer(unittest.TestCase):
                                       books=books(self) if books else None,
                                       drop=drop(self) if drop else None,
                                       auto=auto(self) if auto else None,
-                                      extra=extra, connecting=connecting, checker=checker)
+                                      extra=extra, connecting=connecting, checker=checker,
+                                      metron_covers=metron_covers(self) if metron_covers else None)
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
         self.base = "http://127.0.0.1:%d" % self.srv.server_address[1]
         self.bodies = []
@@ -917,6 +918,56 @@ class TestServer(unittest.TestCase):
         st, b = self.call("/api/settings/comicvine", {"key": ""})  # cleared: back to config.ini's (none here)
         self.assertEqual((st, b), (200, {"comicvine": False, "comicvine_from": ""}))
         self.assertEqual((cv.api_key, self.cat.settings_get("comicvine_key", "")), ("", ""))
+
+    def test_metrons_token_is_tried_before_its_kept_and_never_comes_back(self):
+        import metron
+        said = []
+
+        class Client:
+            def check(self, token):
+                if said:
+                    raise said[0]
+
+        class Pictures:
+            client = Client()
+        self.start(metron_covers=lambda t: Pictures())
+        self.assertIs(self.call("/api/settings")[1]["metron"], False)
+        tok = "abcDEF123456"
+        self.assertEqual(self.call("/api/settings/metron", {"token": " %s " % tok}), (200, {"metron": True}))
+        self.assertEqual(self.cat.settings_get(metron.SETTING, ""), tok)
+        for page in ("/api/settings", "/api/activity"):
+            self.assertNotIn(tok, json.dumps(self.call(page)[1]))
+        for bad in ({"token": "two words"}, {"token": 5}, {}, []):
+            self.assertEqual(self.call("/api/settings/metron", bad)[0], 400, bad)
+        said.append(metron.Refused("no"))
+        self.assertEqual(self.call("/api/settings/metron", {"token": "another-one"})[0], 400)
+        said[0] = metron.MetronError("Metron didn't answer")
+        self.assertEqual(self.call("/api/settings/metron", {"token": "another-one"})[0], 502)
+        self.assertEqual(self.cat.settings_get(metron.SETTING, ""), tok)  # the old one stays
+        self.assertEqual(self.call("/api/settings/metron", {"token": ""}), (200, {"metron": False}))
+
+    def test_metrons_pictures_of_an_issue(self):
+        asked = []
+
+        class Pictures:
+            def issue(self, *a):
+                asked.append(a)
+                return {"on": True, "error": None, "pictures": [{"n": 0, "name": "Cover B", "called": None}]}
+
+            def url(self, issue_id, n):
+                return "u" if (issue_id, n) == ("a1", 0) else None
+
+        class Lib(FakeLibrary):
+            def variants(self, comic_id=None):
+                return [dict(key="k", path="x.cbz", comic_id="A", issue_id="a1", annual=False, label="Cover C")]
+        self.start(library=Lib(), covers=True, metron_covers=lambda t: Pictures())
+        self.covers.metron = lambda url: self.covers.cv_image("https://comicvine.gamespot.com/a/uploads/x/1/a.jpg") if url else None
+        st, b = self.call("/api/cover-pictures/issue?comic_id=A&issue_id=a1")
+        self.assertEqual((st, b["pictures"][0]["name"], "Metron" in b["credit"]), (200, "Cover B", True))
+        self.assertEqual(asked, [("A", "a1", [], [], ["Cover C"])])
+        self.assertEqual(self.call("/api/cover-pictures/issue?comic_id=A&issue_id=nope")[0], 404)
+        for bad in ("issue_id=a1&n=5", "issue_id=a1&n=x", "issue_id=a1", "issue_id=zz&n=0"):
+            self.assertEqual(self.call("/api/cover/metron?size=small&" + bad)[0], 404, bad)
 
     def test_add_series_uses_comicvine(self):
         self.start(cv=FakeCV(), library=FakeLibrary())

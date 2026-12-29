@@ -156,6 +156,10 @@ whole database as a download with a free account. Get the SQLite one, unzip it (
 in **Settings → ComicVine → Cover names**. Bag & Board reads the names for the series you have, usually in under a
 minute, and keeps them. Then an issue's variants page says what each cover is called and which you haven't got.
 
+[Metron](https://metron.cloud/) has pictures of many of them, mostly for comics from 2015 on. With a free account, make an
+API token on your profile page there and paste it in **Settings → Connections → Metron**: an issue's variants page then
+also shows pictures of covers you may not have.
+
 ## Keeping things safe
 
 Your catalogue is backed up every night to `data/backups`. To restore one, stop the app, copy the backup over
@@ -182,6 +186,8 @@ The list of franchises and hero families was researched with the
 
 About half of the icons were drawn for this app; the others are recoloured from [Phosphor Icons](https://phosphoricons.com/)
 (MIT licence, kept in `static/icons.svg`).
+
+Pictures of missing variant covers come from [Metron](https://metron.cloud/), run by volunteers.
 
 ## Licence
 

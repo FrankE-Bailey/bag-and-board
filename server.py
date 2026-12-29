@@ -29,6 +29,7 @@ import journal as journal_mod
 import trades
 import variant_collect
 import gcd
+import metron
 import desktop
 import variants
 import volume_pass
@@ -122,7 +123,7 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                 catalogue=None, refresh=None, covers=None, cv=None, open_file=None, sources=None,
                 filer=None, journal=None, editor=None, backup=None, details=None, explore=None, vpass=None,
                 releases=None, importer=None, remover=None, allowed_hosts=None, mylar=None, notifier=None,
-                lists=None, books=None, drop=None, auto=None, extra=None, connecting=None, bundle_finder=None, variant_count=None, cover_names=None, checker=None):
+                lists=None, books=None, drop=None, auto=None, extra=None, connecting=None, bundle_finder=None, variant_count=None, cover_names=None, checker=None, metron_covers=None):
     feed = feed or activity.FEED
     run_id = secrets.token_hex(4)  # changes on every start, so an open page can tell the finder restarted
     health_cache = {"t": 0.0, "v": None}
@@ -324,6 +325,11 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
         if method == "GET" and m:
             size = cover_size(q)
             return cover_out(covers.series(m.group(1)) if covers is not None else None, size)
+        if method == "GET" and path == "/api/cover/metron":
+            size = cover_size(q)
+            url = metron_covers.url(q.get("issue_id") or "", int(q["n"])) \
+                if metron_covers is not None and re.fullmatch(r"[0-9]{1,4}", q.get("n") or "") else None
+            return cover_out(covers.metron(url) if covers is not None else None, size)
         if method == "GET" and path == "/api/cv-image":
             p = covers.cv_image(q.get("url")) if covers is not None and q.get("url") else None
             if not p:
@@ -392,6 +398,7 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                     "variant_sources": variant_sources(), "gcd_dump": cat_call("settings_get", "gcd_dump", "") or "",
                     "releases_hidden_publishers": cat_call("settings_get", "releases_hidden_publishers", []),
                     "releases_talkhard": bool(cat_call("settings_get", "releases_talkhard", False)),
+                    "metron": bool(cat_call("settings_get", metron.SETTING, "")),
                     "drop_folder": cat_call("settings_get", "drop_folder", "") or "",
                     "franchises_error": getattr(catalogue, "franchise_error", None),
                     **{k: cat_call("settings_get", k, d) for k, d in autosearch.DEFAULTS.items()}}
@@ -399,6 +406,8 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
             return naming_preview(body.get("template") if isinstance(body, dict) else None)
         if method == "POST" and path == "/api/settings/comicvine":
             return set_cv_key(body)
+        if method == "POST" and path == "/api/settings/metron":
+            return set_metron(body)
         if method == "POST" and path == "/api/settings":
             out = {}
             if isinstance(body, dict) and "naming" in body:
@@ -580,6 +589,34 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
             with health_lock:
                 health_cache["v"] = None
         return {"comicvine": comicvine.ready(cv), "comicvine_from": cv_from()}
+
+    def set_metron(body):
+        """Settings → Connections: Metron's API token, tried before it's kept. "" clears it. It never comes back out."""
+        v = body.get("token") if isinstance(body, dict) else None
+        if not isinstance(v, str):
+            raise ApiError(400, "Expected {token: \"<Metron API token>\"}")
+        v = v.strip()
+        if v and not metron.TOKEN.fullmatch(v):
+            raise ApiError(400, "That isn't a Metron token")
+        if v and metron_covers is not None:
+            try:
+                metron_covers.client.check(v)
+            except metron.Refused:
+                raise ApiError(400, "Metron refused that token") from None
+            except metron.MetronError as e:
+                raise ApiError(502, "%s, so the token wasn't saved" % e) from None
+        cat_call("settings_set", metron.SETTING, v)
+        feed.add("catalogue", "Metron token %s" % ("saved" if v else "cleared"))
+        return {"metron": bool(v)}
+
+    def held_covers(cid, iid, annual):
+        """[(key, name)] of every variant cover the library has of an issue."""
+        held = []
+        for f in library.variants(cid):
+            if f["issue_id"] == iid and bool(f["annual"]) == annual:
+                inside = variant_fronts(f["path"])
+                held += [("%s#%d" % (f["key"], n), t) for n, t in inside] if len(inside) > 1 else [(f["key"], f["label"])]
+        return held
 
     def route_filing(method, path, q, body):
         """The library tools, the undo journal and Retry filing."""
@@ -1402,12 +1439,18 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
             info = cat_call("issue_info").get((cid, iid, 0))
             if info is None:
                 raise ApiError(404, "No such issue")
-            held = []
-            for f in library.variants(cid):
-                if f["issue_id"] == iid and not f["annual"]:
-                    inside = variant_fronts(f["path"])
-                    held += [("%s#%d" % (f["key"], n), t) for n, t in inside] if len(inside) > 1 else [(f["key"], f["label"])]
-            return cover_names.covers(cid, info["number"], held)
+            return cover_names.covers(cid, info["number"], held_covers(cid, iid, False))
+        if method == "GET" and path == "/api/cover-pictures/issue" and metron_covers is not None and library is not None:
+            cid, iid, annual = q.get("comic_id") or "", q.get("issue_id") or "", q.get("annual") == "1"
+            info = cat_call("issue_info").get((cid, iid, 1 if annual else 0))
+            if info is None:
+                raise ApiError(404, "No such issue")
+            held = held_covers(cid, iid, annual)
+            known, missing = [], []
+            if cover_names is not None and not annual:
+                known = cover_names.names(cid, info["number"])
+                missing = cover_names.covers(cid, info["number"], held)["missing"]
+            return dict(metron_covers.issue(cid, iid, known, missing, [label for _, label in held]), credit=metron.CREDIT)
         if method == "POST" and path == "/api/library/assign":
             body = body if isinstance(body, dict) else {}
             if not all(isinstance(body.get(k), str) and body.get(k) for k in ("path", "comic_id", "issue_id")):
@@ -1789,6 +1832,7 @@ def main():
     names = gcd.CoverNames(cfg.app_db, cat, activity.FEED)
     extra.cover_names = names
     names.start()
+    pictures = metron.CoverPictures(cfg.app_db, metron.Metron(lambda: cat.settings_get(metron.SETTING, "") or ""))
     import releases as releases_mod
     rel = releases_mod.Releases(cat, cv, activity.FEED, cfg.annuals_on)
     rel.start()
@@ -1829,7 +1873,7 @@ def main():
                       remover=SeriesRemover(cat, lib, journal, lib.roots_now, downloading, activity.FEED),
                       mylar=MylarImport(cat, journal, sources=srcs, library=lib, cv=cv, feed=activity.FEED),
                       notifier=notifier, lists=lists, books=books, drop=box, auto=auto, extra=extra, connecting=Connecting(cat, lib, runner),
-                      bundle_finder=finder, variant_count=vcount, cover_names=names, checker=checker,
+                      bundle_finder=finder, variant_count=vcount, cover_names=names, checker=checker, metron_covers=pictures,
                       **({"host": "0.0.0.0", "allowed_hosts": network_names()} if cfg.listen_network else {}))
     log.info("Serving on http://localhost:%d", cfg.port)
     if cfg.listen_network:

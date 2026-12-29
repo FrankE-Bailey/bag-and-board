@@ -1,7 +1,7 @@
 // Pure: the Settings page's groups, and which of a group's settings have changed since they were saved.
 
 export const GROUPS = [
-  {id: "connections", title: "Connections", hint: "ComicVine and the places comics come from", keys: [], sources: true, cvKey: true},
+  {id: "connections", title: "Connections", hint: "ComicVine, Metron and the places comics come from", keys: [], sources: true, cvKey: true},
   {id: "searching", title: "Searching", hint: "How the best result is picked, and automatic search", keys: ["rules", "auto_search", "auto_every_hours", "auto_batch", "auto_daily_downloads", "auto_upgrade", "auto_upgrade_batch", "auto_upgrade_daily", "min_free_gb", "rss_every_minutes", "rss_digital_only", "stall_hours"]},
   {id: "library", title: "Library", hint: "Folders, file names and import", keys: ["naming", "import_auto", "dups_auto", "drop_folder", "variant_sources"]},
   {id: "comicvine", title: "ComicVine", hint: "Details, credits, Releases and cover names", keys: ["fetch_details", "releases_talkhard", "releases_hidden_publishers", "gcd_dump"]},

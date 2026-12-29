@@ -270,6 +270,10 @@ MIGRATIONS = [
     """
     create table early_week (week text primary key, json text not null, fetched_at real not null);
     """,
+    # 35: the variant covers Metron has pictures of (metron.py): json is [{name, image}], empty when it has none
+    """
+    create table metron_covers (issue_id text primary key, comic_id text not null, json text not null, at real not null);
+    """,
 ]
 
 

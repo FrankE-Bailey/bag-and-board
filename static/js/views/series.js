@@ -151,6 +151,10 @@ export function render(root, params) {
       out.push(el("a", {icon: "extra", class: "button", href: href("extra-covers", {key: i.best.key}), text: "Extra covers…",
         title: "Pick pages of this comic that are other covers, and save them as variants", onclick: (e) => e.stopPropagation()}));
     }
+    if (!compact) {
+      out.push(el("a", {icon: "variant", class: "button", href: href("variants-of", {id, issue: i.issue_id, annual: i.annual ? "1" : "0"}), text: "Variant covers",
+        title: "This issue's variant covers: the ones you have, and the ones you don't", onclick: (e) => e.stopPropagation()}));
+    }
     if (isHad(i) && i.best && !compact) {
       if (!(st && st.finished)) out.push(el("button", {type: "button", icon: "check", text: "Mark read",
         onclick: (e) => { e.stopPropagation(); markRead(i, true); }}));

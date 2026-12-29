@@ -211,6 +211,13 @@ class TestStore(unittest.TestCase):
         finally:
             c.close()
 
+    def test_migration_35_metrons_pictures(self):
+        c = store.open_db(os.path.join(self.tmp.name, "app.db"))
+        try:
+            self.assertEqual([r[1] for r in c.execute("pragma table_info(metron_covers)")], ["issue_id", "comic_id", "json", "at"])
+        finally:
+            c.close()
+
     def test_reopen_is_idempotent(self):
         p = os.path.join(self.tmp.name, "app.db")
         store.open_db(p).close()

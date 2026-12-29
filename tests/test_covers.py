@@ -346,6 +346,20 @@ class TestCvImages(CoversCase):
         with open(got, "rb") as f:
             self.assertEqual(f.read(), JPEG)
 
+    def test_metrons_pictures_kept_whole_and_only_metrons(self):
+        self.reply = picture(800, 1200)
+        c, url = self.make(FakeCat()), "https://static.metron.cloud/media/variants/2018/12/06/a.jpg"
+        got = c.metron(url)
+        self.assertTrue(got.startswith(os.path.join(self.dir, "metron")))
+        self.assertEqual((c.metron(url), self.fetched), (got, [url]))
+        for bad in ("https://example.com/media/a.jpg", "https://static.metron.cloud.evil.example/media/a.jpg", None, ""):
+            self.assertIsNone(c.metron(bad))
+        self.reply = OSError("down")
+        for n in range(5):
+            self.assertIsNone(c.metron(url + "%d.jpg" % n))
+        self.reply = picture(416, 640)
+        self.assertIsNotNone(c.cv_image(self.URL))  # ComicVine's aren't paused by it
+
     def test_only_comicvine_pictures(self):
         c = self.make(FakeCat())
         for url in ("https://example.com/uploads/scale_small/1/a.jpg", "file:///c:/x.jpg", "", None):
