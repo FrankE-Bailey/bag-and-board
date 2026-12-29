@@ -284,7 +284,7 @@ class Client:
         with self.lock:
             out = dict(self.done)
             for key, j in self.jobs.items():
-                out[key] = Progress("downloading" if j.taking and j.last else "queued", min(j.last, 0.99), slow=self._slow(j))
+                out[key] = Progress("downloading" if j.taking and j.last else "queued", min(j.last, 0.99), slow=self._slow(j), name=j.name)
             return out
 
     def busy(self):

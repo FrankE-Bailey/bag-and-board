@@ -376,29 +376,37 @@ class Retrier:
         self.feed = feed or activity.FEED
         self.wall, self.search_again = wall, search_again
         self.tries = {}  # (issue_id, local midnight) -> retries today
-        self.left = {}  # issue_id -> {(source, lowercased name)}: results whose queue was too long
+        self.left = {}  # (issue_id, job_id) -> {(source, lowercased name)}: too long a queue, or couldn't be queued
 
     def slow(self, item, why) -> bool:
-        """A download waiting in a long queue: the job's next-best result is queued in its place. With no other
-        result, or only a scan for a digital copy, it keeps its place. Whether it moved."""
+        """A download waiting in a long queue: the job's best other result that can be queued takes its place. With
+        none, or only a scan for a digital copy, it waits where it was. Whether it moved."""
         iid = item["issue_id"]
         if not item.get("job_id"):
             return False
         who = "%s #%s" % (item.get("series") or "issue", item.get("number") or iid)
-        left = self.left.setdefault(iid, set())
+        left = self.left.setdefault((iid, item["job_id"]), set())
         left.add((item.get("src") or "", (item.get("name") or "").lower()))
-        nxt = self.runner.next_result(item["job_id"], iid, self.cat.bad_releases(iid, bool(item.get("annual"))), left)
-        if nxt is None or (matcher.is_digital(item.get("name") or "") and not matcher.is_digital(matcher.as_comic(nxt[1].name))):
+        digital, cleared = matcher.is_digital(item.get("name") or ""), False
+        while True:
+            nxt = self.runner.next_result(item["job_id"], iid, self.cat.bad_releases(iid, bool(item.get("annual"))), left)
+            if nxt is None or (nxt[0], nxt[1].name.lower()) in left or \
+                    (digital and not matcher.is_digital(matcher.as_comic(nxt[1].name))):
+                break
+            name, hit, iss = nxt
+            if not cleared:
+                self.dm.clear_slot(iid)
+                cleared = True
+            res = self.dm.queue_hit(name, hit, dict(iss, result_name=hit.name), item["job_id"])  # in its place: no new download
+            if res.get("ok"):
+                self.feed.add("auto", "%s: %s — getting it from %s instead" % (who, why, LABELS.get(name, name)))
+                return True
+            left.add((name, hit.name.lower()))  # or it's offered again as soon as this one is back in its queue
+            self.feed.add("auto", "%s: %s — %s couldn't take it: %s" % (who, why, LABELS.get(name, name), res.get("error")))
+        if cleared:
+            self.dm.queue(item["job_id"], [item["rid"]])
+        else:
             self.feed.add("auto", "%s: %s — no other source has it, so it waits" % (who, why))
-            return False
-        name, hit, iss = nxt
-        self.dm.clear_slot(iid)
-        res = self.dm.queue_hit(name, hit, dict(iss, result_name=hit.name), item["job_id"])  # in its place: no new download
-        if res.get("ok"):
-            self.feed.add("auto", "%s: %s — getting it from %s instead" % (who, why, LABELS.get(name, name)))
-            return True
-        self.feed.add("auto", "%s: %s — %s couldn't take it: %s" % (who, why, LABELS.get(name, name), res.get("error")))
-        self.dm.queue(item["job_id"], [item["rid"]])
         return False
 
     def failed(self, item, why, bad=True):
@@ -406,7 +414,7 @@ class Retrier:
         who = "%s #%s" % (item.get("series") or "issue", item.get("number") or iid)
         # the users who had it couldn't send it: another source, or another day, still can
         nobody = item.get("src") == "soulseek" and why.startswith("Soulseek: ")
-        if bad and not nobody:
+        if bad and not nobody and item.get("name"):  # a row rebuilt after a restart may not know its file
             self.cat.record_bad_release(iid, annual, item.get("name") or "", item.get("src") or "", why, self.wall())
         self.dm.clear_slot(iid)
         day = (iid, midnight(self.wall()))

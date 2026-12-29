@@ -6,7 +6,7 @@ import logging
 import os
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import activity
 
@@ -56,6 +56,7 @@ class Progress:
     progress: float
     error: str | None = None
     slow: str | None = None  # why a queued download is better had from another source, when there is one
+    name: str = field(default="", compare=False)  # the file's name where the source knows it, for a row rebuilt after a restart
 
 
 def folder_key(path: str) -> str:
@@ -266,7 +267,7 @@ class DCSource:
         self.airdc.download(int(inst), res, target_dir)
 
     def progress(self):
-        return {folder_key(os.path.dirname(b.target.rstrip("\\/"))): Progress(b.state, b.progress, b.error)
+        return {folder_key(os.path.dirname(b.target.rstrip("\\/"))): Progress(b.state, b.progress, b.error, name=b.name or "")
                 for b in self.airdc.bundles()}
 
     def bundles(self):

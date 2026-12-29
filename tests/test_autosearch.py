@@ -360,6 +360,41 @@ class TestRetrier(GateCase):
         self.assertFalse(r.slow(dict(self.LONG), "500 others are ahead in bob's queue"))
         self.assertEqual(self.slots.again, (("j1", ["r1"]),))
 
+    def pick_from(self, *results):
+        """A job with these results, offering the first not set aside, as the real one does."""
+        def nxt(job, iid, bad, skip=()):
+            return next(((n, Hit(n, "x", name, 1), iss("i1")) for n, name in results if (n, name.lower()) not in skip), None)
+        self.nxt.next_result = nxt
+
+    def test_an_expired_result_is_never_tried_again_in_a_loop(self):
+        r = self.retrier(None)
+        self.pick_from(("dc", "Series A 001 (2020).cbz"))
+        self.slots.ok = False
+        self.assertFalse(r.slow(dict(self.LONG), "500 others are ahead in bob's queue"))
+        self.assertFalse(r.slow(dict(self.LONG), "500 others are ahead in bob's queue"))  # given its place back: a new row
+        self.assertEqual((self.slots.cleared, len(self.slots.queued), self.slots.again), (["i1"], 1, (("j1", ["r1"]),)))
+
+    def test_after_one_that_wont_take_it_the_next_is_tried(self):
+        r = self.retrier(None)
+        self.pick_from(("dc", "Series A 001 (2020).cbz"), ("easynews", "Series A 001 (2020).cbz"))
+        take, tried = self.slots.queue_hit, []
+
+        def queue_hit(name, *a, **k):
+            tried.append(name)
+            self.slots.ok = name == "easynews"
+            return take(name, *a, **k)
+        self.slots.queue_hit = queue_hit
+        self.assertTrue(r.slow(dict(self.LONG), "500 others are ahead in bob's queue"))
+        self.assertEqual((tried, self.slots.cleared, self.slots.again), (["dc", "easynews"], ["i1"], ()))
+
+    def test_a_new_search_may_offer_the_same_name_again(self):
+        r = self.retrier(None)
+        self.pick_from(("dc", "Series A 001 (2020).cbz"))
+        self.slots.ok = False
+        r.slow(dict(self.LONG), "500 others are ahead in bob's queue")
+        self.slots.ok = True
+        self.assertTrue(r.slow(dict(self.LONG, job_id="j2"), "500 others are ahead in bob's queue"))
+
     def test_a_stall_is_abandoned_without_marking_the_release(self):
         r = self.retrier(None)
         r.failed(dict(self.ITEM), "no progress for 12 hours", bad=False)

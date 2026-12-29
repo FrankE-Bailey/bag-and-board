@@ -53,6 +53,7 @@ class DownloadManager:
         self.staging, self.poll = staging_dir, poll
         self.store = store  # the app's catalogue, for issue lookups
         self.items_by_issue = {}
+        self._rowless = set()  # staging folders still being downloaded into that had no row at the last pass
         self.recycle = recycle  # where a split pack's leftovers go (the Recycle Bin)
         self.on_slow = None  # on_slow(item, why): one waiting in a long queue (another source is tried)
         self.on_failed = None  # on_failed(item, why, bad): a download that failed or stalled (automatic search retries)
@@ -294,10 +295,10 @@ class DownloadManager:
                     item.update(state="finished", progress=1.0, error=None, name=got[item["issue_id"]])
                 self._said(item, "taken from the pack: %s" % got[item["issue_id"]])
 
-    def _pack_orphan(self, pname, pdir, by_folder):
-        """A pack folder with no rows (after a restart): rows rebuilt from its manifest once its download is whole."""
-        b = by_folder.get(folder_key(pdir))
-        if (b and b.state in ACTIVE) or os.path.exists(os.path.join(pdir, filing.HOLD_MARK)) or not filing.staged(pdir):
+    def _pack_orphan(self, pname, pdir, src, b):
+        """A pack folder with no rows (after a restart): rows rebuilt from its manifest. b: how far src has got with
+        it, or None once its download is whole."""
+        if os.path.exists(os.path.join(pdir, filing.HOLD_MARK)) or not (b or filing.staged(pdir)):
             return
         m = packs.read_manifest(pdir)
         if not m:
@@ -309,11 +310,13 @@ class DownloadManager:
                     continue
                 self.items_by_issue[iid] = dict(
                     issue_id=iid, comic_id=i.get("comic_id") or m.get("comic_id"), series=i.get("series") or "",
-                    number=i.get("number") or "", name=m.get("name") or "", state="finished", progress=1.0, error=None,
+                    number=i.get("number") or "", name=m.get("name") or "", state=b.state if b else "finished",
+                    progress=b.progress if b else 1.0, error=None,
                     filed=False, msg=None, since=self.wall(), upgrade_from=None, annual=bool(i.get("annual")),
-                    source=LABELS.get(m.get("source"), m.get("source") or ""), src=None, pack=pname,
+                    source=LABELS.get(m.get("source"), m.get("source") or ""), src=src, pack=pname,
                     pack_name=m.get("name") or "")
-        self.feed.add("download", "Found the pack %s left in the staging folder" % (m.get("name") or pname))
+        self.feed.add("download", ("The pack %s is still coming" if b else "Found the pack %s left in the staging folder")
+                      % (m.get("name") or pname))
 
     def items(self) -> list:
         with self.lock:
@@ -598,7 +601,7 @@ class DownloadManager:
                     self._said(item, "finished (file is in the staging folder)")
             if item["state"] == "finished":
                 self._finish(item)
-        self._orphans(by_folder)
+        self._orphans(per_source)
         self._clear_done()
 
     # --- internals -------------------------------------------------------
@@ -684,11 +687,20 @@ class DownloadManager:
             self.last_tick = self.clock()
             time.sleep(self.poll)
 
-    def _orphans(self, by_folder):
+    @staticmethod
+    def _coming_from(per_source, key):
+        """(source name, Progress) of the source still downloading into this folder; (None, None) for none."""
+        return next(((name, got[key]) for name, got in per_source.items() if key in got and got[key].state in ACTIVE),
+                    (None, None))
+
+    def _orphans(self, per_source):
+        """Staging folders without a row (after a restart): held, left there finished, or still being downloaded into.
+        That last kind gets its row at the second pass that finds it so: this pass's progress may be older than a cancel."""
         try:
             subs = sorted(os.listdir(self.staging))
         except OSError:
             return
+        before, self._rowless = self._rowless, set()
         for iid in subs:
             sub = self._sub(iid)
             if iid.startswith(packs.PREFIX):
@@ -696,7 +708,11 @@ class DownloadManager:
                     with self.lock:
                         followed = any(i.get("pack") == iid for i in self.items_by_issue.values())
                     if not followed:
-                        self._pack_orphan(iid, sub, by_folder)
+                        src, b = self._coming_from(per_source, folder_key(sub))
+                        if b:
+                            self._rowless.add(iid)
+                        if not b or iid in before:
+                            self._pack_orphan(iid, sub, src, b)
                 continue
             with self.lock:
                 if iid in self.items_by_issue or not os.path.isdir(sub):
@@ -705,11 +721,13 @@ class DownloadManager:
             if os.path.exists(mark):
                 self._held_row(iid, sub, mark)  # held: shown with Retry filing, never filed by itself
                 continue
-            b = by_folder.get(folder_key(sub))
-            if b and b.state in ACTIVE:
-                continue
+            src, b = self._coming_from(per_source, folder_key(sub))
+            if b:
+                self._rowless.add(iid)
+                if iid not in before:
+                    continue
             files = self._staged(sub)
-            if not files:
+            if not files and not b:
                 continue
             annual = False
             real = self._of(iid)
@@ -721,9 +739,12 @@ class DownloadManager:
             if cid is None:
                 continue
             series, number = self._title(cid, real, annual)
-            item = dict(issue_id=iid, comic_id=cid, series=series, number=number, name=files[0], state="finished",
+            item = dict(issue_id=iid, comic_id=cid, series=series, number=number, name=files[0] if files else "", state="finished",
                         progress=1.0, error=None, filed=False, msg=None, since=self.wall(), upgrade_from=None,
                         annual=annual)
+            if b:
+                item.update(name=b.name or item["name"], state=b.state, progress=b.progress, src=src,
+                            source=LABELS.get(src, src), moved_at=self.wall())
             if real != iid:
                 item.update(of_issue=real, variant=self._label(sub))
             try:
@@ -732,6 +753,11 @@ class DownloadManager:
             except OSError:
                 pass
             with self.lock:
+                if iid in self.items_by_issue:
+                    continue  # queued meanwhile
                 self.items_by_issue[iid] = item
+            if b:
+                self._said(item, "still coming from %s" % item["source"])
+                continue
             self._said(item, "found %s left in the staging folder" % files[0])
             self._finish(item)

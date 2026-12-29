@@ -203,6 +203,33 @@ class TestDownloads(unittest.TestCase):
         self.dm.tick()
         self.assertEqual(self.filer.calls, [])
 
+    def test_a_download_still_coming_after_a_restart_has_its_row_again(self):
+        os.makedirs(self.sub("a3"))
+        b = Bundle(id=9, name="Series A 003.cbz", target=os.path.join(self.sub("a3"), "Series A 003.cbz"),
+                   state="queued", progress=0.0, error=None)
+        self.air.bundle_list = [b]
+        self.dm.tick()
+        self.assertEqual(self.dm.items(), [])  # one pass could be looking at a download just cancelled
+        self.dm.tick()
+        i, = self.dm.items()
+        self.assertEqual((i["issue_id"], i["series"], i["number"], i["name"], i["state"], i["src"], i["source"], i["filed"]),
+                         ("a3", "Series A", "3", "Series A 003.cbz", "queued", "dc", "DC", False))
+        open(os.path.join(self.sub("a3"), "Series A 003.cbz"), "wb").close()
+        self.air.bundle_list = [Bundle(id=9, name=b.name, target=b.target, state="finished", progress=1.0, error=None)]
+        self.dm.tick()
+        self.assertEqual(self.filer.calls, [("a3", "A", False, None, "dc")])
+
+    def test_a_row_back_after_a_restart_can_be_cancelled(self):
+        os.makedirs(self.sub("a3"))
+        self.air.bundle_list = [Bundle(id=9, name="Series A 003.cbz", target=os.path.join(self.sub("a3"), "x.cbz"),
+                                       state="queued", progress=0.0, error=None)]
+        self.dm.tick()
+        self.dm.tick()
+        forgot = []
+        self.air.forget, self.dm.recycle = forgot.append, shutil.rmtree
+        self.assertEqual(self.dm.cancel("a3"), 1)
+        self.assertEqual((forgot, os.path.isdir(self.sub("a3"))), ([self.sub("a3")], False))
+
     def test_download_expired_instance(self):
         self.air.fail = AirDCError("expired", "Search expired")
         res = self.dm.queue("j1", ["1:R1"])
@@ -528,6 +555,18 @@ class TestPackDownloads(unittest.TestCase):
         self.gc.download = refuse
         out = self.dm.queue("j1", ["getcomics:5-0"])
         self.assertEqual((out[0]["ok"], out[0]["error"], self.dm.items()), (False, "nope", []))
+
+    def test_a_pack_still_coming_after_a_restart_has_its_rows_again(self):
+        self.dm.queue("j1", ["getcomics:5-0"])
+        self.gc.prog = {folder_key(self.pdir): Progress("downloading", 0.4)}
+        dm = self.make()
+        dm.tick()
+        dm.tick()
+        self.assertEqual([(i["issue_id"], i["state"], i["progress"], i["src"]) for i in dm.items()],
+                         [("a2", "downloading", 0.4, "getcomics"), ("a4", "downloading", 0.4, "getcomics")])
+        self.land(["Series A 002 (2020).cbz", "Series A 004 (2020).cbz"])
+        dm.tick()
+        self.assertEqual(sorted(c[0] for c in self.filer.calls), ["a2", "a4"])
 
     def test_a_finished_pack_left_after_a_restart_is_split(self):
         self.dm.queue("j1", ["getcomics:5-0"])
@@ -934,7 +973,7 @@ class TestFailedReleases(unittest.TestCase):
             tracked = list(self.dm.items_by_issue.values())
             self.dm.items_by_issue = Vanishing(tracked)
         self.dm._packs = packs_then_cancel
-        self.dm._orphans = lambda by_folder: None
+        self.dm._orphans = lambda per_source: None
         self.dm.tick()
         self.assertEqual(self.filer.calls, [])
 

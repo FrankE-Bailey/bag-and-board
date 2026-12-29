@@ -27,6 +27,9 @@ Nothing in this section: pick the next item from below.
 
 ## Done
 
+- 2026-12-29, a Soulseek download in a long queue no longer goes round in circles when the other result can't be fetched
+  (it was dropped and asked for again every ten seconds); downloads still coming after a restart are listed in the queue
+  again. The reader's bar goes after a second instead of three, or as long as its Bar button says.
 - 2026-12-29, Reset reading: for one issue (list view and the big cover view, in place of Mark unread) or a whole series,
   after asking. The Read mark and the page you were on are forgotten, so the issue leaves Continue reading too.
 - 2026-12-29, Cancel on the queue: stops a download under way on any source (Easynews and GetComics can now be stopped
