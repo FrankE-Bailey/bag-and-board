@@ -95,6 +95,19 @@ class TestRar(ReaderCase):
         self.assertEqual(self.r.page(p, 1), (jpeg(2, 2), "image/jpeg"))
         self.assertEqual(self.extracted, [])  # no unpacking for pages kept as they are
 
+    def test_a_clipped_end_still_opens(self):
+        p = self.write("a.cbr", rar4([("p1.jpg", jpeg(1, 1), False)])[:-7] + b"\x0c\x1f\xd5\x00\x80\x40\x00\x01")
+        self.contents = {p: [("p1.jpg", jpeg(1, 1))]}
+        with mock.patch.object(reader.library, "_unrar_names", lambda path: ["p1.jpg"]):
+            self.assertEqual(self.r.pages(p), ["p1.jpg"])
+            self.assertEqual(self.r.page(p, 0), (jpeg(1, 1), "image/jpeg"))
+
+    def test_a_beginning_gone_still_opens(self):
+        p = self.write("a.cbr", rar4([("p1.jpg", jpeg(1, 1), False)])[6:])
+        self.contents = {p: [("p1.jpg", jpeg(1, 1))]}
+        with mock.patch.object(reader.library, "_unrar_names", lambda path: ["p1.jpg"]):  # unrar finds its pages all the same
+            self.assertEqual(self.r.page(p, 0), (jpeg(1, 1), "image/jpeg"))
+
     def test_wide_pages_of_a_rar(self):
         stored = self.write("a.cbr", rar4([("p1.jpg", jpeg(1, 2), True), ("p2.jpg", jpeg(4, 2), True)]))
         self.assertEqual((self.r.wide(stored), self.extracted), ([1], []))

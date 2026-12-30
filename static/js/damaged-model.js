@@ -28,3 +28,26 @@ export function noSearch(f) {
   if (f.spare) return "You have another copy of this issue that isn't damaged: Duplicates lets you keep that one.";
   return "Its issue isn't in the catalogue any more.";
 }
+
+// The page to open a damaged comic at, from the server's words: its first bad one, else the first; 0 when it won't open.
+export function openAt(wrong) {
+  let m = /^pages? ([\d, and]+) of (\d+) (?:is|are) bad$/.exec(wrong);
+  if (m) {
+    const bad = m[1].match(/\d+/g);
+    return bad.length < Number(m[2]) ? Number(bad[0]) : 0;
+  }
+  m = /^(\d+) of (\d+) pages are bad$/.exec(wrong);
+  if (m) return Number(m[1]) < Number(m[2]) ? 1 : 0;
+  m = /^it's cut short: (\d+) page/.exec(wrong);
+  return m && Number(m[1]) ? 1 : 0;
+}
+
+// The list's parts, those with anything in them
+export function groups(files) {
+  const of = (f) => f.left ? "fine" : openAt(f.wrong) ? "pages" : "shut";
+  return [
+    {id: "pages", title: "Pages bad or missing", hint: "These open. Look at the bad page yourself: some still read fine."},
+    {id: "shut", title: "Won't open", hint: "Nothing in these can be read."},
+    {id: "fine", title: "Fine as they are", hint: "You said these are good enough."},
+  ].map((g) => ({...g, files: files.filter((f) => of(f) === g.id)})).filter((g) => g.files.length);
+}

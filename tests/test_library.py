@@ -28,6 +28,15 @@ def rar4(files, solid=False):
     return out + struct.pack("<HBHH", 0, 0x7B, 0x4000, 7)
 
 
+def rar4_block(typ, name=b"", data=b""):
+    """One more RAR4 block, for the end of an archive: 0x7a named RR is a recovery record."""
+    return struct.pack("<HBHH", 0, typ, 0x8000, 32 + len(name)) + struct.pack(
+        "<IIBIIBBHI", len(data), len(data), 2, 0, 0, 29, 0x30, len(name), 0) + name + data
+
+
+RAR4_END = 7  # bytes of end block rar4() writes
+
+
 def _v(n):
     out = b""
     while True:

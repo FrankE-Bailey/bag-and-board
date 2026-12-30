@@ -105,20 +105,24 @@ def _rar_test(run, unrar, path):
     passed = [re.sub(r"[\s\x08\d%]*OK\s*$", "", line)[len("Testing"):].strip()  # a line without its OK doesn't end in .jpg
               for line in said.splitlines() if line.startswith("Testing ")]
     pages = [n for n in _listing(run, unrar, path, faulty=True) if library.IMAGE.search(n)]
-    return "Unexpected end" in said, pages, [n for n in passed if library.IMAGE.search(n)]
+    passed = [n for n in passed if library.IMAGE.search(n)]
+    cut = "Unexpected end" in said and not (len(passed) == len(pages) and (
+        "service block: recovery record" in said or library.pages_all_there(path)))
+    return cut, pages, passed
 
 
 def _pages_sound(run, unrar, path):
     """After unrar's test gave a checksum error: whether every page passed all the same. Old scans can have a bad extra
-    block beside their pages; the comic itself is whole. An archive that was cut short never is."""
+    block beside their pages, or only the repair data after them clipped; the comic itself is whole. One cut short
+    where another page may have been isn't."""
     cut, pages, passed = _rar_test(run, unrar, path)
     return not cut and bool(pages) and len(passed) == len(pages)
 
 
 def _listing(run, unrar, path, faulty=False):
-    """The names in an archive; `faulty`: one with a checksum error outside its pages still lists them."""
+    """The names in an archive; `faulty`: one that failed unrar's test still lists them (1 is a warning: it's clipped)."""
     r = _unrar(run, [unrar, "lb", path])
-    if r.returncode != 0 and not (faulty and r.returncode == 3):
+    if r.returncode != 0 and not (faulty and r.returncode in (1, 3)):
         raise FilingError("%s can't be opened (unrar said %d)" % (os.path.basename(path), r.returncode))
     out = r.stdout.decode("utf-8", "replace") if isinstance(r.stdout, bytes) else (r.stdout or "")
     return [line.strip() for line in out.splitlines() if line.strip()]
@@ -223,6 +227,8 @@ def check(path: str, measure=library.page_height, unrar=library.UNRAR, run=subpr
     if ext == ".cbz":
         try:
             with zipfile.ZipFile(path) as z:
+                if any(i.header_offset < 0 for i in z.infolist()):  # its beginning is gone
+                    raise FilingError("%s is damaged" % name, "damaged")
                 if z.testzip() is not None:
                     raise FilingError("%s is damaged" % name, "damaged")
                 names = z.namelist()

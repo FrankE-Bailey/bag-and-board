@@ -114,6 +114,22 @@ class TestStore(unittest.TestCase):
         finally:
             c.close()
 
+    def test_migration_37(self):
+        """Comics called cut short are tested again: some only had their repair data clipped."""
+        path = os.path.join(self.tmp.name, "old.db")
+        c = sqlite3.connect(path, isolation_level=None)
+        for i, m in enumerate(store.MIGRATIONS[:36]):
+            c.executescript("begin;" + m + "pragma user_version = %d; commit;" % (i + 1))
+        for k, w in (("a", "it's cut short: 34 pages can still be read"), ("b", "page 2 of 4 is bad"), ("c", None),
+                     ("d", "it's cut short, or not a whole archive")):
+            c.execute("insert into file_checks (key, size, mtime, wrong, at) values (?, 1, 1, ?, 1)", (k, w))
+        c.close()
+        c = store.open_db(path)
+        try:
+            self.assertEqual([r[0] for r in c.execute("select key from file_checks order by key")], ["b", "c", "d"])
+        finally:
+            c.close()
+
     def test_migration_11(self):
         import sqlite3
         p = os.path.join(self.tmp.name, "v10.db")

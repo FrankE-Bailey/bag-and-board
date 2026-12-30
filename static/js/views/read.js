@@ -11,6 +11,7 @@ const FIT_NAMES = {screen: "Fit screen", width: "Fit width", height: "Fit height
 
 export function render(root, params) {
   const key = params.key || "";
+  const look = Number(params.page) || 0;  // from Damaged comics: opened at this page for a look, so your place isn't changed
   let issue = params.issue || "";  // in a bundle: which of its issues, read as its own pages
   let wide = null;  // the double pages' numbers, once asked for
   let book = null, n = 0, gone = false, saveTimer = null, hideTimer = null;
@@ -64,7 +65,7 @@ export function render(root, params) {
     if (!book) return;
     n = Math.max(0, Math.min(book.pages, to));
     draw();
-    if (n < book.pages) {
+    if (n < book.pages && !look) {
       clearTimeout(saveTimer);
       const at = visible(n, book.pages, spread, wide || []);
       const page = at[at.length - 1];  // a spread counts as read to its second page
@@ -90,7 +91,7 @@ export function render(root, params) {
     count.textContent = progressText(n, book.pages, spread, wide || []);
     if (n >= book.pages) {
       // the last page was saved when it was shown: the issue is read
-      api("/api/read/position", {key, issue, page: book.pages - 1}).catch(() => {});
+      if (!look) api("/api/read/position", {key, issue, page: book.pages - 1}).catch(() => {});
       return stage.replaceChildren(endPanel());
     }
     const shown = visible(n, book.pages, spread, wide || []);
@@ -160,6 +161,7 @@ export function render(root, params) {
     document.title = b.label + " — Bag & Board";
     const s = b.state;
     n = s && !(s.finished && s.page >= b.pages - 1) && s.page < b.pages ? s.page : 0;  // a finished one starts over
+    if (look) n = Math.min(look, b.pages) - 1;
     box.focus();
     showBar(ASKED);
     draw();

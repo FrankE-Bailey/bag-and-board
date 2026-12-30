@@ -69,6 +69,10 @@ None waiting.
   one goes to the Recycle Bin, after being read once more). Extra covers says when a comic is damaged instead of showing
   empty boxes. A sample of 648 comics found 2 damaged. Old scans whose archive has a fault outside its pages, such as
   Fantastic Four (1961) #348, are no longer taken for damaged, and open in the reader.
+- 2026-12-30, damaged comics, looked at again: a .cbr with only the repair data after its pages clipped was called cut
+  short, though every page was there (7 of the 109 listed), and some of those didn't open in the reader. Eight others that
+  "couldn't be read" are damaged and now say how. The list is split into comics that open with pages bad or missing, ones
+  that won't open, and ones you've called fine; "Look at page 17" opens the reader there without changing your place.
 - Mylar and AirDC++ glue replaced by one app: own catalogue, library index, sources (DC hubs, Easynews, Usenet,
   GetComics), filing, series and issue editing, trades, ComicVine mining (Explore, credits, tag bar), Releases,
   Import (and from Mylar), remove series, image caching, Settings, backups.

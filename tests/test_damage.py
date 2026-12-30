@@ -1,5 +1,6 @@
 """The library check: every comic tested once, in the background, and the damaged ones remembered."""
 import os
+import struct
 import subprocess
 import tempfile
 import unittest
@@ -9,6 +10,7 @@ import damage
 import filing
 import store
 from tests.test_filing import Run, cbz
+from tests.test_library import RAR4_END, rar4, rar4_block
 
 
 def spoil(path, page):
@@ -69,6 +71,45 @@ class TestWrong(unittest.TestCase):
         self.assertEqual(self.rar(3, one + b"p02.jpg - checksum error\nTotal errors: 1\n"), "page 2 of 2 is bad")
         self.assertEqual(self.rar(3, one + b"Unexpected end of archive\n"), "it's cut short: 1 page can still be read")
         self.assertEqual(self.rar(11, b""), "it's password-protected")
+
+    def tail(self, end, said=b"Unexpected end of archive\n", files=("p01.jpg", "p02.jpg"), bad=()):
+        """What's said of a .cbr whose blocks after its last file are `end`, unrar having passed all but the `bad`."""
+        p = self.p("X 001.cbr")
+        with open(p, "wb") as f:
+            f.write(rar4([(n, b"x" * 50, True) for n in files])[:-RAR4_END] + end)
+        out = b"".join(b"Testing     %s   100%%  OK \n" % n.encode() for n in files if n not in bad) + said
+        run = Run({"t": (3, out), "lb": (1, "\n".join(files).encode())})
+        return filing.wrong_with(p, unrar="unrar", run=run)
+
+    def test_only_the_repair_data_is_cut_short(self):
+        rr = rar4_block(0x7a, b"RR", b"r" * 100)
+        self.assertIsNone(self.tail(rr[:-60]))
+        self.assertIsNone(self.tail(rr + b"\x9c" * 9))
+        self.assertIsNone(self.tail(struct.pack("<HBHHI", 0, 0x78, 0x8000, 26, 900) + b"r" * 40))  # an older WinRAR's
+        self.assertIsNone(self.tail(b"", said=b"Unexpected end of archive\nTruncated at the service block: recovery record\n"))
+
+    def test_only_scraps_after_the_last_file(self):
+        files = ("p01.jpg", "p02.jpg", "scan.nfo")
+        self.assertIsNone(self.tail(b"\x0c\x1f\x70" + b"p" * 10, files=files, bad=("scan.nfo",)))
+
+    def test_a_page_may_be_gone_after_the_last_one(self):
+        whole = "it's cut short: 2 pages can still be read"
+        self.assertEqual(self.tail(b""), whole)
+        self.assertEqual(self.tail(rar4_block(0x74, b"p03.jpg", b"x")[:20]), whole)  # the start of another file
+        self.assertEqual(self.tail(b"\x0c\x1f\x70" + b"p" * 100), whole)  # more than scraps
+
+    def test_a_page_cut_off_is_damage_though_unrar_warns_too(self):
+        rr = rar4_block(0x7a, b"RR", b"r" * 100)
+        self.assertEqual(self.tail(rr[:-60], bad=("p02.jpg",)), "it's cut short: 1 page can still be read")
+        self.assertEqual(self.tail(b"", bad=("p02.jpg",)), "it's cut short: 1 page can still be read")
+
+    def test_a_zip_missing_its_beginning(self):
+        p = cbz(self.p("X 001.cbz"), pages=4)
+        with open(p, "rb") as f:
+            data = f.read()
+        with open(p, "wb") as f:
+            f.write(data[40:])
+        self.assertIsNotNone(filing.wrong_with(p))
 
     def test_trouble_that_isnt_the_files(self):
         with self.assertRaises(filing.FilingError):

@@ -279,6 +279,10 @@ MIGRATIONS = [
     create table early_covers (source text not null, week text not null, json text not null, fetched_at real not null,
                                primary key (source, week));
     """,
+    # 37: comics called cut short are tested again: some had only the repair data after their pages clipped (damage.py)
+    """
+    delete from file_checks where wrong like 'it''s cut short:%';
+    """,
 ]
 
 

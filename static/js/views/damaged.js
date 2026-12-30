@@ -2,7 +2,7 @@
 // copy is searched for only when asked, and takes the damaged one's place when it's filed.
 import {el, api, notice, relabel} from "../core.js";
 import {href} from "../route.js";
-import {checkLine, wrongLine, noSearch} from "../damaged-model.js";
+import {checkLine, wrongLine, noSearch, openAt, groups} from "../damaged-model.js";
 
 export function render(root) {
   let gone = false, timer = null, shown = null, running = false;
@@ -37,14 +37,15 @@ export function render(root) {
   }
 
   function draw(r) {
-    const open = r.files.filter((f) => !f.left), left = r.files.filter((f) => f.left);
-    list.replaceChildren(...(open.length ? open.map(card) : [el("div", {class: "empty", text: r.checked ? "No damaged comics found" + (r.checked < r.total ? " so far." : ".") : "Nothing checked yet."})]),
-      ...(left.length ? [el("details", {class: "group"}, el("summary", {text: "Left as they are (" + left.length + ")"}), ...left.map(card))] : []));
+    const all = groups(r.files), left = all.find((g) => g.id === "fine"), open = all.filter((g) => g !== left);
+    list.replaceChildren(...(open.length ? open.flatMap((g) => [el("div", {class: "group-head"}, el("strong", {text: g.title + " (" + g.files.length + ")"}),
+      el("span", {class: "muted small", text: g.hint})), ...g.files.map(card)]) : [el("div", {class: "empty", text: r.checked ? "No damaged comics found" + (r.checked < r.total ? " so far." : ".") : "Nothing checked yet."})]),
+      ...(left ? [el("details", {class: "group"}, el("summary", {text: left.title + " (" + left.files.length + ")"}), ...left.files.map(card))] : []));
   }
 
   function card(f) {
-    const why = noSearch(f);
-    const leave = el("button", {icon: f.left ? "undo" : "hide", type: "button", text: f.left ? "Back on the list" : "Leave it as it is", title: f.left ? null : "Take it off the list. The comic isn't touched.", onclick: async () => {
+    const why = noSearch(f), at = openAt(f.wrong);
+    const leave = el("button", {icon: f.left ? "undo" : "hide", type: "button", text: f.left ? "Back on the list" : "Fine as it is", title: f.left ? null : "Take it off the list. The comic isn't touched.", onclick: async () => {
       leave.disabled = true;
       try { await api("/api/damaged/leave", {key: f.key, left: !f.left}); clearTimeout(timer); load(); }
       catch (e) { notice(e.message, "error"); leave.disabled = false; }
@@ -55,6 +56,7 @@ export function render(root) {
       el("div", {class: "muted small path", text: f.name}),
       el("div", {class: "acts-inline"},
         why ? el("span", {class: "muted small", text: why}) : el("a", {icon: "search", class: "button primary", href: href("better-copies", {series: f.comic_id, issues: f.issue_id}), text: "Search for a better copy"}),
-        leave, el("a", {class: "small", href: href("read", {key: f.key}), text: "Look inside"})));
+        at ? el("a", {icon: "read", class: "button", href: href("read", {key: f.key, page: at}), text: at > 1 ? "Look at page " + at : "Look inside",
+          title: "Looking doesn't change where you were in it"}) : null, leave));
   }
 }

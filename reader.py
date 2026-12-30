@@ -106,12 +106,15 @@ class Reader:
                 sig = library.RAR4_SIG if sig[:7] == library.RAR4_SIG else library.RAR5_SIG \
                     if sig == library.RAR5_SIG else None
                 if sig is None:
-                    raise ReadError(415, "That isn't a comic archive (.cbz or .cbr)")
+                    names = page_names(library._unrar_names(path))  # one missing its first bytes: unrar still finds the pages
+                    if not names:
+                        raise ReadError(415, "That isn't a comic archive (.cbz or .cbr)")
+                    return {"kind": "rar", "pages": names, "entries": {}}
                 library._rar_main(f, sig)
                 entries = {e[0]: e for e in (library._rar4 if sig == library.RAR4_SIG else library._rar5)(f)}
         except ReadError:
             raise
-        except (ValueError, OSError, IndexError) as e:
+        except (ValueError, OSError, IndexError, struct.error) as e:  # struct.error: its end is clipped
             if "encrypted" in str(e):
                 raise ReadError(415, "That archive is password-protected") from None
             names = page_names(library._unrar_names(path))

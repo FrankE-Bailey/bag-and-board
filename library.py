@@ -133,6 +133,36 @@ def _rar4(f):
         pos += size + add
 
 
+def pages_all_there(path) -> bool:
+    """Whether a clipped RAR4 archive lost nothing but what comes after its files: the recovery record, which WinRAR
+    writes last, or a scrap too short to be another file. False when that can't be told."""
+    try:
+        with open(path, "rb") as f:
+            if f.read(7) != RAR4_SIG:
+                return False
+            end = f.seek(0, os.SEEK_END)
+            pos, files = len(RAR4_SIG), 0
+            for _ in range(MAX_BLOCKS):
+                f.seek(pos)
+                h = f.read(34)
+                if end - pos < 32:  # a file's own header is longer; this one may be the start of it
+                    return bool(files) and len(h) > 2 and h[2] != 0x74
+                _, typ, flags, size = struct.unpack("<HBHH", h[:7])
+                if files and (typ == 0x78 or typ == 0x7A and h[32:34] == b"RR"):
+                    return True
+                if size < 7 or not 0x72 <= typ <= 0x7B:
+                    return False
+                files += typ == 0x74
+                pos += size
+                if flags & 0x8000:
+                    pos += struct.unpack("<I", h[7:11])[0]
+                if typ == 0x74 and flags & 0x100:  # files over 4 GB
+                    return False
+    except (OSError, struct.error):
+        pass
+    return False
+
+
 def _rar5(f):
     pos = len(RAR5_SIG)
     for _ in range(MAX_BLOCKS):

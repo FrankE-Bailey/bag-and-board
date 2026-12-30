@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {checkLine, wrongLine, noSearch} from "../../static/js/damaged-model.js";
+import {checkLine, wrongLine, noSearch, openAt, groups} from "../../static/js/damaged-model.js";
 
 test("how far the check is", () => {
   const s = {running: false, checked: 0, total: 27281, bytes_left: 1.1e12, now: null};
@@ -20,4 +20,20 @@ test("what's wrong, and why there may be no search", () => {
   assert.match(noSearch({...f, issue_id: null}), /isn't matched/);
   assert.match(noSearch({...f, variant: "B"}), /variant cover/);
   assert.match(noSearch({...f, spare: true}), /another copy/);
+});
+
+test("where a damaged comic opens", () => {
+  assert.equal(openAt("page 17 of 28 is bad"), 17);
+  assert.equal(openAt("pages 8, 9 and 20 of 22 are bad"), 8);
+  assert.equal(openAt("21 of 31 pages are bad"), 1);
+  assert.equal(openAt("it's cut short: 11 pages can still be read"), 1);
+  for (const w of ["it can't be opened", "it's empty", "it's cut short: 0 pages can still be read", "page 1 of 1 is bad", "pages 1 and 2 of 2 are bad",
+    "25 of 25 pages are bad", "it's cut short, or not a whole archive", "it's password-protected", "there are no pages in it", ""]) assert.equal(openAt(w), 0, w);
+});
+
+test("the list in groups, those judged fine folded away", () => {
+  const f = (key, wrong, left = false) => ({key, wrong, left});
+  const got = groups([f("a", "page 2 of 4 is bad"), f("b", "it's empty"), f("c", "page 3 of 4 is bad", true), f("d", "it can't be opened")]);
+  assert.deepEqual(got.map((g) => [g.id, g.files.map((x) => x.key).join("")]), [["pages", "a"], ["shut", "bd"], ["fine", "c"]]);
+  assert.deepEqual(groups([]), []);
 });
