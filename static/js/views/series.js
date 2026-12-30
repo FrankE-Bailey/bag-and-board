@@ -14,7 +14,7 @@ import {openFranchises} from "../franchise-edit.js";
 import {readLabel, continueIssue, readKey, resetAsk, resetSaid} from "../reader-model.js";
 import {fileRows, dateLine, detailsUrl, EXPLORE_KINDS, seriesAbout} from "../issue-panel.js";
 
-const DEFAULT_DISPLAY = {cards: ["number", "year", "group", "height"], list: ["number", "year", "cover_date", "group", "height", "size", "tags"]};
+const DEFAULT_DISPLAY = {cards: ["number", "year", "group", "height", "pages"], list: ["number", "year", "cover_date", "group", "height", "size", "tags"]};
 
 function coverUrl(i, size) {
   return "/api/cover/issue/" + encodeURIComponent(i.comic_id) + "/" + encodeURIComponent(i.issue_id) +
@@ -509,7 +509,7 @@ export function render(root, params) {
       el("thead", {}, el("tr", {}, el("th", {}), ...cols.map(th), el("th", {text: "Status"}), el("th", {}))),
       el("tbody", {}, ...order.map(([i, n]) => el("tr", {class: isHad(i) ? "" : "faded", onclick: () => lightbox(n)},
         el("td", {class: "pick-cell"}, picker(i), icon(...stateIcon(i))),
-        ...cols.map(f => el("td", {class: f === "height" || f === "size" ? "n" : null, text: fieldValue(i, f)})),
+        ...cols.map(f => el("td", {class: f === "height" || f === "size" || f === "pages" ? "n" : null, text: fieldValue(i, f)})),
         el("td", {}, badgeRow(i)), el("td", {}, actions(i)))))));
   }
 

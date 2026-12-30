@@ -3,9 +3,9 @@
 import {issueLabel} from "./trades.js";
 import {size, day} from "./format.js";
 
-export const FIELDS = ["number", "year", "cover_date", "tags", "group", "height", "source", "size"];
+export const FIELDS = ["number", "year", "cover_date", "tags", "group", "height", "pages", "source", "size"];
 export const FIELD_NAMES = {number: "Number", year: "Year", cover_date: "Cover date", tags: "Tags", group: "Group",
-                            height: "Page height", source: "Source", size: "File size"};
+                            height: "Page height", pages: "Pages", source: "Source", size: "File size"};
 
 export const isHad = (i) => String(i.status).startsWith("Have");
 export const searchable = (i) => ["Wanted", "Missing file", "Dead end"].includes(i.status);
@@ -19,6 +19,7 @@ export function fieldValue(i, name) {
     case "tags": return (b.tags || []).join(", ");
     case "group": return b.grp || "";
     case "height": return b.height ? b.height + " px" : "";
+    case "pages": return b.pages ? b.pages + "pp" : "";
     case "source": return i.source || "";
     case "size": return size(b.size);
     default: return "";
@@ -30,6 +31,7 @@ export function rawValue(i, name) {
   const b = i.best || {};
   if (name === "height") return b.height || -1;
   if (name === "size") return b.size || -1;
+  if (name === "pages") return b.pages || -1;
   if (name === "year") return i.year || -1;
   return fieldValue(i, name).toLowerCase();
 }

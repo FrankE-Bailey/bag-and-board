@@ -3,25 +3,25 @@ import assert from "node:assert/strict";
 import {FIELDS, fieldValue, rawValue, badges, SHOWS, showing, visible, isHad, searchable} from "../../static/js/fields.js";
 import {day} from "../../static/js/format.js";
 
-const best = {path: "q:\\B\\Batman 402.cbz", kind: "scan", height: 1450, grp: "Empire", tags: ["digital", "Zone-Empire"], size: 31457280};
+const best = {path: "q:\\B\\Batman 402.cbz", kind: "scan", height: 1450, pages: 24, grp: "Empire", tags: ["digital", "Zone-Empire"], size: 31457280};
 const had = {issue_id: "1", number: "402", annual: false, year: 1986, cover_date: "1986-12-01", source: "mylar",
              status: "Have scan", best, files: [best], variants: 0};
 const want = {issue_id: "2", number: "1", annual: true, year: null, cover_date: null, source: "comicvine",
               status: "Wanted", best: null, files: [], variants: 0};
 
-test("the eight fields", () => {
-  assert.deepEqual(FIELDS, ["number", "year", "cover_date", "tags", "group", "height", "source", "size"]);
+test("the nine fields", () => {
+  assert.deepEqual(FIELDS, ["number", "year", "cover_date", "tags", "group", "height", "pages", "source", "size"]);
 });
 
 test("fieldValue with a best file", () => {
   const got = Object.fromEntries(FIELDS.map((f) => [f, fieldValue(had, f)]));
   assert.deepEqual(got, {number: "#402", year: "1986", cover_date: "1986-12-01", tags: "digital, Zone-Empire",
-                         group: "Empire", height: "1450 px", source: "mylar", size: "30.0 MB"});
+                         group: "Empire", height: "1450 px", pages: "24pp", source: "mylar", size: "30.0 MB"});
 });
 
 test("fieldValue without one", () => {
   const got = Object.fromEntries(FIELDS.map((f) => [f, fieldValue(want, f)]));
-  assert.deepEqual(got, {number: "Annual #1", year: "", cover_date: "", tags: "", group: "", height: "", source: "comicvine", size: ""});
+  assert.deepEqual(got, {number: "Annual #1", year: "", cover_date: "", tags: "", group: "", height: "", pages: "", source: "comicvine", size: ""});
   assert.equal(fieldValue(had, "nope"), "");
   assert.equal(fieldValue({...had, best: {...best, height: null, tags: null, grp: null}}, "height"), "");
 });
@@ -29,6 +29,8 @@ test("fieldValue without one", () => {
 test("rawValue sorts numbers as numbers", () => {
   assert.equal(rawValue(had, "height"), 1450);
   assert.equal(rawValue(had, "size"), 31457280);
+  assert.equal(rawValue(had, "pages"), 24);
+  assert.equal(rawValue(want, "pages"), -1);
   assert.equal(rawValue(want, "height"), -1);
   assert.equal(rawValue(had, "year"), 1986);
   assert.equal(rawValue(had, "group"), "empire");

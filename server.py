@@ -56,10 +56,10 @@ AIRDC_MESSAGES = {
 }
 
 
-FIELDS = ["number", "year", "cover_date", "tags", "group", "height", "source", "size"]
+FIELDS = ["number", "year", "cover_date", "tags", "group", "height", "pages", "source", "size"]
 # where Collect variants looks, besides the library: Mylar's old completed downloads and the whole comics drive
 VARIANT_SOURCES_DEFAULT = (r"Q:\Media\mylar_complete", r"Q:\Comics") if os.name == "nt" else ()
-DISPLAY_DEFAULT = {"cards": ["number", "year", "group", "height"],
+DISPLAY_DEFAULT = {"cards": ["number", "year", "group", "height", "pages"],
                    "list": ["number", "year", "cover_date", "group", "height", "size", "tags"]}
 # set here rather than from mimetypes, which on Windows reads the registry and can call .js text/plain
 CONTENT_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
@@ -128,7 +128,7 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                 catalogue=None, refresh=None, covers=None, cv=None, open_file=None, sources=None,
                 filer=None, journal=None, editor=None, backup=None, details=None, explore=None, vpass=None,
                 releases=None, importer=None, remover=None, allowed_hosts=None, mylar=None, notifier=None,
-                lists=None, books=None, drop=None, auto=None, extra=None, connecting=None, bundle_finder=None, variant_count=None, cover_names=None, checker=None, metron_covers=None):
+                lists=None, books=None, drop=None, auto=None, extra=None, connecting=None, bundle_finder=None, variant_count=None, cover_names=None, checker=None, metron_covers=None, page_counter=None):
     feed = feed or activity.FEED
     run_id = secrets.token_hex(4)  # changes on every start, so an open page can tell the finder restarted
     health_cache = {"t": 0.0, "v": None}
@@ -297,6 +297,8 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
             row = next((r for r in cat_call("shelf", today(), cfg.annuals_on) if r["comic_id"] == m.group(1)), None)
             if row is None:
                 raise ApiError(404, "No such series")
+            if page_counter is not None:
+                page_counter.first(m.group(1))
             return {"series": row, "issues": cat_call("gallery", m.group(1), today(), cfg.annuals_on),
                     "detail": cat_call("series_detail", m.group(1)), "library": index_state()}
         if method == "GET" and path == "/api/franchises":
@@ -1895,6 +1897,9 @@ def main():
     lists = ReadingLists(cfg.app_db, exp.cvdb)
     start_arc_refresh(lists, exp, cv)
     books = build_books(cfg.app_db, lists)
+    from pagecounts import PageCounter
+    counter = PageCounter(cfg.app_db, books.reader.count)
+    counter.start()
     import drop as drop_mod
     box = drop_mod.DropFolder(cat, filer, lambda: cat.settings_get("drop_folder", "") or None, activity.FEED)
     box.start()
@@ -1960,7 +1965,7 @@ def main():
                       remover=SeriesRemover(cat, lib, journal, lib.roots_now, downloading, activity.FEED),
                       mylar=MylarImport(cat, journal, sources=srcs, library=lib, cv=cv, feed=activity.FEED),
                       notifier=notifier, lists=lists, books=books, drop=box, auto=auto, extra=extra, connecting=Connecting(cat, lib, runner),
-                      bundle_finder=finder, variant_count=vcount, cover_names=names, checker=checker, metron_covers=pictures,
+                      bundle_finder=finder, variant_count=vcount, cover_names=names, checker=checker, metron_covers=pictures, page_counter=counter,
                       **({"host": "0.0.0.0", "allowed_hosts": network_names()} if cfg.listen_network else {}))
     log.info("Serving on http://localhost:%d", cfg.port)
     if cfg.listen_network:

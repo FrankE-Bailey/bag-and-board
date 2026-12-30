@@ -69,6 +69,8 @@ None waiting.
   one goes to the Recycle Bin, after being read once more). Extra covers says when a comic is damaged instead of showing
   empty boxes. A sample of 648 comics found 2 damaged. Old scans whose archive has a fault outside its pages, such as
   Fantastic Four (1961) #348, are no longer taken for damaged, and open in the reader.
+- 2026-12-30, page counts on issue cards ("24pp", `pagecounts.py`): counted in the background, an opened series first. Pages is
+  also a field in Settings, for cards and the list.
 - 2026-12-30, single stories: a release of one story from an issue ("(B Story)", "(A story only)") never counts as the
   issue. Searches pass it over; one that was downloaded goes to the Recycle Bin and the issue is searched for again; one in
   the library is listed in Import with the reason, and its issue shows as missing. Matching it by hand still works.

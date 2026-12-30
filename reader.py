@@ -126,6 +126,10 @@ class Reader:
             raise ReadError(415, "That archive is password-protected")
         return {"kind": "rar", "pages": names, "entries": entries}
 
+    def count(self, path) -> int:
+        """How many pages a comic has, without keeping it among the open books."""
+        return len(self._open(path)["pages"])
+
     def pages(self, path) -> list:
         return list(self._book(path)["pages"])
 

@@ -301,7 +301,8 @@ class TestServer(unittest.TestCase):
     def start(self, airdc_status="ok", library=None, refresh=None, cv=None, covers=False, sources=False, filer=None,
               journal=None, editing=False, backup=None, details=None, explore=None, vpass=None, releases=None,
               importer=None, remover=None, allowed_hosts=None, mylar=None, notifier=None, lists=None, books=None,
-              drop=None, auto=None, extra=None, connecting=None, checker=None, metron_covers=None):
+              drop=None, auto=None, extra=None, connecting=None, checker=None, metron_covers=None,
+              page_counter=None):
         self.tmp = tempfile.TemporaryDirectory()
         db = os.path.join(self.tmp.name, "fixture.db")
         make_fixture_db(db)
@@ -337,7 +338,7 @@ class TestServer(unittest.TestCase):
                                       books=books(self) if books else None,
                                       drop=drop(self) if drop else None,
                                       auto=auto(self) if auto else None,
-                                      extra=extra, connecting=connecting, checker=checker,
+                                      extra=extra, connecting=connecting, checker=checker, page_counter=page_counter,
                                       metron_covers=metron_covers(self) if metron_covers else None)
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
         self.base = "http://127.0.0.1:%d" % self.srv.server_address[1]
@@ -711,6 +712,17 @@ class TestServer(unittest.TestCase):
         self.cat.start_franchises()
         self.assertIsNone(self.call("/api/settings")[1]["franchises_error"])
 
+    def test_an_opened_series_has_its_pages_counted_first(self):
+        class Counter:
+            asked = []
+
+            def first(self, comic_id):
+                self.asked.append(comic_id)
+        self.start(page_counter=Counter())
+        self.call("/api/series/A/gallery")
+        self.call("/api/series/nope/gallery")
+        self.assertEqual(Counter.asked, ["A"])
+
     def test_pages_before_index(self):
         self.start()  # no library index at all
         st, b = self.call("/api/shelf")
@@ -875,8 +887,9 @@ class TestServer(unittest.TestCase):
     def test_settings_round_trip_and_validation(self):
         self.start(library=FakeLibrary())
         st, b = self.call("/api/settings")
-        self.assertEqual(b["fields"], ["number", "year", "cover_date", "tags", "group", "height", "source", "size"])
+        self.assertEqual(b["fields"], ["number", "year", "cover_date", "tags", "group", "height", "pages", "source", "size"])
         self.assertEqual(b["display"], server.DISPLAY_DEFAULT)
+        self.assertEqual(b["display"]["cards"][-1], "pages")
         self.assertEqual((b["library_roots"], b["comicvine"]), ([P("q:\\Comics")], False))
         self.assertEqual(b["comicvine_from"], "")
         new = {"cards": ["height", "number"], "list": ["size", "year", "tags"]}

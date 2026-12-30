@@ -1396,23 +1396,24 @@ def _gallery_rows(c, comic_id, annuals_on):
 def _files_by_issue(c, comic_id):
     """(comic_id, issue_id, annual) -> ([non-variant files], variant count), matched files only."""
     out = {}
-    where, args = ("" if comic_id is None else " and comic_id = ?"), ([] if comic_id is None else [comic_id])
-    for cid, iid, a, path, kind, height, grp, tags, size, variant, key in c.execute(
-            "select comic_id, issue_id, annual, path, kind, height, grp, tags, size, variant, key from files "
-            "where issue_id is not null" + where, args):
+    where, args = ("" if comic_id is None else " and f.comic_id = ?"), ([] if comic_id is None else [comic_id])
+    counted = "left join page_counts p on p.key = f.key and p.size = coalesce(f.size, 0) and p.mtime = coalesce(f.mtime, 0) "
+    for cid, iid, a, path, kind, height, grp, tags, size, variant, key, pages in c.execute(
+            "select f.comic_id, f.issue_id, f.annual, f.path, f.kind, f.height, f.grp, f.tags, f.size, f.variant, f.key, p.pages "
+            "from files f " + counted + "where f.issue_id is not null" + where, args):
         e = out.setdefault((cid, iid, a), ([], 0))
         if variant is not None:
             out[(cid, iid, a)] = (e[0], e[1] + 1)
         else:
             e[0].append(dict(path=path, kind=kind, height=height, grp=grp,
-                             tags=json.loads(tags) if tags else [], size=size, key=key))
-    for cid, iid, a, path, kind, height, grp, tags, size, key in c.execute(
-            "select b.comic_id, b.issue_id, b.annual, f.path, f.kind, f.height, f.grp, f.tags, f.size, f.key "
-            "from bundles b join files f on f.key = b.key and f.variant is null"
+                             tags=json.loads(tags) if tags else [], size=size, key=key, pages=pages))
+    for cid, iid, a, path, kind, height, grp, tags, size, key, pages in c.execute(
+            "select b.comic_id, b.issue_id, b.annual, f.path, f.kind, f.height, f.grp, f.tags, f.size, f.key, p.pages "
+            "from bundles b join files f on f.key = b.key and f.variant is null " + counted
             + ("" if comic_id is None else " where b.comic_id = ?"), args):
         e = out.setdefault((cid, iid, a), ([], 0))
         e[0].append(dict(path=path, kind=kind, height=height, grp=grp, tags=json.loads(tags) if tags else [],
-                         size=size, key=key, bundle=True))
+                         size=size, key=key, pages=pages, bundle=True))
     return out
 
 
