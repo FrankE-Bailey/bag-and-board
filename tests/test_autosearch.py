@@ -241,7 +241,8 @@ class TestReleaseFault(unittest.TestCase):
         for why in ("Batman 001.cbz is damaged", "Batman 001.cbr holds no pages", "x.cbz is empty",
                     "x.rar holds no comic", "x.cbr can't be opened (unrar said 3)", "x.cbz is password-protected",
                     "unpacking x.part1.rar failed (unrar said 10)", "Disk full? no: the source said Failed",
-                    "a.cbz is damaged; b.cbz holds no pages"):
+                    "a.cbz is damaged; b.cbz holds no pages",
+                    "x (A Story).cbz: it's only one story from the issue (A Story), not the whole comic"):
             self.assertTrue(release_fault(why, from_source=why.startswith("Disk")), why)
 
     def test_our_fault(self):

@@ -54,6 +54,14 @@ class TestMatchFile(unittest.TestCase):
         idx = li.SeriesIndex.build(SERIES, rows, {})
         self.assertIsNone(li.match_file(P(r"q:\L\A\Series A (Novaro) 003.cbr"), idx)[0])
 
+    def test_one_story_isnt_the_issue(self):
+        why = "only one story from the issue (B Story), not the whole comic"
+        self.assertEqual(li.match_file(P(r"q:\L\A\Series A 002 (B Story) (2020) (digital).cbz"), index()), (None, None, None, None, why))
+        rows = ISSUES + [("A", "a3", 0, "3", "2020-03-01", None, "Series A 003 (B Story).cbz")]  # even under its recorded name
+        self.assertIsNone(li.match_file(P(r"q:\L\A\Series A 003 (B Story).cbz"), li.SeriesIndex.build(SERIES, rows, {}))[0])
+        p = P(r"q:\L\A\Series A 002 (B Story).cbz")
+        self.assertEqual(li.match_file(p, index({li._key(p): ("A", "a2", 0)}))[:2], ("A", "a2"))  # matched by hand
+
     def test_a_hand_match_still_wins(self):
         p = P(r"q:\L\A\Series A (Novaro) 002 (1962).cbr")
         self.assertEqual(li.match_file(p, index({li._key(p): ("A", "a2", 0)}))[:2], ("A", "a2"))

@@ -1,7 +1,7 @@
 import unittest
 
 import matcher
-from matcher import foreign_edition, judge, normalise_series, normalise_issue, parse_filename, score, query_name, pick_points, is_trade
+from matcher import bundle_covers, one_story, pack_covers, foreign_edition, judge, normalise_series, normalise_issue, parse_filename, score, query_name, pick_points, is_trade
 
 
 class TestIsDigital(unittest.TestCase):
@@ -508,6 +508,35 @@ class TestMangaPublisher(unittest.TestCase):
             self.assertTrue(manga_publisher(p), p)
         for p in ("DC Comics", "Dark Horse Comics", "Image", None, "Vertigo", "Vertical Horizon Press X"[:0]):
             self.assertFalse(manga_publisher(p), p)
+
+
+class TestOneStory(unittest.TestCase):
+    """A release of one story from an issue ("(B Story)") is never the issue."""
+    BATMAN = {"series": "Batman", "number": "349", "year": 1982, "format": "issues"}
+
+    def test_spotted(self):
+        for name, said in (("Batman 349 (1982) (A story only) (digital) (remix) (Marika-Empire).cbz", "A story only"),
+                           ("The Peacemaker 01 (B Story) (1967) (digital) (Marika-Empire).cbz", "B Story"),
+                           ("Batman 254 (E Story) (1974) (digital) (Marika-Empire).cbz", "E Story"),
+                           ("Superman_144_(C_Story)_(1961)_(scan).cbz", "C Story"),
+                           ("Batman 349 [B-Story].cbr", "B-Story"), ("Batman 349 (A & B Stories).cbz", "A & B Stories"),
+                           ("Batman 349 (Backup Story Only).cbz", "Backup Story Only"), ("Batman 349 (2nd story).cbz", "2nd story"),
+                           ("Batman 349 (back-up story).cbz", "back-up story"), ("Batman 349 (story only).cbz", "story only")):
+            self.assertEqual(one_story(name), said, name)
+
+    def test_whole_issues_pass(self):
+        for name in ("Batman 349 (1982) (digital) (Marika-Empire).cbz", "Toy Story 001 (2009).cbz", "A Story 001 (2012).cbz",
+                     "Batman 349 (cover only).cbz", "Batman 349 (Covers only) (Jim Lee Variant).cbz", "Batman 349 (c2c) (no ads).cbz",
+                     "Blankets (A Story About Snow) (2003).cbz", "West Side Story (1961).cbz", "Batman (Love Stories) 003.cbz", None, ""):
+            self.assertIsNone(one_story(name), name)
+
+    def test_never_the_issue(self):
+        self.assertIsNotNone(judge("Batman 349 (1982) (digital).cbz", self.BATMAN, 3, 1)[0])
+        self.assertIsNone(judge("Batman 349 (1982) (A story only) (digital).cbz", self.BATMAN, 3, 1)[0])
+        self.assertIsNone(judge("Batman 349 (1982) (A story only).cbz", dict(self.BATMAN, format="oneshot", series="Batman 349"), 3, 1)[0])
+        self.assertIsNone(pack_covers("Batman 340-350 (1982) (B Stories).zip", self.BATMAN))
+        self.assertIsNone(bundle_covers("Batman 340-350 (1982) (B Stories).cbz", self.BATMAN)[0])
+        self.assertIsNotNone(pack_covers("Batman 340-350 (1982).zip", self.BATMAN))
 
 
 class TestForeignEditions(unittest.TestCase):

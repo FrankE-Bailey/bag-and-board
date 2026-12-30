@@ -164,6 +164,9 @@ def match_in_series(name: str, cid: str, idx: SeriesIndex):
     foreign = matcher.foreign_edition(name)
     if foreign and not matcher.foreign_edition(idx.names.get(cid, "")):
         return None, None, None, None, "foreign-language edition (%s), not this series" % foreign
+    story = matcher.one_story(name)
+    if story:
+        return None, None, None, None, "only one story from the issue (%s), not the whole comic" % story
     hit = idx.by_recorded_name.get((cid, name.lower()))
     if hit:
         return cid, hit[0], hit[1], "recorded", None

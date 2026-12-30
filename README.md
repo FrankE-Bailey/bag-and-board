@@ -50,6 +50,7 @@ runs fill up.
 ### Everything filed, nothing touched
 - **A check-up for old comics.** Set it going and Bag & Board reads through your whole library, quietly, and tells you which
   comics have bad or missing pages, with a button to look at the bad page yourself. One click looks for a better copy, and it slips into the damaged one's place.
+- **Whole comics only.** A release with just one story from an issue ("B Story") never counts as that issue.
 - **Automatic filing.** Downloads land in the right series folder with tidy, consistent names.
 - **Your files stay yours.** Comics are moved and renamed, never repacked or altered.
 - **Undo anything.** Every filing, rename and import is in Filing history and can be reversed.

@@ -332,6 +332,9 @@ def confirm(name: str, info, issue: dict):
     judge the name; ComicInfo.xml, when there is one, must agree on the number and the series."""
     what = "%s #%s" % (issue["series"], issue["number"])
     bundle = None
+    story = matcher.one_story(name) or matcher.one_story((info or {}).get("Number"))
+    if story:
+        return "it's only one story from the issue (%s), not the whole comic" % story
     if matcher.judge(name, issue, 0, 0)[0] is None:
         bundle = matcher.bundle_covers(name, issue)[1]  # one book of several issues, this one among them
         if bundle is None and matcher.rival(name, issue):

@@ -231,6 +231,13 @@ class TestConfirm(unittest.TestCase):
         why = filing.confirm("Batman 402 (1985).cbz", None, dict(BATMAN, years=[1986], rivals=[1985]))
         self.assertEqual(why, "going by its year, it's from another series called Batman")
 
+    def test_confirm_one_story(self):
+        why = "it's only one story from the issue (A story only), not the whole comic"
+        self.assertEqual(filing.confirm("Batman 402 (1986) (A story only) (digital).cbz", {"Number": "402 (A Story)"}, BATMAN), why)
+        self.assertEqual(filing.confirm("Batman 402 (1986) (digital).cbz", {"Number": "402 (A Story)"}, BATMAN),
+                         "it's only one story from the issue (A Story), not the whole comic")
+        self.assertIsNone(filing.confirm("Batman 402 (1986) (digital).cbz", {"Number": "402"}, BATMAN))
+
     def test_confirm(self):
         self.assertIsNone(filing.confirm("Batman 402 (1986) (digital).cbz", None, BATMAN))
         for name in ("Batman 403 (1986).cbz", "Batman 402 (2016).cbz", "Superman 402 (1986).cbz"):

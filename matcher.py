@@ -263,6 +263,21 @@ def foreign_edition(name: str):
     return None
 
 
+_LETTERS = r"[a-h](?:\s*(?:,|&|\+|and)\s*[a-h])*"
+_ONE_STORY = re.compile(r"(?:(?:%s|[1-9](?:st|nd|rd|th)?|first|second|third|fourth|fifth|lead|main|back-?\s?up|single|one)[\s-]*)?"
+                        r"stor(?:y|ies)(?:\s+only)?" % _LETTERS, re.I)
+
+
+def one_story(name: str):
+    """The bracketed tag that marks a release as one story out of an issue ("B Story", "A story only"), or None. The
+    whole tag must say so: "(Love Stories)" and "(A Story About Snow)" are names."""
+    for tag in re.findall(r"[\(\[]([^\)\]]*)[\)\]]", (name or "").replace("_", " ")):
+        t = tag.strip()
+        if _ONE_STORY.fullmatch(t) and t.lower() not in ("story", "stories"):
+            return t
+    return None
+
+
 def series_names(issue: dict) -> list:
     """The names an issue's series goes by: its own, then the other names given to it."""
     return [issue["series"], *(issue.get("aliases") or ())]
@@ -307,6 +322,8 @@ def _judge(name: str, issue: dict, sources: int, free_slots: int):
     their volume marker and name. The trade volume is a one-book trade's own number ("Vol. 05 - Lost In The Plot")."""
     if foreign_edition(name) and not foreign_edition(issue.get("series") or ""):
         return None, None  # a foreign-language edition is never the English issue
+    if one_story(name):
+        return None, None  # one story from an issue is never the issue
     fmt = issue.get("format") or "issues"
     started, want_year = series_year(name), issue.get("year")
     if started is not None and want_year is not None and started > want_year + (1 if fmt == "issues" else 0):
@@ -456,7 +473,7 @@ def pack_covers(name: str, issue: dict):
     if (issue.get("format") or "issues") != "issues":
         return None
     p = parse_pack(name)
-    if p is None or not re.fullmatch(r"\d+", str(issue.get("number") or "")):
+    if p is None or one_story(name) or not re.fullmatch(r"\d+", str(issue.get("number") or "")):
         return None
     if not ({normalise_series(p.series), normalise_series(p.series, False)}
             & {normalise_series(n, turn) for n in series_names(issue) for turn in (True, False)}):
