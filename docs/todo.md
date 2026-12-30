@@ -24,6 +24,9 @@ None waiting.
 
 ## Done
 
+- 2026-12-30, covers for this week's and next week's comics before ComicVine has them (`earlycovers.py`): from Image Comics'
+  and Penguin Random House's own pages (Marvel, Dark Horse, IDW, Boom!, Oni) and Metron, each asked once a day and only
+  with TalkHard on. DC's distributor needs a shop's login and marvel.com and dc.com refuse apps, so DC's come from Metron.
 - 2026-12-29, Metron's unnamed pictures get their artist: by ComicVine's list of covers (`covertable.py`), checked against the
   Grand Comics Database and marked "Probably" when only the order says so. Covers are also compared by their pictures
   (`lookalike.py`, needs Pillow): one you already have is left out whatever it's called, and Add a cover says whether

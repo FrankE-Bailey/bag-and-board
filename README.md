@@ -65,7 +65,7 @@ runs fill up.
   apps understand, with folders for publishers, franchises and hero families.
 - **Releases.** A weekly look at what's coming out for the series you collect, and **Coming up**: when the next issue of
   each one is due, announced or worked out from its usual rhythm. Turn on the second source in
-  **Settings → ComicVine** to see comics before ComicVine lists them.
+  **Settings → ComicVine** to see comics before ComicVine lists them, covers included.
 
 ### Peace of mind
 - **Nightly backups** of your catalogue, kept for a month.
@@ -197,7 +197,9 @@ The list of franchises and hero families was researched with the
 About half of the icons were drawn for this app; the others are recoloured from [Phosphor Icons](https://phosphoricons.com/)
 (MIT licence, kept in `static/icons.svg`).
 
-Pictures of missing variant covers come from [Metron](https://metron.cloud/), run by volunteers.
+Pictures of missing variant covers come from [Metron](https://metron.cloud/), run by volunteers. Covers of comics
+ComicVine doesn't list yet come from [Image Comics](https://imagecomics.com/), [Penguin Random House](https://prhcomics.com/)
+and Metron.
 
 ## Licence
 

@@ -453,6 +453,16 @@ class Catalogue:
             return None if r is None else {"issues": json.loads(r[0]), "fetched_at": r[1]}
         return self._read(q)
 
+    def save_early_covers(self, source: str, week: str, covers: list, now: float):
+        """What one source (earlycovers.py) has of the week's covers, replacing its earlier list."""
+        self._read(lambda c: c.execute("insert or replace into early_covers (source, week, json, fetched_at) values (?, ?, ?, ?)",
+                                       (source, week, json.dumps(covers), now)))
+
+    def early_covers(self, week: str) -> dict:
+        """source -> {"covers", "fetched_at"} for the week."""
+        return self._read(lambda c: {s: {"covers": json.loads(j), "fetched_at": t} for s, j, t in c.execute(
+            "select source, json, fetched_at from early_covers where week = ?", (week,))})
+
     def series_numbers(self, ids: list) -> dict:
         """comic_id -> its name, publisher, whether it's paused, and every issue number it has."""
         def q(c):

@@ -27,6 +27,7 @@ TIMEOUT = 20
 MAX_BYTES = 4 << 20
 GAP = 1  # seconds between two requests
 PATIENCE = 8  # seconds a page waits for its turn
+WEEK_PAGES = 6  # of a week's list, at most
 KEEP = 90 * 86400  # an answer with pictures
 KEEP_NONE = 14 * 86400  # one without
 
@@ -114,6 +115,31 @@ class Metron:
         return mid, [{"name": re.sub(r"\s+", " ", str(v.get("name") or "")).strip()[:200], "image": v["image"]}
                      for v in (found if isinstance(found, list) else [])
                      if isinstance(v, dict) and isinstance(v.get("image"), str) and PICTURE.match(v["image"])]
+
+
+    def week(self, first, last) -> list:
+        """[{name, number, image}]: the issues out from first to last that it has a cover of."""
+        if not self.lock.acquire(timeout=PATIENCE):
+            raise MetronError("Metron is still answering about an issue")
+        out = []
+        try:
+            token = self.token_fn()
+            for page in range(1, WEEK_PAGES + 1):
+                got = self._ask("issue/?store_date_range_after=%s&store_date_range_before=%s%s"
+                                % (first, last, "&page=%d" % page if page > 1 else ""), token)
+                rows = got.get("results") if isinstance(got, dict) else None
+                if not isinstance(rows, list):
+                    raise MetronError("Metron sent something unexpected")
+                for r in rows:
+                    s = r.get("series") if isinstance(r, dict) else None
+                    if isinstance(s, dict) and s.get("name") and r.get("number") and isinstance(r.get("image"), str) \
+                            and PICTURE.match(r["image"]):
+                        out.append({"name": str(s["name"])[:200], "number": str(r["number"])[:20], "image": r["image"]})
+                if not got.get("next"):
+                    break
+        finally:
+            self.lock.release()
+        return out
 
 
 class CoverPictures:

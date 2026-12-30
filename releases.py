@@ -5,6 +5,7 @@ at the "releases" priority; the page fetches a week older than a day when it ope
 
 ComicVine lists an issue about the day it comes out. With the releases_talkhard setting on, TalkHard's list (talkhard.py)
 of this week and next fills in what ComicVine doesn't have yet; each of those gives way to ComicVine's own once it's there.
+Their covers come from earlycovers.py.
 """
 import datetime
 import logging
@@ -79,6 +80,7 @@ class Releases:
         self.cat, self.cv, self.feed, self.annuals_on = cat, cv, feed, annuals_on
         self.clock, self.today = clock, today
         self.early = talkhard.TalkHard()
+        self.covers = None  # earlycovers.EarlyCovers, once the app has set it
         self._early_failed = None  # (message, when) of TalkHard's last failure, until it answers
         self._next_tick = clock() + FIRST_AFTER  # in memory, so a restart fetches again
         self._said = None  # the last error said in the feed, so each is said once
@@ -104,6 +106,11 @@ class Releases:
         if ask:
             self.cat.save_volumes(self.cv.volumes_by_ids(ask, priority), now)
         self.cat.save_week(mon, issues, truncated, now)  # last: a week is fresh only when all of it worked
+        if self._covers_due(mon):  # an extra: whatever goes wrong here, the week itself is done
+            try:
+                self.covers.fetch(mon, (this, _next(this)))
+            except Exception:  # noqa: BLE001
+                log.exception("fetching early covers failed")
 
     def early_on(self) -> bool:
         return bool(self.cat.settings_get("releases_talkhard", False))
@@ -119,6 +126,14 @@ class Releases:
             return False
         w = self.cat.early_week(mon)
         return w is None or self.clock() - w["fetched_at"] >= STALE
+
+    def _covers_due(self, mon: str) -> bool:
+        """This week or next has a comic only TalkHard lists, and someone may be asked for its cover."""
+        this = week_of(self.today())
+        if self.covers is None or not self.early_on() or mon not in (this, _next(this)) or not self.covers.due(mon):
+            return False
+        w = self.cat.week_cached(mon)
+        return any(self._early_only(mon, w["issues"] if w is not None else [], self.cat.catalogue_volume_ids()))
 
     def _fetch_early(self, mon: str) -> list:
         """TalkHard's list of the week, fetched when due. Its failure is kept for the page and never holds up
@@ -245,7 +260,8 @@ class Releases:
         if failed is not None and self.clock() - failed[1] < FAIL_WAIT:
             return False
         w = self.cat.week_cached(mon)
-        return w is None or self.clock() - w["fetched_at"] >= STALE or self._early_due(mon)
+        return w is None or self.clock() - w["fetched_at"] >= STALE or self._early_due(mon) \
+            or self._covers_due(mon)
 
     def _early_only(self, mon: str, listed: list, mine: set) -> tuple:
         """(for your series, for the others): what TalkHard lists for the week and neither ComicVine's list nor the
@@ -305,6 +321,10 @@ class Releases:
         mine = self.cat.catalogue_volume_ids()
         listed = w["issues"] if w is not None else []
         early_yours, early = self._early_only(mon, listed, mine)
+        if self.covers is not None and (early_yours or early):
+            find = self.covers.find(mon)
+            early_yours = [dict(i, early_cover=find(i["series"], i["number"])) for i in early_yours]
+            early = [dict(i, early_cover=find(i["volume_name"], i["number"])) for i in early]
         if early_yours:
             yours = sorted(yours + early_yours, key=lambda i: (
                 (i["series"] or "").lower(), i["annual"], comicvine.int_number(i["number"]) or 0))

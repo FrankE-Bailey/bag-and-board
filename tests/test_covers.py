@@ -360,6 +360,23 @@ class TestCvImages(CoversCase):
         self.reply = picture(416, 640)
         self.assertIsNotNone(c.cv_image(self.URL))  # ComicVine's aren't paused by it
 
+    def test_release_pictures_as_thumbnails_and_only_theirs(self):
+        self.reply = picture(800, 1200)
+        c, url = self.make(FakeCat()), "https://images.penguinrandomhouse.com/cover/75960621614700211"
+        got = c.release(url)
+        self.assertTrue(got.startswith(os.path.join(self.dir, "release")) and got.endswith(".webp"))
+        self.assertEqual((c.release(url), self.fetched), (got, [url]))
+        for bad in ("https://example.com/a.jpg", None, ""):
+            self.assertIsNone(c.release(bad))
+
+    def test_penguins_picture_for_no_cover_yet(self):
+        import hashlib
+        from unittest import mock
+        self.reply = picture(297, 449)
+        c = self.make(FakeCat())
+        with mock.patch("earlycovers.NO_COVER", {hashlib.sha1(self.reply).hexdigest()}):
+            self.assertIsNone(c.release("https://images.penguinrandomhouse.com/cover/12"))
+
     def test_only_comicvine_pictures(self):
         c = self.make(FakeCat())
         for url in ("https://example.com/uploads/scale_small/1/a.jpg", "file:///c:/x.jpg", "", None):

@@ -36,7 +36,14 @@ test("fetchedNote says a failed fetch", () => {
 });
 
 test("the second source's notes", async () => {
-  const {earlyNote, newMeta} = await import("../../static/js/releases.js");
+  const {earlyNote, newMeta, releaseCover, coverCredit} = await import("../../static/js/releases.js");
+  const p = {image: "https://p/a b.jpg", from: "Metron"}, cv = "https://comicvine.gamespot.com/a/uploads/scale_small/6/67663/123-abc.jpg";
+  assert.deepEqual(releaseCover({cover_url: null, early_cover: p}), {src: "/api/release-image?url=https%3A%2F%2Fp%2Fa%20b.jpg", title: "Cover from Metron"});
+  assert.deepEqual(releaseCover({cover_url: cv, early_cover: p}), {src: "/api/cv-image?url=" + encodeURIComponent(cv), title: ""});
+  assert.equal(releaseCover({cover_url: null}), null);
+  const v = {yours: [{items: [{early_cover: p}]}], new: [{items: [{early_cover: {image: "x", from: "Image Comics"}}, {early_cover: p}, {early_cover: null}, {}]}]};
+  assert.equal(coverCredit(v), " · early covers from Image Comics, Metron");
+  assert.equal(coverCredit({yours: [], new: [{items: [{}]}]}), "");
   assert.equal(earlyNote({early: true, early_error: null}), "");
   assert.equal(earlyNote({early: true, early_error: "TalkHard didn't answer"}), " · TalkHard didn't answer, so some comics may be missing");
   assert.equal(newMeta({volume: {start_year: "2026"}, store_date: "2026-12-30", early: true}), "(2026) · 2026-12-30 · not on ComicVine yet");

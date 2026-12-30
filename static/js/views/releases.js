@@ -1,6 +1,5 @@
 // Releases: one week at a time — this week's issues of your series, and everything else new,
 // as a shelf of covers (the default) or a list.
-import {pictureUrl} from "../images.js";
 import {el, api, notice, store} from "../core.js";
 import {BADGE_ICONS} from "../icons.js";
 import {href} from "../route.js";
@@ -8,7 +7,7 @@ import {isHad, searchable, badges} from "../fields.js";
 import {openAddSeries} from "../addseries.js";
 import {placeholder} from "./library.js";
 import {render as renderComing} from "./coming.js";
-import {shiftWeek, weekLabel, fetchedNote, earlyNote, newMeta, issueLabel, viewMode} from "../releases.js";
+import {shiftWeek, weekLabel, fetchedNote, earlyNote, newMeta, issueLabel, viewMode, releaseCover, coverCredit} from "../releases.js";
 
 const POLL_MS = 5000, POLL_MAX = 24;
 const MODE_KEY = "mad.releases.view", SIZE_KEY = "mad.releases.size";
@@ -33,8 +32,15 @@ export function render(root, params) {
   body.style.setProperty("--cover", size + "px");
   root.append(el("div", {class: "panel"}, head, el("div", {class: "pad"}, note)), body);
 
-  // a cover from ComicVine only over https; the list's small thumbnail falls back to "?"
-  const thumb = (url) => pictureUrl(url) ? el("img", {src: pictureUrl(url), alt: "", loading: "lazy", decoding: "async"}) : el("div", {class: "noimg", text: "?"});
+  // a release's cover, or what stands in for it when there is none or it won't load: "?" in the list, its number on the shelf
+  function cover(i, instead) {
+    const c = releaseCover(i);
+    if (!c) return instead();
+    const img = el("img", {src: c.src, title: c.title || null, alt: "", loading: "lazy", decoding: "async"});
+    img.addEventListener("error", () => img.replaceWith(instead()));
+    return img;
+  }
+  const thumb = (i) => cover(i, () => el("div", {class: "noimg", text: "?"}));
   const noCover = (i) => placeholder("#" + (i.number || "?"));
 
   function go(w) { location.hash = href("releases", w ? {week: w} : {}); }
@@ -49,7 +55,7 @@ export function render(root, params) {
     week = v.week;
     gaveUp = v.fetching && polls >= POLL_MAX;  // stop waiting: say so and let Refresh be pressed
     note.textContent = (gaveUp ? "Still fetching from ComicVine — press Refresh to check again"
-      : fetchedNote(v.fetched_at, v.fetching, v.truncated, new Date(), v.error)) + earlyNote(v) +
+      : fetchedNote(v.fetched_at, v.fetching, v.truncated, new Date(), v.error)) + earlyNote(v) + coverCredit(v) +
       (v.hidden.length ? " · hiding " + v.hidden.join(", ") : "");
     draw();
     if (v.fetching && !gaveUp) { polls++; timer = setTimeout(load, POLL_MS); }
@@ -125,14 +131,14 @@ export function render(root, params) {
   }
 
   function yourRow(i) {
-    return el("div", {class: "cv-row"}, thumb(i.cover_url),
+    return el("div", {class: "cv-row"}, thumb(i),
       el("div", {}, el("a", {href: href("series", {id: i.comic_id}), text: issueLabel(i)}),
         el("div", {class: "muted small", text: [i.status, i.date, i.issue_id ? "" : "not on ComicVine yet"].filter(Boolean).join(" · ")})),
       el("div", {class: "acts-inline"}, ...actions(i)));
   }
 
   function yourCard(i) {
-    let img = noCover(i);
+    let img = i.issue_id ? null : cover(i, () => noCover(i));
     if (i.issue_id) {
       img = el("img", {src: yourCover(i), alt: "", loading: "lazy", decoding: "async"});
       img.addEventListener("error", () => img.replaceWith(noCover(i)));
@@ -163,19 +169,14 @@ export function render(root, params) {
   const addBtn = (i) => el("button", {icon: "add", type: "button", class: "small", text: "Add series", onclick: () => openAddSeries(i.volume.name || "", i.volume.volume_id ? i.volume : null)});
 
   function newRow(i) {
-    return el("div", {class: "cv-row"}, thumb(i.cover_url),
+    return el("div", {class: "cv-row"}, thumb(i),
       el("div", {}, el("strong", {text: issueLabel(i)}), el("div", {class: "muted small", text: newMeta(i)})),
       addBtn(i));
   }
 
   function newCard(i) {
-    let pic = noCover(i);
-    if (pictureUrl(i.cover_url)) {
-      pic = el("img", {src: pictureUrl(i.cover_url), alt: "", loading: "lazy", decoding: "async"});
-      pic.addEventListener("error", () => pic.replaceWith(noCover(i)));
-    }
     return el("div", {class: "icard"},
-      el("div", {class: "cover"}, pic),
+      el("div", {class: "cover"}, cover(i, () => noCover(i))),
       el("div", {class: "cap"}, el("div", {class: "title small", text: issueLabel(i)}),
         el("div", {class: "muted small", text: newMeta(i)}),
         el("div", {class: "acts-inline"}, addBtn(i))));

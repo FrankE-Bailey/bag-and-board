@@ -353,6 +353,58 @@ class TestSecondSource(ReleasesCase):
         got = [i for g in self.r.view(NEXT)["yours"] for i in g["items"] if i["number"] == "51"]
         self.assertEqual([i["issue_id"] for i in got], ["n51"])
 
+    def test_covers_for_what_comicvine_has_none_of(self):
+        class Covers:
+            fetched, is_due = [], True
+
+            def due(self, mon):
+                return self.is_due
+
+            def fetch(self, mon, weeks):
+                self.fetched.append((mon, weeks))
+                self.is_due = False
+
+            def find(self, mon):
+                return lambda name, number: {"image": "https://p/%s.jpg" % number, "from": "Metron"} if name != "None Yet" else None
+        self.r.covers = Covers()
+        self.r.fetch(MON)
+        self.assertEqual(Covers.fetched, [])  # nothing without a cover: nobody is asked
+        self.cv.weeks[MON] = [wi("x1", "900")]
+        self.cv.vols["900"] = vol("900", name="Listed")
+        self.th.weeks[MON] = [early(None, "2", name="Brand New"), early(None, "3", name="None Yet"), early("A", "51")]
+        self.now[0] += 86400
+        self.r.fetch(MON)
+        self.assertEqual(Covers.fetched, [(MON, (MON, NEXT))])
+        got, v = self.new(), self.r.view(MON)
+        self.assertEqual(got["Brand New"]["early_cover"], {"image": "https://p/2.jpg", "from": "Metron"})
+        self.assertIsNone(got["None Yet"]["early_cover"])
+        self.assertNotIn("early_cover", got["Listed"])
+        i = [i for g in v["yours"] for i in g["items"] if i["number"] == "51"][0]
+        self.assertEqual(i["early_cover"]["image"], "https://p/51.jpg")
+        self.assertFalse(self.r.stale(MON))
+        self.r.covers.is_due = True
+        self.assertTrue(self.r.stale(MON))
+        self.assertFalse(self.r._covers_due("2026-12-14"))  # only this week and next
+        self.cat.settings_set("releases_talkhard", False)
+        self.assertFalse(self.r.stale(MON))
+
+    def test_covers_failing_never_hold_up_the_week(self):
+        class Broken:
+            def due(self, mon):
+                return True
+
+            def fetch(self, mon, weeks):
+                raise RuntimeError("no")
+
+            def find(self, mon):
+                return lambda name, number: None
+        self.r.covers = Broken()
+        self.th.weeks[MON] = [early(None, "2", name="Brand New")]
+        with self.assertLogs("releases", "ERROR"):
+            self.r.fetch(MON)
+        self.assertIsNotNone(self.cat.week_cached(MON))
+        self.assertIn("Brand New", self.new())
+
     def test_asked_once_a_day_and_only_for_this_week_and_next(self):
         self.r.fetch(MON)
         self.r.fetch(MON)

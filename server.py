@@ -344,6 +344,11 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
             if not p:
                 raise ApiError(404, "No image")
             return FileOut(p, cache=COVER_CACHE)
+        if method == "GET" and path == "/api/release-image":
+            p = covers.release(q.get("url")) if covers is not None and q.get("url") else None
+            if not p:
+                raise ApiError(404, "No image")
+            return FileOut(p, cache=COVER_CACHE)
         if method == "GET" and path == "/api/file":
             return FileOut(indexed(q.get("path")), download=True)
         if method == "POST" and path == "/api/open":
@@ -1728,14 +1733,14 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                 # the open page polls these every few seconds, and a gallery asks for hundreds of covers:
                 # logging them would rotate real history out of the log
                 if not (method == "GET" and (path in ("/api/activity", "/api/queue", "/api/health", "/api/explore/status")
-                                             or path.startswith(("/api/jobs/", "/api/cover/", "/api/cv-image",
+                                             or path.startswith(("/api/jobs/", "/api/cover/", "/api/cv-image", "/api/release-image",
                                                                  "/api/read/page", "/opds/page", "/opds/cover/",
                                                                  "/opds/thumb/", "/api/extra-covers/page")))):
                     log.info("%s %s 200", method, path)
             except ConnectionError:  # the browser went away (a cancelled download, a page left): nothing to answer
                 self.close_connection = True
             except ApiError as e:
-                if not (e.status == 404 and path.startswith(("/api/cover/", "/api/cv-image"))):
+                if not (e.status == 404 and path.startswith(("/api/cover/", "/api/cv-image", "/api/release-image"))):
                     log.info("%s %s %d %s", method, path, e.status, e)
                 self._send(e.status, {"error": str(e)})
             except Exception:
@@ -1911,9 +1916,12 @@ def main():
     names = gcd.CoverNames(cfg.app_db, cat, activity.FEED)
     extra.cover_names = names
     names.start()
-    pictures = metron.CoverPictures(cfg.app_db, metron.Metron(lambda: cat.settings_get(metron.SETTING, "") or ""))
+    metron_client = metron.Metron(lambda: cat.settings_get(metron.SETTING, "") or "")
+    pictures = metron.CoverPictures(cfg.app_db, metron_client)
     import releases as releases_mod
+    import earlycovers
     rel = releases_mod.Releases(cat, cv, activity.FEED, cfg.annuals_on)
+    rel.covers = earlycovers.EarlyCovers(cat, metron_client)
     rel.start()
     # import: every new library folder no series explains is guessed after each pass, the sure ones added
     import importer as importer_mod

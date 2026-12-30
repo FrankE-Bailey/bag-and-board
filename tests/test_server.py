@@ -71,6 +71,10 @@ class FakeCovers:
         self.asked.append(("cv", url))
         return self.thumb_path if url == "https://comicvine.gamespot.com/a/uploads/scale_small/1/a.jpg" else None
 
+    def release(self, url):
+        self.asked.append(("release", url))
+        return self.thumb_path if url == "https://images.penguinrandomhouse.com/cover/12" else None
+
     @property
     def thumb_path(self):
         p = self.path[:-4] + ".webp"
@@ -786,6 +790,11 @@ class TestServer(unittest.TestCase):
         self.assertEqual(self.covers.asked[-1], ("cv", url))
         self.assertEqual(self.raw("/api/cv-image?url=" + urllib.parse.quote("https://example.com/x.jpg"))[0], 404)
         self.assertEqual(self.raw("/api/cv-image")[0], 404)
+        self.assertEqual(self.raw("/api/release-image?url=" + urllib.parse.quote("https://example.com/x.jpg"))[0], 404)
+        self.assertEqual(self.raw("/api/release-image")[0], 404)
+        prh = "https://images.penguinrandomhouse.com/cover/12"
+        st, data, h = self.raw("/api/release-image?url=" + urllib.parse.quote(prh, safe=""))
+        self.assertEqual((st, h["Content-Type"], self.covers.asked[-1]), (200, "image/webp", ("release", prh)))
 
     def test_cover_404(self):
         self.start(covers=True)

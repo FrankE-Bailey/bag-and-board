@@ -274,6 +274,11 @@ MIGRATIONS = [
     """
     create table metron_covers (issue_id text primary key, comic_id text not null, json text not null, at real not null);
     """,
+    # 36: covers of a week's comics from before ComicVine lists them (earlycovers.py), as each source last had them
+    """
+    create table early_covers (source text not null, week text not null, json text not null, fetched_at real not null,
+                               primary key (source, week));
+    """,
 ]
 
 

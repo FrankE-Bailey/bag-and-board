@@ -1,5 +1,6 @@
 // Pure helpers for the Releases page: no DOM, so node --test can run them.
 import {ago} from "./format.js";
+import {pictureUrl} from "./images.js";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const parts = (s) => s.split("-").map(Number);
@@ -36,6 +37,20 @@ export const earlyNote = (v) => v.early_error ? " · " + v.early_error + ", so s
 // The line under a new issue: its series' year, its day, and whether only TalkHard lists it so far
 export const newMeta = (i) => [i.volume.start_year ? "(" + i.volume.start_year + ")" : "", i.store_date,
   i.early ? "not on ComicVine yet" : ""].filter(Boolean).join(" · ");
+
+// A release's picture as {src, title}, or null: ComicVine's, else the one its publisher, distributor or Metron had first
+export function releaseCover(i) {
+  const src = pictureUrl(i.cover_url);
+  if (src) return {src, title: ""};
+  const p = i.early_cover;
+  return p ? {src: "/api/release-image?url=" + encodeURIComponent(p.image), title: "Cover from " + p.from} : null;
+}
+
+// Whose covers stand in on this page until ComicVine has its own
+export function coverCredit(v) {
+  const from = new Set([...v.yours, ...v.new].flatMap(g => g.items).filter(i => i.early_cover).map(i => i.early_cover.from));
+  return from.size ? " · early covers from " + [...from].sort().join(", ") : "";
+}
 
 // "Batman #12", "Batman Annual #2"; a new ComicVine issue goes by its volume's name
 export function issueLabel(i) {

@@ -23,6 +23,7 @@ import time
 import urllib.request
 
 import agent
+import earlycovers
 import library
 import metron
 
@@ -204,6 +205,25 @@ class Covers:
                 return None
             return self._store(folder, key, data)
         return self._once(("metron", key), lambda: self._cached(folder, key) or fetch())
+
+    def release(self, url):
+        """A cover of a comic ComicVine doesn't list yet (earlycovers.py), fetched once and kept as a thumbnail; None for
+        other addresses, for one that can't be had, and for a shop's own "no cover yet" picture."""
+        if not earlycovers.is_picture(url):
+            return None
+        key = hashlib.sha1(url.encode("utf-8")).hexdigest()[:20]
+        folder = os.path.join(self.dir, "release")
+
+        def fetch():
+            try:
+                data = self.fetch(url)
+            except Exception as e:  # not _get: a shop being away mustn't pause ComicVine's covers
+                log.info("cover fetch failed: %s (%s)", url, e)
+                return None
+            if hashlib.sha1(data or b"").hexdigest() in earlycovers.NO_COVER:
+                return None
+            return self._store(folder, key, make_thumb(data) or data)
+        return self._once(("release", key), lambda: self._cached(folder, key) or fetch())
 
     # ---------- the work ----------
 

@@ -188,5 +188,28 @@ class TestCoverPictures(Case):
         self.assertIsNone(self.pics.url("55", 0))
 
 
+class TestWeek(Case):
+    PATH = "issue/?store_date_range_after=2026-12-28&store_date_range_before=2027-01-03"
+
+    def test_a_weeks_covers_over_its_pages(self):
+        row = {"series": {"name": "Venom", "year_began": 2026}, "number": "3", "image": "https://static.metron.cloud/media/issue/a.jpg"}
+        self.site.pages[self.PATH] = {"next": "https://elsewhere.example/?page=2", "results": [row, dict(row, image=None), "x", {}]}
+        self.site.pages[self.PATH + "&page=2"] = {"next": None, "results": [dict(row, number="4"), dict(row, image="https://evil.example/a.jpg")]}
+        got = self.client.week("2026-12-28", "2027-01-03")
+        self.assertEqual(got, [{"name": "Venom", "number": n, "image": row["image"]} for n in ("3", "4")])
+        self.assertEqual(len(self.site.asked), 2)
+
+    def test_never_page_after_page(self):
+        for p in [""] + ["&page=%d" % n for n in range(2, 30)]:
+            self.site.pages[self.PATH + p] = {"next": "x", "results": [{}]}
+        self.client.week("2026-12-28", "2027-01-03")
+        self.assertEqual(len(self.site.asked), metron.WEEK_PAGES)
+
+    def test_something_unexpected(self):
+        self.site.pages[self.PATH] = {"detail": "?"}
+        with self.assertRaises(metron.MetronError):
+            self.client.week("2026-12-28", "2027-01-03")
+
+
 if __name__ == "__main__":
     unittest.main()
