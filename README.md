@@ -9,6 +9,9 @@ home. It knows every series you love, shows you what's on your shelf and what is
 and files every new arrival neatly into place. You get the fun part: browsing covers, reading, and watching your
 runs fill up.
 
+Under the bonnet it's a comic library, a downloader and a reader in **one small program**: start it, open the page, and that's
+the whole installation. Everything it knows sits in one database file, and your comics stay ordinary files in ordinary folders.
+
 ---
 
 ## What you can do with it
@@ -23,30 +26,32 @@ runs fill up.
 - **Franchises and hero families.** Star Trek from five publishers in one place, and Star Wars apart from the X-Men.
   Series sort themselves, and you can change any of them. Each has its own page in Explore, where you can rename it,
   switch it off, add series, or read it all in order as a reading list, and the Library can group your covers by franchise.
-- **Know what you have.** Digital or scan, file size, page quality, and duplicates spotted for you.
+- **Know what you have.** Digital or scan, file size, page count and quality, and duplicates spotted for you.
+- **The cover you really have.** ComicVine's picture looks faded? One button shows the comic's own first page instead.
+- **So close!** Sort the Library by **Nearly complete** and see which runs are "1 to go".
 
 ### Fill the gaps, the easy way
 - **Wanted lists that work for you.** Mark what you're after and Bag & Board looks for it in the places you've
   switched on, then picks the best copy. What you download is up to you, so stick to
   [comics you're allowed to have](#what-you-download-is-up-to-you).
 - **Automatic search.** Every few hours it quietly looks for the issues you want most, new releases first, and
-  downloads the best copies it finds. You set a daily limit, and it keeps an eye on your disk space. It can swap your
+  downloads the best copies it finds. It's on from the start, with a daily limit you set, and it keeps an eye on your disk space. It can swap your
   old scans for digital copies too, and tells you after each run what it got and what it couldn't find.
   A download log lists every run by date, with links to each series and to whatever it still wants.
 - **Whole runs in one go.** When one place has a complete run, Bag & Board can fetch the lot with a single search.
+- **You say what's wanted.** Adding a series? Want every issue, only the new ones, or nothing yet.
 - **Smart picks.** It prefers clean digital releases and the best-quality files, skips trades when you want
   single issues, and never tries a broken download twice. Tell it words or sizes to leave out, and it does.
-- **Changed your mind?** Cancel any download from the queue while it's still on its way.
+- **Comics you can read.** English only to begin with. Tick more languages in **Settings → Languages**, or give a single series
+  its own under **Edit details**. The kinds of file (CBZ, CBR, PDF) are yours to choose too.
+- **A queue that tells you things.** See where each download comes from and your place in the line, and cancel any of them
+  while it's still on its way.
 - **Any name it goes by.** Give a series its other names and Bag & Board searches those too. One file holding
   issues 1 to 4? It knows, and counts all four.
 - **Know what your trades hold.** Missing an issue? Bag & Board tells you if it's already inside a book on your shelf, and
   which trades would fill the gaps, once you give it a copy of the Grand Comics Database (**Settings → ComicVine**).
 - **Issues or trades, your call.** Got both? Replace the single issues with the trade, or the trade with its issues. Nothing
   goes until what replaces it is on your shelf, and what goes lands in the Recycle Bin.
-- **A reader that bends to the comic.** Zoom, two pages, right to left for manga, one long strip for webtoons, a page slider and its
-  own brightness.
-- **Never stuck for something to read.** Show only what you haven't read, keep a Read next pile, tell a series "Not now", or press
-  **Surprise me**.
 - **Upgrades.** Swap scans for digital editions when they turn up.
 - **Variant covers.** Hunt down the variants you haven't got and keep them beside the issue they belong to. Bag & Board can tell you what
   each one is called, and which ones you're still missing.
@@ -62,7 +67,8 @@ runs fill up.
 - **Whole comics only.** A release with just one story from an issue ("B Story") never counts as that issue.
 - **Automatic filing.** Downloads land in the right series folder with tidy, consistent names.
 - **Your files stay yours.** Comics are moved and renamed, never repacked or altered.
-- **Undo anything.** Every filing, rename and import is in Filing history and can be reversed.
+- **Second thoughts welcome.** Every filing, rename, import and change to a series is in Filing history, with an Undo button. Whatever Bag & Board
+  removes goes to the Recycle Bin (or Trash), never straight to oblivion; getting a file back out of there is up to you.
 - **A drop folder.** Got comics from somewhere else? Drop them in and they're matched and filed for you.
 
 ### Discover and read
@@ -76,6 +82,10 @@ runs fill up.
   `.cbl` file made for another comic app. See at a glance which parts you have, and ask for the rest with one button.
 - **Read right in your browser,** on your computer, tablet or phone. Pick up where you left off, even when one
   file holds several issues. Fancy a re-read? Reset an issue, or the whole series, and start afresh.
+- **A reader that bends to the comic.** Zoom, two pages, right to left for manga, one long strip for webtoons, a page slider and its
+  own brightness.
+- **Never stuck for something to read.** Show only what you haven't read, keep a Read next pile, tell a series "Not now", or press
+  **Surprise me**.
 - **Keep a reading diary.** Every comic you finish is remembered with its date, re-reads and all, and your year in comics
   adds itself up: months, pages, favourite series, writers and artists.
 - **Bring your favourite reader app.** Bag & Board serves your collection over OPDS, which most comic reader
@@ -84,10 +94,13 @@ runs fill up.
 - **Releases.** A weekly look at what's coming out for the series you collect, and **Coming up**: when the next issue of
   each one is due, announced or worked out from its usual rhythm. Turn on the second source in
   **Settings → ComicVine** to see comics before ComicVine lists them, covers included.
+- **What it cost, and what's in it.** With a Metron account, an issue also shows its cover price, its order cutoff and what it reprints.
 
 ### Peace of mind
 - **Nightly backups** of your catalogue, kept for a month.
-- **Notifications** when downloads finish or need your attention.
+- **Notifications** when downloads finish or need your attention, by Pushover, Telegram, Discord, ntfy or email.
+- **Your other devices, safely.** Scan a QR code and your tablet is logged in, and stays that way. Without the password or a key,
+  nobody else gets past the login page.
 - **Coming from Mylar?** Bring your series, statuses and settings over in one click.
 
 ---
@@ -196,20 +209,22 @@ Your catalogue is backed up every night to `data/backups`. To restore one, stop 
 `data/app.db` (keep the old one aside), and start it again. Backups include the logins you've saved in Settings,
 so keep that folder private.
 
-## For tinkerers
+## Optional extras
 
-Bag & Board is plain Python with no extra packages to install. (With [Pillow](https://pypi.org/project/pillow/)
-installed, it makes small cover thumbnails so pages load faster. To read comics that are PDFs, add
-[pypdfium2](https://pypi.org/project/pypdfium2/): `python -m pip install pypdfium2`.) Settings, File types says which kinds
-are looked for: CBZ, CBR and PDF. Settings, Languages does the same for languages (English to begin with), and a single series can
-have its own. Run the tests with:
+There are no Python packages you have to install. Two add-ons make Bag & Board better:
 
-```
-python tools/run_tests.py
-```
+- **[Pillow](https://pypi.org/project/pillow/)** makes small cover thumbnails, so pages load faster, and compares covers by
+  their pictures, so it can spot the variants you already have: `python -m pip install pillow`
+- **[pypdfium2](https://pypi.org/project/pypdfium2/)** opens comics that are PDFs: `python -m pip install pypdfium2`
 
-`python tools/smoke.py` starts the app with made-up comics and tries its main features. GitHub runs both on Linux,
-macOS and Windows with every push.
+## Want to work on it?
+
+Please do! The **[technical guide](docs/technical.md)** lays it all out: how the parts fit together, what happens between
+"Wanted" and a comic on your shelf, the database, the rules that mustn't be broken, and how to run the tests. What's planned and
+what's been built is in the [to-do list](docs/todo.md).
+
+Bag & Board was built by one comic collector together with [Claude](https://claude.com/claude-code), Anthropic's AI, which
+wrote the code.
 
 ## Thanks
 

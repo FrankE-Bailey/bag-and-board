@@ -1,6 +1,6 @@
 # Bag & Board: to do
 
-Kept up to date as things are built. Last updated 2026-12-28.
+Kept up to date as things are built. Last updated 2026-12-31.
 
 ## Next, in this order
 
@@ -24,6 +24,8 @@ None waiting.
 
 ## Done
 
+- 2026-12-31, `docs/technical.md`: how the app works, for anyone who wants to work on it. The README has this month's features, and no longer
+  says everything can be undone: a file in the Recycle Bin has to be restored by hand.
 - 2026-12-31, the reader: zoom (pinch, double-click, Ctrl and the wheel, + - 0), a page slider, brightness, and a way of reading kept
   per series: left to right, right to left, or one long strip (`reader_ways` in the settings).
 - 2026-12-31, languages: Settings, Languages says which to look for (English until told otherwise), and Edit details gives one series its
