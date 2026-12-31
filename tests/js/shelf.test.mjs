@@ -29,6 +29,16 @@ test("has missing counts what isn't wanted too, and not a series with nothing ou
   assert.deepEqual(ids(filterSeries(r, {missing: true, wanted: true})), []);
 });
 
+test("by how much of it is read", () => {
+  const r = [["new", 5, 0, 0], ["open", 5, 0, 1], ["part", 5, 2, 3], ["done", 5, 5, 5], ["none", 0, 0, 0]].map(([comic_id, have, read, begun]) => ({comic_id, name: comic_id, total: 5, have, read, begun}));
+  const by = (reading) => ids(filterSeries(r, {reading}));
+  assert.deepEqual([by("any"), by(undefined)].map((x) => x.length), [5, 5]);
+  assert.deepEqual(by("unread"), ["new"]);
+  assert.deepEqual(by("started"), ["open", "part"]);
+  assert.deepEqual(by("read"), ["done"]);
+  assert.deepEqual(ids(sortSeries(r, "unread", -1)), ["new", "open", "part", "done", "none"]);
+});
+
 test("filters combine", () => {
   assert.deepEqual(ids(filterSeries(rows, {...ANY, publisher: "DC Comics", wanted: true, run: "ended"})), ["1"]);
   assert.deepEqual(ids(filterSeries(rows, {...ANY, q: "colt", scans: true, wanted: true})), ["4"]);
@@ -53,7 +63,7 @@ test("every sort key", () => {
   assert.deepEqual(by("wanted", -1), ["4", "1", "3", "2"]);
   assert.deepEqual(by("scans", -1), ["1", "4", "3", "2"]);  // ties by name
   assert.deepEqual(by("digital", -1), ["3", "2", "1", "4"]);  // 100% twice (by name), 41%, 0%
-  assert.deepEqual(new Set(SORTS), new Set(["name", "year", "publisher", "total", "have", "wanted", "scans", "digital"]));
+  assert.deepEqual(new Set(SORTS), new Set(["name", "year", "publisher", "total", "have", "wanted", "scans", "digital", "unread"]));
   assert.deepEqual(ids(rows), ["1", "2", "3", "4"]);  // sorting doesn't change its input
 });
 

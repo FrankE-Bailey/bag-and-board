@@ -503,6 +503,8 @@ th.sorted{white-space:nowrap} th svg.ic{width:13px;height:13px;margin-right:3px;
 .di-months li{flex:1;display:grid;grid-template-rows:1.3em 110px 1.4em;justify-items:center;min-width:0}
 .di-months i{align-self:end;width:100%;max-width:34px;background:var(--accent);border-radius:4px 4px 0 0}
 .di-top h3,.di-day h3{margin:0 0 6px;font-size:1em} .di-top ol{margin:0;padding-left:22px} .di-top li{margin:2px 0}
+.pile{margin:0;padding:0 14px 10px;list-style:none} .pile li{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:8px 0;border-top:1px solid var(--line)} .pile .di-what{flex:1 1 160px}
+.dash-go{display:flex;flex-direction:column;gap:6px} .dash-go .card{flex:1}
 .di-day{padding:10px 14px;border-top:1px solid var(--line)} .di-day ul{list-style:none;margin:0;padding:0}
 .di-day li{display:flex;align-items:center;gap:12px;padding:4px 0} .di-cover{width:38px;height:57px;flex:none;border-radius:3px;overflow:hidden;background:var(--sel)}
 .di-cover img{width:100%;height:100%;object-fit:cover;display:block} .di-what{display:flex;flex-direction:column;min-width:0;overflow-wrap:anywhere}

@@ -1685,6 +1685,26 @@ class TestReaderRoutes(unittest.TestCase):
         self.assertEqual((b["name"], b["issues"], b["have"]), ("A Book", ["a1"], None))
         self.assertEqual(self.call("/api/series/nope/collected")[1]["books"], [])
 
+    def test_read_next_not_now_and_surprise_me(self):
+        self.start()
+        one = {"comic_id": "A", "issue_id": "a1", "annual": False}
+        self.assertEqual(self.call("/api/read/pile", {"issues": [one, dict(one, issue_id="a2")]}), (200, {"added": 2}))
+        self.assertEqual([x["key"] for x in self.call("/api/read/pile")[1]["pile"]], ["k1", "k2"])
+        self.call("/api/read/pile/top", dict(one, issue_id="a2"))
+        self.assertEqual([x["key"] for x in self.call("/api/read/home")[1]["pile"]], ["k2", "k1"])
+        self.assertEqual(self.call("/api/read/book?key=k2")[1]["next_pile"]["key"], "k1")
+        self.assertEqual(self.call("/api/read/pile/remove", one)[0], 200)
+        self.assertEqual(self.call("/api/read/pile/remove", one)[0], 404)
+        self.call("/api/read/position", {"key": "k1", "page": 1})
+        self.assertEqual(len(self.call("/api/read/home")[1]["continue"]), 1)
+        self.assertEqual(self.call("/api/read/not-now", {"comic_id": "A"})[0], 200)
+        self.assertEqual(self.call("/api/read/home")[1]["continue"], [])
+        self.assertEqual(self.call("/api/read/surprise", {"series": ["A"]})[1]["pick"]["key"], "k1")
+        self.assertIsNone(self.call("/api/read/surprise", {"series": []})[1]["pick"])
+        self.assertIsNotNone(self.call("/api/read/surprise", {})[1]["pick"])
+        for path, bad in (("/api/read/pile", {"issues": [{"comic_id": 1}]}), ("/api/read/not-now", {}), ("/api/read/surprise", {"series": "A"})):
+            self.assertEqual(self.call(path, bad)[0], 400)
+
     def test_reading_home(self):
         self.start()
         self.assertEqual(self.call("/api/read/home")[1]["continue"], [])

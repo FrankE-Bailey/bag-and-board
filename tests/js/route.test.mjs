@@ -10,7 +10,7 @@ test("every route round-trips", () => {
     ["releases", {}], ["releases", {week: "2026-12-21"}],
     ["explore", {}], ["explore", {tab: "arcs"}], ["explore", {kind: "person", id: "1234"}], ["explore", {kind: "franchise", id: "star-trek"}],
     ["wanted", {series: "796", issues: "1,2"}], ["series", {id: "a b/c"}], ["find-variants", {series: "796", issues: "9"}],
-    ["lists", {}], ["lists", {id: "3"}], ["diary", {}], ["diary", {year: "2026"}], ["read", {key: "a/b c"}], ["read", {key: "k3", issue: "a4"}],
+    ["lists", {}], ["lists", {id: "3"}], ["pile", {}], ["diary", {}], ["diary", {year: "2026"}], ["read", {key: "a/b c"}], ["read", {key: "k3", issue: "a4"}],
   ];
   for (const [view, params] of cases) {
     const h = href(view, params);

@@ -9,6 +9,7 @@ import {issueKey, pickRange} from "../editing.js";
 import {FORMATS, badge, tradesSummary} from "../trades.js";
 import {openAddSeries} from "../addseries.js";
 import {openSwap} from "../swap.js";
+import {addToPile} from "../pile.js";
 import {canSwap} from "../swap-model.js";
 import {bookName, ranges, held, fill, collectsLine} from "../collected-model.js";
 import {tagRows} from "../explore.js";
@@ -73,7 +74,7 @@ export function render(root, params) {
     const viewBtn = (v, text) => el("button", {type: "button", icon: v === "grid" ? "dashboard" : "lists", class: V.view === v ? "on" : "", text,
       onclick: () => { V.view = v; store.set("mad.gview", v); drawHead(); draw(); }});
     const show = el("select", {"aria-label": "Which issues to show", onchange: (e) => setShow(e.target.value)},
-      ...Object.entries(SHOWS).map(([v, t]) => el("option", {value: v, text: t + " (" + visible(V.issues, v).length + ")"})));
+      ...Object.entries(SHOWS).map(([v, t]) => el("option", {value: v, text: t + " (" + visible(V.issues, v, V.reading || {}).length + ")"})));
     show.value = V.show;
     const slider = el("input", {type: "range", min: 120, max: 320, step: 10, value: V.size, "aria-label": "Cover size",
       oninput: (e) => { V.size = +e.target.value; store.set("mad.gsize", String(V.size)); body.style.setProperty("--cover", V.size + "px"); }});
@@ -159,6 +160,9 @@ export function render(root, params) {
     if (!compact) {
       out.push(el("a", {icon: "variant", class: "button", href: href("variants-of", {id, issue: i.issue_id, annual: i.annual ? "1" : "0"}), text: "Variant covers",
         title: "This issue's variant covers: the ones you have, and the ones you don't", onclick: (e) => e.stopPropagation()}));
+    }
+    if (isHad(i) && i.best && i.best.key && !compact) {
+      out.push(el("button", {type: "button", icon: "pages", text: "Read next", title: "Put it on your Read next pile", onclick: (e) => { e.stopPropagation(); addToPile([i]); }}));
     }
     if (isHad(i) && i.best && !compact) {
       if (!(st && st.finished)) out.push(el("button", {type: "button", icon: "check", text: "Mark read",
@@ -590,7 +594,7 @@ export function render(root, params) {
         el("td", {}, badgeRow(i)), el("td", {}, actions(i)))))));
   }
 
-  function shownIssues() { return visible(V.issues, V.show); }
+  function shownIssues() { return visible(V.issues, V.show, V.reading || {}); }
   function setShow(show) {
     V.show = show;
     store.set("mad.gshow", show);
@@ -604,7 +608,7 @@ export function render(root, params) {
     body.style.setProperty("--cover", V.size + "px");
     if (!shown.length) {
       if (!V.issues.length) return body.replaceChildren(el("div", {class: "empty", text: "No issues in the catalogue for this series."}));
-      const none = {have: "You have none of these yet. ", missing: "Nothing is missing from this series. ", wanted: "Nothing is wanted in this series. "}[V.show];
+      const none = {have: "You have none of these yet. ", missing: "Nothing is missing from this series. ", wanted: "Nothing is wanted in this series. ", unread: "You've read all the ones you have. "}[V.show];
       return body.replaceChildren(el("div", {class: "empty"}, none, el("button", {type: "button", text: "Show everything", onclick: () => { setShow("all"); drawHead(); }})));
     }
     body.replaceChildren(V.view === "list" ? table(shown) : el("div", {class: "igrid"}, ...shown.map(card)));

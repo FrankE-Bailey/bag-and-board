@@ -70,7 +70,10 @@ test("visible, had and searchable", () => {
   assert.deepEqual(ids("have"), ["1", "3"]);
   assert.deepEqual(ids("missing"), ["2", "5", "6"]);  // one that isn't out yet isn't missing
   assert.deepEqual(ids("wanted"), ["2", "6"]);
-  assert.deepEqual(Object.keys(SHOWS), ["all", "have", "missing", "wanted"]);
+  assert.deepEqual(Object.keys(SHOWS), ["all", "have", "unread", "missing", "wanted"]);
+  const reading = {"3:0": {finished: true}, "1:0": {finished: false}};
+  assert.deepEqual(visible(all, "unread", reading).map((i) => i.issue_id), ["1"]);  // had, and not finished
+  assert.deepEqual(visible(all, "unread").map((i) => i.issue_id), ["1", "3"]);
   assert.equal(isHad({status: "Have"}), true);
   assert.equal(isHad({status: "Missing file"}), false);
   for (const s of ["Wanted", "Missing file", "Dead end"]) assert.equal(searchable({status: s}), true, s);

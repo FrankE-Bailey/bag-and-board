@@ -25,6 +25,7 @@ const VIEWS = {
   releases: () => import("./views/releases.js"),
   lists: () => import("./views/lists.js"),
   diary: () => import("./views/diary.js"),
+  pile: () => import("./views/pile.js"),
   read: () => import("./views/read.js"),
 };
 

@@ -1259,6 +1259,15 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
 
         def page_q():
             return max(1, page_no(q.get("page") or 1))
+
+        def pile():
+            import pile as pile_mod
+            return pile_mod.Pile(books.state.db_path, books.state.clock)
+
+        def one_issue(x):
+            if not isinstance(x, dict) or not isinstance(x.get("comic_id"), str) or not isinstance(x.get("issue_id"), str):
+                raise ApiError(400, "Expected {comic_id, issue_id, annual}")
+            return x["comic_id"], x["issue_id"], bool(x.get("annual"))
         try:
             if path == "/api/read/bundle":  # a file holding several issues: the range it covers
                 key = q.get("key") if method == "GET" else b.get("key")
@@ -1278,7 +1287,30 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                     except KeyError:
                         raise ApiError(404, "That file isn't matched to an issue") from None
             if method == "GET" and path == "/api/read/book":
-                return books.book(q.get("key"), q.get("issue"))
+                got = books.book(q.get("key"), q.get("issue"))
+                mine = (got["comic_id"], got["issue_id"], bool(got["annual"]))
+                got["next_pile"] = next((x for x in pile().items(books.shelf) if (x["comic_id"], x["issue_id"], x["annual"]) != mine), None)
+                return got
+            if path == "/api/read/pile":  # what the person put aside to read next
+                if method == "POST":
+                    if not isinstance(b.get("issues"), list):
+                        raise ApiError(400, "Expected {issues: [...]}")
+                    return {"added": pile().add([one_issue(x) for x in b["issues"]])}
+                return {"pile": pile().items(books.shelf)}
+            if method == "POST" and path in ("/api/read/pile/remove", "/api/read/pile/top"):
+                if not (pile().remove if path.endswith("remove") else pile().top)(*one_issue(b)):
+                    raise ApiError(404, "That isn't on the pile any more")
+                return {"ok": True}
+            if method == "POST" and path == "/api/read/not-now":
+                if not isinstance(b.get("comic_id"), str) or not b["comic_id"]:
+                    raise ApiError(400, "Expected {comic_id}")
+                pile().not_now(b["comic_id"], undo=b.get("undo") is True)
+                return {"ok": True}
+            if method == "POST" and path == "/api/read/surprise":
+                s = b.get("series")
+                if s is not None and not (isinstance(s, list) and all(isinstance(x, str) for x in s)):
+                    raise ApiError(400, "series must be a list of ids")
+                return {"pick": pile().surprise(books.shelf, s)}
             if method == "GET" and path in ("/api/read/page", "/opds/page"):
                 data, ctype = books.page(q.get("key"), page_no(q.get("n")), q.get("issue"))
                 return BytesOut(data, ctype, "private, max-age=604800")
@@ -1298,7 +1330,8 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                 return {"reset": books.state.reset(b["comic_id"])}
             if method == "GET" and path == "/api/read/home":  # the dashboard: continue reading, recently added
                 import dashboard
-                return {"continue": dashboard.continue_reading(books.state, books.shelf, books.lists),
+                return {"continue": dashboard.continue_reading(books.state, books.shelf, books.lists, hidden=pile().hidden()),
+                        "pile": pile().items(books.shelf),
                         "recent": dashboard.recently_added(books.shelf)}
             if path == "/api/read/diary" and method == "GET":  # every read of a year, and the year in numbers
                 import reads

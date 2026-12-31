@@ -642,6 +642,16 @@ class TestShelf(ReadModelCase):
         self.assertEqual((s["A"]["name"], s["A"]["year"], s["A"]["publisher"]), ("Series A", "2020", "Pub A"))
         self.assertEqual(list(self.shelf()), ["A", "B"])
 
+    def test_how_much_of_whats_here_was_read(self):
+        self.index(("A", "a1", 0, "digital", 3056, 10), ("A", "a2", 0, "digital", 3056, 5))
+        c = sqlite3.connect(self.cat.path)
+        with c:
+            c.executemany("insert into reading (comic_id, issue_id, annual, page, pages, finished, updated) values ('A', ?, 0, 1, 20, ?, 1)",
+                          [("a1", 1), ("a2", 0), ("a3", 1)])  # a3's file is gone
+        c.close()
+        s = self.shelf()
+        self.assertEqual([(s[x]["read"], s[x]["begun"]) for x in "AB"], [(1, 2), (0, 0)])
+
     def test_shelf_before_index(self):
         s = self.shelf()
         self.assertEqual(self.counts(s["A"]), (7, 2, 0, 2, 0))  # a1 Downloaded with a file name, a5 Archived

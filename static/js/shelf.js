@@ -1,7 +1,7 @@
 // Pure: the library home's filters, sorts and count line. No DOM.
 import {collected} from "./trades.js";
 
-export const SORTS = ["name", "year", "publisher", "total", "have", "wanted", "scans", "digital"];
+export const SORTS = ["name", "year", "publisher", "total", "have", "wanted", "scans", "digital", "unread"];
 
 // lower case with accents dropped, so "elek" finds "Élektra"
 export function fold(s) {
@@ -18,7 +18,16 @@ export function filterSeries(rows, f = {}) {
     (!f.wanted || r.wanted > 0) &&
     (!f.missing || r.total > r.have) &&  // out already and not had, wanted or not: the series page's Missing only
     (!f.scans || r.scans > 0) &&
+    readFits(r, f.reading) &&
     formatFits(r.format || "issues", f.format));
+}
+
+// the Reading filter, on the issues here: unread (none opened), started (some read or opened, not all read) or read (all of them)
+function readFits(r, want) {
+  if (!want || want === "any") return true;
+  if (!r.have) return false;
+  const all = r.read >= r.have;
+  return want === "read" ? all : want === "unread" ? !r.begun : r.begun > 0 && !all;
 }
 
 // the Franchise filter: "" for all, "none" for series in no franchise, or one's id
@@ -37,7 +46,7 @@ const share = (n, d) => (d ? n / d : 0);
 const KEYS = {
   name: (r) => fold(r.name), year: (r) => Number(r.year) || 0, publisher: (r) => fold(r.publisher),
   total: (r) => r.total, have: (r) => share(r.have, r.total), wanted: (r) => r.wanted, scans: (r) => r.scans,
-  digital: (r) => share(r.digital, r.have),
+  digital: (r) => share(r.digital, r.have), unread: (r) => Math.max(0, r.have - (r.read || 0)),
 };
 
 // dir 1 ascending, -1 descending; ties always by name, A to Z; a missing publisher sorts last either way

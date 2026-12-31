@@ -1,5 +1,6 @@
 // Pure: what an issue shows on a cover card, a list row or in the lightbox. No DOM.
 // FIELDS must match server.FIELDS: the settings page lists the server's, this formats them.
+import {readKey} from "./reader-model.js";
 import {issueLabel} from "./trades.js";
 import {size, day} from "./format.js";
 
@@ -51,9 +52,11 @@ export function badges(i) {
 }
 
 // the choices of a series page's Show menu
-export const SHOWS = {all: "Everything", have: "Owned only", missing: "Missing only", wanted: "Wanted only"};
+export const SHOWS = {all: "Everything", have: "Owned only", unread: "Unread only", missing: "Missing only", wanted: "Wanted only"};
 
-export function visible(issues, show) {
+// reading: the series' reading, as /api/read/series gives it (for "unread")
+export function visible(issues, show, reading = {}) {
+  if (show === "unread") return issues.filter((i) => isHad(i) && !(reading[readKey(i)] || {}).finished);
   if (show === "have") return issues.filter(isHad);
   if (show === "missing") return issues.filter((i) => !isHad(i) && i.status !== "Not out yet");
   if (show === "wanted") return issues.filter(searchable);

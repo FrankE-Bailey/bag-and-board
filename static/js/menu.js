@@ -4,7 +4,7 @@
 export const MENU = [
   {text: "Dashboard", view: "home", icon: "dashboard"},
   {text: "Library", view: "library", icon: "library", tabs: [["library", "Series"], ["variants", "Variants"]]},
-  {text: "Reading", view: "lists", icon: "read", tabs: [["lists", "Lists"], ["diary", "Diary"]]},
+  {text: "Reading", view: "lists", icon: "read", tabs: [["lists", "Lists"], ["pile", "Read next"], ["diary", "Diary"]]},
   {text: "Releases", view: "releases", icon: "releases"},
   {text: "Explore", view: "explore", icon: "explore"},
   {text: "Wanted", view: "wanted", icon: "wanted",

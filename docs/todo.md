@@ -24,6 +24,8 @@ None waiting.
 
 ## Done
 
+- 2026-12-31, reading: Unread / Started / All read in the Library and Unread only on a series page, the Read next pile
+  (`pile.py`, `#/pile`), Not now on Continue reading (until the series is opened again), and Surprise me.
 - 2026-12-31, Replace with trades / Replace with issues (`swap.py`), from the Collected in strip. Issues can go when a trade
   here holds them whole; a trade when every issue its stories come from is here, the database traces 60% of its pages, and
   it has no comics of its own. Files to the Recycle Bin, marked Skipped; variants stay.

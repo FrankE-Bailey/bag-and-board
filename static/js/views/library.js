@@ -4,12 +4,13 @@ import {icon} from "../icons.js";
 import {href} from "../route.js";
 import {filterSeries, sortSeries, countLine, indexNote} from "../shelf.js";
 import {openAddSeries} from "../addseries.js";
+import {surprise} from "../pile.js";
 import {badge} from "../trades.js";
 import {menuGroups, keepChoice, groupByFranchise} from "../franchises.js";
 
 const KEY = "mad.shelf";
 const SORT_NAMES = {name: "Name", year: "Year", publisher: "Publisher", total: "Issues", have: "Share had",
-                    wanted: "Wanted", scans: "Scans", digital: "Share digital"};
+                    wanted: "Wanted", scans: "Scans", digital: "Share digital", unread: "Unread"};
 
 export function initials(name) {
   return String(name || "?").split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]).join("").toUpperCase();
@@ -41,7 +42,7 @@ export function render(root, params = {}) {
   }
   let saved = {};
   try { saved = JSON.parse(store.get(KEY, "{}")) || {}; } catch (e) { saved = {}; }
-  const ALL = {q: "", publisher: "", franchise: "", run: "any", format: "all", wanted: false, missing: false, scans: false};
+  const ALL = {q: "", publisher: "", franchise: "", run: "any", format: "all", reading: "any", wanted: false, missing: false, scans: false};
   const f = Object.assign({...ALL, sort: "name", dir: 1, group: false}, saved);
   if (params.franchise) {  // from a franchise's page: everything in it
     history.replaceState(null, "", "#/library");
@@ -60,6 +61,9 @@ export function render(root, params = {}) {
   const fmt = el("select", {"aria-label": "Format", onchange: (e) => { f.format = e.target.value; draw(); }},
     ...[["all", "All formats"], ["issues", "Issues"], ["collected", "Collected"], ["oneshot", "One-shot"]].map(([v, t]) => el("option", {value: v, text: t})));
   fmt.value = f.format;
+  const readSel = el("select", {"aria-label": "Read or unread", onchange: (e) => { f.reading = e.target.value; draw(); }},
+    ...[["any", "Read or unread"], ["unread", "Unread"], ["started", "Started"], ["read", "All read"]].map(([v, t]) => el("option", {value: v, text: t})));
+  readSel.value = f.reading;
   const tick = (key, text) => {
     const c = el("input", {type: "checkbox", onchange: (e) => { f[key] = e.target.checked; draw(); }});
     c.checked = !!f[key];
@@ -73,8 +77,10 @@ export function render(root, params = {}) {
   const note = el("span", {class: "muted small"});
   const grid = el("div", {class: "shelf"});
   root.append(el("section", {class: "panel"},
-    el("div", {class: "bar"}, q, pub, fran, run, fmt, tick("wanted", "Has wanted"), tick("missing", "Has missing"), tick("scans", "Has scans"), sort, dir, tick("group", "Group by franchise"), count, note,
-      el("button", {icon: "add", type: "button", class: "primary right", text: "Add series", onclick: () => openAddSeries()})),
+    el("div", {class: "bar"}, q, pub, fran, run, fmt, readSel, tick("wanted", "Has wanted"), tick("missing", "Has missing"), tick("scans", "Has scans"), sort, dir, tick("group", "Group by franchise"), count, note,
+      el("span", {class: "acts-inline right"}, el("button", {icon: "bolt", type: "button", text: "Surprise me", title: "Open an unread comic from one of the series shown here",
+        onclick: () => surprise(filterSeries(rows, f).map((r) => r.comic_id))}),
+      el("button", {icon: "add", type: "button", class: "primary", text: "Add series", onclick: () => openAddSeries()}))),
     grid));
 
   function heading(g) {

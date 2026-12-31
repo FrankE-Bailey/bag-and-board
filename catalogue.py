@@ -401,7 +401,7 @@ class Catalogue:
         ids = [(cid,) for cid in comic_ids]
 
         def q(c):
-            for t in ("issues", "assignments", "searches", "series_trades", "hidden_trades", "gcd_series", "gcd_covers", "gcd_inside", "gcd_inside_done",
+            for t in ("issues", "assignments", "searches", "series_trades", "hidden_trades", "gcd_series", "gcd_covers", "gcd_inside", "gcd_inside_done", "pile", "not_now",
                       "metron_covers"):
                 c.executemany("delete from %s where comic_id = ?" % t, ids)
             c.executemany("update files set comic_id = null, issue_id = null, annual = null where comic_id = ?", ids)
@@ -420,7 +420,7 @@ class Catalogue:
         def q(c):
             if c.execute("select 1 from series where comic_id = ?", (comic_id,)).fetchone() is None:
                 raise CatalogueError("No such series")
-            for t in ("issues", "assignments", "searches", "series_trades", "hidden_trades", "gcd_series", "gcd_covers", "gcd_inside", "gcd_inside_done",
+            for t in ("issues", "assignments", "searches", "series_trades", "hidden_trades", "gcd_series", "gcd_covers", "gcd_inside", "gcd_inside_done", "pile", "not_now",
                       "metron_covers"):
                 c.execute("delete from %s where comic_id = ?" % t, (comic_id,))
             c.execute("update files set comic_id = null, issue_id = null, annual = null where comic_id = ?",
@@ -1118,17 +1118,18 @@ class Catalogue:
     # ---------- read models for the interface ----------
 
     def shelf(self, today: str, annuals_on: bool) -> list:
-        """One row per series for the library home: total out, have, digital, wanted, scans, ongoing."""
+        """One row per series for the library home: total out, have, digital, wanted, scans, ongoing, read, begun."""
         def q(c):
             from_disk = _indexed(c)
             files = _files_by_issue(c, None)
             wanted = {}
             for i in _missing(c, None, "wanted", annuals_on, today):
                 wanted[i["comic_id"]] = wanted.get(i["comic_id"], 0) + 1
+            opened = {(r[0], r[1], r[2]): r[3] for r in c.execute("select comic_id, issue_id, annual, finished from reading")}
             lo, hi = _window(today)
             counts = {}
             for cid, iid, a, status, loc, idate, rdate in _issue_rows(c, None, annuals_on):
-                n = counts.setdefault(cid, dict(total=0, have=0, digital=0, scans=0, ongoing=False))
+                n = counts.setdefault(cid, dict(total=0, have=0, digital=0, scans=0, ongoing=False, read=0, begun=0))
                 d = _effective_date(rdate, idate)
                 if d is not None and lo <= d <= hi:
                     n["ongoing"] = True
@@ -1136,6 +1137,9 @@ class Catalogue:
                     continue
                 n["total"] += 1
                 mine = files.get((cid, iid, a), ([], 0))[0]
+                if (mine or not from_disk) and (cid, iid, a) in opened:  # of the ones here
+                    n["begun"] += 1
+                    n["read"] += bool(opened[(cid, iid, a)])
                 if from_disk:
                     if mine:
                         n["have"] += 1
@@ -1149,7 +1153,7 @@ class Catalogue:
             for cid, name, year, pub, status, skip, fmt, trades in c.execute(
                     "select comic_id, name, year, publisher, status, skip_annuals, format, trades from series "
                     "order by rowid"):
-                n = counts.get(cid, dict(total=0, have=0, digital=0, scans=0, ongoing=False))
+                n = counts.get(cid, dict(total=0, have=0, digital=0, scans=0, ongoing=False, read=0, begun=0))
                 out.append(dict(comic_id=cid, name=name, year=year, publisher=pub, status=status,
                                 paused=status == PAUSED, skip_annuals=bool(skip), format=fmt, trades=trades,
                                 own_cover=own.get(cid), wanted=wanted.get(cid, 0), franchises=grouped.get(cid, []), **n))

@@ -335,6 +335,13 @@ MIGRATIONS = [
     create index gcd_inside_by_book on gcd_inside(book);
     create table gcd_inside_done (comic_id text primary key, mark text not null);
     """,
+    # 43: pile — what the person put on the Read next pile; not_now: series kept out of Continue reading until they're
+    # opened again (pile.py).
+    """
+    create table pile (comic_id text not null, issue_id text not null, annual integer not null, place real not null, at real not null,
+                       primary key (comic_id, issue_id, annual));
+    create table not_now (comic_id text primary key, at real not null);
+    """,
 ]
 
 

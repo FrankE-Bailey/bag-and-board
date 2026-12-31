@@ -15,14 +15,15 @@ def _finished(state, f):
     return bool(s and s["finished"])
 
 
-def continue_reading(state, shelf, lists, limit: int = 8) -> list:
+def continue_reading(state, shelf, lists, limit: int = 8, hidden=None) -> list:
     """Most recent first, one entry per series: an issue left part-way ("progress", with how far as 0-1), or after
-    a finished one the next unread issue of its series ("series"; a bundle's own issues first) or of a reading list it's on ("list")."""
+    a finished one the next unread issue of its series ("series"; a bundle's own issues first) or of a reading list it's on ("list").
+    hidden: {comic_id: when it was told Not now}, out until it's opened again."""
     out, series, keys = [], set(), set()
     for r in state.recent(limit * 8):
         if len(out) >= limit:
             break
-        if r["comic_id"] in series:
+        if r["comic_id"] in series or r["updated"] <= (hidden or {}).get(r["comic_id"], 0):
             continue
         f = shelf.issue_copy(r["comic_id"], r["issue_id"], r["annual"])
         if f is None:

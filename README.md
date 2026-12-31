@@ -43,6 +43,8 @@ runs fill up.
   which trades would fill the gaps, once you give it a copy of the Grand Comics Database (**Settings → ComicVine**).
 - **Issues or trades, your call.** Got both? Replace the single issues with the trade, or the trade with its issues. Nothing
   goes until what replaces it is on your shelf, and what goes lands in the Recycle Bin.
+- **Never stuck for something to read.** Show only what you haven't read, keep a Read next pile, tell a series "Not now", or press
+  **Surprise me**.
 - **Upgrades.** Swap scans for digital editions when they turn up.
 - **Variant covers.** Hunt down the variants you haven't got and keep them beside the issue they belong to. Bag & Board can tell you what
   each one is called, and which ones you're still missing.

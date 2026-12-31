@@ -1,9 +1,10 @@
 // The dashboard (#/): what needs you, what to read next, what's new this week, what arrived lately, and the
 // library in numbers. Each section loads on its own, so a slow one never holds up the rest.
-import {el, api} from "../core.js";
+import {el, api, notice} from "../core.js";
 import {href} from "../route.js";
 import {VIEW_ICONS} from "../icons.js";
 import {placeholder} from "./library.js";
+import {notNow, surprise} from "../pile.js";
 import {needsYou, readingLine, libraryNumbers} from "../dashboard-model.js";
 
 const cover = (comicId, issueId, annual) => "/api/cover/issue/" + encodeURIComponent(comicId) + "/" +
@@ -32,7 +33,11 @@ export function render(root) {
   const shelf = (cards) => el("div", {class: "shelf dash-shelf"}, ...cards);
 
   const needs = part("Needs you", "held");
-  const reading = part("Continue reading", "read", href("lists"), "Reading lists", el("a", {class: "small", href: href("diary"), text: "Reading diary"}));
+  const reading = part("Continue reading", "read", href("lists"), "Reading lists", el("button", {type: "button", class: "small", icon: "bolt", text: "Surprise me",
+    title: "Open an unread comic picked at random", onclick: () => surprise()}));
+  const next = part("Read next", "pages", href("pile"), "The whole pile");
+  const nextPanel = root.lastElementChild;
+  nextPanel.hidden = true;  // until there's something on it
   const week = part("New this week in your series", "releases", href("releases"), "Releases");
   const recent = part("Recently added", "bagged", href("history"), "Filing history");
   const numbers = part("Library", "library", href("library"), "Library");
@@ -48,9 +53,18 @@ export function render(root) {
   });
 
   api("/api/read/home").then((r) => {
+    const go = (x, says, progress) => card(href("read", {key: x.key, issue: x.issue_id}), cover(x.comic_id, x.issue_id, x.annual), "?", x.label, says, progress);
+    nextPanel.hidden = !r.pile.length;
+    next(shelf(r.pile.slice(0, 8).map((x) => go(x, null, x.progress))));
     reading(r.continue.length
-      ? shelf(r.continue.map((x) => card(href("read", {key: x.key, issue: x.issue_id}), cover(x.comic_id, x.issue_id, x.annual), "?",
-          x.label, readingLine(x), x.kind === "progress" ? x.progress : null)))
+      ? shelf(r.continue.map((x) => {
+          const c = el("div", {class: "dash-go"}, go(x, readingLine(x), x.kind === "progress" ? x.progress : null),
+            el("button", {type: "button", class: "small", text: "Not now", "aria-label": "Not now: " + x.label, title: "Take it off this row until you open the series again", onclick: async () => {
+              try { await notNow(x.comic_id); } catch (e) { return notice(e.message); }
+              c.remove();
+            }}));
+          return c;
+        }))
       : el("div", {class: "empty", icon: "big-read", text: "Nothing on the go. Open an issue with Read on a series page and it shows here."}));
     recent(r.recent.length
       ? shelf(r.recent.map((x) => card(href("series", {id: x.comic_id}), cover(x.comic_id, x.issue_id, x.annual), "?",

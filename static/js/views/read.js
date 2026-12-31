@@ -79,6 +79,9 @@ export function render(root, params) {
       icon: "read", text: "Next: " + book.next_series.label}));
     for (const l of book.next_lists) next.push(el("a", {class: "button", href: href("read", {key: l.key}),
       icon: "lists", text: "Next in " + l.name + ": " + l.label}));
+    if (book.next_pile && !next.some((a) => a.getAttribute("href") === href("read", {key: book.next_pile.key, issue: book.next_pile.issue_id}))) {
+      next.push(el("a", {class: "button", href: href("read", {key: book.next_pile.key, issue: book.next_pile.issue_id}), icon: "pages", text: "On your pile: " + book.next_pile.label}));
+    }
     return el("div", {class: "rd-end"}, el("h2", {text: "Finished " + book.label}),
       el("div", {class: "acts"}, ...next, el("a", {icon: "left", class: "button", href: href("series", {id: book.comic_id}), text: "Back to the series"}),
         el("button", {icon: "undo", type: "button", text: "Start again", onclick: () => go(0)})));
