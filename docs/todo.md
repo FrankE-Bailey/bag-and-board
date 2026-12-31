@@ -26,6 +26,8 @@ None waiting.
 
 - 2026-12-31, the reader: zoom (pinch, double-click, Ctrl and the wheel, + - 0), a page slider, brightness, and a way of reading kept
   per series: left to right, right to left, or one long strip (`reader_ways` in the settings).
+- 2026-12-31, your own stars, tags and notes on an issue or a series (`mine.py`; kept if a series is taken out), and lists that fill
+  themselves by rules (`smart.py`): in the library, reading, stars, tags, notes, series, publisher, creator or character, years, keys.
 - 2026-12-31, key issues (`keys.py`, `#/keys`, a Key badge on the covers): where somebody first appears who is in 30 or more
   stories, by your copy of the Grand Comics Database. A plain "introduction" long after their first year is a slip or a reprint
   and is left out. Tried on the library: 385 keys among 1,361 matched series, 318 of them here.

@@ -1,4 +1,5 @@
 // Pure: words for reading lists and story arcs. No DOM.
+import {rulesText} from "./mine-model.js";
 export const GROUP_NAMES = {have: "Have", wanted: "Wanted", skipped: "Skipped", missing: "Not in catalogue"};
 const plural = (n, w) => n + " " + w + (n === 1 ? "" : "s");
 
@@ -15,7 +16,7 @@ export function countsText(items) {
 }
 
 // whether a list follows a story arc or a franchise, so it isn't edited by hand
-export const followed = (l) => !!(l.arc_id || l.franchise_id);
+export const followed = (l) => !!(l.arc_id || l.franchise_id || l.smart);
 
 const ROLES = {prologue: "Prologue", core: "Core", "tie-in": "Tie-in", epilogue: "Epilogue"};
 export const roleText = (r) => ROLES[r] || "";
@@ -33,6 +34,7 @@ export function broughtText(r) {
 export const foundText = (l) => [l.kind, l.from && "from " + l.from, l.rating && "rated " + Math.round(l.rating * 10) / 10 + " of 5"].filter(Boolean).join(" · ");
 
 export function orderText(l) {
+  if (l.smart) return rulesText(l.smart);
   if (l.source) return "the reading order from " + l.source.by;
   if (l.arc_id) return "ComicVine's reading order, refreshed monthly";
   return l.franchise_id ? "every issue by cover date, new ones added by themselves" : "your order";
@@ -42,7 +44,7 @@ export function orderText(l) {
 export const dateText = (d) => (d && !d.startsWith("0000") ? d : "");
 
 export function summaryText(l) {
-  return (l.arc_id ? "Story arc · " : l.franchise_id ? "Franchise · " : "") + plural(l.count, "issue") + " · " + l.have + " in the library";
+  return (l.arc_id ? "Story arc · " : l.franchise_id ? "Franchise · " : l.smart ? "Fills itself · " : "") + plural(l.count, "issue") + " · " + l.have + " in the library";
 }
 
 export function wantResult(r) {

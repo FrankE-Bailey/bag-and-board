@@ -1685,6 +1685,16 @@ class TestReaderRoutes(unittest.TestCase):
         self.assertEqual((b["name"], b["issues"], b["have"]), ("A Book", ["a1"], None))
         self.assertEqual(self.call("/api/series/nope/collected")[1]["books"], [])
 
+    def test_stars_tags_and_notes(self):
+        self.start()
+        self.assertEqual(self.call("/api/mine/series/A"), (200, {"series": None, "issues": {}}))
+        self.assertEqual(self.call("/api/mine", {"comic_id": "A", "issue_id": "a1", "stars": 4, "tags": ["x"]}), (200, {"mine": {"stars": 4, "tags": ["x"], "note": ""}}))
+        self.assertEqual(self.call("/api/mine", {"comic_id": "A", "issue_id": "", "note": "all of it"})[0], 200)
+        self.assertEqual(self.call("/api/mine/series/A")[1], {"series": {"stars": None, "tags": [], "note": "all of it"}, "issues": {"a1:0": {"stars": 4, "tags": ["x"], "note": ""}}})
+        self.assertEqual(self.call("/api/mine/tags")[1], {"tags": [{"tag": "x", "count": 1}]})
+        for bad in ({"comic_id": "A", "issue_id": "a1", "stars": 9}, {"comic_id": "A", "stars": 3}, {"comic_id": "A", "issue_id": "a1"}, {"comic_id": "A", "issue_id": "zz", "stars": 3}):
+            self.assertEqual(self.call("/api/mine", bad)[0], 400, bad)
+
     def test_key_issues(self):
         self.start()
         self.assertEqual(self.call("/api/keys"), (200, {"keys": [], "credit": "Grand Comics Database"}))
@@ -2357,6 +2367,14 @@ class TestExploreRoutes(unittest.TestCase):
         v = self.call("/api/lists/%d" % lid)[1]
         self.assertEqual([(i["issue_id"], i["group"]) for i in v["items"]], [("a2", "wanted")])
         self.assertEqual(self.call("/api/lists/holding/a2")[1], {"lists": [{"list_id": lid, "name": "Mine"}]})
+        rules = {"rules": [{"f": "have", "v": "wanted"}]}
+        self.assertEqual(self.call("/api/lists/look", {"smart": {"rules": []}})[0], 400)
+        n = self.call("/api/lists/look", {"smart": rules})[1]["count"]
+        sid = self.call("/api/lists", {"name": "By rule", "smart": rules})[1]["list_id"]
+        self.assertEqual((n > 0, len(self.call("/api/lists/%d" % sid)[1]["items"])), (True, n))
+        self.assertEqual(self.call("/api/lists/%d/rules" % sid, {"smart": {"rules": [{"f": "read", "v": "read"}]}}), (200, {"ok": True}))
+        self.assertEqual(self.call("/api/lists/%d/rules" % lid, {"smart": rules})[0], 409)
+        self.assertEqual(self.call("/api/lists/%d/delete" % sid, {})[0], 200)
         self.assertEqual(self.call("/api/lists/%d" % lid, {"name": "Ours"})[1]["list"]["name"], "Ours")
         self.assertEqual(self.call("/api/lists", {"name": ""}), (400, {"error": "Give the list a name"}))
         self.assertEqual(self.call("/api/lists", {"franchise_id": "star-trek"})[0], 404)

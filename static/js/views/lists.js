@@ -4,6 +4,8 @@
 import {el, api, notice} from "../core.js";
 import {GROUP_ICONS} from "../icons.js";
 import {href} from "../route.js";
+import {rulesEditor} from "../smart-edit.js";
+import {tagsOffered} from "../mine.js";
 import {GROUP_NAMES, itemLabel, countsText, summaryText, followed, orderText, dateText, wantResult, roleText, rolesIn, broughtText, foundText} from "../lists-model.js";
 
 export function render(root, params) {
@@ -29,6 +31,7 @@ export function render(root, params) {
     side.replaceChildren(
       el("div", {class: "acts-inline"}, name, el("button", {icon: "add", type: "button", text: "New list", onclick: create})),
       el("div", {class: "acts-inline"},
+        el("a", {class: "button small", icon: "bolt", href: href("lists", {find: "smart"}), text: "List that fills itself", title: "Pick rules, such as unread and 4 stars: the list keeps up by itself"}),
         el("a", {class: "button small", icon: "search", href: href("lists", {find: "metron"}), text: "Find on Metron"}),
         el("button", {type: "button", class: "small", icon: "open", text: "Open a .cbl file", title: "A reading list made for ComicRack and the readers that copy it", onclick: () => file.click()}), file),
       r.lists.length
@@ -94,7 +97,18 @@ export function render(root, params) {
     s && s.from ? ", which had it from " : null, s && s.from ? (s.from_url ? out(s.from_url, s.from) : s.from) : null,
     " (", out("https://creativecommons.org/licenses/by-sa/4.0/", "CC BY-SA 4.0"), ").");
 
+  async function offerTags() { try { tagsOffered((await api("/api/mine/tags")).tags); } catch (e) { /* typed by hand then */ } }
+  function newSmart() {
+    offerTags();
+    const name = el("input", {type: "text", placeholder: "Its name", "aria-label": "The list's name", maxlength: "100", value: "Unread"});
+    main.replaceChildren(el("h2", {text: "A list that fills itself"}), el("p", {class: "muted small", text: "Pick rules, and the list holds the issues in your library that fit them, always up to date (500 at most)."}),
+      el("div", {class: "acts-inline"}, name), rulesEditor(null, async (smart) => {
+        location.hash = href("lists", {id: String((await api("/api/lists", {name: name.value, smart})).list_id)});
+      }, () => { location.hash = href("lists"); }));
+  }
+
   async function loadMain() {
+    if (!id && params.find === "smart") return newSmart();
     if (!id && params.find === "metron") return findMetron();
     if (!id) return main.replaceChildren(el("div", {class: "empty", icon: "big-lists", text: "Pick a list, or make one."}));
     let v;
@@ -120,6 +134,10 @@ export function render(root, params) {
     }
     if (arc) tools.push(el("a", {icon: "explore", class: "button small", href: href("explore", {kind: "arc", id: L.arc_id}), text: "Open in Explore (Want missing)"}));
     if (L.franchise_id && L.franchise !== "gone") tools.push(el("a", {icon: "franchise", class: "button small", href: href("explore", {kind: "franchise", id: L.franchise_id}), text: "Open the franchise"}));
+    if (L.smart) tools.push(el("button", {type: "button", class: "small", icon: "settings", text: "Change the rules", onclick: () => {
+      offerTags();
+      main.replaceChildren(el("h2", {text: L.name}), rulesEditor(L.smart, async (smart) => { await api("/api/lists/" + id + "/rules", {smart}); refresh(); }, loadMain));
+    }}));
     if (!arc) tools.push(el("button", {icon: "edit", type: "button", class: "small", text: "Rename", onclick: async () => {
       const n = prompt("New name for " + L.name, L.name);
       if (n == null) return;
@@ -140,7 +158,7 @@ export function render(root, params) {
         el("button", {type: "button", class: "small", icon: "down", title: "Move down", "aria-label": "Move " + itemLabel(i) + " down",
                       disabled: n === items.length - 1, onclick: () => move(i, n + 1)}),
         el("button", {icon: "remove", type: "button", class: "small", text: "Remove", "aria-label": "Remove " + itemLabel(i), onclick: () => remove(i)})));
-    const nothing = {on: "None of your series are in this franchise.", off: "This franchise is switched off. Switch it on from its page to see its issues here.",
+    const nothing = L.smart ? "Nothing in your library fits these rules now." : {on: "None of your series are in this franchise.", off: "This franchise is switched off. Switch it on from its page to see its issues here.",
                      gone: "This franchise isn't there any more, so you can delete this list."}[L.franchise]
       || "Nothing on this list yet. On a series page, use Add to list on an issue.";
     main.replaceChildren(...[el("h2", {text: L.name}),

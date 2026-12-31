@@ -37,6 +37,7 @@ import trades
 import variant_collect
 import collected
 import keys as keys_mod
+import mine as mine_mod
 import gcd
 import metron
 from covers import TYPES as PICTURE_TYPES
@@ -1264,9 +1265,15 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                 if method == "POST":
                     if "franchise_id" in b:  # the list that follows it, made once
                         return {"list_id": lists.keep_franchise(b["franchise_id"])}
-                    lid = lists.create(b.get("name"))
+                    lid = lists.create(b.get("name"), b.get("smart"))
                     feed.add("catalogue", "New reading list: %s" % lists.view(lid)["list"]["name"])
                     return {"list_id": lid}
+            if method == "POST" and path == "/api/lists/look":  # what rules would pick
+                return lists.look(b.get("smart"))
+            m = re.fullmatch(r"/api/lists/([0-9]{1,9})/rules", path)
+            if m and method == "POST":
+                lists.set_rules(int(m.group(1)), b.get("smart"))
+                return {"ok": True}
             if path in ("/api/lists/metron", "/api/lists/cbl"):
                 return route_orders(method, path, q, b)
             m = re.fullmatch(r"/api/lists/([0-9]{1,9})/want", path)
@@ -1779,6 +1786,22 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
         m = re.fullmatch(r"/api/series/([^/]+)/collected", path)
         if method == "GET" and m:  # which books hold its issues, by the person's copy of the Grand Comics Database
             return collected.Books(catalogue.path, catalogue).of(m.group(1))
+        if path == "/api/mine" or path.startswith("/api/mine/"):  # the person's own stars, tags and notes
+            own = mine_mod.Mine(catalogue.path)
+            if method == "GET" and path == "/api/mine/tags":
+                return {"tags": own.tags()}
+            m = re.fullmatch(r"/api/mine/series/([^/]+)", path)
+            if method == "GET" and m:
+                return own.series(m.group(1))
+            if method == "POST" and path == "/api/mine":
+                b = body if isinstance(body, dict) else {}
+                if not isinstance(b.get("comic_id"), str) or not isinstance(b.get("issue_id"), str):
+                    raise ApiError(400, "Expected {comic_id, issue_id, annual}")
+                try:
+                    return {"mine": own.keep(b["comic_id"], b["issue_id"], bool(b.get("annual")), **{k: b[k] for k in ("stars", "tags", "note") if k in b})}
+                except mine_mod.MineError as e:
+                    raise ApiError(400, str(e))
+            return None
         if method == "GET" and path == "/api/keys":  # key issues: somebody well known first appears there
             return {"keys": keys_mod.Keys(catalogue.path, catalogue).all(), "credit": "Grand Comics Database"}
         m = re.fullmatch(r"/api/series/([^/]+)/keys", path)

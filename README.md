@@ -68,6 +68,8 @@ runs fill up.
 ### Discover and read
 - **Explore.** Follow a writer, an artist, a character or a team across your whole collection, and see what
   you're missing.
+- **Your own stars, tags and notes,** on an issue or a whole series, and lists that fill themselves: unread with four stars or more,
+  everything by Alan Moore before 1990, whatever you lent to Bob.
 - **The keys you own.** Issues where somebody well known first appears get a Key badge and a page of their own (needs a copy of the
   Grand Comics Database, free).
 - **Story arcs and reading lists.** Build a reading order, find one among Metron's (core issues and tie-ins marked), or open a

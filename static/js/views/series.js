@@ -11,6 +11,8 @@ import {openAddSeries} from "../addseries.js";
 import {openSwap} from "../swap.js";
 import {addToPile} from "../pile.js";
 import {canSwap} from "../swap-model.js";
+import {mineBox, tagsOffered} from "../mine.js";
+import {starsText} from "../mine-model.js";
 import {keyText} from "../keys-model.js";
 import {bookName, ranges, held, fill, collectsLine} from "../collected-model.js";
 import {tagRows} from "../explore.js";
@@ -35,13 +37,14 @@ export function render(root, params) {
   const id = params.id;
   const V = {view: store.get("mad.gview", "grid"), show: showing(store.get("mad.gshow", null), store.get("mad.gmissing", null)),
              size: Number(store.get("mad.gsize", "180")) || 180, sort: "number", dir: 1,
-             series: null, issues: [], display: DEFAULT_DISPLAY, gone: false,
+             series: null, issues: [], mine: {series: null, issues: {}}, display: DEFAULT_DISPLAY, gone: false,
              detail: null, picked: new Set(), last: null};
   const head = el("div", {class: "bar gallery-head"});
   const pickBar = el("div", {class: "bar pickbar", hidden: true});
   const strip = el("div", {class: "trades-strip", hidden: true});
   const inBooks = el("div", {class: "trades-strip", hidden: true});
   const credits = el("div", {class: "trades-strip credits-strip", hidden: true});
+  const mineHead = el("details", {class: "mine-head"});  // the stars, tags and note of the series itself
   const aboutBox = el("div", {class: "series-about", hidden: true});  // ComicVine's blurb and description
   function drawAbout() {
     const a = seriesAbout(V.about);
@@ -100,7 +103,7 @@ export function render(root, params) {
             title: "Everything in " + f.name})),
           el("button", {type: "button", class: "linkish small", text: (s.franchises || []).length ? "Edit franchises" : "Add to a franchise",
             onclick: editFranchises})),
-        aboutBox,
+        aboutBox, mineHead,
         indexNote(V.library) ? el("div", {class: "small warn", text: indexNote(V.library)}) : null,
         el("div", {class: "small"}, el("a", {href: href("wanted", {series: id}), text: "Open in Wanted"}),
           ...(s.scans > 0 ? [" · ", el("a", {href: href("upgrade", {series: id}), text: "Upgrade to digital",
@@ -372,7 +375,7 @@ export function render(root, params) {
     V.series = g.series; V.issues = g.issues; V.library = g.library; V.detail = g.detail;
     V.picked.clear(); V.last = null;
     document.querySelectorAll("dialog.lightbox").forEach(d => d.close());
-    drawHead(); draw(); drawPicks(); loadTrades(); loadCollected(); loadKeys(); loadCredits();
+    drawHead(); draw(); drawPicks(); loadTrades(); loadCollected(); loadKeys(); loadMine(); loadCredits();
   }
 
   /* ---------- the tag bar: creators, characters, teams, arcs and first appearances (ComicVine's data kept in the app) ---------- */
@@ -506,6 +509,16 @@ export function render(root, params) {
     try { V.keys = (await api("/api/series/" + encodeURIComponent(id) + "/keys")).keys; } catch (e) { return; }
     if (!V.gone && Object.keys(V.keys).length) draw();
   }
+  async function loadMine() {
+    try { [V.mine] = await Promise.all([api("/api/mine/series/" + encodeURIComponent(id)), api("/api/mine/tags").then((r) => tagsOffered(r.tags))]); } catch (e) { return; }
+    if (V.gone) return;
+    if (Object.keys(V.mine.issues).length) draw();
+    const own = V.mine.series, title = el("summary", {class: "small"}), say = (now) => {
+      title.textContent = now ? ["Yours: " + starsText(now.stars), ...now.tags, now.note].filter(Boolean).join(" · ") : "Rate, tag or note this series";
+    };
+    say(own);
+    mineHead.replaceChildren(title, mineBox({comic_id: id, issue_id: "", annual: false}, own, (now) => { V.mine.series = now; say(now); }));
+  }
   /* ---------- Collected in: the books that hold the missing issues, by the Grand Comics Database ---------- */
   async function loadCollected() {
     let c;
@@ -557,6 +570,10 @@ export function render(root, params) {
       href: href("series", {id: book.comic_id}), onclick: (e) => e.stopPropagation()}));
     const who = !i.annual && V.keys && V.keys[i.issue_id];
     if (who) row.append(el("span", {class: "badge key", icon: "key", text: "Key", title: keyText(who)}));
+    const own = V.mine.issues[readKey(i)];
+    if (own && own.stars) row.append(el("span", {class: "badge stars", icon: "star", text: String(own.stars), title: "You gave it " + starsText(own.stars)}));
+    if (own) for (const t of own.tags.slice(0, 3)) row.append(el("span", {class: "badge", text: t}));
+    if (own && own.note) row.append(el("span", {class: "badge", icon: "edit", text: "Note", title: own.note}));
     const st = (V.reading || {})[readKey(i)];
     if (st && st.finished) row.append(el("span", {class: "badge read", icon: "check", text: st.times > 1 ? "Read " + st.times + " times" : "Read"}));
     if (i.best && i.best.bundle) row.append(el("span", {class: "badge", icon: "bundle", text: "In bundle", title: "Held in a file with other issues: " + i.best.path}));
@@ -647,6 +664,10 @@ export function render(root, params) {
     const title = el("h3", {class: "lbp-title", text: V.series.name + " " + fieldValue(i, "number")});
     const sub = el("div", {class: "muted small"});
     panel.replaceChildren(title, sub,
+      section("Yours", mineBox({comic_id: i.comic_id, issue_id: i.issue_id, annual: !!i.annual}, V.mine.issues[readKey(i)], (now) => {
+        if (now) V.mine.issues[readKey(i)] = now; else delete V.mine.issues[readKey(i)];
+        draw();
+      })),
       section("Your copy", el("dl", {class: "lbp-rows"}, ...fileRows(i).flatMap(([k, v]) =>
         [el("dt", {text: k}), el("dd", {class: k === "File" ? "path" : "", text: v})]))),
       cv);
@@ -744,7 +765,7 @@ export function render(root, params) {
     if (V.gone) return;
     V.series = g.series; V.issues = g.issues; V.library = g.library; V.detail = g.detail;
     document.title = g.series.name + " — Bag & Board";
-    drawHead(); draw(); loadTrades(); loadCollected(); loadKeys(); loadCredits();
+    drawHead(); draw(); loadTrades(); loadCollected(); loadKeys(); loadMine(); loadCredits();
   })();
   return () => { V.gone = true; document.title = "Bag & Board"; document.querySelectorAll("dialog.lightbox, dialog.popover").forEach(d => d.close()); };
 }

@@ -11,13 +11,14 @@ import time
 import zlib
 
 import matcher
+import smart as smart_mod
 import store
 
 _ID = re.compile(r"[0-9]{1,12}")
 _ISSUE = re.compile(r"[0-9A-Za-z_-]{1,40}")  # catalogue issue ids are ComicVine's, checked against the catalogue
 ARC_REFRESH = 30 * 86400  # a kept arc is fetched again once its copy is this old
 NAME_MAX = 100
-_LIST = "select list_id, name, arc_id, created_at, franchise_id, source from lists "
+_LIST = "select list_id, name, arc_id, created_at, franchise_id, source, smart from lists "
 _DATE = "nullif(nullif(%s, ''), '0000-00-00')"
 # a franchise's issues in reading order: by cover date (or the day it came out), then series and number; undated last
 _FRANCHISE = """select issue_id, row_number() over (order by day is null, day, series, annual, int_number, issue_id) as position
@@ -68,6 +69,8 @@ class ReadingLists:
             return v["members"] if v else []
         if row["franchise_id"]:
             return self.cvdb.list_members(_FRANCHISE, (row["franchise_id"],))
+        if row["smart"]:
+            return self._pick(row["smart"])
         self._look_again(row["list_id"])
         items = self.cvdb.list_members("select issue_id, position from list_items where list_id = ?", (row["list_id"],))
         said = {i: (role, json.loads(known) if known else None) for i, role, known in self._read(lambda c: c.execute(
@@ -208,10 +211,28 @@ class ReadingLists:
 
     # ---------- changing ----------
 
-    def create(self, name) -> int:
-        name = _name(name)
-        return self._write(lambda c: c.execute("insert into lists (name, created_at) values (?, ?)",
-                                               (name, self.clock())).lastrowid)
+    def create(self, name, smart=None) -> int:
+        """A list filled by hand, or with smart (smart.py) one that fills itself."""
+        name, rules = _name(name), None if smart is None else json.dumps(_rules(smart))
+        return self._write(lambda c: c.execute("insert into lists (name, created_at, smart) values (?, ?, ?)",
+                                               (name, self.clock(), rules)).lastrowid)
+
+    def set_rules(self, list_id, smart) -> None:
+        rules = json.dumps(_rules(smart))
+
+        def w(c):
+            if not self._row(c, _list_id(list_id))["smart"]:
+                raise ListError(409, "That list is filled by hand")
+            c.execute("update lists set smart = ? where list_id = ?", (rules, _list_id(list_id)))
+        self._write(w)
+
+    def look(self, smart) -> dict:
+        """What rules would pick, before they're kept."""
+        items = self._pick(_rules(smart))
+        return {"count": len(items), "first": ["%s #%s" % (i["series"], i["number"]) for i in items[:5]]}
+
+    def _pick(self, smart) -> list:
+        return self.cvdb.list_members(*self._read(lambda c: smart_mod.source(c, smart)))
 
     def rename(self, list_id, name) -> None:
         name, lid = _name(name), _list_id(list_id)
@@ -263,6 +284,8 @@ class ReadingLists:
             raise ListError(400, "A story arc's list follows ComicVine's order and can't be changed by hand")
         if row["franchise_id"]:
             raise ListError(400, "This list follows its franchise and can't be changed by hand")
+        if row["smart"]:
+            raise ListError(400, "This list fills itself by its rules and can't be changed by hand")
         return row
 
     def add(self, list_id, issue_ids) -> int:
@@ -320,7 +343,8 @@ class ReadingLists:
 
 
 def _as_list(r) -> dict:
-    d = dict(zip(("list_id", "name", "arc_id", "created_at", "franchise_id", "source"), r))
+    d = dict(zip(("list_id", "name", "arc_id", "created_at", "franchise_id", "source", "smart"), r))
+    d["smart"] = json.loads(d["smart"]) if d["smart"] else None
     d["source"] = json.loads(d["source"]) if d["source"] else None
     return d
 
@@ -330,6 +354,13 @@ def _renumber(c, lid, order):
     c.execute("update list_items set position = -1 - position where list_id = ?", (lid,))
     c.executemany("update list_items set position = ? where list_id = ? and issue_id = ?",
                   [(n, lid, i) for n, i in enumerate(order)])
+
+
+def _rules(smart) -> dict:
+    try:
+        return smart_mod.check(smart)
+    except smart_mod.RuleError as e:
+        raise ListError(400, str(e)) from None
 
 
 def _name(name) -> str:

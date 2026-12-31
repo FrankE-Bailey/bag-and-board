@@ -363,6 +363,16 @@ MIGRATIONS = [
     create index gcd_keys_by_series on gcd_keys(comic_id);
     create table gcd_keys_done (comic_id text primary key, mark text not null);
     """,
+    # 47: mine — the person's own stars, tags and note on an issue, or on a series (issue_id ''); mine_tags has each tag on a
+    # row of its own. lists.smart: a smart list's rules (smart.py, json)
+    """
+    create table mine (comic_id text not null, issue_id text not null, annual integer not null, stars integer, tags text not null,
+                       note text not null, at real not null, primary key (comic_id, issue_id, annual));
+    create table mine_tags (comic_id text not null, issue_id text not null, annual integer not null, tag text not null,
+                            primary key (comic_id, issue_id, annual, tag));
+    create index mine_tags_by_tag on mine_tags(tag);
+    alter table lists add column smart text;
+    """,
 ]
 
 
