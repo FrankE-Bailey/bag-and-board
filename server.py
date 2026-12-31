@@ -1276,6 +1276,19 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                 import dashboard
                 return {"continue": dashboard.continue_reading(books.state, books.shelf, books.lists),
                         "recent": dashboard.recently_added(books.shelf)}
+            if path == "/api/read/diary" and method == "GET":  # every read of a year, and the year in numbers
+                import reads
+                year = q.get("year")
+                if year is not None and not re.fullmatch(r"(19[7-9]|2\d\d)\d", year):
+                    raise ApiError(400, "year must be a year like 2026")
+                return reads.History(books.state.db_path).year(int(year) if year else None)
+            if path == "/api/read/diary/remove" and method == "POST":
+                import reads
+                if type(b.get("id")) is not int:
+                    raise ApiError(400, "Expected {id}")
+                if not reads.History(books.state.db_path).remove(b["id"]):
+                    raise ApiError(404, "That isn't in the diary any more")
+                return {"ok": True}
             m = re.fullmatch(r"/api/read/series/([^/]+)", path)
             if method == "GET" and m:
                 return {"reading": books.state.series(m.group(1))}

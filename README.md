@@ -63,6 +63,8 @@ runs fill up.
 - **Story arcs and reading lists.** Build a reading order and see at a glance which parts you have.
 - **Read right in your browser,** on your computer, tablet or phone. Pick up where you left off, even when one
   file holds several issues. Fancy a re-read? Reset an issue, or the whole series, and start afresh.
+- **Keep a reading diary.** Every comic you finish is remembered with its date, re-reads and all, and your year in comics
+  adds itself up: months, pages, favourite series, writers and artists.
 - **Bring your favourite reader app.** Bag & Board serves your collection over OPDS, which most comic reader
   apps understand, with folders for publishers, franchises and hero families.
 - **Releases.** A weekly look at what's coming out for the series you collect, and **Coming up**: when the next issue of

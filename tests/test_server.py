@@ -1642,6 +1642,22 @@ class TestReaderRoutes(unittest.TestCase):
         for bad in ({}, {"comic_id": 5}, {"comic_id": ""}):
             self.assertEqual(self.call("/api/read/reset", bad)[0], 400)
 
+    def test_the_reading_diary(self):
+        self.start()
+        self.assertEqual(self.call("/api/read/diary")[1]["reads"], [])
+        self.call("/api/read/position", {"key": "k1", "page": 2})
+        st, b = self.call("/api/read/diary")
+        [r] = b["reads"]
+        self.assertEqual((st, r["issue_id"], r["pages"], b["totals"]["reads"], b["years"][0]["year"]), (200, "a1", 3, 1, b["year"]))
+        self.assertEqual(self.call("/api/read/diary?year=1999")[1]["reads"], [])
+        for bad in ("x", "0", "99999"):
+            self.assertEqual(self.call("/api/read/diary?year=" + bad)[0], 400)
+        for bad in ({}, {"id": "1"}, {"id": True}):
+            self.assertEqual(self.call("/api/read/diary/remove", bad)[0], 400)
+        self.assertEqual(self.call("/api/read/diary/remove", {"id": r["id"]})[0], 200)
+        self.assertEqual(self.call("/api/read/diary/remove", {"id": r["id"]})[0], 404)
+        self.assertEqual(self.call("/api/read/diary")[1]["reads"], [])
+
     def test_reading_home(self):
         self.start()
         self.assertEqual(self.call("/api/read/home")[1]["continue"], [])

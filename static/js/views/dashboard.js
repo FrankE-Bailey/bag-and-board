@@ -21,10 +21,10 @@ function card(link, src, fallback, title, sub, progress) {
 
 export function render(root) {
   let gone = false;
-  const part = (title, pic, link, linkText) => {
+  const part = (title, pic, link, linkText, more = null) => {
     const body = el("div", {}, el("div", {class: "empty", text: "Loading…"}));
     root.append(el("section", {class: "panel"},
-      el("div", {class: "bar"}, el("strong", {icon: pic, text: title}), link ? el("a", {class: "right small", href: link, text: linkText}) : null),
+      el("div", {class: "bar"}, el("strong", {icon: pic, text: title}), link ? el("a", {class: "right small", href: link, text: linkText}) : null, more),
       body));
     return (...kids) => { if (!gone) body.replaceChildren(...kids); };
   };
@@ -32,7 +32,7 @@ export function render(root) {
   const shelf = (cards) => el("div", {class: "shelf dash-shelf"}, ...cards);
 
   const needs = part("Needs you", "held");
-  const reading = part("Continue reading", "read", href("lists"), "Reading lists");
+  const reading = part("Continue reading", "read", href("lists"), "Reading lists", el("a", {class: "small", href: href("diary"), text: "Reading diary"}));
   const week = part("New this week in your series", "releases", href("releases"), "Releases");
   const recent = part("Recently added", "bagged", href("history"), "Filing history");
   const numbers = part("Library", "library", href("library"), "Library");

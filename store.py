@@ -310,6 +310,20 @@ MIGRATIONS = [
     create table access_keys (id integer primary key autoincrement, kind text not null, hash text not null unique, name text not null,
                               created real not null, used real not null, ends real);
     """,
+    # 41: reads — every time an issue was read, a row each (reads.py). It starts with what `reading` still knows: the last
+    # time each issue was read (one page long: marked by hand), and what is part-way.
+    """
+    create table reads (id integer primary key autoincrement, comic_id text not null, issue_id text not null, annual integer not null,
+                        started real, finished real, pages integer, by text not null, series text, number text);
+    create index reads_by_issue on reads(comic_id, issue_id, annual);
+    create index reads_by_date on reads(finished);
+    insert into reads (comic_id, issue_id, annual, started, finished, pages, by, series, number)
+      select r.comic_id, r.issue_id, r.annual, case when r.finished then null else r.updated end, case when r.finished then r.updated end,
+             case when r.pages > 1 then r.pages end, case when r.finished and r.pages <= 1 then 'hand' else 'reader' end,
+             (select name from series s where s.comic_id = r.comic_id),
+             (select number from issues i where i.comic_id = r.comic_id and i.issue_id = r.issue_id and i.annual = r.annual)
+      from reading r order by r.updated;
+    """,
 ]
 
 

@@ -25,7 +25,8 @@ export function render(root, params) {
     };
     name.addEventListener("keydown", (e) => { if (e.key === "Enter") create(); });
     side.replaceChildren(
-      el("div", {class: "acts-inline"}, name, el("button", {icon: "add", type: "button", text: "New list", onclick: create})),
+      el("div", {class: "acts-inline"}, name, el("button", {icon: "add", type: "button", text: "New list", onclick: create}),
+        el("a", {class: "button", icon: "history", href: href("diary"), text: "Reading diary"})),
       r.lists.length
         ? el("ul", {class: "rl-lists"}, ...r.lists.map((l) => el("li", {class: l.list_id === id ? "on" : ""},
             el("a", {href: href("lists", {id: String(l.list_id)}), text: l.name}),

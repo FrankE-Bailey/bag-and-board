@@ -23,6 +23,7 @@ const VIEWS = {
   explore: () => import("./views/explore.js"),
   releases: () => import("./views/releases.js"),
   lists: () => import("./views/lists.js"),
+  diary: () => import("./views/diary.js"),
   read: () => import("./views/read.js"),
 };
 const NAV = [["home", "Dashboard"], ["library", "Library"], ["releases", "Releases"], ["explore", "Explore"], ["lists", "Reading lists"], ["wanted", "Wanted"], ["upgrade", "Upgrade"], ["dead-ends", "Dead ends"],
@@ -40,7 +41,7 @@ async function show() {
   const {view, params} = parse(location.hash);
   const mine = ++seq;
   if (cleanup) { try { cleanup(); } catch (e) { console.error(e); } cleanup = null; }
-  const active = view === "all" || view === "find-variants" || view === "auto-log" ? "wanted" : view === "series" || view === "variants-of" ? "library" : view === "extra-covers" || view === "connecting" ? "variants" : view === "better-copies" ? "damaged" : view;
+  const active = view === "all" || view === "find-variants" || view === "auto-log" ? "wanted" : view === "series" || view === "variants-of" ? "library" : view === "extra-covers" || view === "connecting" ? "variants" : view === "better-copies" ? "damaged" : view === "diary" ? "lists" : view;
   document.querySelectorAll("#nav a").forEach(a => a.classList.toggle("on", a.dataset.view === active));
   const root = $("#view");
   root.replaceChildren(el("div", {class: "empty", text: "Loading…"}));

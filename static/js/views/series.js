@@ -494,7 +494,7 @@ export function render(root, params) {
   function badgeRow(i) {
     const row = el("div", {class: "badges"});
     const st = (V.reading || {})[readKey(i)];
-    if (st && st.finished) row.append(el("span", {class: "badge read", icon: "check", text: "Read"}));
+    if (st && st.finished) row.append(el("span", {class: "badge read", icon: "check", text: st.times > 1 ? "Read " + st.times + " times" : "Read"}));
     if (i.best && i.best.bundle) row.append(el("span", {class: "badge", icon: "bundle", text: "In bundle", title: "Held in a file with other issues: " + i.best.path}));
     for (const b of badges(i)) {
       row.append(b.variants

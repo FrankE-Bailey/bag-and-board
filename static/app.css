@@ -486,3 +486,12 @@ th.sorted{white-space:nowrap} th svg.ic{width:13px;height:13px;margin-right:3px;
 .app-password code{display:block;font-size:18px;padding:8px 0;user-select:all;overflow-wrap:anywhere}
 .qr{width:min(280px,100%);height:auto;image-rendering:pixelated;border-radius:6px} .qr-out{display:grid;gap:6px;justify-items:start}
 .login-box input[type=password],.card-box .field input[type=password],.card-box .field input[type=text]{background-color:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:6px 8px}
+/* the reading diary */
+.di-year{display:flex;flex-wrap:wrap;gap:14px 34px;padding:4px 14px 12px;align-items:flex-start}
+.di-months{display:flex;gap:6px;list-style:none;margin:0;padding:0;flex:1 1 340px;max-width:620px}
+.di-months li{flex:1;display:grid;grid-template-rows:1.3em 110px 1.4em;justify-items:center;min-width:0}
+.di-months i{align-self:end;width:100%;max-width:34px;background:var(--accent);border-radius:4px 4px 0 0}
+.di-top h3,.di-day h3{margin:0 0 6px;font-size:1em} .di-top ol{margin:0;padding-left:22px} .di-top li{margin:2px 0}
+.di-day{padding:10px 14px;border-top:1px solid var(--line)} .di-day ul{list-style:none;margin:0;padding:0}
+.di-day li{display:flex;align-items:center;gap:12px;padding:4px 0} .di-cover{width:38px;height:57px;flex:none;border-radius:3px;overflow:hidden;background:var(--sel)}
+.di-cover img{width:100%;height:100%;object-fit:cover;display:block} .di-what{display:flex;flex-direction:column;min-width:0;overflow-wrap:anywhere}

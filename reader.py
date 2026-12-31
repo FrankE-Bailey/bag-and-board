@@ -18,6 +18,7 @@ import hashlib
 
 import library
 import pdf
+import reads
 import store
 
 IMAGE = library.IMAGE
@@ -299,11 +300,14 @@ class ReadState:
         key = (str(comic_id), str(issue_id), 1 if annual else 0)
         done = page >= pages - 1
 
+        now = self.clock()
+
         def w(c):
+            reads.turned(c, key, pages, done, now)
             c.execute("insert into reading (comic_id, issue_id, annual, page, pages, finished, updated) "
                       "values (?, ?, ?, ?, ?, ?, ?) on conflict (comic_id, issue_id, annual) do update set "
                       "page = excluded.page, pages = excluded.pages, updated = excluded.updated, "
-                      "finished = max(reading.finished, excluded.finished)", key + (page, pages, int(done), self.clock()))
+                      "finished = max(reading.finished, excluded.finished)", key + (page, pages, int(done), now))
             return self._row(c.execute("select page, pages, finished, updated from reading where comic_id = ? "
                                        "and issue_id = ? and annual = ?", key).fetchone())
         return self._q(w, write=True)
@@ -311,18 +315,27 @@ class ReadState:
     def mark(self, comic_id, issue_id, annual, finished: bool) -> None:
         """Mark an issue read by hand, or forget its reading altogether: read or not, and where it was left."""
         key = (str(comic_id), str(issue_id), 1 if annual else 0)
-        if finished:
-            self._q(lambda c: c.execute(
-                "insert into reading (comic_id, issue_id, annual, page, pages, finished, updated) "
-                "values (?, ?, ?, 0, 1, 1, ?) on conflict (comic_id, issue_id, annual) do update set finished = 1, "
-                "updated = excluded.updated", key + (self.clock(),)), write=True)
-        else:
-            self._q(lambda c: c.execute("delete from reading where comic_id = ? and issue_id = ? and annual = ?", key),
-                    write=True)
+        now = self.clock()
+
+        def w(c):
+            if not finished:
+                reads.forgotten(c, key[0], now, key[1:])
+                c.execute("delete from reading where comic_id = ? and issue_id = ? and annual = ?", key)
+                return
+            was = c.execute("select finished from reading where comic_id = ? and issue_id = ? and annual = ?", key).fetchone()
+            if not (was and was[0]):
+                reads.marked(c, key, now)
+            c.execute("insert into reading (comic_id, issue_id, annual, page, pages, finished, updated) "
+                      "values (?, ?, ?, 0, 1, 1, ?) on conflict (comic_id, issue_id, annual) do update set finished = 1, "
+                      "updated = excluded.updated", key + (now,))
+        self._q(w, write=True)
 
     def reset(self, comic_id) -> int:
         """Forget the reading of a whole series; how many issues that was."""
-        return self._q(lambda c: c.execute("delete from reading where comic_id = ?", (str(comic_id),)).rowcount, write=True)
+        def w(c):
+            reads.forgotten(c, str(comic_id), self.clock())
+            return c.execute("delete from reading where comic_id = ?", (str(comic_id),)).rowcount
+        return self._q(w, write=True)
 
     def recent(self, limit: int = 50) -> list:
         """The issues the reader touched most lately, newest first, with where each was left."""
@@ -331,10 +344,12 @@ class ReadState:
                                                      "from reading order by updated desc limit ?", (int(limit),))])
 
     def series(self, comic_id) -> dict:
-        """Every issue of a series the reader knows, as "issue_id:annual" -> state."""
-        return self._q(lambda c: {"%s:%d" % (r[0], r[1]): self._row(r[2:]) for r in c.execute(
-            "select issue_id, annual, page, pages, finished, updated from reading where comic_id = ?",
-            (str(comic_id),))})
+        """Every issue of a series the reader knows, as "issue_id:annual" -> state, with how many times it was read."""
+        def r(c):
+            n = reads.times(c, comic_id)
+            return {"%s:%d" % (r[0], r[1]): dict(self._row(r[2:]), times=n.get((r[0], r[1]), 0)) for r in c.execute(
+                "select issue_id, annual, page, pages, finished, updated from reading where comic_id = ?", (str(comic_id),))}
+        return self._q(r)
 
 
 class Books:

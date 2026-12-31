@@ -24,6 +24,9 @@ None waiting.
 
 ## Done
 
+- 2026-12-31, the reading diary (`reads.py`, `#/diary`): every read keeps a row of its own with its dates, which a later
+  read or Reset reading leaves alone; what `reading` knew was carried over. Opened again within six hours is the same read.
+  Marked by hand is kept but counted apart. Reads in OPDS apps aren't known.
 - 2026-12-30, covers for this week's and next week's comics before ComicVine has them (`earlycovers.py`): from Image Comics'
   and Penguin Random House's own pages (Marvel, Dark Horse, IDW, Boom!, Oni) and Metron, each asked once a day and only
   with TalkHard on. DC's distributor needs a shop's login and marvel.com and dc.com refuse apps, so DC's come from Metron.
