@@ -102,7 +102,12 @@ export function render(root, params) {
           ...(s.franchises || []).map((f) => el("a", {class: "badge", icon: "franchise", href: href("explore", {kind: "franchise", id: f.id}), text: f.name,
             title: "Everything in " + f.name})),
           el("button", {type: "button", class: "linkish small", text: (s.franchises || []).length ? "Edit franchises" : "Add to a franchise",
-            onclick: editFranchises})),
+            onclick: editFranchises}))),
+      el("div", {class: "head-tools"},
+        el("div", {class: "toggle", role: "group", "aria-label": "Grid or list"}, viewBtn("grid", "Covers"), viewBtn("list", "List")),
+        el("label", {class: "small"}, "Show ", show),
+        V.view === "grid" ? el("label", {class: "small"}, "Size ", slider) : null),
+      el("div", {class: "head-text head-rest"},
         aboutBox, mineHead,
         indexNote(V.library) ? el("div", {class: "small warn", text: indexNote(V.library)}) : null,
         el("div", {class: "small"}, el("a", {href: href("wanted", {series: id}), text: "Open in Wanted"}),
@@ -127,11 +132,7 @@ export function render(root, params) {
           ...(Object.keys(V.reading || {}).length ? [editBtn({icon: "unread", text: "Reset reading…",
             title: "Start this series afresh: nothing read, no page remembered", onclick: resetReading})] : []),
           editBtn({icon: "remove", text: "Remove series…", class: "danger", title: "Take this series out of Bag & Board, and its files to the Recycle Bin if you like",
-                   onclick: removeSeries}))),
-      el("div", {class: "right head-tools"},
-        el("div", {class: "toggle", role: "group", "aria-label": "Grid or list"}, viewBtn("grid", "Covers"), viewBtn("list", "List")),
-        el("label", {class: "small"}, "Show ", show),
-        V.view === "grid" ? el("label", {class: "small"}, "Size ", slider) : null)));
+                   onclick: removeSeries})))));
   }
 
   /* ---------- buttons shared by cards, rows and the lightbox ---------- */

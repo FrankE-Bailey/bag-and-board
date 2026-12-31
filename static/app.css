@@ -192,7 +192,8 @@ dialog.lightbox[open]{display:grid;grid-template-columns:64px 1fr 64px;align-ite
 .lb-nav{background:none;border:0;color:#e6e9ef;height:100%;padding:0}
 .lb-nav:hover{background:rgba(255,255,255,.06)}
 .lb-close{position:absolute;z-index:2;top:10px;right:14px;background:none;border:0;color:#e6e9ef}
-.head-main{display:flex;gap:12px;align-items:flex-start;flex:1;flex-wrap:wrap}
+/* name, view controls, then the rest: the controls sit right of the name, or right under it where they don't fit */
+.head-main{display:flex;gap:8px 12px;align-items:flex-start;justify-content:space-between;flex:1;min-width:0;flex-wrap:wrap} .head-rest{flex:1 1 100%;min-width:0}
 /* work pages */
 .work{max-height:calc(100vh - 170px);overflow:auto}
 .group{border-bottom:1px solid var(--line);padding:8px 12px}
