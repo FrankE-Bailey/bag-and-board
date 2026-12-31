@@ -69,6 +69,9 @@ None waiting.
   one goes to the Recycle Bin, after being read once more). Extra covers says when a comic is damaged instead of showing
   empty boxes. A sample of 648 comics found 2 damaged. Old scans whose archive has a fault outside its pages, such as
   Fantastic Four (1961) #348, are no longer taken for damaged, and open in the reader.
+- 2026-12-31, only comics the app can open: searches ask for .cbz and .cbr alone, a Usenet or torrent result named .pdf or
+  .cb7 is left out, and one that comes down inside a download is held ("... is a PDF, which Bag & Board can't open") and
+  another release tried. Neither kind is shared on Soulseek any more. Ones already in a library stay listed.
 - 2026-12-31, a login for other devices (`access.py`, Settings, Login). One password; each device that logs in gets a key in
   a cookie that skips the login until it's gone 90 days unused, or by scanning a QR code (`qr.js`) that works once within
   five minutes. Only fingerprints are kept. Everything but the login page is shut without a key; the computer itself needs

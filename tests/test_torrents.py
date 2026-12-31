@@ -44,7 +44,7 @@ class TestTorznab(unittest.TestCase):
         s, _, _ = searcher(item("Saga 001 (2012) (digital).cbz", infohash=H1.upper()), item("Saga 002", guid="dead", seeders=0),
                            item("Saga 003", guid="m", link="", magneturl="magnet:?xt=urn:btih:%s&amp;dn=x" % H2),
                            item("Saga 001-006 (2012)", guid="p" + KEY), item("Saga 001-006 (2012).cbz", guid="b"),
-                           item("No link", guid="n", link="ftp://x"))
+                           item("Saga 004 (2012).pdf", guid="pdf"), item("No link", guid="n", link="ftp://x"))
         hits = s.search("Saga", 50, lambda: False)
         self.assertEqual([(h.name, h.sources, h.pack) for h in hits], [
             ("Saga 001 (2012) (digital).cbz", 5, None), ("Saga 003", 5, None),

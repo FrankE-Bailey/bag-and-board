@@ -1733,7 +1733,7 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
         if method == "GET" and path == "/api/access":
             lan = lan_address()
             return {"ready": access.ready(), "here": here,
-                    "network": sorted(names - set(LOCAL_NAMES), key=lambda n: (n != lan, n)),
+                    "network": sorted((n for n in names - set(LOCAL_NAMES) if not n.startswith("169.254.")), key=lambda n: (n != lan, n)),
                     "port": port or cfg.port, "keys": [dict(k, this=bool(key) and k["id"] == key["id"]) for k in access.keys()]}
         if method == "POST" and path == "/api/access/password":
             if not here:

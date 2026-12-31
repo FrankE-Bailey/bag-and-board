@@ -44,7 +44,8 @@ _OLD_STYLE = re.compile(r"^(?P<stem>.+)\.(?:rar|r\d{2,3})$", re.I)
 
 class FilingError(Exception):
     """Why a download can't be filed, said for Frank. kind: "damaged" (the file itself), "duplicate" (you have it),
-    "mismatch" (its name isn't the issue's) or "problem" (anything that may pass)."""
+    "unreadable" (a kind of comic the app can't open), "mismatch" (its name isn't the issue's) or "problem" (anything
+    that may pass)."""
     def __init__(self, msg, kind="problem"):
         super().__init__(msg)
         self.kind = kind
@@ -214,6 +215,9 @@ def _info(data):
 def check(path: str, measure=library.page_height, unrar=library.UNRAR, run=subprocess.run) -> Checked:
     """The archive must open and hold pages; its page height and ComicInfo.xml are read. Raises FilingError."""
     name = os.path.basename(path)
+    kind = matcher.cant_open(name)
+    if kind:
+        raise FilingError("%s is %s, which Bag & Board can't open" % (name, kind), "unreadable")
     try:
         size = os.path.getsize(path)
     except OSError as e:

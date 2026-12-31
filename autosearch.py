@@ -356,7 +356,8 @@ import re  # noqa: E402
 
 # what filing says when the downloaded file itself is broken (filing.FilingError's wording)
 _RELEASE = re.compile(r"is damaged|holds no pages|is empty$|holds no comic|can't be opened|is password-protected|"
-                      r"^unpacking .* failed|it's only one story from the issue")
+                      r"^unpacking .* failed|it's only one story from the issue|"
+                      r"which Bag & Board can't open$")
 # and when it's our side: these never make a release bad, even beside a release fault
 _OURS = re.compile(r"unrar isn't installed|already in staging|both in staging|no library folder|isn't in the catalogue|"
                    r"^filing failed|staging folder|errno|permission|disk|recycle|space", re.I)

@@ -9,12 +9,13 @@ import time
 from dataclasses import dataclass, field
 
 import activity
+import matcher
 
 log = logging.getLogger(__name__)
 
 LABELS = {"dc": "DC", "easynews": "Easynews", "usenet": "Usenet", "getcomics": "GetComics", "torrents": "Torrents",
           "soulseek": "Soulseek"}
-EXTENSIONS = ("cbr", "cbz", "cb7", "pdf")
+EXTENSIONS = matcher.OPENS
 
 
 class SourceError(Exception):

@@ -25,6 +25,13 @@ class TestDCSource(unittest.TestCase):
         dc.search("A 002", 200, lambda: False)
         self.assertEqual(air.searches[1][0] - air.searches[0][0], 10)  # gap 10 (collect 5 is inside it)
 
+    def test_only_what_can_be_opened_is_asked_for(self):
+        import matcher
+        import sources
+        self.assertEqual((sources.EXTENSIONS, matcher.OPENS), (("cbr", "cbz"), ("cbr", "cbz")))
+        self.assertEqual([matcher.cant_open(n) for n in ("a.pdf", "a.CB7", "a.cbz", "a.cbr", "a.zip", "A title", "pdf")],
+                         ["a PDF", "a .cb7", None, None, None, None, None])
+
     def test_dc_queue_time_adds_to_gap(self):
         clock = Clock()
         air = FakeAirDC(clock, queue_time=3.0)

@@ -171,7 +171,7 @@ class NewznabSearch:
         guid = (item.findtext("guid") or "").strip()
         enc = item.find("enclosure")
         link = enc.get("url", "") if enc is not None else ""
-        if not title or not guid or not link.startswith(("http://", "https://")):
+        if not title or not guid or not link.startswith(("http://", "https://")) or matcher.cant_open(title):
             return None
         size = 0
         try:

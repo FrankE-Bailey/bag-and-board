@@ -2,7 +2,8 @@
 import re
 from dataclasses import dataclass, field, replace
 
-EXTENSIONS = ("cbr", "cbz", "cb7", "pdf")
+EXTENSIONS = ("cbr", "cbz", "cb7", "pdf")  # names read as comics
+OPENS = ("cbr", "cbz")                    # the ones the app can open: only these are searched for, filed and shared
 # Big enough that a digital release beats a far better-seeded scan (sources add at most +20),
 # and an Empire digital beats another group's digital with many more sources.
 DIGITAL_BONUS = 30
@@ -266,6 +267,15 @@ def foreign_edition(name: str):
 _LETTERS = r"[a-h](?:\s*(?:,|&|\+|and)\s*[a-h])*"
 _ONE_STORY = re.compile(r"(?:(?:%s|[1-9](?:st|nd|rd|th)?|first|second|third|fourth|fifth|lead|main|back-?\s?up|single|one)[\s-]*)?"
                         r"stor(?:y|ies)(?:\s+only)?" % _LETTERS, re.I)
+
+
+def cant_open(name: str):
+    """What a comic the app can't open is ("a PDF", "a .cb7"), or None for anything else."""
+    _, dot, ext = (name or "").rpartition(".")
+    ext = ext.lower()
+    if not dot or ext not in EXTENSIONS or ext in OPENS:
+        return None
+    return "a PDF" if ext == "pdf" else "a ." + ext
 
 
 def one_story(name: str):

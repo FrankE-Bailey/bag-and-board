@@ -52,7 +52,7 @@ class TestEasynewsSearch(unittest.TestCase):
         self.assertTrue(url.startswith(easynews.SEARCH_URL + "?"))
         q = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(url).query))
         self.assertEqual({k: q.get(k) for k in ("gps", "fex", "pby", "pno", "s1", "s1d", "spamf", "st", "sb")},
-                         {"gps": "Batman 402", "fex": "cbr,cbz,cb7,pdf", "pby": "250", "pno": "1", "s1": "dsize",
+                         {"gps": "Batman 402", "fex": "cbr,cbz", "pby": "250", "pno": "1", "s1": "dsize",
                           "s1d": "-", "spamf": "1", "st": "adv", "sb": "1"})
         self.assertEqual(headers["Authorization"], "Basic " + base64.b64encode(b"frank:s3cret-pw").decode())
         self.assertNotIn("s3cret", url)
@@ -72,6 +72,11 @@ class TestEasynewsSearch(unittest.TestCase):
                          ("easynews", "abc123", "Batman 402 (1986) (digital).cbz", 31000000, "abc123", "easynews:abc123"))
         self.assertEqual(h.link, "https://members.easynews.com/dl/farm7/8080/abc123.cbz/"
                                  + urllib.parse.quote("Batman 402 (1986) (digital).cbz"))
+
+    def test_what_cant_be_opened_is_left_out(self):
+        rows = [dict(item("h%d" % n, "Batman 402"), **{"2": ext}) for n, ext in enumerate((".cbz", ".pdf", ".CB7", ".cbr"))]
+        src, _, _, _ = make([(200, {}, reply(rows))])
+        self.assertEqual([h.name for h in src.search("Batman 402", 200, lambda: False).hits], ["Batman 402.cbz", "Batman 402.cbr"])
 
     def test_links_are_signed_like_the_site(self):
         # the site's own links (checked 2026-12-25): /dl/farm/port/hash.ext/name?sid=<reply sid>:<n>&sig=<item sig>

@@ -8,7 +8,7 @@ import zipfile
 
 import filing
 import library_index
-from filing import Checked, FilingError, check, staged, unpack
+from filing import Checked, FilingError, check, staged, unpack, wrong_with
 
 
 def png(height, width=1000):
@@ -127,15 +127,16 @@ class TestCheck(unittest.TestCase):
             check(os.path.join(self.d, "gone.cbz"))
         self.assertEqual(e.exception.kind, "problem")
 
-    def test_cb7_and_pdf_only_need_bytes(self):
-        empty = os.path.join(self.d, "X 001.pdf")
-        open(empty, "wb").close()
-        with self.assertRaises(FilingError):
-            check(empty)
-        p = os.path.join(self.d, "Y 001.cb7")
-        with open(p, "wb") as f:
-            f.write(b"7z")
-        self.assertEqual(check(p, measure=lambda path: None).kind, "unknown")
+    def test_cb7_and_pdf_are_refused(self):
+        for name, head, said in (("X 001.pdf", b"%PDF", "a PDF"), ("Y 001.CB7", b"7z", "a .cb7")):
+            p = os.path.join(self.d, name)
+            with open(p, "wb") as f:
+                f.write(head)
+            for judge in (check, wrong_with):  # wrong_with: the library check, which mustn't call it damaged
+                with self.assertRaises(FilingError) as e:
+                    judge(p)
+                self.assertEqual((str(e.exception), e.exception.kind),
+                                 ("%s is %s, which Bag & Board can't open" % (name, said), "unreadable"))
 
 
 class TestUnpack(unittest.TestCase):

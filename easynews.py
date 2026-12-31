@@ -17,6 +17,7 @@ import urllib.request
 
 import activity
 import agent
+import matcher
 from sources import Batch, Hit, Progress, SourceError, WebDownloads
 
 log = logging.getLogger(__name__)
@@ -30,7 +31,7 @@ TIMEOUT = 30
 UNREACHABLE_PAUSE = 300  # after Easynews fails to answer, searches skip it this long instead of waiting out timeouts
 RETRIES = 5  # tries per download before it fails
 CHUNK = 1 << 20
-EXTENSIONS = (".cbr", ".cbz", ".cb7", ".pdf")
+EXTENSIONS = tuple("." + e for e in matcher.OPENS)
 _UNSAFE = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
 _RESERVED = {"CON", "PRN", "AUX", "NUL"} | {"COM%d" % n for n in range(1, 10)} | {"LPT%d" % n for n in range(1, 10)}
 
@@ -148,7 +149,7 @@ class EasynewsSource(WebDownloads):
             self._wait(cancelled)
             if cancelled():
                 return None
-            q = urllib.parse.urlencode({"gps": pattern, "fex": "cbr,cbz,cb7,pdf", "pby": PER_PAGE, "pno": page,
+            q = urllib.parse.urlencode({"gps": pattern, "fex": ",".join(matcher.OPENS), "pby": PER_PAGE, "pno": page,
                                         "s1": "dsize", "s1d": "-", "spamf": 1, "st": "adv", "sb": 1})
             t0 = self.clock()
             reply = self._get(SEARCH_URL + "?" + q)

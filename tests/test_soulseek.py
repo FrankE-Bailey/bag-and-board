@@ -441,7 +441,7 @@ class TestSharing(Net):
         super().setUp()
         self.lib = os.path.join(self.tmp.name, "My Comics")
         os.makedirs(os.path.join(self.lib, "Terra Obscura"))
-        for name, data in ((BOOK, DATA), ("notes.txt", b"private"), (".hidden.cbz", b"x"), ("half.cbz.part", b"x")):
+        for name, data in ((BOOK, DATA), ("notes.txt", b"private"), ("letter.pdf", b"private"), (".hidden.cbz", b"x"), ("half.cbz.part", b"x")):
             with open(os.path.join(self.lib, "Terra Obscura", name), "wb") as f:
                 f.write(data)
 

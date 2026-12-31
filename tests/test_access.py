@@ -207,7 +207,7 @@ class TestGate(Base):
         cfg = self.cfg = config.Config(port=0, annuals_on=True, airdc_url="http://127.0.0.1:5600", airdc_user="u", airdc_pass="p",
                             staging_dir=os.path.dirname(self.path), search_gap=10, collect_wait=5)
         self.srv = server.make_server(cfg, FakeAir("ok"), FakeRunner(), FakeDownloads(), port=0, feed=Activity(),
-                                      catalogue=self.cat, allowed_hosts=["box"], access=self.acc)
+                                      catalogue=self.cat, allowed_hosts=["box", "169.254.7.7"], access=self.acc)
         self.port = self.srv.server_address[1]
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
         self.addCleanup(self.srv.server_close)
@@ -348,6 +348,7 @@ class TestGate(Base):
         st, b = self.ask("/api/access", cookie=token)
         self.assertEqual((st, b["ready"], b["here"], len(b["keys"])), (200, True, False, 1))
         self.assertTrue(b["keys"][0]["this"])
+        self.assertEqual(b["network"], ["box"])  # an address Windows made up for an unplugged card is no use to anybody
         self.assertNotIn(token, json.dumps(b))
         self.assertNotIn("hash", json.dumps(b))
         self.assertEqual(self.ask("/api/access/forget", {"id": "all"}, host="localhost")[0], 200)

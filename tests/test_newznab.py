@@ -49,7 +49,8 @@ def make(by_host, indexers=None):
 
 GOOD = rss(it("Batman 402 (1986) (digital)", "g1", "https://api.althub.example/getnzb/g1.nzb&i=1&r=" + KEY_A,
               length=31000000),
-           it("Batman 402 (1986) (c2c)", "g2", "https://api.althub.example/getnzb/g2.nzb&r=" + KEY_A, attr_size=22000000))
+           it("Batman 402 (1986) (c2c)", "g2", "https://api.althub.example/getnzb/g2.nzb&r=" + KEY_A, attr_size=22000000),
+           it("Batman 402 (1986).pdf", "g3", "https://api.althub.example/getnzb/g3.nzb&r=" + KEY_A, attr_size=22000000))
 
 
 class TestNewznab(unittest.TestCase):

@@ -254,6 +254,9 @@ class TestReleaseFault(unittest.TestCase):
                     "x (A Story).cbz: it's only one story from the issue (A Story), not the whole comic"):
             self.assertTrue(release_fault(why, from_source=why.startswith("Disk")), why)
 
+    def test_a_file_that_cant_be_opened_is_the_releases_fault(self):
+        self.assertTrue(release_fault("X 001.pdf is a PDF, which Bag & Board can't open"))
+
     def test_our_fault(self):
         for why in ("unrar isn't installed, so x.cbr can't be unpacked", "Can't create staging folder: [Errno 28]",
                     "x.cbz holds y.cbz, which is already in staging", "there's no library folder to file a new series into",
