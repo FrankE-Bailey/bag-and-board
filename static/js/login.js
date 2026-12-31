@@ -23,17 +23,21 @@ $("form").addEventListener("submit", async (e) => {
 });
 
 // scanned from a QR code: its code is taken out of the address before anything else, as it's only good once
-const code = location.hash.startsWith("#pair=") ? location.hash.slice(6) : "";
-if (code) history.replaceState(null, "", "/#/");
-let scanned = "";
-if (code) {
-  try { await ask({code}); location.reload(); } catch (err) { scanned = err.message; }
+async function start() {
+  const code = location.hash.startsWith("#pair=") ? location.hash.slice(6) : "";
+  let scanned = "";
+  if (code) {
+    history.replaceState(null, "", "/#/");
+    try { await ask({code}); location.reload(); return; } catch (err) { scanned = err.message; }
+  }
+  try {
+    says.textContent = scanned;
+    const {ready} = await ask();
+    $("form").hidden = !ready;
+    $("unset").hidden = ready;
+    if (ready) $("password").focus();
+  } catch (err) { says.textContent = err.message; }
 }
-
-if (!code || scanned) try {
-  says.textContent = scanned;
-  const {ready} = await ask();
-  $("form").hidden = !ready;
-  $("unset").hidden = ready;
-  if (ready) $("password").focus();
-} catch (err) { says.textContent = err.message; }
+start();
+// scanned while this page is open already: only the end of the address changes, so the browser doesn't load the page again
+addEventListener("hashchange", () => { if (location.hash.startsWith("#pair=")) start(); });
