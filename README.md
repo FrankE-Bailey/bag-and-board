@@ -79,7 +79,8 @@ runs fill up.
 - **Keep a reading diary.** Every comic you finish is remembered with its date, re-reads and all, and your year in comics
   adds itself up: months, pages, favourite series, writers and artists.
 - **Bring your favourite reader app.** Bag & Board serves your collection over OPDS, which most comic reader
-  apps understand, with folders for publishers, franchises and hero families.
+  apps understand, with Continue reading, your Read next pile, what's unread, search, and folders for publishers,
+  franchises and hero families. Apps that can will open a comic on the page you'd reached here.
 - **Releases.** A weekly look at what's coming out for the series you collect, and **Coming up**: when the next issue of
   each one is due, announced or worked out from its usual rhythm. Turn on the second source in
   **Settings → ComicVine** to see comics before ComicVine lists them, covers included.

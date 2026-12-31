@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {filterSeries, sortSeries, countLine, SORTS, fold} from "../../static/js/shelf.js";
+import {filterSeries, sortSeries, countLine, SORTS, fold, toGo, toGoText} from "../../static/js/shelf.js";
 
 const rows = [
   {comic_id: "1", name: "Batman", year: "1940", publisher: "DC Comics", total: 744, have: 545, digital: 224, wanted: 172, scans: 310, ongoing: false},
@@ -63,7 +63,7 @@ test("every sort key", () => {
   assert.deepEqual(by("wanted", -1), ["4", "1", "3", "2"]);
   assert.deepEqual(by("scans", -1), ["1", "4", "3", "2"]);  // ties by name
   assert.deepEqual(by("digital", -1), ["3", "2", "1", "4"]);  // 100% twice (by name), 41%, 0%
-  assert.deepEqual(new Set(SORTS), new Set(["name", "year", "publisher", "total", "have", "wanted", "scans", "digital", "unread"]));
+  assert.deepEqual(new Set(SORTS), new Set(["name", "year", "publisher", "total", "have", "wanted", "scans", "digital", "unread", "togo"]));
   assert.deepEqual(ids(rows), ["1", "2", "3", "4"]);  // sorting doesn't change its input
 });
 
@@ -116,4 +116,12 @@ test("the franchise filter, and search by franchise name", () => {
   assert.deepEqual(ids(filterSeries(some, {franchise: ""})), ["1", "2", "3", "4", "5"]);
   assert.deepEqual(ids(filterSeries(some, {q: "star trek"})), ["1", "2", "5"]);
   assert.deepEqual(ids(filterSeries(some, {franchise: "star-trek", publisher: "Marvel"})), ["5"]);
+});
+
+test("one to go: nearest complete first, the longest run first of equals; complete and empty ones last", () => {
+  const r = (name, have, total) => ({name, have, total});
+  const rows = [r("Done", 5, 5), r("Short", 1, 2), r("Long", 99, 100), r("None", 0, 1), r("Two", 8, 10)];
+  assert.deepEqual(sortSeries(rows, "togo").map((x) => x.name), ["Long", "Short", "Two", "Done", "None"]);
+  assert.deepEqual(rows.map(toGo), [0, 1, 1, 0, 2]);
+  assert.deepEqual([toGoText(r("a", 1, 2)), toGoText(r("b", 1, 6)), toGoText(r("c", 5, 5)), toGoText(r("d", 1, 7))], ["1 to go", "5 to go", "", ""]);
 });

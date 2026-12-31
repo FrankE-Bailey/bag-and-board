@@ -373,6 +373,8 @@ MIGRATIONS = [
     create index mine_tags_by_tag on mine_tags(tag);
     alter table lists add column smart text;
     """,
+    # 48: metron_covers.facts: the issue's price, order cutoff and reprints from the same answer (json); null: from before this
+    "alter table metron_covers add column facts text;",
 ]
 
 

@@ -16,6 +16,13 @@ export function fileRows(i) {
   return rows.filter(([, v]) => v);
 }
 
+// [label, value] rows of what Metron says: the cover price, the day shops' orders close, and what it reprints
+export function moreRows(f, today) {
+  if (!f) return [];
+  return [["Cover price", f.price ? (f.currency && f.currency !== "USD" ? f.currency + " " : "$") + f.price : ""],
+          [f.cutoff && f.cutoff < today ? "Orders closed" : "Order by", f.cutoff || ""], ["Reprints", f.reprints.join(", ")]].filter(([, v]) => v);
+}
+
 export function dateLine(d) {
   return [d.cover_date ? "Cover date " + d.cover_date : "", d.store_date ? "On sale " + d.store_date : ""]
     .filter(Boolean).join(" · ");

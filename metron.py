@@ -102,8 +102,12 @@ class Metron:
 
     def issue(self, cv_id) -> tuple:
         """(its number at Metron or None, [{name, image}] of the variant covers it has a picture of)."""
+        return self.issue_all(cv_id)[:2]
+
+    def issue_all(self, cv_id) -> tuple:
+        """issue(), and the issue's facts: {price, currency, cutoff, reprints, url}, or None when Metron has none of them."""
         if not re.fullmatch(r"[0-9]{1,12}", str(cv_id)):
-            return None, []
+            return None, [], None
         if not self.lock.acquire(timeout=PATIENCE):
             raise MetronError("Metron is still answering about another issue: open this page again in a moment")
         try:
@@ -111,7 +115,7 @@ class Metron:
             got = self._ask("issue/?cv_id=%s" % cv_id, token)
             rows = got.get("results") if isinstance(got, dict) else None
             if rows == []:
-                return None, []
+                return None, [], None
             mid = rows[0].get("id") if isinstance(rows, list) and isinstance(rows[0], dict) else None
             if not isinstance(mid, int):
                 raise MetronError("Metron sent something unexpected")
@@ -121,7 +125,7 @@ class Metron:
         found = (got.get("variants") if isinstance(got, dict) else None) or []
         return mid, [{"name": re.sub(r"\s+", " ", str(v.get("name") or "")).strip()[:200], "image": v["image"]}
                      for v in (found if isinstance(found, list) else [])
-                     if isinstance(v, dict) and isinstance(v.get("image"), str) and PICTURE.match(v["image"])]
+                     if isinstance(v, dict) and isinstance(v.get("image"), str) and PICTURE.match(v["image"])], _facts(got)
 
 
     def week(self, first, last) -> list:
@@ -205,6 +209,19 @@ class Metron:
                                                                     "from": str(d.get("attribution_source") or "")[:60] or None, "from_url": link(d.get("attribution_url"))})
 
 
+def _facts(d):
+    """An issue's price, order cutoff and what it reprints, from Metron's answer; None when it has none of them."""
+    if not isinstance(d, dict):
+        return None
+    fits = lambda k, rx: d[k] if isinstance(d.get(k), str) and re.fullmatch(rx, d[k]) else None  # noqa: E731
+    price = d.get("price")
+    got = {"price": fits("price", r"[0-9]{1,8}(\.[0-9]{1,2})?") if isinstance(price, str) else "%.2f" % price if type(price) in (int, float) else None,
+           "currency": fits("price_currency", r"[A-Z]{3}"), "cutoff": fits("foc_date", r"[0-9]{4}-[0-9]{2}-[0-9]{2}"),
+           "reprints": [str(r["issue"])[:200] for r in d["reprints"] if isinstance(r, dict) and r.get("issue")][:500] if isinstance(d.get("reprints"), list) else [],
+           "url": fits("resource_url", r"https://metron\.cloud/[^\s\"<>]+")}
+    return got if got["price"] or got["cutoff"] or got["reprints"] else None
+
+
 class CoverPictures:
     """The pictures of each issue's variant covers, asked for once and kept in the app's database."""
 
@@ -231,6 +248,27 @@ class CoverPictures:
     def count(self, issue_id) -> int:
         return len(self._kept(issue_id)[0] or [])
 
+    def _fetch(self, comic_id, issue_id) -> tuple:
+        """Ask Metron, and keep what it says: (pictures, facts)."""
+        _, got, facts = self.client.issue_all(issue_id)
+        self._q("insert or replace into metron_covers (issue_id, comic_id, json, at, facts) values (?, ?, ?, ?, ?)",
+                (str(issue_id), str(comic_id), json.dumps(got), self.wall(), json.dumps(facts)))
+        return got, facts
+
+    def facts(self, comic_id, issue_id) -> dict:
+        """{on, facts: the issue's price, order cutoff and reprints or None, error}."""
+        if not self.client.token_fn():
+            return {"on": False, "facts": None, "error": None}
+        rows = self._q("select facts, at from metron_covers where issue_id = ? and facts is not null", (str(issue_id),))
+        facts = json.loads(rows[0][0]) if rows else None
+        if not rows or self.wall() - rows[0][1] > (KEEP if facts and facts["cutoff"] else KEEP_NONE):
+            try:
+                facts = self._fetch(comic_id, issue_id)[1]
+            except MetronError as e:
+                log.info("Metron: %s", e)
+                return {"on": True, "facts": facts, "error": None if facts else str(e)}
+        return {"on": True, "facts": facts, "error": None}
+
     def issue(self, comic_id, issue_id, known, missing, held, table=((), False)) -> dict:
         """The pictures of covers that aren't in the library: {on, pictures: [{n, name, image, called, guess, both, have}], error}.
         known: the listed names of the issue's covers, missing: those not in the library, held: what the library's own are
@@ -243,9 +281,7 @@ class CoverPictures:
         error = None
         if kept is None or self.wall() - at > (KEEP if kept else KEEP_NONE):
             try:
-                _, kept = self.client.issue(issue_id)
-                self._q("insert or replace into metron_covers (issue_id, comic_id, json, at) values (?, ?, ?, ?)",
-                        (str(issue_id), str(comic_id), json.dumps(kept), self.wall()))
+                kept, _ = self._fetch(comic_id, issue_id)
             except MetronError as e:
                 error = str(e) if kept is None else None
                 log.info("Metron: %s", e)

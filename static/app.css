@@ -534,3 +534,4 @@ th.sorted{white-space:nowrap} th svg.ic{width:13px;height:13px;margin-right:3px;
 .stars{display:flex;align-items:center;gap:2px;flex-wrap:wrap} .star{background:none;border:0;padding:4px;opacity:.45;min-width:32px;min-height:32px} .star.lit{opacity:1;--p1:#ffd23f;--p2:#ffd23f} .stars .muted{margin-left:6px}
 .badge.stars{display:inline-flex} .mine-head{margin:4px 0} .mine-head summary{cursor:pointer;color:var(--link,var(--accent));overflow-wrap:anywhere} .mine-head[open] summary{margin-bottom:6px}
 .sm-edit{display:flex;flex-direction:column;gap:10px} .sm-rule{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 0;border-top:1px solid var(--line)} .sm-rule input[type=number]{width:6em}
+.badge.togo{color:#e9b949;border-color:#6b5524}

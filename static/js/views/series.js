@@ -20,7 +20,7 @@ import {filesLine, keptLine, doneText} from "../removing.js";
 import {addToList} from "../listpick.js";
 import {openFranchises} from "../franchise-edit.js";
 import {readLabel, continueIssue, readKey, resetAsk, resetSaid} from "../reader-model.js";
-import {fileRows, dateLine, detailsUrl, EXPLORE_KINDS, seriesAbout} from "../issue-panel.js";
+import {fileRows, moreRows, dateLine, detailsUrl, EXPLORE_KINDS, seriesAbout} from "../issue-panel.js";
 
 const DEFAULT_DISPLAY = {cards: ["number", "year", "group", "height", "pages"], list: ["number", "year", "cover_date", "group", "height", "size", "tags"]};
 
@@ -660,6 +660,17 @@ export function render(root, params) {
   }
   // the panel beside the cover: the library's copy now, ComicVine's details once they come
   function panelFor(i, panel, isCurrent) {
+    const more = el("div", {});  // Metron's: asked only when the person stays on an issue, as Metron allows few questions
+    setTimeout(async () => {
+      if (!isCurrent()) return;
+      let r;
+      try { r = await api("/api/issue/" + encodeURIComponent(i.issue_id) + "/more"); } catch (e) { return; }
+      const now = new Date(), day = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((x) => String(x).padStart(2, "0")).join("-");
+      const rows = moreRows(r.facts, day);
+      if (!isCurrent() || !rows.length) return;
+      more.replaceChildren(section("In the shops", el("dl", {class: "lbp-rows"}, ...rows.flatMap(([k, v]) => [el("dt", {text: k}), el("dd", {text: v})])),
+        el("div", {class: "muted small"}, "From ", el("a", {href: r.facts.url || "https://metron.cloud/", target: "_blank", rel: "noopener noreferrer", text: "Metron"}), " (CC BY-SA 4.0)")));
+    }, 1200);
     const cv = el("div", {class: "lbp-cv"}, el("div", {class: "muted small", text: "Loading ComicVine details…"}));
     const title = el("h3", {class: "lbp-title", text: V.series.name + " " + fieldValue(i, "number")});
     const sub = el("div", {class: "muted small"});
@@ -670,7 +681,7 @@ export function render(root, params) {
       })),
       section("Your copy", el("dl", {class: "lbp-rows"}, ...fileRows(i).flatMap(([k, v]) =>
         [el("dt", {text: k}), el("dd", {class: k === "File" ? "path" : "", text: v})]))),
-      cv);
+      more, cv);
     const show = (d, tries) => {
       if (!isCurrent()) return;
       if (d.error) return cv.replaceChildren(el("div", {class: "muted small", text: "ComicVine details: " + d.error}));

@@ -26,6 +26,9 @@ None waiting.
 
 - 2026-12-31, the reader: zoom (pinch, double-click, Ctrl and the wheel, + - 0), a page slider, brightness, and a way of reading kept
   per series: left to right, right to left, or one long strip (`reader_ways` in the settings).
+- 2026-12-31, an issue's cover price, order cutoff and what it reprints, from Metron, asked when you stay on an issue; the library
+  sorted by Nearly complete, with "1 to go" on the cards; and the reader feed has Continue reading, Read next, Unread and search,
+  and tells the reader app the page you were on. Metron's part was tried with canned answers only.
 - 2026-12-31, your own stars, tags and notes on an issue or a series (`mine.py`; kept if a series is taken out), and lists that fill
   themselves by rules (`smart.py`): in the library, reading, stars, tags, notes, series, publisher, creator or character, years, keys.
 - 2026-12-31, key issues (`keys.py`, `#/keys`, a Key badge on the covers): where somebody first appears who is in 30 or more

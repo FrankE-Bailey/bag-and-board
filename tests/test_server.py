@@ -946,6 +946,14 @@ class TestServer(unittest.TestCase):
         self.assertEqual((st, b), (200, {"comicvine": False, "comicvine_from": ""}))
         self.assertEqual((cv.api_key, self.cat.settings_get("comicvine_key", "")), ("", ""))
 
+    def test_more_from_metron(self):
+        class Pictures:
+            def facts(self, comic_id, issue_id):
+                return {"on": True, "facts": {"price": "3.99"}, "error": None}
+        self.start(metron_covers=lambda t: Pictures())
+        self.assertEqual(self.call("/api/issue/a1/more"), (200, {"on": True, "facts": {"price": "3.99"}, "error": None}))
+        self.assertEqual(self.call("/api/issue/nope/more")[0], 404)
+
     def test_metrons_token_is_tried_before_its_kept_and_never_comes_back(self):
         import metron
         said = []
@@ -1802,7 +1810,14 @@ class TestReaderRoutes(unittest.TestCase):
         st, ctype, body = self.raw("/opds/file?key=k1")
         with open(self.book, "rb") as f:
             self.assertEqual(body, f.read())
-        for p in ("/opds/recent", "/opds/series", "/opds/series?letter=S", "/opds/publishers",
+        self.call("/api/read/position", {"key": "k1", "page": 1})
+        self.assertIn(b"Series A #1", self.raw("/opds/continue")[2])
+        self.assertIn(b"/opds/unread/A", self.raw("/opds/unread?letter=S")[2])
+        self.assertIn(b"Series A #1", self.raw("/opds/unread/A")[2])
+        self.assertIn(b"/opds/series/A", self.raw("/opds/search?q=series%20a")[2])
+        self.assertIn("opensearchdescription", self.raw("/opds/search.xml")[1])
+        self.assertEqual(self.call("/opds/unread/nope")[0], 404)
+        for p in ("/opds/pile", "/opds/unread", "/opds/search", "/opds/recent", "/opds/series", "/opds/series?letter=S", "/opds/publishers",
                   "/opds/publisher?name=Pub%20A", "/opds/franchises", "/opds/heroes", "/opds/lists"):
             ET.fromstring(self.raw(p)[2])
         c = store.open_db(self.cat.path)

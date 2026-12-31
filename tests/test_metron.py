@@ -104,6 +104,41 @@ class TestClient(Case):
         self.assertIsNone(metron.NoRedirect().redirect_request(None, None, 302, "", {}, "https://evil.example/"))
 
 
+class TestFacts(Case):
+    def setUp(self):
+        super().setUp()
+        self.site.pages["issue/9/"].update(price="3.99", price_currency="USD", foc_date="2026-12-07", resource_url="https://metron.cloud/issue/saga-2012-1/",
+                                           reprints=[{"id": 5, "issue": "Saga (2012) #1"}, {"id": 6}, "x"])
+        self.want = {"price": "3.99", "currency": "USD", "cutoff": "2026-12-07", "reprints": ["Saga (2012) #1"], "url": "https://metron.cloud/issue/saga-2012-1/"}
+
+    def test_price_cutoff_and_reprints_asked_once(self):
+        self.assertEqual(self.pics.facts("7", "55"), {"on": True, "facts": self.want, "error": None})
+        self.assertEqual(self.pics.facts("7", "55")["facts"], self.want)
+        self.assertEqual(len(self.site.asked), 2)
+
+    def test_the_covers_come_with_the_same_answer(self):
+        self.pics.facts("7", "55")
+        self.assertEqual(len(self.pics.issue("7", "55", [], [], [])["pictures"]), 2)
+        self.assertEqual(len(self.site.asked), 2)
+
+    def test_an_answer_kept_before_facts_were_is_asked_again(self):
+        self.pics._q("insert into metron_covers (issue_id, comic_id, json, at) values ('55', '7', '[]', ?)", (self.now,))
+        self.assertEqual(self.pics.facts("7", "55")["facts"], self.want)
+
+    def test_nothing_known_and_nonsense(self):
+        self.assertEqual(self.pics.facts("7", "56"), {"on": True, "facts": None, "error": None})
+        self.assertEqual(self.pics.facts("7", "56")["facts"], None)
+        self.assertEqual(len(self.site.asked), 1)
+        self.site.pages["issue/9/"].update(price="<b>", price_currency=5, foc_date="soon", resource_url="javascript:x", reprints=5)
+        self.assertEqual(self.pics.facts("7", "55")["facts"], None)
+
+    def test_no_token_and_no_answer(self):
+        self.site.pages["issue/?cv_id=55"] = refused(500)
+        self.assertIn("500", self.pics.facts("7", "55")["error"])
+        self.cat.settings_set(metron.SETTING, "")
+        self.assertEqual(self.pics.facts("7", "55"), {"on": False, "facts": None, "error": None})
+
+
 class TestCoverPictures(Case):
     def get(self, known=(), missing=None, held=()):
         return self.pics.issue("7", "55", list(known), list(known if missing is None else missing), list(held))

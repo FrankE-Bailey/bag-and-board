@@ -1,7 +1,7 @@
 // Pure: the library home's filters, sorts and count line. No DOM.
 import {collected} from "./trades.js";
 
-export const SORTS = ["name", "year", "publisher", "total", "have", "wanted", "scans", "digital", "unread"];
+export const SORTS = ["name", "year", "publisher", "total", "have", "wanted", "scans", "digital", "unread", "togo"];
 
 // lower case with accents dropped, so "elek" finds "Élektra"
 export function fold(s) {
@@ -42,6 +42,10 @@ function formatFits(fmt, want) {
   return want === "collected" ? collected(fmt) : fmt === want;
 }
 
+// how many of a begun run aren't here yet; 0 when it's complete or none of it is here
+export const toGo = (r) => (r.have ? Math.max(0, r.total - r.have) : 0);
+export const toGoText = (r) => (toGo(r) && toGo(r) <= 5 ? toGo(r) + " to go" : "");
+
 const share = (n, d) => (d ? n / d : 0);
 const KEYS = {
   name: (r) => fold(r.name), year: (r) => Number(r.year) || 0, publisher: (r) => fold(r.publisher),
@@ -54,6 +58,11 @@ export function sortSeries(rows, key, dir = 1) {
   const k = KEYS[key] || KEYS.name;
   return [...rows].sort((a, b) => {
     if (key === "publisher" && !a.publisher !== !b.publisher) return a.publisher ? -1 : 1;
+    if (key === "togo") {  // complete ones last either way; of equals, the longest run first
+      if (!toGo(a) !== !toGo(b)) return toGo(a) ? -1 : 1;
+      const d = toGo(a) - toGo(b) || (toGo(a) ? b.total - a.total : 0);
+      return d * dir || fold(a.name).localeCompare(fold(b.name));
+    }
     const x = k(a), y = k(b);
     const c = typeof x === "number" ? x - y : x.localeCompare(y);
     return c * dir || fold(a.name).localeCompare(fold(b.name));

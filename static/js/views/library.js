@@ -2,7 +2,7 @@
 import {el, api, store} from "../core.js";
 import {icon} from "../icons.js";
 import {href} from "../route.js";
-import {filterSeries, sortSeries, countLine, indexNote} from "../shelf.js";
+import {filterSeries, sortSeries, countLine, indexNote, toGoText} from "../shelf.js";
 import {openAddSeries} from "../addseries.js";
 import {surprise} from "../pile.js";
 import {badge} from "../trades.js";
@@ -10,7 +10,7 @@ import {menuGroups, keepChoice, groupByFranchise} from "../franchises.js";
 
 const KEY = "mad.shelf";
 const SORT_NAMES = {name: "Name", year: "Year", publisher: "Publisher", total: "Issues", have: "Share had",
-                    wanted: "Wanted", scans: "Scans", digital: "Share digital", unread: "Unread"};
+                    wanted: "Wanted", scans: "Scans", digital: "Share digital", unread: "Unread", togo: "Nearly complete"};
 
 export function initials(name) {
   return String(name || "?").split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]).join("").toUpperCase();
@@ -27,6 +27,7 @@ export function seriesCard(r) {
   const badges = el("div", {class: "badges"});
   if (badge(r.format)) badges.append(el("span", {class: "badge fmt", icon: "trade", text: badge(r.format)}));
   if (r.wanted) badges.append(el("span", {class: "badge wanted", icon: "wanted", text: r.wanted + " wanted"}));
+  if (toGoText(r)) badges.append(el("span", {class: "badge togo", text: toGoText(r), title: "You have " + r.have + " of the " + r.total + " out so far"}));
   if (r.scans) badges.append(el("span", {class: "badge scan", icon: "scan", text: r.scans + " scans"}));
   return el("a", {class: "card", href: href("series", {id: r.comic_id}), title: r.name + (r.publisher ? " — " + r.publisher : "")},
     el("div", {class: "cover"}, img),

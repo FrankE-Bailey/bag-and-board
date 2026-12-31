@@ -230,7 +230,7 @@ class TestStore(unittest.TestCase):
     def test_migration_35_metrons_pictures(self):
         c = store.open_db(os.path.join(self.tmp.name, "app.db"))
         try:
-            self.assertEqual([r[1] for r in c.execute("pragma table_info(metron_covers)")], ["issue_id", "comic_id", "json", "at"])
+            self.assertEqual([r[1] for r in c.execute("pragma table_info(metron_covers)")], ["issue_id", "comic_id", "json", "at", "facts"])
         finally:
             c.close()
 

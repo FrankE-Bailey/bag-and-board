@@ -5,6 +5,7 @@ Open on the home network, like the app itself."""
 import datetime
 import re
 import time
+import unicodedata
 import urllib.parse
 from xml.sax.saxutils import escape, quoteattr
 
@@ -13,12 +14,16 @@ import store
 
 PER_PAGE = 50
 COUNT_BUDGET = 8.0  # seconds a feed may spend counting pages it hasn't seen; the rest go without page streaming
+SEARCH = "application/opensearchdescription+xml"
 NAV = "application/atom+xml;profile=opds-catalog;kind=navigation"
 ACQ = "application/atom+xml;profile=opds-catalog;kind=acquisition"
 TYPES = {"cbz": "application/vnd.comicbook+zip", "zip": "application/vnd.comicbook+zip",
          "cbr": "application/vnd.comicbook-rar", "rar": "application/vnd.comicbook-rar",
          "pdf": "application/pdf"}
-ROOT = [("recent", "Recently added", "The newest files in the library"),
+ROOT = [("continue", "Continue reading", "Where you left off, and what comes next"),
+        ("pile", "Read next", "The pile you made"),
+        ("recent", "Recently added", "The newest files in the library"),
+        ("unread", "Unread", "What you haven't finished, by series"),
         ("series", "Series A–Z", "Every series you have files for"),
         ("publishers", "Publishers", "Series by publisher"),
         ("franchises", "Franchises", "Star Trek, Star Wars and the like, whoever published them"),
@@ -28,6 +33,10 @@ ROOT = [("recent", "Recently added", "The newest files in the library"),
 
 def _natural(s):
     return [(0, int(t), "") if t.isdigit() else (1, 0, t) for t in re.split(r"(\d+)", str(s or "").lower()) if t]
+
+
+def _fold(s):
+    return "".join(c for c in unicodedata.normalize("NFD", str(s or "").lower()) if not unicodedata.combining(c))
 
 
 def _rank(f):
@@ -149,6 +158,38 @@ class Shelf:
             "from series s join files f on f.comic_id = s.comic_id where f.variant is null "
             "group by s.comic_id order by lower(s.name), s.year")]
 
+    _DONE = "exists (select 1 from reading r where r.comic_id = f.comic_id and r.issue_id = f.issue_id and r.annual = f.annual and r.finished = 1)"
+
+    def series_unread(self) -> list:
+        """series_with_files, only those with issues not finished, count: how many."""
+        return [{"comic_id": r[0], "name": r[1], "year": r[2], "publisher": r[3], "count": r[4]} for r in self._q(
+            "select s.comic_id, s.name, s.year, s.publisher, count(distinct f.issue_id || ':' || f.annual) "
+            "from series s join files f on f.comic_id = s.comic_id where f.variant is null and not " + self._DONE +
+            " group by s.comic_id order by lower(s.name), s.year")]
+
+    def unread_issues(self, comic_id) -> list:
+        done = {(r[0], r[1]) for r in self._q("select issue_id, annual from reading where comic_id = ? and finished = 1", (str(comic_id),))}
+        return [f for f in self.series_issues(comic_id) if (f["issue_id"], f["annual"]) not in done]
+
+    def places(self) -> dict:
+        """(comic, issue, annual) -> (page from 0, when) of what's begun and not finished."""
+        return {(r[0], r[1], r[2]): (r[3], r[4]) for r in self._q("select comic_id, issue_id, annual, page, updated from reading where finished = 0")}
+
+    def search(self, words) -> tuple:
+        """(series with every word in the name, or as the year; issues of that number when the last word is one)."""
+        words = _fold(words).split()[:12]
+        if not words:
+            return [], []
+        rows = self.series_with_files()
+        fit = lambda ws: [r for r in rows if all(w in _fold(r["name"]) or w == str(r["year"]) for w in ws)]  # noqa: E731
+        issues, m = [], re.fullmatch(r"#?0*([0-9][0-9.]*)", words[-1])
+        if m and len(words) > 1:
+            ids = [r["comic_id"] for r in fit(words[:-1])][:500]
+            got = self._best(self._q(self._SELECT + " and i.number = ? and f.comic_id in (%s)" % ",".join("?" * len(ids)), [m.group(1)] + ids)) if ids else []
+            issues = [dict(f, label="%s%s%s #%s" % (f["series"], " (%s)" % f["year"] if f["year"] else "", " Annual" if f["annual"] else "", f["number"]))
+                      for f in sorted(got, key=lambda f: (ids.index(f["comic_id"]), f["annual"]))]
+        return fit(words), issues
+
     def franchise_folders(self) -> dict:
         """Franchises with series that have files: id -> {id, name, kind, series}, its series A to Z."""
         c = store.open_db(self.db_path)
@@ -222,7 +263,8 @@ def _nav_entry(eid, title, href, content=None, kind=NAV):
 
 def root_feed() -> bytes:
     return _feed("root", "Bag & Board", "/opds", NAV,
-                 [_nav_entry(k, t, "/opds/" + k, c, ACQ if k == "recent" else NAV) for k, t, c in ROOT])
+                 [_nav_entry(k, t, "/opds/" + k, c, ACQ if k in ("continue", "pile", "recent") else NAV) for k, t, c in ROOT],
+                 [_link("search", "/opds/search.xml", SEARCH)])
 
 
 def _letter(name):
@@ -243,6 +285,34 @@ def series_feed(shelf, letter) -> bytes:
     mine = [r for r in rows if _letter(r["name"]) == letter]
     return _feed("series:" + letter, "Series: " + letter, "/opds/series?letter=" + urllib.parse.quote(letter), NAV,
                  [_series_entry(r) for r in mine])
+
+
+def unread_feed(shelf, letter) -> bytes:
+    """No letter: the letters with series that have something unread. A letter: those series."""
+    rows = shelf.series_unread()
+    if not letter:
+        counts = {}
+        for r in rows:
+            counts[_letter(r["name"])] = counts.get(_letter(r["name"]), 0) + 1
+        return _feed("unread", "Unread", "/opds/unread", NAV,
+                     [_nav_entry("unread:" + k, "%s (%d)" % (k, n), "/opds/unread?letter=" + urllib.parse.quote(k)) for k, n in sorted(counts.items())])
+    return _feed("unread:" + letter, "Unread: " + letter, "/opds/unread?letter=" + urllib.parse.quote(letter), NAV,
+                 [_nav_entry("unread:series:" + r["comic_id"], "%s (%s)" % (r["name"], r["year"]) if r["year"] else r["name"],
+                             "/opds/unread/" + urllib.parse.quote(r["comic_id"]), "%d unread" % r["count"], ACQ) for r in rows if _letter(r["name"]) == letter])
+
+
+def search_description() -> bytes:
+    return ('<?xml version="1.0" encoding="UTF-8"?><OpenSearchDescription xmlns="http://a9.com/-/spec/opensearch/1.1/">'
+            "<ShortName>Bag &amp; Board</ShortName><Description>A series, or a series and an issue number</Description>"
+            "<InputEncoding>UTF-8</InputEncoding><OutputEncoding>UTF-8</OutputEncoding>"
+            '<Url type="%s" template="/opds/search?q={searchTerms}"/></OpenSearchDescription>' % ACQ).encode("utf-8")
+
+
+def search_feed(shelf, words) -> bytes:
+    series, issues = shelf.search(words)
+    deadline, places = time.monotonic() + COUNT_BUDGET, shelf.places()
+    return _feed("search", "Search: " + words.strip(), "/opds/search?q=" + urllib.parse.quote(words), ACQ,
+                 [_issue_entry(shelf, f, deadline, places) for f in issues[:PER_PAGE]] + [_series_entry(r) for r in series[:200]])
 
 
 def _series_entry(r):
@@ -301,11 +371,18 @@ def issues_feed(shelf, title, href, items, page=1) -> bytes:
     if page > 1:
         links.append(_link("previous", "%s%spage=%d" % (href, sep, page - 1), ACQ))
     deadline = time.monotonic() + COUNT_BUDGET
-    entries = [_issue_entry(shelf, f, deadline) for f in items[(page - 1) * PER_PAGE:page * PER_PAGE]]
+    places = shelf.places()
+    entries = [_issue_entry(shelf, f, deadline, places) for f in items[(page - 1) * PER_PAGE:page * PER_PAGE]]
     return _feed("feed:" + href, title, href if page == 1 else "%s%spage=%d" % (href, sep, page), ACQ, entries, links)
 
 
-def _issue_entry(shelf, f, deadline):
+def _place(at) -> str:
+    """Where the web reader left off, for the apps that open there: pages count from 1."""
+    return "" if not at else ' pse:lastRead="%d" pse:lastReadDate="%s"' % (
+        at[0] + 1, datetime.datetime.fromtimestamp(at[1], datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
+
+
+def _issue_entry(shelf, f, deadline, places):
     key = urllib.parse.quote(f["key"], safe="")
     ext = f["path"].rpartition(".")[2].lower()
     updated = datetime.datetime.fromtimestamp(f["mtime"] or 0, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -319,7 +396,7 @@ def _issue_entry(shelf, f, deadline):
     count = shelf.page_count(f, count=time.monotonic() < deadline)  # past the budget: only counts already kept
     if count:
         links.append(_link("http://vaemendis.net/opds-pse/stream", "/opds/page?key=%s&n={pageNumber}" % key,
-                           "image/jpeg", ' pse:count="%d"' % count))
+                           "image/jpeg", ' pse:count="%d"%s' % (count, _place(places.get((f["comic_id"], f["issue_id"], f["annual"]))))))
     return ("<entry><title>%s</title><id>urn:bagandboard:file:%s</id><updated>%s</updated>%s</entry>"
             % (escape(f["label"]), escape(f["key"]), updated, "".join(links)))
 

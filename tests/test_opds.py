@@ -82,7 +82,7 @@ class TestShelf(OpdsCase):
 class TestFeeds(OpdsCase):
     def test_root_is_navigation(self):
         root = self.feed(opds.root_feed())
-        self.assertEqual(self.entries(root), ["Recently added", "Series A–Z", "Publishers", "Franchises", "Hero families",
+        self.assertEqual(self.entries(root), ["Continue reading", "Read next", "Recently added", "Unread", "Series A–Z", "Publishers", "Franchises", "Hero families",
                                               "Reading lists"])
         start = [l for l in root.findall(A + "link") if l.get("rel") == "start"]
         self.assertEqual(start[0].get("href"), "/opds")
@@ -156,6 +156,48 @@ class TestFeeds(OpdsCase):
         for i in ("girls", "off", "nope", ""):
             self.assertIsNone(opds.franchise_feed(self.shelf, i))
 
+
+
+class TestReading(OpdsCase):
+    def setUp(self):
+        super().setUp()
+        import reader
+        self.state = reader.ReadState(self.path, clock=lambda: 1.7e9)
+
+    def test_where_you_are_is_told_to_the_app(self):
+        self.state.save("10", "101", False, 4, 20)
+        self.state.mark("10", "102", False, True)
+        root = self.feed(opds.issues_feed(self.shelf, "Saga", "/opds/series/10", self.shelf.series_issues("10")))
+        links = [next(l for l in e.findall(A + "link") if "pse" in l.get("rel")) for e in root.findall(A + "entry")]
+        self.assertEqual([l.get(PSE + "lastRead") for l in links], ["5", None, None, None])
+        self.assertEqual(links[0].get(PSE + "lastReadDate"), "2023-11-14T22:13:20Z")
+
+    def test_unread(self):
+        self.state.mark("10", "101", False, True)
+        self.state.mark("20", "201", False, True)
+        self.state.save("30", "301", False, 4, 20)  # begun: still to read
+        self.assertEqual(self.entries(self.feed(opds.unread_feed(self.shelf, None))), ["B (1)", "S (1)"])
+        root = self.feed(opds.unread_feed(self.shelf, "S"))
+        self.assertEqual([(e.find(A + "content").text, e.find(A + "link").get("href")) for e in root.findall(A + "entry")], [("3 unread", "/opds/unread/10")])
+        self.assertEqual([i["key"] for i in self.shelf.unread_issues("10")], ["k102", "k110", "k199"])
+
+    def test_search(self):
+        def found(words):
+            root = self.feed(opds.search_feed(self.shelf, words))
+            return self.entries(root)
+        self.assertEqual(found("image"), [])
+        self.assertEqual(found("SAG"), ["Saga (2012)"])
+        self.assertEqual(found("girls paper"), ["Paper Girls (2015)"])
+        self.assertEqual(found("saga 10"), ["Saga (2012) #10"])
+        self.assertEqual(found("saga #1"), ["Saga (2012) #1", "Saga (2012) Annual #1"])
+        self.assertEqual(found("saga 2012"), ["Saga (2012)"])
+        self.assertEqual(found("  "), [])
+
+    def test_the_app_can_find_the_search(self):
+        root = self.feed(opds.root_feed())
+        self.assertEqual([l.get("href") for l in root.findall(A + "link") if l.get("rel") == "search"], ["/opds/search.xml"])
+        d = ET.fromstring(opds.search_description())
+        self.assertEqual(d.find("{http://a9.com/-/spec/opensearch/1.1/}Url").get("template"), "/opds/search?q={searchTerms}")
 
 
 if __name__ == "__main__":

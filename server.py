@@ -909,6 +909,12 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                 raise ApiError(409, str(e))
             except ValueError as e:
                 raise ApiError(409, "That was %s" % e)
+        m = re.fullmatch(r"/api/issue/([\w-]{1,40})/more", path)
+        if m and method == "GET":  # an issue's price, order cutoff and reprints, from Metron
+            cid = cat_call("comic_for_issue", m.group(1))
+            if not cid:
+                raise ApiError(404, "No such issue")
+            return metron_covers.facts(cid, m.group(1)) if metron_covers is not None else {"on": False, "facts": None, "error": None}
         m = re.fullmatch(r"/api/issue/([\w-]{1,40})/details(/fetch)?", path)
         if m and method == "GET" and not m.group(2):
             raw = cat_call("cv_issue_cached", m.group(1))
@@ -1437,6 +1443,24 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
             if path == "/opds/recent":
                 return atom(opds.issues_feed(books.shelf, "Recently added", "/opds/recent", books.shelf.recent(),
                                              page_q()), opds.ACQ)
+            if path in ("/opds/continue", "/opds/pile"):
+                import dashboard
+                on = path == "/opds/continue"
+                got = dashboard.continue_reading(books.state, books.shelf, books.lists, limit=30, hidden=pile().hidden()) if on else pile().items(books.shelf)
+                items = [f for f in (books.shelf.issue_copy(x["comic_id"], x["issue_id"], x["annual"]) for x in got) if f]
+                return atom(opds.issues_feed(books.shelf, "Continue reading" if on else "Read next", path, items, page_q()), opds.ACQ)
+            if path == "/opds/unread":
+                return atom(opds.unread_feed(books.shelf, q.get("letter")))
+            m = re.fullmatch(r"/opds/unread/([^/]+)", path)
+            if m:
+                items = books.shelf.unread_issues(m.group(1))
+                if not items:
+                    raise ApiError(404, "Nothing unread in that series")
+                return atom(opds.issues_feed(books.shelf, items[0]["series"] + ": unread", "/opds/unread/" + urllib.parse.quote(m.group(1)), items, page_q()), opds.ACQ)
+            if path == "/opds/search.xml":
+                return atom(opds.search_description(), opds.SEARCH)
+            if path == "/opds/search":
+                return atom(opds.search_feed(books.shelf, (q.get("q") or "")[:200]), opds.ACQ)
             if path == "/opds/series":
                 return atom(opds.series_feed(books.shelf, q.get("letter")))
             m = re.fullmatch(r"/opds/series/([^/]+)", path)
