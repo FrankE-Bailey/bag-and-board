@@ -5,6 +5,7 @@ so this client keeps any two requests at least `gap` seconds apart and refuses (
 requests to one resource have been made in the last hour. When ComicVine asks us to slow down, every resource pauses
 for 10, then 30, then 60 minutes; when it was background work it refused, what a person asks for is still tried, and
 waits only once that is refused too. The API key never appears in an error message."""
+import html
 import json
 import re
 import time
@@ -218,7 +219,7 @@ class ComicVine:
             raise ComicVineError(self._redact("ComicVine: %s" % err))
         return data
 
-    VOLUME_FIELDS = "id,name,start_year,publisher,count_of_issues,image,deck"
+    VOLUME_FIELDS = "id,name,start_year,publisher,count_of_issues,image,deck,description"
     ISSUE_FIELDS = ("id,name,issue_number,description,cover_date,store_date,person_credits,character_credits,"
                     "team_credits,location_credits,story_arc_credits,site_detail_url,volume,"
                     "concept_credits,object_credits,characters_died_in,first_appearance_characters,"
@@ -236,7 +237,9 @@ class ComicVine:
     @staticmethod
     def _volume(r) -> dict:
         pub, img = r.get("publisher") or {}, r.get("image") or {}
-        return {"volume_id": str(r["id"]), "name": r.get("name"), "start_year": r.get("start_year"),
+        about = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]*>", " ", str(r.get("description") or "")[:2000]))).strip()[:200]
+        return {**({"about": about} if about else {}),  # how its description starts: it may be all that says "trade paperback"
+                "volume_id": str(r["id"]), "name": r.get("name"), "start_year": r.get("start_year"),
                 "publisher": pub.get("name"), "issues": int(r.get("count_of_issues") or 0),
                 "cover_url": img.get("small_url"), "deck": r.get("deck")}
 

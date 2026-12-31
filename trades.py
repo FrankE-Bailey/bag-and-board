@@ -26,10 +26,14 @@ def _year(y):
 
 
 def pick_parent(trade: dict, candidates: list):
-    """The comic_id of the series a trade belongs to: the same name before the ":", the same publisher, started no
-    later than the trade; of several (Batman 1940 and 2016), the latest such. None when there's none."""
-    key = parent_key(trade.get("name"))
-    if key is None:
+    """The comic_id of the series a trade belongs to: its very name (ComicVine files a trade run so) or else the same name
+    before the ":", the same publisher, started no later than the trade; of several (Batman 1940 and 2016), the latest
+    such. None when there's none."""
+    return _parent(trade, candidates, matcher.normalise_series(trade.get("name") or "")) or _parent(trade, candidates, parent_key(trade.get("name")))
+
+
+def _parent(trade, candidates, key):
+    if not key:
         return None
     ty = _year(trade.get("year"))
     pub = (trade.get("publisher") or "").strip().lower()
@@ -92,15 +96,34 @@ def guess_format(name, deck, count, issue_names=()) -> str:
     return "oneshot" if int(count or 0) == 1 else "issues"
 
 
+# how the description of a collected edition starts. Only so: an ordinary series' lists the books that collect it
+# ("Trade Paperbacks #01-05: ...", "Collected Editions ...")
+_ABOUT = re.compile(r"\s*(?:series of (?:[\w-]+ ){0,3}?(?:(?P<run>trade paperbacks|tpbs|collected editions)|(?P<runs>hardcovers|hardcover collections))\b"
+                    r"|(?:(?:deluxe|oversized) )?(?:(?P<book>trade paperback|tpb)|(?P<hard>hardcover))(?: and trade paperback)?(?: (?:collecting|that collects|collection)\b|\s*\.?\s*$))", re.I)
+
+
+def about_format(about):
+    """trade or hc when a volume's description starts as a collected edition's does, else None."""
+    m = _ABOUT.match(about or "")
+    return None if m is None else "trade" if m["run"] or m["book"] else "hc"
+
+
+def volume_format(vol: dict, issue_names=()) -> str:
+    """guess_format for a ComicVine volume, by its description too when its name, deck and issues say nothing."""
+    got = guess_format(vol.get("name"), vol.get("deck"), vol.get("issues"), issue_names)
+    return got if got in COLLECTED else about_format(vol.get("about")) or got
+
+
 def lookup_filter(parent: dict, volumes: list) -> list:
     """The ComicVine volumes that are this series' trades: named "<parent>: ..." or "<parent> - ..." (an inverted
-    name either way), from the same publisher, starting within the parent's run plus two years."""
+    name either way), or just as it and said to be collected editions, from the same publisher, starting within the parent's run plus two years."""
     key = matcher.normalise_series(parent.get("name") or "")
     pub = (parent.get("publisher") or "").strip().lower()
     lo, hi = _year(parent.get("year")), parent.get("last_year")
     out = []
     for v in volumes:
-        if not key or parent_key(v.get("name")) != key:
+        same = matcher.normalise_series(v.get("name") or "") == key and v.get("volume_id") != parent.get("comic_id") and volume_format(v) in COLLECTED
+        if not key or (parent_key(v.get("name")) != key and not same):
             continue
         vp = (v.get("publisher") or "").strip().lower()
         if pub and vp and vp != pub:
@@ -168,7 +191,7 @@ def add_from_cv(cv, cat, roots, volume_id: str, fmt=None, feed=None, priority: s
     except comicvine.ComicVineError as e:
         raise AddError(502, str(e))
     name = vol.get("name") or volume_id
-    guess = guess_format(name, vol.get("deck"), vol.get("issues") or len(issues), [i.get("name") for i in issues])
+    guess = volume_format(dict(vol, name=name, issues=vol.get("issues") or len(issues)), [i.get("name") for i in issues])
     chosen = fmt or guess
     folder = folder or new_folder(cat, rts[0], vol, volume_id, chosen)
     try:

@@ -117,7 +117,7 @@ def score(vol: dict, g: dict) -> int:
     pub = (vol.get("publisher") or "").strip().lower()
     if pub and any(pub == a or pub in a or a in pub for a in g.get("above") or () if len(a) > 2):
         s += 10
-    fmt = trades.guess_format(vol.get("name"), vol.get("deck"), vol.get("issues"))
+    fmt = trades.volume_format(vol)
     if (fmt in _COLLECTED) == bool(g.get("collected")):
         s += 5
     return s
@@ -127,8 +127,7 @@ def preview(vol: dict, issues: list, files: list) -> int:
     """How many of the folder's files match one of the volume's issues, as the library index would match them, and
     carry the volume's name: a folder of several series never matches all its files to one of them."""
     cid = "cv:%s" % vol["volume_id"]
-    fmt = trades.guess_format(vol.get("name"), vol.get("deck"), vol.get("issues") or len(issues),
-                              [i.get("name") for i in issues])
+    fmt = trades.volume_format(dict(vol, issues=vol.get("issues") or len(issues)), [i.get("name") for i in issues])
     rows = [(cid, i["issue_id"], 0, i.get("number"), i.get("cover_date"), i.get("store_date"), None) for i in issues]
     idx = SeriesIndex.build([(cid, vol.get("name"), None, fmt)], rows, {})
     want = _norm(vol.get("name") or "")
@@ -359,7 +358,7 @@ class Importer:
         have = self.cat.comics_info()
         ranked = sorted(enumerate(results), key=lambda t: (-score(t[1], g), t[0]))[:CANDIDATES]
         cands = [dict(r, score=score(r, g), in_catalogue=r["volume_id"] in have, matched=None,
-                      format=trades.guess_format(r.get("name"), r.get("deck"), r.get("issues")))
+                      format=trades.volume_format(r))
                  for _, r in ranked]
         if cands:
             cands[0]["matched"] = preview(cands[0], self._volume_issues(cands[0]["volume_id"]), files)
@@ -576,8 +575,7 @@ class Importer:
                 raise ImportError_(503, str(e))
             except comicvine.ComicVineError as e:
                 raise ImportError_(502, str(e))
-            target = trades.new_folder(self.cat, roots[0], vol, volume_id, fmt or trades.guess_format(
-                vol.get("name") or volume_id, vol.get("deck"), vol.get("issues")))
+            target = trades.new_folder(self.cat, roots[0], vol, volume_id, fmt or trades.volume_format(vol))
             try:
                 self.folders._refuse_used(target)
             except ApplyError as e:

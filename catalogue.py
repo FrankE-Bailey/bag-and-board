@@ -709,12 +709,15 @@ class Catalogue:
 
     def save_trade_lookup(self, comic_id: str, volumes: list, now: float):
         """What ComicVine has as this series' trades, kept until the next lookup."""
+        import trades
+
         def q(c):
             c.execute("delete from series_trades where comic_id = ?", (comic_id,))
             c.executemany("insert or replace into series_trades (comic_id, volume_id, name, start_year, issues, "
                           "cover_url, deck) values (?, ?, ?, ?, ?, ?, ?)",
                           [(comic_id, v["volume_id"], v.get("name"), v.get("start_year"), v.get("issues"),
-                            v.get("cover_url"), v.get("deck")) for v in volumes])
+                            v.get("cover_url"), v.get("about") if trades.about_format(v.get("about")) and not (v.get("deck") or "").strip()
+                            else v.get("deck")) for v in volumes])
             c.execute("update series set trades_checked_at = ? where comic_id = ?", (now, comic_id))
         self._read(q)
 
@@ -757,7 +760,7 @@ class Catalogue:
             from_disk = _indexed(c)
             mine = []
             for t in every:
-                if t["format"] not in COLLECTED or trades.parent_key(t["name"]) is None:
+                if t["format"] not in COLLECTED:
                     continue
                 if trades.pick_parent(t, parents) != comic_id:
                     continue

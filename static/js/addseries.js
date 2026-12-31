@@ -28,17 +28,18 @@ export function openAddSeries(prefill = "", volume = null, onAdded = null) {
     list.replaceChildren(...r.results.map(volumeRow));
   }
   function volumeRow(v) {
+    let picked = false;  // left alone, the format is the app's to tell: it sees the issues' names when adding
     const act = v.in_catalogue ? el("span", {}, el("span", {class: "badge", text: "In library"}), " ", seriesButton(v.volume_id))
       : el("button", {icon: "add", type: "button", class: "primary", text: "Add", onclick: async (e) => {
           const b = e.target; b.disabled = true; relabel(b, "Adding…");
           try {
-            const done = await api("/api/series/add", {volume_id: v.volume_id, format: fmt.value, want: want.value});
+            const done = await api("/api/series/add", {volume_id: v.volume_id, format: picked ? fmt.value : undefined, want: want.value});
             b.replaceWith(el("span", {class: "st-finished small"}, el("span", {text: ((done && done.message) || "Added") + " "}),
               seriesButton(done && done.comic_id)));
             if (onAdded) onAdded();
           } catch (err) { b.disabled = false; relabel(b, "Add"); status.textContent = err.message; }
         }});
-    const fmt = el("select", {"aria-label": "Format of " + (v.name || "this series"), class: "small"},
+    const fmt = el("select", {"aria-label": "Format of " + (v.name || "this series"), class: "small", onchange: () => { picked = true; }},
       ...Object.entries(FORMATS).map(([k, t]) => el("option", {value: k, text: t})));
     fmt.value = v.format || "issues";
     const pic = pictureUrl(v.cover_url);

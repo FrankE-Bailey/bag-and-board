@@ -25,6 +25,16 @@ class TestParents(unittest.TestCase):
         self.assertEqual(trades.pick_parent(trade, cands), "B16")
         self.assertIsNone(trades.pick_parent(dict(trade, name="Batman Rebirth"), cands))
 
+    def test_trades_under_the_very_name_of_their_series(self):
+        run = dict(comic_id="T", name="Something is Killing the Children", year="2020", publisher="Boom! Studios")
+        cands = [dict(comic_id="S", name="Something Is Killing the Children", year="2019", publisher="Boom! Studios"), run]
+        self.assertEqual(trades.pick_parent(run, cands), "S")
+        self.assertIsNone(trades.pick_parent(run, [dict(cands[0], year="2021"), run]))
+        # the whole name before the part ahead of the ":"
+        book = dict(comic_id="T", name="Vampironica: New Blood", year="2020", publisher="Archie")
+        self.assertEqual(trades.pick_parent(book, [dict(comic_id="V", name="Vampironica", year="2018", publisher="Archie"),
+                                                   dict(comic_id="N", name="Vampironica: New Blood", year="2019", publisher="Archie"), book]), "N")
+
 
 class TestFileNames(unittest.TestCase):
     LOST = dict(series="The Unbelievable Gwenpool: Lost In The Plot", number="1", format="trade", count=1)
@@ -56,6 +66,17 @@ class TestGuess(unittest.TestCase):
         self.assertEqual(trades.guess_format("Batman", "", 0), "issues")
         self.assertEqual(trades.guess_format("Torch", "Torchwood", 1), "oneshot")  # whole words only
 
+    def test_guess_format_from_how_the_description_starts(self):
+        f = lambda about, n=5: trades.volume_format(dict(name="X", deck=" ", issues=n, about=about))
+        for about, want in (("Series of trade paperbacks collecting X.", "trade"), ("Trade paperback collecting X #1-4.", "trade"), ("Trade paperback.", "trade"),
+                            ("TPB that collects the 2008 X series", "trade"), ("Series of oversized hardcovers collecting X.", "hc"), ("Hardcover collection.", "hc"),
+                            ("Hardcover and trade paperback collecting X.", "hc"), ("Series of collected editions. Includes", "trade"),
+                            # ordinary series, whose description lists the books that collect them
+                            ("Trade Paperbacks #01-05: Blood Calls for Blood", "issues"), ("Collected Editions X TPB Vol. 1 (#1-7)", "issues"),
+                            ("Trade Paperback Collections X Volume 1", "issues"), ("Five issue mini-series. Collected in X.", "issues"), (None, "issues")):
+            self.assertEqual(f(about), want, about)
+        self.assertEqual(f("Four issue series.", 1), "oneshot")
+
     def test_guess_format_from_volume_issue_names(self):
         # Star Trek (2023): ComicVine's trade run, no word of it in its name or deck, its books "Volume 1: Godshock"
         names = ["Volume 1: Godshock", "Volume Two: The Red Path", "Vol. 3: Glass and Bone", "Volume 4: Pleroma", None]
@@ -75,6 +96,8 @@ class TestGuess(unittest.TestCase):
                 dict(volume_id="5", name="The Unbelievable Gwenpool", publisher="Marvel", start_year="2016"),
                 dict(volume_id="6", name="The Unbelievable Gwenpoolish: X", publisher="Marvel", start_year="2017")]
         self.assertEqual([v["volume_id"] for v in trades.lookup_filter(parent, vols)], ["1", "2"])
+        named_the_same = [dict(vols[4], volume_id="7", about="Series of trade paperbacks."), dict(vols[4], volume_id="8", about="Series of trade paperbacks.")]
+        self.assertEqual([v["volume_id"] for v in trades.lookup_filter(dict(parent, comic_id="8"), vols + named_the_same)], ["1", "2", "7"])
 
 
 class TestColons(unittest.TestCase):
@@ -176,7 +199,9 @@ class TestAddFromCv(unittest.TestCase):
                 one = super().volume_issues(vid)[0]
                 return [dict(one, issue_id="i%d" % n, number=str(n), name=name)
                         for n, name in ((1, "Volume 1: Godshock"), (2, "Volume 2: The Red Path"))]
+        self.cat.add_series("100", "Star Trek", "2022", "Avatar Press", P(r"q:\L\ST"), None)
         msg = trades.add_from_cv(Volumes(), self.cat, (P(r"q:\L"),), "157009")
+        self.assertEqual([t["comic_id"] for t in self.cat.trades_of("100")["in_catalogue"]], ["157009"])
         self.assertEqual(self.cat.series_formats()["157009"], "trade")
         self.assertIn("as a trade", msg)
 

@@ -450,7 +450,7 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                 raise ApiError(502, str(e))
             have = set(cat_call("comics_info"))
             return {"results": [dict(r, in_catalogue=r["volume_id"] in have,
-                                     format=trades.guess_format(r.get("name"), r.get("deck"), r.get("issues")))
+                                     format=trades.volume_format(r))
                                 for r in found]}
         if method == "POST" and path == "/api/series/add":
             vid = body.get("volume_id") if isinstance(body, dict) else None

@@ -1169,7 +1169,7 @@ class TestStripStateAndParents(CatalogueCase):
         self.add("W3", "Walking", "2003", "issues")
         self.add("W4", "Walking", "2004", "trade")
         self.add("N", "Walking: Negan", "2017", "trade")
-        self.assertEqual([t["comic_id"] for t in self.cat.trades_of("W3")["in_catalogue"]], ["N"])
+        self.assertEqual([t["comic_id"] for t in self.cat.trades_of("W3")["in_catalogue"]], ["W4", "N"])
         self.assertEqual(self.cat.trades_of("W4")["in_catalogue"], [])
 
 

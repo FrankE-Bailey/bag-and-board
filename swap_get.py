@@ -25,7 +25,7 @@ def _near(a, b, by=1) -> bool:
 
 
 def _format(v):
-    return trades.guess_format(v.get("name"), v.get("deck"), v.get("issues"))
+    return trades.volume_format(v)
 
 
 def _only(fit, year):
