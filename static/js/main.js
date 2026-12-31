@@ -3,6 +3,7 @@ import {$, el, api, store, app, emit, on, agoEl, leave, seriesButton, clearOnX, 
 import {ago} from "./format.js";
 import {icon, VIEW_ICONS} from "./icons.js";
 import {parse, href} from "./route.js";
+import {MENU, placeOf, counts, seenNow, fresh, target, healthPills} from "./menu.js";
 import {canCancel, cancelLabel, cancelAsk, cancelSaid, sourcePill, placeWords} from "./queue-model.js";
 
 const finder = () => import("./finder.js");
@@ -26,9 +27,55 @@ const VIEWS = {
   diary: () => import("./views/diary.js"),
   read: () => import("./views/read.js"),
 };
-const NAV = [["home", "Dashboard"], ["library", "Library"], ["releases", "Releases"], ["explore", "Explore"], ["lists", "Reading lists"], ["wanted", "Wanted"], ["upgrade", "Upgrade"], ["dead-ends", "Dead ends"],
-             ["unmatched", "Import"], ["duplicates", "Duplicates"], ["damaged", "Damaged"], ["variants", "Variants"],
-             ["rename", "Rename files"], ["history", "Filing history"], ["settings", "Settings"]];
+
+/* ---------- the menu, and the tabs of the section that's open ---------- */
+const SEEN = "bnb.upkeep-seen";
+const N = {now: {}, seen: {}, at: 0, view: "home"};
+try { N.seen = JSON.parse(store.get(SEEN, "{}")) || {}; } catch (e) { /* nothing seen yet, then */ }
+// new links in place of the old ones, keeping the keyboard on the one it was on
+function redraw(box, links) {
+  const i = [...box.children].indexOf(document.activeElement);
+  box.replaceChildren(...links);
+  if (i >= 0 && links[i]) links[i].focus();
+}
+function drawMenu() {
+  const {item, tab} = placeOf(N.view), news = fresh(N.seen, N.now);
+  const many = Object.values(news).reduce((a, b) => a + b, 0);
+  redraw($("#nav"), MENU.map((m) => el("a", {href: href(target(m, m.news ? news : {})), "data-view": m.view, icon: m.icon, text: m.text,
+    class: m === item ? "on" : "", "aria-current": m === item ? (m.tabs.length ? "true" : "page") : null},
+    m.news && many ? el("span", {class: "news", text: many > 99 ? "99+" : String(many), "aria-label": many + " new", title: many + " new since you last looked"}) : null)));
+  const box = $("#tabs");
+  box.hidden = !(item && item.tabs.length);
+  redraw(box, (item ? item.tabs : []).map((t) => el("a", {href: href(t.view), icon: VIEW_ICONS[t.view], text: t.text, class: t === tab ? "on" : "",
+    "aria-current": t === tab ? "page" : null}, N.now[t.view] ? el("span", {class: "n" + (news[t.view] ? " new" : ""), text: N.now[t.view].toLocaleString("en-US")}) : null)));
+}
+function look() {  // what's on the page that's open has been seen
+  N.seen = seenNow(N.seen, N.now, N.view);
+  store.set(SEEN, JSON.stringify(N.seen));
+  drawMenu();
+}
+async function count(old = 0) {  // unless it was done in the last `old` ms: the library's report takes a while
+  if (Date.now() - N.at < old) return;
+  N.at = Date.now();
+  const got = (path) => api(path).catch(() => null);
+  const [library, waiting, dead, drop] = await Promise.all(["/api/library", "/api/dashboard/waiting", "/api/dead-ends", "/api/drop"].map(got));
+  N.now = {...N.now, ...counts({library, waiting, dead, drop})};
+  const box = $("#tabs"), at = box.scrollLeft;
+  look();
+  box.scrollLeft = at;
+  const on = box.querySelector(".on");  // the numbers made the tabs wider: the open one may have gone off the edge
+  if (on && (on.offsetLeft < box.scrollLeft || on.offsetLeft + on.offsetWidth > box.scrollLeft + box.clientWidth)) centre();
+}
+function centre() {
+  const on = document.querySelector("#tabs .on"), box = $("#tabs");
+  if (on) box.scrollLeft = on.offsetLeft - (box.clientWidth - on.offsetWidth) / 2;
+}
+function openMenu(view) {
+  N.view = view;
+  look();
+  centre();
+  if (placeOf(view).item?.tabs.length) count(20000);
+}
 
 /* ---------- router ---------- */
 let cleanup = null, seq = 0, shownHash = null;
@@ -41,8 +88,7 @@ async function show() {
   const {view, params} = parse(location.hash);
   const mine = ++seq;
   if (cleanup) { try { cleanup(); } catch (e) { console.error(e); } cleanup = null; }
-  const active = view === "all" || view === "find-variants" || view === "auto-log" ? "wanted" : view === "series" || view === "variants-of" ? "library" : view === "extra-covers" || view === "connecting" ? "variants" : view === "better-copies" ? "damaged" : view === "diary" ? "lists" : view;
-  document.querySelectorAll("#nav a").forEach(a => a.classList.toggle("on", a.dataset.view === active));
+  openMenu(view);
   const root = $("#view");
   root.replaceChildren(el("div", {class: "empty", text: "Loading…"}));
   const load = VIEWS[view];
@@ -62,15 +108,8 @@ async function health() {
   let h;
   try { h = await api("/api/health"); } catch (e) { h = {catalogue: "server not reachable", airdcpp: "?"}; }
   const box = $("#health"); box.replaceChildren();
-  const add = (label, v) => box.append(el("span", {class: "pill " + (v === "ok" ? "ok" : v === "connecting" ? "" : "bad"), text: label + ": " + v}));
   const src = h.sources || {dc: h.airdcpp};
-  add("Catalogue", h.catalogue === "ok" ? "ok" : "error");
-  if (src.dc !== "off") add("AirDC++", h.airdcpp);
-  if (src.easynews && src.easynews !== "off") add("Easynews", src.easynews);
-  if (src.usenet && src.usenet !== "off") add("Usenet", src.usenet);
-  if (src.getcomics && src.getcomics !== "off") add("GetComics", src.getcomics);
-  if (src.torrents && src.torrents !== "off") add("Torrents", src.torrents);
-  if (src.soulseek && src.soulseek !== "off") add("Soulseek", src.soulseek);
+  box.append(...healthPills(h).map((p) => el("a", {class: "pill " + p.cls, href: href("settings", {group: "connections"}), text: p.text, title: p.title || null})));
   const msgs = [];
   if (h.catalogue !== "ok") msgs.push(h.catalogue);
   if (src.dc !== "off" && h.airdcpp !== "ok") msgs.push(AIRDC_MSG[h.airdcpp] || ("AirDC++: " + h.airdcpp));
@@ -189,7 +228,10 @@ function actSetOpen(open) {
 
 /* ---------- wiring ---------- */
 clearOnX(document);
-$("#nav").replaceChildren(...NAV.map(([v, text]) => el("a", {href: href(v), "data-view": v, icon: VIEW_ICONS[v], text})));
+drawMenu();
+on("filed", () => count(20000));
+setInterval(() => { if (!document.hidden) count(); }, 300000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) count(300000); });
 $("#q-sweep").prepend(icon("sweep"));
 $("#act strong").prepend(icon("activity"));
 $("#act-toggle").addEventListener("click", () => actSetOpen(!A.open));
@@ -210,4 +252,5 @@ async function startPage() {
   try { if ((await api("/api/settings")).start_dashboard === false) history.replaceState(null, "", "#/library"); }
   catch (e) { /* the dashboard, then */ }
 }
+count();
 health().then(startPage).then(show); setInterval(health, 15000);

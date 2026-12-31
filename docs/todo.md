@@ -24,6 +24,9 @@ None waiting.
 
 ## Done
 
+- 2026-12-31, the menu went from fifteen buttons to eight (`menu.js`): Library, Reading, Wanted and Upkeep have tabs under
+  them, with what waits on each. The red number on Upkeep is what came since each of its pages was last opened, kept per
+  browser. The connections are one label unless one has a problem. Every address stayed the same.
 - 2026-12-31, the reading diary (`reads.py`, `#/diary`): every read keeps a row of its own with its dates, which a later
   read or Reset reading leaves alone; what `reading` knew was carried over. Opened again within six hours is the same read.
   Marked by hand is kept but counted apart. Reads in OPDS apps aren't known.

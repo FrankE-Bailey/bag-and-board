@@ -1,4 +1,5 @@
 import test from "node:test";
+import {MENU} from "../../static/js/menu.js";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -44,12 +45,10 @@ test("every icon the pages name is drawn", () => {
 });
 
 test("every page in the menu has its own icon", () => {
-  const main = code.find(([f]) => f === "main.js")[1];
-  const views = [...main.match(/const NAV = \[([\s\S]*?)\];/)[1].matchAll(/\["([^"]+)", "/g)].map((m) => m[1]);
-  assert.ok(views.length > 10);
-  const names = views.map((v) => icons.VIEW_ICONS[v]);
-  assert.ok(names.every((n) => drawn.has(n)), names.join());
-  assert.equal(new Set(names).size, names.length);
+  for (const names of [MENU.map((m) => m.icon), ...MENU.map((m) => m.tabs.map((t) => icons.VIEW_ICONS[t.view]))]) {
+    assert.ok(names.every((n) => drawn.has(n)), names.join());
+    assert.equal(new Set(names).size, names.length);
+  }
 });
 
 test("the borrowed drawings keep their licence", () => {

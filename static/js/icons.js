@@ -17,9 +17,9 @@ export function icon(name, cls) {
 export const BADGE_ICONS = {wanted: "wanted", scan: "scan", digital: "digital", dead: "deadend", missing: "missing", variant: "variant"};
 
 // the icon of each page, by its name in the address: the menu's, and any link that leads there
-export const VIEW_ICONS = {home: "dashboard", library: "library", releases: "releases", explore: "explore", lists: "lists", diary: "history",
+export const VIEW_ICONS = {home: "dashboard", library: "library", releases: "releases", explore: "explore", lists: "lists", diary: "read",
   wanted: "wanted", upgrade: "upgrade", "dead-ends": "deadend", unmatched: "import", duplicates: "duplicates", damaged: "damaged", "better-copies": "damaged", variants: "variant",
-  rename: "edit", history: "history", settings: "settings", bundles: "bundle", connecting: "connecting", "extra-covers": "extra"};
+  rename: "edit", history: "history", "auto-log": "pull", settings: "settings", bundles: "bundle", connecting: "connecting", "extra-covers": "extra"};
 
 // an issue on a reading list or in a story arc, by its group
 export const GROUP_ICONS = {have: "bagged", wanted: "wanted", skipped: "skip", missing: "missing"};

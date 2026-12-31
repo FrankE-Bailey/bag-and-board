@@ -7,8 +7,7 @@ export function render(root, {year}) {
   let gone = false;
   const years = el("div", {class: "acts-inline", role: "group", "aria-label": "Year"});
   const body = el("div", {}, el("div", {class: "empty", text: "Loading…"}));
-  root.append(el("section", {class: "panel"}, el("div", {class: "bar"}, el("strong", {icon: "history", text: "Reading diary"}), years,
-    el("a", {class: "button right", icon: "lists", href: href("lists"), text: "Reading lists"})), body));
+  root.append(el("section", {class: "panel"}, el("div", {class: "bar"}, el("strong", {icon: "read", text: "Reading diary"}), years), body));
 
   const cover = (r) => {
     const img = el("img", {src: "/api/cover/issue/" + encodeURIComponent(r.comic_id) + "/" + encodeURIComponent(r.issue_id) + "?annual=" + (r.annual ? 1 : 0) + "&size=thumb",
