@@ -1157,6 +1157,8 @@ class TestServer(unittest.TestCase):
             st, _, h = self.raw("/static/" + name)
             self.assertEqual((st, h["Content-Type"]), (200, ctype))
         self.assertTrue(self.raw("/")[2]["Content-Type"].startswith("text/html"))
+        self.assertIn("max-age", self.raw("/static/icons.svg")[2]["Cache-Control"])  # so new icons never wait behind the covers
+        self.assertEqual(self.raw("/static/app.css")[2]["Cache-Control"], "no-store")
 
     def test_no_secrets_in_new_routes(self):
         self.start(library=FakeLibrary(), cv=FakeCV(), covers=True)

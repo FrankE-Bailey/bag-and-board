@@ -83,6 +83,7 @@ def content_type(path):
     return CONTENT_TYPES.get(ext) or mimetypes.guess_type(path)[0] or "application/octet-stream"
 
 
+ICON_CACHE = "private, max-age=300, stale-while-revalidate=3600"  # else each new icon asks again, and waits behind the covers
 COVER_CACHE = "max-age=604800"  # a week: cached pictures don't change under their names
 
 
@@ -2100,7 +2101,7 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
             if not full.startswith(os.path.realpath(STATIC) + os.sep) or not os.path.isfile(full):
                 return self._send(404, {"error": "Not found"})
             with open(full, "rb") as f:
-                self._send(200, f.read(), content_type(full))
+                self._send(200, f.read(), content_type(full), ICON_CACHE if rel == "icons.svg" else "no-store")
 
         def _foreign(self, method):
             """Why a request may come from another web site (cross-site POST, DNS rebinding), or None. Only this
