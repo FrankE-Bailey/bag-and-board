@@ -2,7 +2,8 @@
 
 An issue's cover comes from its ComicVine URL (any size segment, and the dead cbsistatic host, rewritten to the
 size wanted on comicvine.gamespot.com), or, when the catalogue has no URL, from the first page of your own file. A
-series' cover is its ComicVine URL, then the cover of its first issue. Failures are
+series' cover is its ComicVine URL, then the cover of its first issue. An issue can be set to show its own comic's
+first page although it has a URL, and a series whose picture is that issue's follows it. Failures are
 remembered for RETRY_AFTER seconds so a scrolling gallery doesn't refetch them, and two requests for one cover make
 one fetch. When a few fetches in a row fail on the network, fetching stops for DOWN_FOR seconds, so a ComicVine
 outage can't tie up every server thread. A cover fetched from a URL is cached under a hash of that image's path, so
@@ -164,6 +165,16 @@ class Covers:
         return self._once(("file-key", name), lambda: self._cached(folder, name) or
                           self._store(folder, name, read() if read is not None else self.read_file(path)))
 
+    def own(self, f):
+        """The first page of an issue's own comic (Catalogue.cover_file), kept until the file changes, or None."""
+        return self.file("%s|%s|%s" % (f["key"], f["size"], f["mtime"]), f["path"], "large") if f else None
+
+    def forget(self, comic_id, issue_id, annual):
+        """This issue's cover comes from somewhere else now: one that couldn't be had is looked for again."""
+        with self._lock:
+            for key in [(size, comic_id, "%s-%d" % (issue_id, 1 if annual else 0)) for size in SIZES] + [("series", comic_id)]:
+                self._failed.pop(key, None)
+
     def thumb(self, path):
         """The thumbnail of a cached cover, made once; the cover itself if none can be made; None without a cover."""
         if not path:
@@ -228,6 +239,9 @@ class Covers:
     # ---------- the work ----------
 
     def _issue(self, cid, iid, a, size, name):
+        mine = self.own(self.cat.own_cover(cid, iid, a))
+        if mine:
+            return mine
         url = self.cat.issue_cover_url(cid, iid, a)
         if url:
             folder = os.path.join(self.dir, size, cid)
@@ -244,6 +258,11 @@ class Covers:
         return None
 
     def _series(self, cid):
+        first = self.cat.own_series_cover(cid)
+        if first:
+            got = self.issue(cid, *first, "small")
+            if got:
+                return got
         folder = os.path.join(self.dir, "series")
         url = self.cat.series_cover_url(cid)
         if url:

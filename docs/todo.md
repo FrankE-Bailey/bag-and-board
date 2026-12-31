@@ -69,6 +69,10 @@ None waiting.
   one goes to the Recycle Bin, after being read once more). Extra covers says when a comic is damaged instead of showing
   empty boxes. A sample of 648 comics found 2 damaged. Old scans whose archive has a fault outside its pages, such as
   Fantastic Four (1961) #348, are no longer taken for damaged, and open in the reader.
+- 2026-12-31, the comic's own cover: a button on each issue you have shows its file's first page instead of ComicVine's picture,
+  and back (`own_covers`). The series' picture follows when it's that issue's. A bundle's file isn't offered. The cover's
+  address holds the file's size, so a replaced comic's new cover shows at once; another device can keep an old picture on
+  the dashboard and Releases for up to a week.
 - 2026-12-31, download log (Download log on Wanted, `autolog.py`): what each automatic search queued, by series, newest first,
   with links to the series and to what it still wants. That link (`#/wanted?series=…&look=1`) lists the issues and searches only
   when told to. Each download now keeps its run's start and its series' name, so a series removed later is still named.

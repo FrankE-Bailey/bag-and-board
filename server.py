@@ -240,11 +240,11 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
             return variant_issues(comic_id)
         return cat_call("missing_issues", comic_id, mode, cfg.annuals_on, today())
 
-    def issue_keys(body):
-        """{issues: [{issue_id, annual}], status} as (issue_id, annual) pairs, or 400."""
-        bad = ApiError(400, 'Expected {issues: [{issue_id: "<id>", annual: false}], status: "Wanted" or "Skipped"}')
+    def issue_keys(body, field="status", kind=str, says='status: "Wanted" or "Skipped"'):
+        """{issues: [{issue_id, annual}], status} as (issue_id, annual) pairs, or 400. field, kind: what comes with them."""
+        bad = ApiError(400, 'Expected {issues: [{issue_id: "<id>", annual: false}], %s}' % says)
         if not isinstance(body, dict) or not isinstance(body.get("issues"), list) or not body["issues"] \
-                or not isinstance(body.get("status"), str):
+                or not isinstance(body.get(field), kind):
             raise bad
         keys = []
         for i in body["issues"]:
@@ -331,6 +331,16 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
             p = covers.file(row["key"], row["path"], "small" if size == "thumb" else size, *more) \
                 if row and covers is not None else None
             return cover_out(p, size)
+        m = re.fullmatch(r"/api/series/([^/]+)/issues/cover", path)
+        if method == "POST" and m and covers is not None:  # own: show the comic's first page, not ComicVine's picture
+            cid, keys, failed = m.group(1), issue_keys(body, "own", bool, "own: true or false"), []
+            if body["own"]:
+                failed = [k for k in keys if not covers.own(cat_call("cover_file", cid, *k))]
+            changed = cat_call("set_own_covers", cid, [k for k in keys if k not in failed], body["own"])
+            for k in keys:
+                if k not in failed:
+                    covers.forget(cid, *k)
+            return {"changed": changed, "failed": [k[0] for k in failed]}
         m = re.fullmatch(r"/api/cover/series/([^/]+)", path)
         if method == "GET" and m:
             size = cover_size(q)

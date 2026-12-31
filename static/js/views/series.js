@@ -18,7 +18,7 @@ const DEFAULT_DISPLAY = {cards: ["number", "year", "group", "height", "pages"], 
 
 function coverUrl(i, size) {
   return "/api/cover/issue/" + encodeURIComponent(i.comic_id) + "/" + encodeURIComponent(i.issue_id) +
-    "?annual=" + (i.annual ? 1 : 0) + "&size=" + size;
+    "?annual=" + (i.annual ? 1 : 0) + "&size=" + size + (i.own_cover ? "&own=" + i.own_cover : "");
 }
 
 async function openFile(path) {
@@ -63,7 +63,7 @@ export function render(root, params) {
   /* ---------- the header ---------- */
   function drawHead() {
     const s = V.series;
-    const cover = el("img", {class: "head-cover", src: "/api/cover/series/" + encodeURIComponent(id), alt: ""});
+    const cover = el("img", {class: "head-cover", src: "/api/cover/series/" + encodeURIComponent(id) + (s.own_cover ? "?size=thumb&own=" + s.own_cover : ""), alt: ""});
     cover.addEventListener("error", () => cover.replaceWith(placeholder(initials(s.name), "head-cover")));
     const viewBtn = (v, text) => el("button", {type: "button", icon: v === "grid" ? "dashboard" : "lists", class: V.view === v ? "on" : "", text,
       onclick: () => { V.view = v; store.set("mad.gview", v); drawHead(); draw(); }});
@@ -164,6 +164,13 @@ export function render(root, params) {
     }
     out.push(el("button", {type: "button", icon: "add", text: "List", title: "Add to a reading list", "aria-label": "Add #" + (i.number ?? "?") + " to a reading list",
       onclick: (e) => { e.stopPropagation(); addToList(e.currentTarget, [i.issue_id]); }}));
+    if (isHad(i) && typeof i.own_cover === "number") {
+      const on = i.own_cover > 0, says = on ? "Use ComicVine's cover" : "Use the comic's own cover";
+      out.push(el("button", {type: "button", icon: "page", class: "own-cover", "aria-pressed": on ? "true" : "false",
+        text: compact ? null : says, "aria-label": says + " for " + fieldValue(i, "number"),
+        title: on ? "Showing the first page of your comic. Click for ComicVine's picture again" : "Show the first page of your comic instead of ComicVine's picture",
+        onclick: (e) => { e.stopPropagation(); ownCover(i, !on, e.currentTarget); }}));
+    }
     if (canToggle(i)) {
       const annualsOff = i.annual && V.detail && V.detail.skip_annuals;
       out.push(editBtn({icon: searchable(i) ? "skip" : "wanted", text: searchable(i) ? "Skip" : "Want", disabled: annualsOff,
@@ -209,6 +216,24 @@ export function render(root, params) {
       notice(r.changed ? status + " " + r.changed + " issue" + (r.changed === 1 ? "" : "s") + ". Undo it in Filing history." : "Nothing to change.");
     } catch (e) { return notice(e.message); }
     reload();
+  }
+  async function ownCover(i, own, btn) {
+    btn.disabled = true;
+    const plain = {...i, own_cover: 0};
+    try {
+      const r = await api("/api/series/" + encodeURIComponent(id) + "/issues/cover", {issues: [{issue_id: i.issue_id, annual: !!i.annual}], own});
+      if (r.failed.length) { btn.disabled = false; return notice("Couldn't read a cover from that comic, so it keeps ComicVine's."); }
+    } catch (e) { btn.disabled = false; return notice(e.message); }
+    // other pages ask for it without the "own" part: have the browser replace what it kept
+    await Promise.all(["thumb", "small"].map((size) => fetch(coverUrl(plain, size), {cache: "reload"}).catch(() => {})));
+    let g;
+    try { g = await api("/api/series/" + encodeURIComponent(id) + "/gallery"); } catch (e) { btn.disabled = false; return notice(e.message); }
+    if (V.gone) return;
+    const now = g.issues.find((x) => issueKey(x) === issueKey(i));
+    if (now) i.own_cover = now.own_cover;  // only this: the big view stays open, and picked issues stay picked
+    V.series = g.series;
+    drawHead(); draw();
+    if (V.redrawBig) V.redrawBig(i);
   }
   async function editSeries(body) {
     try {
@@ -635,7 +660,8 @@ export function render(root, params) {
       if (k !== undefined) { e.preventDefault(); go(k); }
     });
     dlg.addEventListener("click", (e) => { if (e.target === dlg) dlg.close(); });
-    dlg.addEventListener("close", () => dlg.remove());
+    V.redrawBig = (i) => { if (issueKey(shown[n]) === issueKey(i)) go(n); };
+    dlg.addEventListener("close", () => { V.redrawBig = null; dlg.remove(); });
     document.body.append(dlg);
     setPanel(store.get("mad.lbdetails", "1") === "1");
     dlg.showModal();

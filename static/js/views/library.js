@@ -21,7 +21,7 @@ export function placeholder(text, cls) {
 
 // a series as a card: cover, name and counts
 export function seriesCard(r) {
-  const img = el("img", {src: "/api/cover/series/" + encodeURIComponent(r.comic_id) + "?size=thumb", alt: "", loading: "lazy", decoding: "async"});
+  const img = el("img", {src: "/api/cover/series/" + encodeURIComponent(r.comic_id) + "?size=thumb" + (r.own_cover ? "&own=" + r.own_cover : ""), alt: "", loading: "lazy", decoding: "async"});
   img.addEventListener("error", () => img.replaceWith(placeholder(initials(r.name))));
   const badges = el("div", {class: "badges"});
   if (badge(r.format)) badges.append(el("span", {class: "badge fmt", icon: "trade", text: badge(r.format)}));

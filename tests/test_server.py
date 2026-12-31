@@ -2539,6 +2539,46 @@ class TestNetworkNames(unittest.TestCase):
         self.assertNotIn("0.0.0.0", names)
 
 
+class TestOwnCoverRoute(unittest.TestCase):
+    start, call, tearDown = TestServer.start, TestServer.call, TestServer.tearDown
+
+    def open(self):
+        self.start(covers=True)
+        c = sqlite3.connect(self.cat.path)
+        with c:
+            c.execute("update issues set cover_url = 'https://cv/x.jpg'")
+            c.executemany("insert into files (key, path, size, mtime, height, comic_id, issue_id, annual, kind, seen_at) "
+                          "values (?, ?, 9, 1, 3000, 'A', ?, 0, 'digital', 1.0)", [("k1", "q:/1.cbz", "a1"), ("k2", "q:/2.cbz", "a2")])
+        c.close()
+        self.forgot = []
+        self.covers.own = lambda f: self.covers.path if f["key"] == "k1" else None
+        self.covers.forget = lambda *a: self.forgot.append(a)
+
+    def set(self, own, *iids):
+        return self.call("/api/series/A/issues/cover", {"issues": [{"issue_id": i, "annual": False} for i in iids], "own": own})
+
+    def own(self):
+        return {i["issue_id"]: i["own_cover"] for i in self.call("/api/series/A/gallery")[1]["issues"] if not i["annual"]}
+
+    def test_on_and_off(self):
+        self.open()
+        self.assertEqual(self.set(True, "a1"), (200, {"changed": 1, "failed": []}))
+        self.assertEqual((self.own()["a1"], self.own()["a2"]), (9, 0))
+        self.assertEqual(self.forgot, [("A", "a1", 0)])
+        self.assertEqual(self.set(False, "a1"), (200, {"changed": 1, "failed": []}))
+        self.assertEqual(self.own()["a1"], 0)
+
+    def test_one_that_cant_be_read_stays_as_it_was(self):
+        self.open()
+        self.assertEqual(self.set(True, "a1", "a2"), (200, {"changed": 1, "failed": ["a2"]}))
+        self.assertEqual((self.own()["a1"], self.own()["a2"]), (9, 0))
+
+    def test_bad_bodies(self):
+        self.open()
+        for body in ({"own": True}, {"issues": [{"issue_id": "a1"}]}, {"issues": [{"issue_id": "a1"}], "own": "yes"}):
+            self.assertEqual(self.call("/api/series/A/issues/cover", body)[0], 400, body)
+
+
 class TestAutoRoutes(unittest.TestCase):
     start_server, call, tearDown = TestServer.start, TestServer.call, TestServer.tearDown
 

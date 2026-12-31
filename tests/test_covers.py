@@ -14,6 +14,14 @@ class FakeCat:
         self.urls = urls or {}
         self.series_urls = series_urls or {}
         self.issues = issues or {}
+        self.own = {}  # (cid, iid, annual) -> the file whose first page is shown instead
+        self.own_series = {}
+
+    def own_cover(self, cid, iid, annual):
+        return self.own.get((cid, iid, 1 if annual else 0))
+
+    def own_series_cover(self, cid):
+        return self.own_series.get(cid)
 
     def issue_cover_url(self, cid, iid, annual):
         return self.urls.get((cid, iid, 1 if annual else 0))
@@ -82,6 +90,38 @@ class TestIssueCovers(CoversCase):
         self.reply = PNG
         self.assertTrue(c.issue("A", "a1", 0, "small").endswith(".png"))  # each size is cached apart
         self.assertEqual(len(self.fetched), 2)
+
+    def own(self):
+        cat = FakeCat(urls={("A", "a1", 0): self.URL}, series_urls={"A": self.URL})
+        self.pages = {"q:/a1.cbz": PNG}
+        self.opened = []
+        return cat, self.make(cat, read_file=lambda p: self.opened.append(p) or self.pages.get(p))
+
+    def body(self, p):
+        with open(p, "rb") as f:
+            return f.read()
+
+    def test_the_comics_own_cover_instead(self):
+        cat, c = self.own()
+        self.assertEqual(self.body(c.issue("A", "a1", 0, "small")), JPEG)
+        cat.own[("A", "a1", 0)] = dict(key="k1", path="q:/a1.cbz", size=5, mtime=1)
+        cat.own_series["A"] = ("a1", 0)
+        for size in ("small", "large"):
+            self.assertEqual(self.body(c.issue("A", "a1", 0, size)), PNG)
+        self.assertEqual(self.body(c.series("A")), PNG)
+        self.assertEqual(self.opened, ["q:/a1.cbz"])  # read once
+        cat.own[("A", "a1", 0)].update(size=6)  # the file was replaced by a better one
+        self.pages["q:/a1.cbz"] = PNG + b"new"
+        self.assertEqual(self.body(c.issue("A", "a1", 0, "small")), PNG + b"new")
+        cat.own.clear(), cat.own_series.clear()
+        self.assertEqual(self.body(c.issue("A", "a1", 0, "small")), JPEG)
+        self.assertEqual(self.body(c.series("A")), JPEG)
+
+    def test_a_comic_that_cant_be_read_keeps_comicvines_cover(self):
+        cat, c = self.own()
+        cat.own[("A", "a1", 0)] = f = dict(key="k1", path="q:/gone.cbz", size=5, mtime=1)
+        self.assertIsNone(c.own(f))
+        self.assertEqual(self.body(c.issue("A", "a1", 0, "small")), JPEG)
 
     def test_not_an_image(self):
         self.reply = b"<!doctype html><html>busy</html>"

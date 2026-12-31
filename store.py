@@ -299,6 +299,11 @@ MIGRATIONS = [
     update auto_downloads set series = (select name from series s where s.comic_id = auto_downloads.comic_id),
       year = (select year from series s where s.comic_id = auto_downloads.comic_id);
     """,
+    # 39: the issues shown with the first page of their own comic instead of ComicVine's picture
+    """
+    create table own_covers (comic_id text not null references series(comic_id) on delete cascade, issue_id text not null,
+                             annual integer not null default 0, primary key (comic_id, issue_id, annual));
+    """,
 ]
 
 

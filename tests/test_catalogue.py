@@ -580,6 +580,51 @@ class ReadModelCase(CatalogueCase):
         return {(i["issue_id"], i["annual"]): i for i in self.cat.gallery(cid, TODAY, annuals, now=now)}
 
 
+class TestOwnCovers(ReadModelCase):
+    def setUp(self):
+        super().setUp()
+        self.index(("A", "a1", 0, "scan", 1400, 5), ("A", "a1", 0, "digital", 3056, 10), ("A", "a2", 0, "digital", 3056, 7, "Cover B"))
+
+    def test_off_until_asked_for_and_only_where_theres_a_choice(self):
+        g = self.gallery()
+        self.assertEqual(g[("a1", False)]["own_cover"], 0)
+        self.assertIsNone(g[("a2", False)]["own_cover"])  # a variant isn't the issue's own comic
+        self.assertIsNone(self.cat.own_cover("A", "a1", 0))
+
+    def test_on_and_off(self):
+        self.assertEqual(self.cat.set_own_covers("A", [("a1", 0), ("nope", 0)], True), 1)
+        self.assertEqual(self.gallery()[("a1", False)]["own_cover"], 10)  # the best copy's size: a new one changes the address
+        self.assertEqual({k: self.cat.own_cover("A", "a1", 0)[k] for k in ("key", "size")}, dict(key="k1", size=10))
+        self.assertEqual(self.cat.set_own_covers("A", [("a1", 0)], True), 0)
+        self.assertEqual(self.cat.set_own_covers("A", [("a1", 0)], False), 1)
+        self.assertEqual(self.gallery()[("a1", False)]["own_cover"], 0)
+        self.assertIsNone(self.cat.own_cover("A", "a1", 0))
+
+    def test_an_issue_with_no_file_any_more(self):
+        self.cat.set_own_covers("A", [("a1", 0)], True)
+        self.index()
+        self.assertIsNone(self.cat.own_cover("A", "a1", 0))
+        self.assertIsNone(self.gallery()[("a1", False)]["own_cover"])
+
+    def test_the_series_picture_follows_the_issue_its_taken_from(self):
+        self.cat.set_own_covers("A", [("a1", 0)], True)
+        self.assertIsNone(self.cat.own_series_cover("A"))  # A.jpg is a picture of its own
+        self.assertIsNone(self.shelf()["A"]["own_cover"])
+        c = sqlite3.connect(self.cat.path)
+        with c:
+            c.execute("update series set cover_url = 'https://cv/uploads/scale_large/a1.jpg' where comic_id = 'A'")
+        c.close()
+        self.assertEqual(self.cat.own_series_cover("A"), ("a1", 0))
+        self.assertEqual((self.shelf()["A"]["own_cover"], self.shelf()["B"]["own_cover"]), (10, None))
+
+    def test_goes_with_its_series(self):
+        self.cat.set_own_covers("A", [("a1", 0)], True)
+        self.cat.remove_series("A")
+        c = sqlite3.connect(self.cat.path)
+        self.assertEqual(c.execute("select count(*) from own_covers").fetchone()[0], 0)
+        c.close()
+
+
 class TestShelf(ReadModelCase):
     KEYS = ("total", "have", "digital", "wanted", "scans")
 

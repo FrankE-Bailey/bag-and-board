@@ -1143,13 +1143,14 @@ class Catalogue:
                 elif _recorded_have(status, loc):
                     n["have"] += 1
             out, grouped = [], franchises.by_series(c)
+            own = {cid: (_best(files.get((cid, iid, a), ([], 0))[0]) or {}).get("size") for cid, (iid, a) in _own_series(c).items()}
             for cid, name, year, pub, status, skip, fmt, trades in c.execute(
                     "select comic_id, name, year, publisher, status, skip_annuals, format, trades from series "
                     "order by rowid"):
                 n = counts.get(cid, dict(total=0, have=0, digital=0, scans=0, ongoing=False))
                 out.append(dict(comic_id=cid, name=name, year=year, publisher=pub, status=status,
                                 paused=status == PAUSED, skip_annuals=bool(skip), format=fmt, trades=trades,
-                                wanted=wanted.get(cid, 0), franchises=grouped.get(cid, []), **n))
+                                own_cover=own.get(cid), wanted=wanted.get(cid, 0), franchises=grouped.get(cid, []), **n))
             return out
         return self._read(q)
 
@@ -1194,6 +1195,8 @@ class Catalogue:
             shape = _shape(c, comic_id)
             vols = dict(c.execute("select issue_id, trade_volume from issues where comic_id = ? and annual = 0 "
                                   "and trade_volume is not null", (comic_id,)).fetchall())
+            own = {(i, a) for i, a in c.execute("select issue_id, annual from own_covers where comic_id = ?", (comic_id,))}
+            urls = {(i, a): u for i, a, u in c.execute("select issue_id, annual, cover_url from issues where comic_id = ?", (comic_id,))}
             out = []
             for r, annual in _gallery_rows(c, comic_id, annuals_on):
                 iid, cid, num, status, loc, idate, rdate, source = r
@@ -1205,6 +1208,7 @@ class Catalogue:
                          files=mine, best=_best(mine), variants=variants, retry_after=None,
                          format="issues" if annual else shape["format"], count=shape["count"],
                          trade_volume=None if annual else vols.get(iid))
+                i["own_cover"] = _own_mark(i["best"], urls.get((iid, a)), (iid, a) in own)
                 i["status"] = _issue_status(status, loc, mine, d, today, from_disk)
                 if annual and skip_annuals and i["status"] in _SEARCHABLE:
                     i["status"] = "Skipped"
@@ -1238,6 +1242,37 @@ class Catalogue:
                           (comic_id, issue_id, 1 if annual else 0)).fetchone()
             return r[0] if r and r[0] else None
         return self._read(q)
+
+    def set_own_covers(self, comic_id: str, keys, on: bool) -> int:
+        """Show these issues, (issue_id, annual) pairs, with their own comic's first page, or with ComicVine's picture
+        again. How many changed; ones that aren't in the series are passed over."""
+        def q(c):
+            n = 0
+            for iid, a in keys:
+                args = (comic_id, iid, 1 if a else 0)
+                n += c.execute("insert or ignore into own_covers (comic_id, issue_id, annual) select comic_id, issue_id, annual "
+                               "from issues where comic_id = ? and issue_id = ? and annual = ?" if on else
+                               "delete from own_covers where comic_id = ? and issue_id = ? and annual = ?", args).rowcount
+            return n
+        return self._write(q)
+
+    def cover_file(self, comic_id: str, issue_id: str, annual):
+        """The issue's best copy, whose first page is its cover: {key, path, size, mtime}, or None. Never a bundle's file."""
+        def q(c):
+            return _best([dict(key=k, path=p, size=s, mtime=m, height=h, kind=kind) for k, p, s, m, h, kind in c.execute(
+                "select key, path, size, mtime, height, kind from files where comic_id = ? and issue_id = ? and annual = ? "
+                "and variant is null", (comic_id, issue_id, 1 if annual else 0))])
+        return self._read(q)
+
+    def own_cover(self, comic_id: str, issue_id: str, annual):
+        """cover_file for an issue set to show its own comic's cover, else None."""
+        on = self._read(lambda c: c.execute("select 1 from own_covers where comic_id = ? and issue_id = ? and annual = ?",
+                                            (comic_id, issue_id, 1 if annual else 0)).fetchone())
+        return self.cover_file(comic_id, issue_id, annual) if on else None
+
+    def own_series_cover(self, comic_id: str):
+        """(issue_id, annual) of the issue whose cover is the series' picture, when it shows its own comic's; else None."""
+        return self._read(lambda c: _own_series(c, comic_id).get(comic_id))
 
     def series_cover_url(self, comic_id: str) -> str:
         def q(c):
@@ -1445,6 +1480,28 @@ def _has_file(c, comic_id, issue_id, annual) -> bool:
                      "union all select 1 from bundles b join files f on f.key = b.key and f.variant is null "
                      "where b.comic_id = ? and b.issue_id = ? and b.annual = ? limit 1",
                      (comic_id, issue_id, annual) * 2).fetchone() is not None
+
+
+def _own_series(c, comic_id=None) -> dict:
+    """comic_id -> (issue_id, annual): the series whose picture on ComicVine is the cover of an issue shown with its own
+    comic's (the same picture, whatever its size)."""
+    where, args = ("", ()) if comic_id is None else (" where o.comic_id = ?", (comic_id,))
+    out = {}
+    for cid, iid, a, mine, whole in c.execute(
+            "select o.comic_id, o.issue_id, o.annual, i.cover_url, s.cover_url from own_covers o "
+            "join issues i on i.comic_id = o.comic_id and i.issue_id = o.issue_id and i.annual = o.annual "
+            "join series s on s.comic_id = o.comic_id" + where, args):
+        if mine and whole and mine.rpartition("/")[2] == whole.rpartition("/")[2]:
+            out[cid] = (iid, a)
+    return out
+
+
+def _own_mark(best, url, on):
+    """What the pages are told: None with nothing to choose between, 0 for ComicVine's cover, else the comic's own (its
+    size, so that a new copy's cover has a new address and isn't taken from the browser's cache)."""
+    if not best or best.get("bundle") or not url:
+        return None
+    return (best["size"] or 1) if on else 0
 
 
 def _best(files):
