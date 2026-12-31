@@ -187,7 +187,7 @@ class Server(ThreadingHTTPServer):
 def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed=None, library=None,
                 catalogue=None, refresh=None, covers=None, cv=None, open_file=None, sources=None,
                 filer=None, journal=None, editor=None, backup=None, details=None, explore=None, vpass=None,
-                releases=None, importer=None, remover=None, allowed_hosts=None, mylar=None, notifier=None,
+                releases=None, importer=None, remover=None, swapper=None, allowed_hosts=None, mylar=None, notifier=None,
                 lists=None, books=None, drop=None, auto=None, extra=None, connecting=None, bundle_finder=None, variant_count=None, cover_names=None, checker=None, metron_covers=None, page_counter=None,
                 access=None):
     if access is None and host not in LOCAL_NAMES:
@@ -825,6 +825,24 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
             except KeyError:
                 raise ApiError(404, "No such series")
             except remover_mod.RemoveRefused as e:
+                raise ApiError(409, str(e))
+            except CatalogueError as e:
+                raise ApiError(503, "Catalogue unreadable: %s" % e)
+        m = re.fullmatch(r"/api/series/([^/]+)/swap", path)
+        if m and method in ("GET", "POST"):  # single issues for the trade that holds them, or a trade for its issues
+            if swapper is None:
+                raise ApiError(503, "Replacing isn't set up")
+            import swap as swap_mod
+            try:
+                if method == "GET":
+                    return swapper.plan(m.group(1))
+                keys = body.get("keys") if isinstance(body, dict) else None
+                if not isinstance(keys, list) or not all(isinstance(k, str) for k in keys):
+                    raise ApiError(400, "keys must be a list of files")
+                return swapper.run(m.group(1), keys)
+            except KeyError:
+                raise ApiError(404, "No such series")
+            except swap_mod.SwapRefused as e:
                 raise ApiError(409, str(e))
             except CatalogueError as e:
                 raise ApiError(503, "Catalogue unreadable: %s" % e)
@@ -2216,6 +2234,7 @@ def main():
     import rss as rss_mod
     rss_mod.RssWatch(cat, srcs, gate, annuals_on=cfg.annuals_on).start()
     from remover import SeriesRemover
+    from swap import Swapper
     from mylar_import import MylarImport
     from notify import Notifier
     notifier = Notifier(cat, activity.FEED)
@@ -2225,6 +2244,8 @@ def main():
                       sources=srcs, filer=filer, journal=journal, editor=editor, backup=backup,
                       details=details, explore=exp, vpass=vpass, releases=rel, importer=imp,
                       remover=SeriesRemover(cat, lib, journal, lib.roots_now, downloading, activity.FEED),
+                      swapper=Swapper(cat, lib, journal, lib.roots_now, downloading, collected.Books(cfg.app_db, cat), editor,
+                                      damaged=checker.is_damaged, feed=activity.FEED),
                       mylar=MylarImport(cat, journal, sources=srcs, library=lib, cv=cv, feed=activity.FEED),
                       notifier=notifier, lists=lists, books=books, drop=box, auto=auto, extra=extra, connecting=Connecting(cat, lib, runner),
                       bundle_finder=finder, variant_count=vcount, cover_names=names, checker=checker, metron_covers=pictures, page_counter=counter,

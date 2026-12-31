@@ -8,6 +8,8 @@ import {placeholder, initials} from "./library.js";
 import {issueKey, pickRange} from "../editing.js";
 import {FORMATS, badge, tradesSummary} from "../trades.js";
 import {openAddSeries} from "../addseries.js";
+import {openSwap} from "../swap.js";
+import {canSwap} from "../swap-model.js";
 import {bookName, ranges, held, fill, collectsLine} from "../collected-model.js";
 import {tagRows} from "../explore.js";
 import {filesLine, keptLine, doneText} from "../removing.js";
@@ -508,9 +510,9 @@ export function render(root, params) {
   }
   function drawCollected() {
     const c = V.collected, f = fill(c.books, V.issues), inside = V.issues.filter((i) => V.inside.has(i.issue_id));
-    inBooks.hidden = !(inside.length || f.books.length || c.collects.length);
+    inBooks.hidden = !(canSwap(c, V.issues) || inside.length || f.books.length || c.collects.length);
     if (inBooks.hidden) return;
-    const says = [], cards = [];
+    const says = [], cards = [], swap = canSwap(c, V.issues);
     if (inside.length) says.push(inside.length + " missing " + (inside.length === 1 ? "issue is" : "issues are") + " in a book you have");
     if (f.books.length) says.push((f.books.length === 1 ? "1 book" : f.books.length + " books") + " would fill " + f.filled + " of the " + f.missing + (inside.length ? " other" : "") + (f.missing === 1 ? " gap" : " gaps"));
     for (const x of c.collects) cards.push(el("a", {class: "trade have", href: href("series", {id: x.comic_id})},
@@ -523,6 +525,8 @@ export function render(root, params) {
     const more = all.length > Math.min(f.books.length, FEW) ? el("button", {type: "button", class: "linkish small", "aria-expanded": V.allBooks ? "true" : "false",
       text: V.allBooks ? "show fewer" : "show all " + all.length + " books", onclick: () => { V.allBooks = !V.allBooks; drawCollected(); }}) : null;
     inBooks.replaceChildren(el("div", {class: "bar"}, el("strong", {text: "Collected in"}), el("span", {class: "muted small", text: says.join(" · ")}), more,
+      swap ? el("button", {type: "button", class: "small", icon: swap === "trades" ? "trade" : "library", text: swap === "trades" ? "Replace with trades…" : "Replace with issues…",
+        title: swap === "trades" ? "Swap single issues for the trade that holds them" : "Swap this for the single issues inside it", onclick: () => openSwap(id, c.books, V.issues, reload)}) : null,
       el("span", {class: "muted small right"}, "From the ", el("a", {href: "https://www.comics.org/", target: "_blank", rel: "noreferrer", text: "Grand Comics Database"}), ", ",
         el("a", {href: "https://creativecommons.org/licenses/by-sa/4.0/", target: "_blank", rel: "noreferrer", text: "CC BY-SA 4.0"}))),
       el("div", {class: "trades"}, ...cards));

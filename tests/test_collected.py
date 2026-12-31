@@ -1,4 +1,7 @@
+import atexit
+import functools
 import os
+import shutil
 import sqlite3
 import tempfile
 import unittest
@@ -39,14 +42,28 @@ def dump(path):
     c.close()
 
 
+@functools.lru_cache(None)
+def ready():
+    """An empty catalogue and the tiny copy, made once: a new database takes seconds, copying one doesn't."""
+    d = tempfile.mkdtemp()
+    atexit.register(shutil.rmtree, d, True)
+    app, copy = os.path.join(d, "app.db"), os.path.join(d, "copy.db")
+    Catalogue(app)
+    c = store.open_db(app)
+    c.execute("pragma wal_checkpoint(truncate)")
+    c.close()
+    dump(copy)
+    return app, copy
+
+
 class CollectedCase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.db = os.path.join(self.tmp.name, "app.db")
+        self.db, self.copy = os.path.join(self.tmp.name, "app.db"), os.path.join(self.tmp.name, "copy.db")
+        for made, path in zip(ready(), (self.db, self.copy)):
+            shutil.copyfile(made, path)
         self.cat = Catalogue(self.db)
-        self.copy = os.path.join(self.tmp.name, "copy.db")
-        dump(self.copy)
         self.cat.settings_set(gcd.SETTING, self.copy)
         self.series("A", "Saga", "issues", 10, "1234")
         self.b = collected.Books(self.db, self.cat)

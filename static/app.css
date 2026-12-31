@@ -246,6 +246,8 @@ dialog.popover .field{display:grid;gap:2px}
 dialog.popover .field input,dialog.popover .field textarea{width:100%;box-sizing:border-box;background-color:var(--bg);color:var(--ink);
   border:1px solid var(--line);border-radius:6px;padding:6px 8px;font:inherit}
 /* trades: the format badge, and the Trades strip on a series page */
+.swap-book{border-top:1px solid var(--line);padding-top:8px} .swap-row{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:4px}
+dialog.swap{max-width:min(560px,94vw)}
 .badge.have{color:var(--ok);border-color:var(--ok);text-decoration:none;white-space:normal}
 .badge.fmt{color:#2f9e8f;border-color:#2f9e8f;margin-left:6px}
 .trades-strip{border-bottom:1px solid var(--line);padding:6px 12px 10px}

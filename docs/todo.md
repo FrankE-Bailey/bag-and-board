@@ -24,6 +24,9 @@ None waiting.
 
 ## Done
 
+- 2026-12-31, Replace with trades / Replace with issues (`swap.py`), from the Collected in strip. Issues can go when a trade
+  here holds them whole; a trade when every issue its stories come from is here, the database traces 60% of its pages, and
+  it has no comics of its own. Files to the Recycle Bin, marked Skipped; variants stay.
 - 2026-12-31, Collected in (`collected.py`): which books hold a series' missing issues, from the copy of the Grand Comics
   Database. A book must hold 90% of an issue's comic pages. A label only: nothing counts as had, and searches don't change.
   Annuals aren't looked up. Read after the cover names, and again when a series gains issues.

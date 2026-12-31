@@ -23,7 +23,7 @@ export function estimateText(hours) {
 }
 
 const OPS = {mkdir: "made folder", move: "moved", recycle: "to the Recycle Bin", edit: "edited", copy: "copied",
-             import: "added series", remove: "removed series"};
+             import: "added series", remove: "removed series", replace: "replaced"};
 export function opLabel(op) { return OPS[op] || op; }
 
 // One journal entry's subject: "a → b" for a move or copy, an import's folder, else its path

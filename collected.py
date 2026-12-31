@@ -17,6 +17,7 @@ log = logging.getLogger(__name__)
 
 WHOLE = 0.9  # the share of an issue's comic pages a book must hold
 THICK = 80   # pages: a book, not an issue
+SCRAP = 1   # pages: a pin-up or a gag, not a story to miss
 COMIC = 19   # gcd_story_type's id for a comic story
 FORMATS = ("trade", "gn", "hc", "oneshot")  # one file, one book
 _DULL = {"the", "a", "an", "and", "of", "tpb", "hc", "sc", "hardcover", "paperback", "softcover"}
@@ -173,20 +174,90 @@ class Books:
                     b["have"] = dict(comic_id=r[0], issue_id=r[1], key=k, name=r[2], number=r[3], format=r[4])
                     break
 
+    def own(self, comic_id) -> dict:
+        """For a collected edition: its own issue_id -> the database's numbers for that book."""
+        c = store.open_db(self.db_path)
+        try:
+            return self._own(c, comic_id)[0]
+        finally:
+            c.close()
+
+    def originals(self, book, comic_id=None) -> dict:
+        """Where the comics in a book come from, whether or not those series are here: {issues: [{name, year, number, comic_id,
+        issue_id (None when it isn't in the catalogue), paths: its files}], known: how many of its pages those account for,
+        pages: how many it has, own: pages of comics that aren't from any issue}. Asks the copy; {} without one.
+        Every issue with a story in it counts, whole or not: this is for doing without the book."""
+        path = self.cat.settings_get(gcd.SETTING, "") or ""
+        if not path or not os.path.isfile(path):
+            return {}
+        g, c = gcd._open(path), store.open_db(self.db_path)
+        try:
+            r = g.execute("select page_count from gcd_issue where id = ?", (book,)).fetchone()
+            if r is None:
+                return {}
+            links = g.execute("select r.origin_id, r.target_id, o.issue_id, o.page_count from gcd_reprint r join gcd_story o on o.id = r.origin_id "
+                              "where r.target_issue_id = ? and +o.type_id = ? and +o.deleted = 0", (book, COMIC)).fetchall()
+            stories = {o: (issue, float(n or 0)) for o, _, issue, n in links}
+            linked = {t for t, in g.execute("select target_id from gcd_reprint where target_issue_id = ?", (book,)) if t}
+            own = sum(float(n or 0) for i, n in g.execute("select id, page_count from gcd_story where issue_id = ? and +deleted = 0 and +type_id = ?",
+                                                          (book, COMIC)) if i not in linked and float(n or 0) > SCRAP)
+            out, seen = [], set()
+            for issue in {i for i, n in stories.values() if n > SCRAP or not n}:
+                x = self._original(g, c, issue, comic_id, seen)
+                if x:
+                    out.append(x)
+            return dict(issues=sorted(out, key=lambda x: (x["name"], x["year"] or 0, _order(x["number"]))), own=int(own),
+                        known=int(sum(n for _, n in stories.values())), pages=int(float(r[0] or 0)))
+        finally:
+            g.close()
+            c.close()
+
     @staticmethod
-    def _collects(c, comic_id) -> list:
+    def _original(g, c, issue, comic_id, seen):
+        r = g.execute("select i.series_id, i.number, s.name, s.year_began, i.variant_of_id from gcd_issue i join gcd_series s on "
+                      "s.id = i.series_id where i.id = ?", (issue,)).fetchone()
+        if r is None or (r[4] or issue) in seen:
+            return None
+        seen.add(r[4] or issue)
+        number, name = gcd._number(r[1]), r[2]
+        here = [x for x in c.execute("select i.comic_id, i.issue_id, i.number, i.annual from gcd_series g join issues i on i.comic_id = g.comic_id "
+                                     "where g.gcd_id = ? and i.annual = 0 and i.deleted = 0", (r[0],)) if gcd._number(x[2]) == number]
+        if not here and "annual" in name.lower():  # kept with its series here, a series of its own there
+            bare = key(re.sub("(?i)annual", "", name))
+            here = [x[:4] for x in c.execute("select i.comic_id, i.issue_id, i.number, i.annual, s.name from issues i join series s on "
+                                             "s.comic_id = i.comic_id where i.annual = 1 and i.deleted = 0")
+                    if gcd._number(x[2]) == number and key(x[4]) == bare]
+        here = [x for x in here if x[0] != comic_id]
+        paths = [p for x in here for p, in c.execute(
+            "select path from files where comic_id = ? and issue_id = ? and annual = ? and variant is null union select f.path from bundles b "
+            "join files f on f.key = b.key and f.variant is null where b.comic_id = ? and b.issue_id = ? and b.annual = ?", (x[0], x[1], x[3]) * 2)]
+        return dict(name=name, year=r[3], number=str(r[1]), paths=paths, comic_id=here[0][0] if here else None, issue_id=here[0][1] if here else None,
+                    annual=bool(here and here[0][3]))
+
+    @staticmethod
+    def _own(c, comic_id):
+        """({its own issue_id: [book ids]}, its row of _single when it was found by name)."""
         me = c.execute("select s.format, g.gcd_id from series s left join gcd_series g on g.comic_id = s.comic_id where s.comic_id = ?", (comic_id,)).fetchone()
         if me is None or me[0] not in FORMATS:
-            return []
-        ids, mine = set(), None
+            return {}, None
+        out = collections.defaultdict(list)
         if me[1] is not None:
-            nums = {gcd._number(n) for n, in c.execute("select number from issues where comic_id = ? and annual = 0 and deleted = 0", (comic_id,))}
-            one = len(nums) == 1  # a book with no number is its series' only one
-            ids = {i for i, n in c.execute("select id, number from gcd_books where series_id = ?", (me[1],)) if (gcd._number(n) in nums if n else one)}
-        if not ids:
-            for r in _single(c, comic_id):
-                mine = r
-                ids = {i for i, y in c.execute("select id, year from gcd_books where key = ? and key <> ''", (key(r[2]),)) if _near(r[5], y)}
+            nums = {gcd._number(n): i for i, n in c.execute("select issue_id, number from issues where comic_id = ? and annual = 0 and deleted = 0", (comic_id,))}
+            for i, n in c.execute("select id, number from gcd_books where series_id = ? order by id", (me[1],)):
+                iid = nums.get(gcd._number(n)) if n else next(iter(nums.values())) if len(nums) == 1 else None  # no number: the series' only one
+                if iid is not None:
+                    out[iid].append(i)
+        if out:
+            return dict(out), None
+        for r in _single(c, comic_id):
+            ids = [i for i, y in c.execute("select id, year from gcd_books where key = ? and key <> '' order by id", (key(r[2]),)) if _near(r[5], y)]
+            return ({r[1]: ids} if ids else {}), r
+        return {}, None
+
+    @staticmethod
+    def _collects(c, comic_id) -> list:
+        own, mine = Books._own(c, comic_id)
+        ids = {i for books in own.values() for i in books}
         out = {}
         for i in ids:
             for cid, name, year, iid, number, had in c.execute(

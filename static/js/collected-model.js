@@ -38,11 +38,20 @@ export function held(books, issues) {
 export function fill(books, issues) {
   const inside = held(books, issues);
   const left = new Map(issues.filter((i) => gap(i) && !inside.has(i.issue_id)).map((i) => [i.issue_id, String(i.number)]));
-  const missing = left.size, numbers = new Map(left);
+  const missing = left.size, got = fewest(books, left);
+  return {missing, filled: got.filled, books: got.books, others: got.others};
+}
+
+export const isBook = (b) => !b.pages || b.pages >= BOOK;
+
+// left: issue_id -> number. {books: the fewest not on the shelf that hold them, each with the numbers it fills, filled: how
+// many of them that is, others: the rest, the ones with most first}
+export function fewest(books, wanted) {
+  const left = new Map(wanted);
   const newest = new Map();  // of the editions of one book
   for (const b of books) {
-    const mine = {...b, fills: [...numbers.keys()].filter((id) => b.issues.includes(id)).map((id) => numbers.get(id))};
-    if (b.have || !mine.fills.length || (b.pages && b.pages < BOOK)) continue;
+    const mine = {...b, fills: [...wanted.keys()].filter((id) => b.issues.includes(id)).map((id) => wanted.get(id))};
+    if (b.have || !mine.fills.length || !isBook(b)) continue;
     const name = squash(bookName(b)), was = newest.get(name);
     if (!was || mine.fills.length > was.fills.length || (mine.fills.length === was.fills.length && (b.year || 0) > (was.year || 0))) newest.set(name, mine);
   }
@@ -57,7 +66,7 @@ export function fill(books, issues) {
     rest = rest.filter((b) => b !== best);
   }
   rest.sort((a, b) => b.fills.length - a.fills.length || (a.pages || 1e4) - (b.pages || 1e4));
-  return {missing, filled: missing - left.size, books: picked, others: rest};
+  return {filled: wanted.size - left.size, books: picked, others: rest};
 }
 
 export function collectsLine(x) {

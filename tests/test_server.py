@@ -303,7 +303,7 @@ class TestServer(unittest.TestCase):
               journal=None, editing=False, backup=None, details=None, explore=None, vpass=None, releases=None,
               importer=None, remover=None, allowed_hosts=None, mylar=None, notifier=None, lists=None, books=None,
               drop=None, auto=None, extra=None, connecting=None, checker=None, metron_covers=None,
-              page_counter=None):
+              page_counter=None, swapper=None):
         self.tmp = tempfile.TemporaryDirectory()
         db = os.path.join(self.tmp.name, "fixture.db")
         make_fixture_db(db)
@@ -332,7 +332,7 @@ class TestServer(unittest.TestCase):
                                       vpass=vpass(self) if vpass else None,
                                       releases=releases(self) if releases else None,
                                       importer=importer(self) if importer else None,
-                                      remover=remover(self) if remover else None, allowed_hosts=allowed_hosts,
+                                      swapper=swapper, remover=remover(self) if remover else None, allowed_hosts=allowed_hosts,
                                       mylar=mylar(self) if mylar else None,
                                       notifier=notifier(self) if notifier else None,
                                       lists=lists(self) if lists else None,
@@ -2590,6 +2590,42 @@ class TestRemoveRoutes(unittest.TestCase):
         st, b = self.call("/api/series/busy/remove", {"delete_files": True})
         self.assertEqual((st, b["error"]), (409, "A download for this series hasn't been filed yet"))
         self.assertEqual(self.call("/api/series/Z/remove", {})[0], 404)
+
+
+class FakeSwapper:
+    def __init__(self):
+        self.calls = []
+
+    def plan(self, cid):
+        if cid == "Z":
+            raise KeyError(cid)
+        return {"way": "trades", "busy": False, "books": [], "kept": []}
+
+    def run(self, cid, keys):
+        import swap
+        if keys == ["old"]:
+            raise swap.SwapRefused("Something has changed since; look at the list again")
+        self.calls.append((cid, keys))
+        return {"recycled": len(keys), "bytes": 5, "problems": []}
+
+
+class TestSwapRoutes(unittest.TestCase):
+    start_server, call, tearDown = TestServer.start, TestServer.call, TestServer.tearDown
+
+    def test_replace(self):
+        sw = FakeSwapper()
+        self.start_server(swapper=sw)
+        self.assertEqual(self.call("/api/series/A/swap")[1]["way"], "trades")
+        self.assertEqual(self.call("/api/series/Z/swap")[0], 404)
+        self.assertEqual(self.call("/api/series/A/swap", {"keys": ["k1", "k2"]})[1]["recycled"], 2)
+        self.assertEqual(self.call("/api/series/A/swap", {"keys": ["old"]})[0], 409)
+        for bad in ({}, {"keys": "k1"}, {"keys": [1]}):
+            self.assertEqual(self.call("/api/series/A/swap", bad)[0], 400)
+        self.assertEqual(sw.calls, [("A", ["k1", "k2"])])
+
+    def test_not_set_up(self):
+        self.start_server()
+        self.assertEqual(self.call("/api/series/A/swap")[0], 503)
 
 
 class TestNetworkNames(unittest.TestCase):

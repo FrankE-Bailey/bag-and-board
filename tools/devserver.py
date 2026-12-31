@@ -328,6 +328,7 @@ def main():
     if filer is not None:
         filer.damaged = checker.is_damaged
     from collected import Books
+    from swap import Swapper
     from gcd import CoverNames
     from remover import SeriesRemover
     import drop as drop_mod
@@ -369,6 +370,9 @@ def main():
                              # journal's recycle refuses, so only the catalogue copy changes
                              remover=SeriesRemover(cat, lib, journal, (lambda: (lib_root,)) if filing_mode else lib.roots_now,
                                                    lambda cid: False, activity.FEED) if journal is not None else None,
+                             swapper=Swapper(cat, lib, journal, (lambda: (lib_root,)) if filing_mode else lib.roots_now, lambda cid: False,
+                                             Books(cat.path, cat), editor, damaged=checker.is_damaged, feed=activity.FEED)
+                             if journal is not None else None,
                              # Import from Mylar writes only the copy (keys and sources land in the copy's settings)
                              mylar=MylarImport(cat, journal, sources=srcs, library=lib, cv=None, feed=activity.FEED)
                              if journal is not None else None,
