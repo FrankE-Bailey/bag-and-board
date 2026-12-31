@@ -17,7 +17,23 @@ export function countsText(items) {
 // whether a list follows a story arc or a franchise, so it isn't edited by hand
 export const followed = (l) => !!(l.arc_id || l.franchise_id);
 
+const ROLES = {prologue: "Prologue", core: "Core", "tie-in": "Tie-in", epilogue: "Epilogue"};
+export const roleText = (r) => ROLES[r] || "";
+// the roles a list's issues have, in reading order's words
+export const rolesIn = (items) => Object.keys(ROLES).filter((r) => items.some((i) => i.role === r));
+
+// what bringing a reading order in did
+export function broughtText(r) {
+  const here = r.count === 1 ? (r.here ? "it's in your catalogue" : "it isn't in your catalogue yet")
+    : r.here ? r.here + (r.here === 1 ? " is" : " are") + " in your catalogue" : "none are in your catalogue yet";
+  return plural(r.count, "issue") + "; " + here + "." + (r.repeats ? " " + plural(r.repeats, "repeat") + (r.repeats === 1 ? " was" : " were") + " left out." : "");
+}
+
+// one of Metron's lists, in a line
+export const foundText = (l) => [l.kind, l.from && "from " + l.from, l.rating && "rated " + Math.round(l.rating * 10) / 10 + " of 5"].filter(Boolean).join(" · ");
+
 export function orderText(l) {
+  if (l.source) return "the reading order from " + l.source.by;
   if (l.arc_id) return "ComicVine's reading order, refreshed monthly";
   return l.franchise_id ? "every issue by cover date, new ones added by themselves" : "your order";
 }

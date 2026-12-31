@@ -2293,6 +2293,47 @@ class TestExploreRoutes(unittest.TestCase):
         self.assertEqual(self.call("/api/explore/firsts")[1], {"firsts": []})
         self.assertEqual(self.call("/api/explore/firsts?kind=person")[1], {"firsts": []})
 
+    def test_reading_orders_from_elsewhere(self):
+        import metron
+        from reading_lists import ReadingLists
+        token = [""]
+
+        class Client:
+            token_fn = staticmethod(lambda: token[0])
+
+            def lists(self, name):
+                if name == "busy":
+                    raise metron.MetronError("Metron didn't answer")
+                return [{"id": 5, "name": name}]
+
+            def reading_list(self, lid):
+                return dict(name="Event", source={"by": "Metron", "url": None, "from": None, "from_url": None}, items=[
+                    dict(issue_id="a2", series="Alpha", number="2", year=None, volume_id=None, role="core", date=None),
+                    dict(issue_id="9002", series="Beta", number="1", year=None, volume_id=None, role=None, date=None)])
+
+        class Covers:
+            client = Client()
+        self.start_server(cv=FakeExploreCV(), editing=True, metron_covers=lambda t: Covers(), explore=lambda t: explore_mod.Explore(
+            t.cat, FakeExploreCV(), cvdb.CvStore(t.cat.path), FakeFetcher(), explore_mod.Jobs(inline=True)),
+            lists=lambda t: ReadingLists(t.cat.path, cvdb.CvStore(t.cat.path)))
+        self.assertEqual(self.call("/api/lists/metron?name=x")[0], 503)  # no token yet
+        self.assertEqual(self.call("/api/lists/metron", {"id": 5})[0], 503)
+        token[0] = "t"
+        self.assertEqual(self.call("/api/lists/metron?name=event")[1], {"results": [{"id": 5, "name": "event"}]})
+        self.assertEqual(self.call("/api/lists/metron?name=x")[0], 400)
+        self.assertEqual(self.call("/api/lists/metron?name=busy"), (502, {"error": "Metron didn't answer"}))
+        self.assertEqual(self.call("/api/lists/metron", {"id": "5"})[0], 400)
+        got = self.call("/api/jobs/" + self.call("/api/lists/metron", {"id": 5})[1]["job"])[1]["result"]
+        self.assertEqual((got["count"], got["here"]), (2, 1))
+        items = self.call("/api/lists/%d" % got["list_id"])[1]["items"]
+        self.assertEqual([(i["issue_id"], i["role"], i["group"]) for i in items], [("a2", "core", "wanted"), ("9002", None, "missing")])
+        st, b = self.call("/api/lists/cbl", {"text": '<ReadingList><Name>Mine</Name><Books><Book Series="Q" Number="1"/></Books></ReadingList>'})
+        self.assertEqual((st, b["count"], b["here"]), (200, 1, 0))
+        self.assertEqual(self.call("/api/lists/cbl", {"text": "nope"})[0], 400)
+        self.assertEqual(self.call("/api/lists/cbl", {})[0], 400)
+        self.assertIn("job", self.call("/api/lists/%d/want" % got["list_id"], {})[1])
+        self.assertEqual(self.call("/api/lists/999/want", {})[0], 404)
+
     def test_reading_list_routes(self):
         from reading_lists import ReadingLists
         self.start_server(cv=FakeExploreCV(), editing=True, explore=lambda t: explore_mod.Explore(

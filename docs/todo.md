@@ -26,6 +26,10 @@ None waiting.
 
 - 2026-12-31, the reader: zoom (pinch, double-click, Ctrl and the wheel, + - 0), a page slider, brightness, and a way of reading kept
   per series: left to right, right to left, or one long strip (`reader_ways` in the settings).
+- 2026-12-31, reading orders: Metron's reading lists by name (core, tie-in, prologue, epilogue) and `.cbl` files you pick, kept
+  as lists of your own (`orders.py`, `reading_lists.bring_in`). Issues are matched by ComicVine number, else by series, first year
+  and number, also when they're added later. Want missing works on any list. Not tried against Metron itself yet, only its
+  published shapes.
 - 2026-12-31, reading: Unread / Started / All read in the Library and Unread only on a series page, the Read next pile
   (`pile.py`, `#/pile`), Not now on Continue reading (until the series is opened again), and Surprise me.
 - 2026-12-31, Replace gets what it's waiting for (`swap_get.py`): the missing trade, or the missing single issues, found on ComicVine,

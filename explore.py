@@ -177,15 +177,18 @@ class Explore:
         fetched = [0]
 
         def work():
-            todo = self.cvdb.missing_without_stub(kind, entity_id)[:STUB_BATCH * STUB_PRESS]
-            for i in range(0, len(todo), STUB_BATCH):
-                batch = todo[i:i + STUB_BATCH]
-                stubs = self.cv.issues_by_ids(batch, priority="explore")
-                got = {s["issue_id"] for s in stubs}
-                self.cvdb.save_stubs(stubs + [{"issue_id": x} for x in batch if x not in got], self.clock())
-                fetched[0] += len(stubs)
+            self._stubs(kind, entity_id, fetched)
             return {"fetched": fetched[0]}
         return self.jobs.submit("stubs %s %s" % (kind, entity_id), self._guard(work), reuse=True)
+
+    def _stubs(self, kind, entity_id, fetched, priority="explore"):
+        todo = self.cvdb.missing_without_stub(kind, entity_id)[:STUB_BATCH * STUB_PRESS]
+        for i in range(0, len(todo), STUB_BATCH):
+            batch = todo[i:i + STUB_BATCH]
+            stubs = self.cv.issues_by_ids(batch, priority=priority)
+            got = {s["issue_id"] for s in stubs}
+            self.cvdb.save_stubs(stubs + [{"issue_id": x} for x in batch if x not in got], self.clock())
+            fetched[0] += len(stubs)
 
     def fetch_arc(self, arc_id: str, priority: str = "user") -> str:
         """Fetch a story arc's name and its issues in ComicVine's order (1 request). A job; its result is
@@ -216,38 +219,53 @@ class Explore:
             raise ValueError("not a ComicVine id: %r" % (arc_id,))
         aid = str(arc_id)
 
-        def work():
+        def members():
             v = self.cvdb.arc_view(aid)
             if v is None:
                 raise comicvine.ComicVineError("That story arc isn't known here yet: open it in Explore first")
-            need = {}
-            for m in v["members"]:
-                if m["group"] == "missing" and m["volume_id"]:
-                    need.setdefault(m["volume_id"], m["series"] or m["volume_id"])
-            have, added, failed = set(self.cat.comics_info()), [], []
-            for vid, name in need.items():
-                if vid in have:
-                    continue
-                try:
-                    add_series(vid)
-                    added.append(name)
-                except Exception as e:  # noqa: BLE001 - one series failing never stops the rest
-                    if getattr(e, "status", None) != 409:  # 409: it's here after all
-                        failed.append("%s: %s" % (name, self._redacted(e) if not hasattr(e, "status") else e))
-            per, no_details = {}, 0
-            for m in self.cvdb.arc_view(aid)["members"]:
-                if m["group"] == "skipped":
-                    per.setdefault(m["comic_id"], []).append((m["issue_id"], bool(m["annual"])))
-                elif m["group"] == "missing" and not m["volume_id"]:
-                    no_details += 1
-            wanted = 0
-            for cid, keys in per.items():
-                try:
-                    wanted += want(cid, keys)
-                except Exception as e:  # noqa: BLE001
-                    failed.append("%s: %s" % (self.cat.series_label(cid), self._redacted(e)))
-            return {"wanted": wanted, "added": added, "no_details": no_details, "failed": failed}
-        return self.jobs.submit("want arc %s" % aid, self._guard(work))
+            return v["members"]
+        return self.jobs.submit("want arc %s" % aid, self._guard(lambda: self._want(members, add_series, want)))
+
+    def want_list(self, list_id: int, members, add_series, want) -> str:
+        """want_arc for a reading list (members() gives its items): ComicVine is first asked which series its issues are in."""
+        def work():
+            if comicvine.ready(self.cv):
+                self._stubs("list", list_id, [0], "user")
+            return self._want(members, add_series, want)
+        return self.jobs.submit("want list %s" % list_id, self._guard(work), reuse=True)
+
+    def bring(self, name, work) -> str:
+        """A job that brings a reading order in from elsewhere."""
+        return self.jobs.submit(name, self._guard(work), reuse=True)
+
+    def _want(self, members, add_series, want) -> dict:
+        need = {}
+        for m in members():
+            if m["group"] == "missing" and m["volume_id"]:
+                need.setdefault(m["volume_id"], m["series"] or m["volume_id"])
+        have, added, failed = set(self.cat.comics_info()), [], []
+        for vid, name in need.items():
+            if vid in have:
+                continue
+            try:
+                add_series(vid)
+                added.append(name)
+            except Exception as e:  # noqa: BLE001 - one series failing never stops the rest
+                if getattr(e, "status", None) != 409:  # 409: it's here after all
+                    failed.append("%s: %s" % (name, self._redacted(e) if not hasattr(e, "status") else e))
+        per, no_details = {}, 0
+        for m in members():
+            if m["group"] == "skipped":
+                per.setdefault(m["comic_id"], []).append((m["issue_id"], bool(m["annual"])))
+            elif m["group"] == "missing" and not m["volume_id"]:
+                no_details += 1
+        wanted = 0
+        for cid, keys in per.items():
+            try:
+                wanted += want(cid, keys)
+            except Exception as e:  # noqa: BLE001
+                failed.append("%s: %s" % (self.cat.series_label(cid), self._redacted(e)))
+        return {"wanted": wanted, "added": added, "no_details": no_details, "failed": failed}
 
     def arc_view(self, arc_id: str):
         """What the arc page shows (cvdb's arc_view and whether it is stale), or None when the arc isn't known."""

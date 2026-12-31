@@ -1018,13 +1018,7 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
             if editor is None:
                 raise ApiError(503, "Editing isn't set up")
 
-            def add_series(vid):
-                out = trades.add_from_cv(cv, catalogue, roots(), vid, None, feed, issue_status="Skipped")
-                if library is not None:
-                    library.wake()
-                return out
-            return {"job": explore.want_arc(m.group(1), add_series,
-                                            lambda cid, keys: editor.set_issues(cid, keys, "Wanted")["changed"])}
+            return {"job": explore.want_arc(m.group(1), *wanting())}
         m = re.fullmatch(r"/api/explore/arc/([^/]+)(/fetch)?", path)
         if m:
             if not re.fullmatch(r"[0-9]{1,12}", m.group(1)):
@@ -1212,6 +1206,48 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                 raise ApiError(400, str(e))
         return None
 
+    def wanting():
+        """What Want missing needs: add a series (its issues Skipped), and make issues Wanted."""
+        if editor is None:
+            raise ApiError(503, "Editing isn't set up")
+
+        def add_series(vid):
+            out = trades.add_from_cv(cv, catalogue, roots(), vid, None, feed, issue_status="Skipped")
+            if library is not None:
+                library.wake()
+            return out
+        return add_series, lambda cid, keys: editor.set_issues(cid, keys, "Wanted")["changed"]
+
+    def route_orders(method, path, q, b):
+        """Reading orders from elsewhere: Metron's lists, and .cbl files the person picks."""
+        import orders
+        if path == "/api/lists/cbl":
+            if method != "POST":
+                return None
+            got = lists.bring_in(orders.parse_cbl(b.get("text")))
+            feed.add("catalogue", "New reading list: %s" % lists.view(got["list_id"])["list"]["name"])
+            return got
+        client = metron_covers.client if metron_covers is not None else None
+        if client is None or explore is None or not client.token_fn():
+            raise ApiError(503, "Metron's reading lists need your Metron token (Settings → Connections)")
+        if method == "GET":
+            name = (q.get("name") or "").strip()
+            if not 2 <= len(name) <= 100:
+                raise ApiError(400, "Type at least 2 letters")
+            try:
+                return {"results": client.lists(name)}
+            except metron.MetronError as e:
+                raise ApiError(502, str(e))
+        lid = b.get("id")
+        if type(lid) is not int or not 0 < lid < 10 ** 9:
+            raise ApiError(400, "Expected {id}")
+
+        def work():
+            got = lists.bring_in(client.reading_list(lid))
+            feed.add("catalogue", "New reading list: %s" % lists.view(got["list_id"])["list"]["name"])
+            return got
+        return {"job": explore.bring("Metron list %d" % lid, work)}
+
     def route_lists(method, path, q, body):
         """Reading lists: hand-made lists of catalogue issues, kept story arcs, and franchises' lists."""
         from reading_lists import ListError
@@ -1230,6 +1266,15 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                     lid = lists.create(b.get("name"))
                     feed.add("catalogue", "New reading list: %s" % lists.view(lid)["list"]["name"])
                     return {"list_id": lid}
+            if path in ("/api/lists/metron", "/api/lists/cbl"):
+                return route_orders(method, path, q, b)
+            m = re.fullmatch(r"/api/lists/([0-9]{1,9})/want", path)
+            if m and method == "POST":
+                lid = int(m.group(1))
+                lists.view(lid)
+                if explore is None:
+                    raise ApiError(503, "Exploring ComicVine isn't set up")
+                return {"job": explore.want_list(lid, lambda: lists.view(lid)["items"], *wanting())}
             m = re.fullmatch(r"/api/lists/(holding|next)/([0-9A-Za-z_-]{1,40})", path)
             if m and method == "GET":
                 return {"lists": lists.holding(m.group(2))} if m.group(1) == "holding" else \

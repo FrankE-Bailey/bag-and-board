@@ -109,7 +109,7 @@ export function render(root, params) {
         const box = el("div", {class: "vmissing"}, el("strong", {text: mine.length ? "Pictures of covers you may not have" : "Pictures of covers you don't have"}),
           p.error ? el("div", {class: "muted small", text: p.error}) : null,
           shown.length ? el("div", {class: "vgrid flush"}, ...shown.map((c, k) => card(c, first + k))) : null,
-          shown.length ? el("div", {class: "muted small", text: p.credit}) : null);
+          shown.length ? el("div", {class: "muted small"}, p.credit + " ", el("a", {href: "https://metron.cloud/", target: "_blank", rel: "noopener noreferrer", text: "metron.cloud"})) : null);
         box.style.setProperty("--vcover", coverSize() + "px");
         extra = box;
         (names || body).after(box);

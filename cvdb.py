@@ -337,7 +337,9 @@ class CvStore:
     def missing_without_stub(self, kind: str, entity_id: str) -> list:
         """The entity's (or, for kind "arc", the arc's) issue ids that the catalogue doesn't hold and that have no
         stub yet."""
-        if kind == "arc":
+        if kind == "list":  # a reading list's; a stand-in for an issue nobody gave a number for can't be asked about
+            members, params = "select list_id as entity_id, issue_id from list_items where list_id = ? and issue_id glob '[0-9]*'", (int(entity_id),)
+        elif kind == "arc":
             members, params = "select arc_id as entity_id, issue_id from cv_arc_issue where arc_id = ?", (str(entity_id),)
         else:
             members = "select entity_id, issue_id from cv_entity_issue where kind = ? and entity_id = ?"

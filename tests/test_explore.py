@@ -624,6 +624,24 @@ class TestWantArc(ExploreCase):
         self.assertEqual(self.added, ["88"])
         self.assertEqual(self.status("b1"), "Wanted")
 
+    def test_a_reading_list(self):
+        from reading_lists import ReadingLists
+        rl = ReadingLists(self.cat.path, self.db)
+        lid = rl.bring_in(dict(name="L", items=[dict(issue_id=i, series="S", number="1", year=None, volume_id=None, role=None, date=None)
+                                                for i in ("a1", "b1", "a2", None)]))["list_id"]
+        self.cv.asked = []
+        job = self.jobs.get(self.ex.want_list(lid, lambda: rl.view(lid)["items"], self.add_series, self.want))
+        self.assertEqual((job["state"], job["result"]), ("done", {"wanted": 2, "added": ["Beta"], "no_details": 1, "failed": []}))
+        self.assertEqual([self.status(i) for i in ("a2", "a3", "b1", "b2")], ["Wanted", "Skipped", "Wanted", "Skipped"])
+
+    def test_a_reading_list_gets_its_details_first(self):
+        from reading_lists import ReadingLists
+        rl = ReadingLists(self.cat.path, self.db)
+        lid = rl.bring_in(dict(name="L", items=[dict(issue_id="9005", series="S", number="1", year=None, volume_id=None, role=None, date=None)]))["list_id"]
+        self.assertEqual(self.db.missing_without_stub("list", str(lid)), ["9005"])
+        self.jobs.get(self.ex.want_list(lid, lambda: rl.view(lid)["items"], self.add_series, self.want))
+        self.assertEqual(self.db.missing_without_stub("list", str(lid)), [])
+
     def test_bad_or_unknown_arc(self):
         with self.assertRaises(ValueError):
             self.ex.want_arc("x", self.add_series, self.want)

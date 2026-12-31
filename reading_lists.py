@@ -5,16 +5,19 @@ are the arc's own (cvdb.arc_view), in ComicVine's reading order, so it isn't edi
 one with a franchise_id: it is every issue of the franchise's series by cover date, worked out each time, so new issues
 and new series are on it at once. Each item is sorted
 against the catalogue the way Explore sorts an arc (have, wanted, skipped, not in catalogue)."""
+import json
 import re
 import time
+import zlib
 
+import matcher
 import store
 
 _ID = re.compile(r"[0-9]{1,12}")
 _ISSUE = re.compile(r"[0-9A-Za-z_-]{1,40}")  # catalogue issue ids are ComicVine's, checked against the catalogue
 ARC_REFRESH = 30 * 86400  # a kept arc is fetched again once its copy is this old
 NAME_MAX = 100
-_LIST = "select list_id, name, arc_id, created_at, franchise_id from lists "
+_LIST = "select list_id, name, arc_id, created_at, franchise_id, source from lists "
 _DATE = "nullif(nullif(%s, ''), '0000-00-00')"
 # a franchise's issues in reading order: by cover date (or the day it came out), then series and number; undated last
 _FRANCHISE = """select issue_id, row_number() over (order by day is null, day, series, annual, int_number, issue_id) as position
@@ -65,8 +68,17 @@ class ReadingLists:
             return v["members"] if v else []
         if row["franchise_id"]:
             return self.cvdb.list_members(_FRANCHISE, (row["franchise_id"],))
-        return self.cvdb.list_members("select issue_id, position from list_items where list_id = ?",
-                                      (row["list_id"],))
+        self._look_again(row["list_id"])
+        items = self.cvdb.list_members("select issue_id, position from list_items where list_id = ?", (row["list_id"],))
+        said = {i: (role, json.loads(known) if known else None) for i, role, known in self._read(lambda c: c.execute(
+            "select issue_id, role, known from list_items where list_id = ? and (role is not null or known is not null)", (row["list_id"],)).fetchall())}
+        for x in items:
+            x["role"], known = said.get(x["issue_id"], (None, None))
+            if known and x["group"] == "missing":
+                for mine, theirs in (("series", "series"), ("number", "number"), ("cover_date", "date"), ("volume_id", "volume_id"), ("year", "year")):
+                    if x.get(mine) is None:
+                        x[mine] = known.get(theirs)
+        return items
 
     def view(self, list_id) -> dict:
         """A list and its items. A franchise's list also says whether the franchise is on, off or gone (franchise)."""
@@ -120,6 +132,79 @@ class ReadingLists:
         return self._read(lambda c: [r[0] for r in c.execute(
             "select l.arc_id from lists l left join cv_entity e on e.kind = 'arc' and e.entity_id = l.arc_id "
             "where l.arc_id is not null and coalesce(e.fetched_at, 0) < ? order by l.arc_id", (cut,))])
+
+    # ---------- brought in from elsewhere ----------
+
+    def bring_in(self, order: dict) -> dict:
+        """Keep a reading order (orders.py) as a list of its own: {list_id, count, here: how many are in the catalogue,
+        repeats: issues it had more than once, kept where they came first}."""
+        items = self._find(order["items"])
+        seen, rows, here = set(), [], 0
+        for x, iid in items:
+            if iid in seen:
+                continue
+            seen.add(iid)
+            known = {k: x[k] for k in ("series", "number", "year", "date", "volume_id") if x.get(k) is not None}
+            rows.append((len(rows), iid, x.get("role"), json.dumps(known)))
+
+        def w(c):
+            lid = c.execute("insert into lists (name, created_at, source) values (?, ?, ?)",
+                            (_name(order["name"][:NAME_MAX]), self.clock(), json.dumps(order["source"]) if order.get("source") else None)).lastrowid
+            c.executemany("insert into list_items (list_id, position, issue_id, role, known) values (%d, ?, ?, ?, ?)" % lid, rows)
+            return lid, sum(c.execute("select 1 from issues where issue_id = ? limit 1", (r[1],)).fetchone() is not None for r in rows)
+        lid, here = self._write(w)
+        return dict(list_id=lid, count=len(rows), here=here, repeats=len(items) - len(rows))
+
+    def _find(self, items) -> list:
+        """(item, issue id): its ComicVine number, or else the issue here of that series and number, or a stand-in."""
+        lost = [x for x in items if not x["issue_id"]]
+        found = self._by_name(lost) if lost else {}
+        return [(x, x["issue_id"] or found.get(id(x)) or "x%08x" % zlib.crc32(("%s|%s|%s" % (
+            matcher.normalise_series(x["series"]), matcher.normalise_issue(x["number"]), x.get("year"))).encode())) for x in items]
+
+    def _by_name(self, items) -> dict:
+        """id(item) -> issue id, for a series here of that name that started that year (or the only one, without a year)."""
+        want, out = {}, {}
+        for x in items:
+            want.setdefault(matcher.normalise_series(x["series"]), []).append(x)
+
+        def q(c):
+            here = {}
+            for cid, name, year in c.execute("select comic_id, name, year from series"):
+                n = matcher.normalise_series(name or "")
+                if n in want:
+                    here.setdefault(n, []).append((cid, int(year) if str(year or "").isdigit() else None))
+            for n, xs in want.items():
+                for x in xs:
+                    y = x.get("year")
+                    fit = [cid for cid, first in here.get(n, ()) if not y or not first or abs(first - y) <= 1]
+                    exact = [cid for cid, first in here.get(n, ()) if y and first == y]
+                    fit = exact if len(fit) > 1 else fit
+                    if len(fit) != 1:
+                        continue
+                    number = matcher.normalise_issue(x["number"])
+                    got = [i for i, num in c.execute("select issue_id, number from issues where comic_id = ? and annual = 0 and deleted = 0", (fit[0],))
+                           if matcher.normalise_issue(str(num or "")) == number]
+                    if len(got) == 1:
+                        out[id(x)] = got[0]
+        self._read(q)
+        return out
+
+    def _look_again(self, list_id):
+        """An issue that wasn't here when the list was brought in may be by now."""
+        rows = self._read(lambda c: c.execute("select issue_id, known from list_items where list_id = ? and issue_id like 'x%'", (list_id,)).fetchall())
+        items = [dict(json.loads(known), old=iid) for iid, known in rows if known]
+        found = self._by_name(items) if items else {}
+        if not found:
+            return
+
+        def w(c):
+            for x in items:
+                iid = found.get(id(x))
+                if iid:
+                    c.execute("update or ignore list_items set issue_id = ? where list_id = ? and issue_id = ?", (iid, list_id, x["old"]))
+                    c.execute("delete from list_items where list_id = ? and issue_id = ?", (list_id, x["old"]))
+        self._write(w)
 
     # ---------- changing ----------
 
@@ -235,7 +320,9 @@ class ReadingLists:
 
 
 def _as_list(r) -> dict:
-    return dict(zip(("list_id", "name", "arc_id", "created_at", "franchise_id"), r))
+    d = dict(zip(("list_id", "name", "arc_id", "created_at", "franchise_id", "source"), r))
+    d["source"] = json.loads(d["source"]) if d["source"] else None
+    return d
 
 
 def _renumber(c, lid, order):

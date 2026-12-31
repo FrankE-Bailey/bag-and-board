@@ -68,7 +68,8 @@ runs fill up.
 ### Discover and read
 - **Explore.** Follow a writer, an artist, a character or a team across your whole collection, and see what
   you're missing.
-- **Story arcs and reading lists.** Build a reading order and see at a glance which parts you have.
+- **Story arcs and reading lists.** Build a reading order, find one among Metron's (core issues and tie-ins marked), or open a
+  `.cbl` file made for another comic app. See at a glance which parts you have, and ask for the rest with one button.
 - **Read right in your browser,** on your computer, tablet or phone. Pick up where you left off, even when one
   file holds several issues. Fancy a re-read? Reset an issue, or the whole series, and start afresh.
 - **Keep a reading diary.** Every comic you finish is remembered with its date, re-reads and all, and your year in comics
@@ -215,7 +216,8 @@ About half of the icons were drawn for this app; the others are recoloured from 
 
 PDFs are opened by [PDFium](https://pdfium.googlesource.com/pdfium/), Chrome's PDF engine, through pypdfium2.
 
-Pictures of missing variant covers come from [Metron](https://metron.cloud/), run by volunteers. Covers of comics
+Pictures of missing variant covers and the reading orders you find there come from [Metron](https://metron.cloud/), run by
+volunteers; its data is under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Covers of comics
 ComicVine doesn't list yet come from [Image Comics](https://imagecomics.com/), [Penguin Random House](https://prhcomics.com/)
 and Metron.
 

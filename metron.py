@@ -9,6 +9,7 @@ import re
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 import agent
@@ -22,9 +23,15 @@ SETTING = "metron_token"
 API = "https://metron.cloud/api/"
 PICTURE = re.compile(r"^https://static\.metron\.cloud/media/[A-Za-z0-9_./%-]+$")
 TOKEN = re.compile(r"[\x21-\x7e]{8,300}")
-CREDIT = "Pictures from Metron (metron.cloud)"
+CREDIT = "Pictures from Metron:"
+FROM = {"CBRO": "Comic Book Reading Orders", "CMRO": "Complete Marvel Reading Orders", "CBH": "Comic Book Herald", "CBT": "Comic Book Treasury",
+        "MG": "Marvel Guides", "HTLC": "How To Love Comics", "LOCG": "League of ComicGeeks"}
+ROLES = {"prologue": "prologue", "core issue": "core", "core": "core", "tie-in": "tie-in", "tie_in": "tie-in", "epilogue": "epilogue"}
 TIMEOUT = 20
 MAX_BYTES = 4 << 20
+LISTS = 40  # reading lists offered for a name
+LIST_PAGES = 100  # of a list's issues, 50 a page
+PAUSE = 180  # seconds a long list may wait when Metron asks for a pause
 GAP = 1  # seconds between two requests
 PATIENCE = 8  # seconds a page waits for its turn
 WEEK_PAGES = 6  # of a week's list, at most
@@ -140,6 +147,62 @@ class Metron:
         finally:
             self.lock.release()
         return out
+
+
+    def _patiently(self, path):
+        """One request of a long run of them: a pause Metron asks for is waited out, unless it's a long one. The lock is
+        let go in between, so a page looking at covers gets its turn."""
+        for again in (True, False):
+            left = self.until - self.wall()
+            if 0 < left <= PAUSE:
+                self.sleep(left)
+            with self.lock:
+                try:
+                    return self._ask(path, self.token_fn())
+                except Refused:
+                    raise
+                except MetronError:
+                    if not again or not 0 < self.until - self.wall() <= PAUSE:
+                        raise
+
+    def lists(self, name) -> list:
+        """The public reading lists with this in their name: [{id, name, kind, from, rating}]."""
+        got = self._patiently("reading_list/?name=%s" % urllib.parse.quote(name))
+        rows = got.get("results") if isinstance(got, dict) else None
+        if not isinstance(rows, list):
+            raise MetronError("Metron sent something unexpected")
+        return [{"id": r["id"], "name": str(r.get("name") or "")[:200], "kind": str(r.get("list_type") or "")[:20],
+                 "from": FROM.get(r.get("attribution_source")), "rating": r.get("average_rating") if isinstance(r.get("average_rating"), (int, float)) else None}
+                for r in rows if isinstance(r, dict) and type(r.get("id")) is int][:LISTS]
+
+    def reading_list(self, lid: int, say=lambda n: None) -> dict:
+        """All of one, as orders.py gives it. say(n): how many issues are here so far."""
+        d = self._patiently("reading_list/%d/" % lid)
+        if not isinstance(d, dict) or not d.get("name"):
+            raise MetronError("Metron sent something unexpected")
+        link = lambda u: u if isinstance(u, str) and re.match(r"https?://[^\s\"<>]+$", u) else None  # noqa: E731
+        items = []
+        for page in range(1, LIST_PAGES + 1):
+            got = self._patiently("reading_list/%d/items/%s" % (lid, "?page=%d" % page if page > 1 else ""))
+            rows = got.get("results") if isinstance(got, dict) else None
+            if not isinstance(rows, list):
+                raise MetronError("Metron sent something unexpected")
+            for r in rows:
+                i = r.get("issue") if isinstance(r, dict) else None
+                s = i.get("series") if isinstance(i, dict) else None
+                if not isinstance(s, dict) or not s.get("name") or not i.get("number"):
+                    continue
+                cv, year = i.get("cv_id"), s.get("year_began")
+                items.append(dict(issue_id=str(cv) if type(cv) is int and cv > 0 else None, series=str(s["name"])[:300], number=str(i["number"])[:20],
+                                  year=year if type(year) is int else None, volume_id=None, role=ROLES.get(str(r.get("issue_type") or "").lower()),
+                                  date=i["cover_date"] if isinstance(i.get("cover_date"), str) else None))
+            say(len(items))
+            if not got.get("next"):
+                break
+        if not items:
+            raise MetronError("There are no issues on that list")
+        return dict(name=str(d["name"])[:100], items=items, source={"by": "Metron", "url": link(d.get("resource_url")),
+                                                                    "from": str(d.get("attribution_source") or "")[:60] or None, "from_url": link(d.get("attribution_url"))})
 
 
 class CoverPictures:

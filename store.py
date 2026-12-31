@@ -348,6 +348,14 @@ MIGRATIONS = [
     create table swaps (comic_id text not null, book integer not null, got_comic text, got_issue text, at real not null,
                         primary key (comic_id, book));
     """,
+    # 45: reading orders brought in (orders.py): where a list is from (json), and what each issue is on it: its role (core,
+    # tie-in, prologue, epilogue) and what the list says about it (json), for one that isn't in the catalogue. An issue
+    # the list gives no ComicVine number for has an id starting with x until it's found here
+    """
+    alter table lists add column source text;
+    alter table list_items add column role text;
+    alter table list_items add column known text;
+    """,
 ]
 
 
