@@ -324,6 +324,17 @@ MIGRATIONS = [
              (select number from issues i where i.comic_id = r.comic_id and i.issue_id = r.issue_id and i.annual = r.annual)
       from reading r order by r.updated;
     """,
+    # 42: gcd_inside — which books hold a whole issue, from the person's copy of the Grand Comics Database (collected.py);
+    # gcd_books: those books; gcd_inside_done: what each series was last read from.
+    """
+    create table gcd_books (id integer primary key, series_id integer not null, name text, number text, title text, pages integer,
+                            year integer, key text not null);
+    create index gcd_books_by_series on gcd_books(series_id);
+    create index gcd_books_by_key on gcd_books(key);
+    create table gcd_inside (comic_id text not null, issue_id text not null, book integer not null, primary key (comic_id, issue_id, book)) without rowid;
+    create index gcd_inside_by_book on gcd_inside(book);
+    create table gcd_inside_done (comic_id text primary key, mark text not null);
+    """,
 ]
 
 

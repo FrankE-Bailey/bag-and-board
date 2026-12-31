@@ -24,6 +24,9 @@ None waiting.
 
 ## Done
 
+- 2026-12-31, Collected in (`collected.py`): which books hold a series' missing issues, from the copy of the Grand Comics
+  Database. A book must hold 90% of an issue's comic pages. A label only: nothing counts as had, and searches don't change.
+  Annuals aren't looked up. Read after the cover names, and again when a series gains issues.
 - 2026-12-31, the menu went from fifteen buttons to eight (`menu.js`): Library, Reading, Wanted and Upkeep have tabs under
   them, with what waits on each. The red number on Upkeep is what came since each of its pages was last opened, kept per
   browser. The connections are one label unless one has a problem. Every address stayed the same.

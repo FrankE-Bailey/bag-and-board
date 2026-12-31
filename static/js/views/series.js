@@ -7,6 +7,8 @@ import {FIELD_NAMES, fieldValue, rawValue, badges, SHOWS, showing, visible, isHa
 import {placeholder, initials} from "./library.js";
 import {issueKey, pickRange} from "../editing.js";
 import {FORMATS, badge, tradesSummary} from "../trades.js";
+import {openAddSeries} from "../addseries.js";
+import {bookName, ranges, held, fill, collectsLine} from "../collected-model.js";
 import {tagRows} from "../explore.js";
 import {filesLine, keptLine, doneText} from "../removing.js";
 import {addToList} from "../listpick.js";
@@ -34,6 +36,7 @@ export function render(root, params) {
   const head = el("div", {class: "bar gallery-head"});
   const pickBar = el("div", {class: "bar pickbar", hidden: true});
   const strip = el("div", {class: "trades-strip", hidden: true});
+  const inBooks = el("div", {class: "trades-strip", hidden: true});
   const credits = el("div", {class: "trades-strip credits-strip", hidden: true});
   const aboutBox = el("div", {class: "series-about", hidden: true});  // ComicVine's blurb and description
   function drawAbout() {
@@ -57,7 +60,7 @@ export function render(root, params) {
     aboutBox.replaceChildren(...kids);
   }
   const body = el("div", {class: "gallery-body"});
-  root.append(el("section", {class: "panel"}, head, strip, credits, pickBar, body));
+  root.append(el("section", {class: "panel"}, head, strip, inBooks, credits, pickBar, body));
   body.append(el("div", {class: "empty", text: "Loading…"}));
 
   /* ---------- the header ---------- */
@@ -362,7 +365,7 @@ export function render(root, params) {
     V.series = g.series; V.issues = g.issues; V.library = g.library; V.detail = g.detail;
     V.picked.clear(); V.last = null;
     document.querySelectorAll("dialog.lightbox").forEach(d => d.close());
-    drawHead(); draw(); drawPicks(); loadTrades(); loadCredits();
+    drawHead(); draw(); drawPicks(); loadTrades(); loadCollected(); loadCredits();
   }
 
   /* ---------- the tag bar: creators, characters, teams, arcs and first appearances (ComicVine's data kept in the app) ---------- */
@@ -491,8 +494,53 @@ export function render(root, params) {
       el("span", {class: "muted small", text: [v.start_year, "on ComicVine"].filter(Boolean).join(" · ")}),
       el("span", {class: "acts-inline"}, hidden ? null : add, hide));
   }
+  /* ---------- Collected in: the books that hold the missing issues, by the Grand Comics Database ---------- */
+  async function loadCollected() {
+    let c;
+    try { c = await api("/api/series/" + encodeURIComponent(id) + "/collected"); }
+    catch (e) { inBooks.hidden = true; return; }
+    if (V.gone) return;
+    V.collected = c;
+    const was = V.inside ? V.inside.size : 0;
+    V.inside = held(c.books, V.issues);
+    if (V.inside.size || was) draw();  // the cards say which book they're in
+    drawCollected();
+  }
+  function drawCollected() {
+    const c = V.collected, f = fill(c.books, V.issues), inside = V.issues.filter((i) => V.inside.has(i.issue_id));
+    inBooks.hidden = !(inside.length || f.books.length || c.collects.length);
+    if (inBooks.hidden) return;
+    const says = [], cards = [];
+    if (inside.length) says.push(inside.length + " missing " + (inside.length === 1 ? "issue is" : "issues are") + " in a book you have");
+    if (f.books.length) says.push((f.books.length === 1 ? "1 book" : f.books.length + " books") + " would fill " + f.filled + " of the " + f.missing + (inside.length ? " other" : "") + (f.missing === 1 ? " gap" : " gaps"));
+    for (const x of c.collects) cards.push(el("a", {class: "trade have", href: href("series", {id: x.comic_id})},
+      el("span", {class: "tname", text: "Collects " + x.name + (x.year ? " (" + x.year + ")" : "")}), el("span", {class: "muted small", text: collectsLine(x)})));
+    for (const [key, h] of new Map([...V.inside.values()].map((h) => [h.key, h]))) cards.push(el("a", {class: "trade have", href: href("series", {id: h.comic_id})},
+      el("span", {class: "tname", text: h.text}), el("span", {class: "muted small",
+        text: "you have it · " + ranges(inside.filter((i) => V.inside.get(i.issue_id).key === key).map((i) => String(i.number)))})));
+    const FEW = 6, all = [...f.books, ...f.others], shown = V.allBooks ? all : f.books.slice(0, FEW);
+    cards.push(...shown.map(bookCard));
+    const more = all.length > Math.min(f.books.length, FEW) ? el("button", {type: "button", class: "linkish small", "aria-expanded": V.allBooks ? "true" : "false",
+      text: V.allBooks ? "show fewer" : "show all " + all.length + " books", onclick: () => { V.allBooks = !V.allBooks; drawCollected(); }}) : null;
+    inBooks.replaceChildren(el("div", {class: "bar"}, el("strong", {text: "Collected in"}), el("span", {class: "muted small", text: says.join(" · ")}), more,
+      el("span", {class: "muted small right"}, "From the ", el("a", {href: "https://www.comics.org/", target: "_blank", rel: "noreferrer", text: "Grand Comics Database"}), ", ",
+        el("a", {href: "https://creativecommons.org/licenses/by-sa/4.0/", target: "_blank", rel: "noreferrer", text: "CC BY-SA 4.0"}))),
+      el("div", {class: "trades"}, ...cards));
+  }
+  function bookCard(b) {
+    const name = bookName(b);
+    return el("div", {class: "trade cv"},
+      el("a", {class: "tname", href: "https://www.comics.org/issue/" + b.id + "/", target: "_blank", rel: "noreferrer", title: "Look at it on comics.org", text: name}),
+      el("span", {class: "muted small", text: [b.year, b.pages ? b.pages + " pages" : "", ranges(b.fills)].filter(Boolean).join(" · ")}),
+      el("span", {class: "acts-inline"}, el("button", {icon: "search", type: "button", class: "small", text: "Find it…", "aria-label": "Find " + name + " on ComicVine",
+        title: "Look for it on ComicVine, to add it as a series", onclick: () => openAddSeries(b.title && !name.startsWith(b.title) ? b.name + " " + b.title : b.name)})));
+  }
+
   function badgeRow(i) {
     const row = el("div", {class: "badges"});
+    const book = V.inside && V.inside.get(i.issue_id);
+    if (book && !isHad(i)) row.append(el("a", {class: "badge have", icon: "trade", text: "In " + book.text, title: "You have this issue inside " + book.text,
+      href: href("series", {id: book.comic_id}), onclick: (e) => e.stopPropagation()}));
     const st = (V.reading || {})[readKey(i)];
     if (st && st.finished) row.append(el("span", {class: "badge read", icon: "check", text: st.times > 1 ? "Read " + st.times + " times" : "Read"}));
     if (i.best && i.best.bundle) row.append(el("span", {class: "badge", icon: "bundle", text: "In bundle", title: "Held in a file with other issues: " + i.best.path}));
@@ -680,7 +728,7 @@ export function render(root, params) {
     if (V.gone) return;
     V.series = g.series; V.issues = g.issues; V.library = g.library; V.detail = g.detail;
     document.title = g.series.name + " — Bag & Board";
-    drawHead(); draw(); loadTrades(); loadCredits();
+    drawHead(); draw(); loadTrades(); loadCollected(); loadCredits();
   })();
   return () => { V.gone = true; document.title = "Bag & Board"; document.querySelectorAll("dialog.lightbox, dialog.popover").forEach(d => d.close()); };
 }

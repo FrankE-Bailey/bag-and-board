@@ -327,6 +327,7 @@ def main():
     checker.start()
     if filer is not None:
         filer.damaged = checker.is_damaged
+    from collected import Books
     from gcd import CoverNames
     from remover import SeriesRemover
     import drop as drop_mod
@@ -348,6 +349,7 @@ def main():
                               activity.FEED)
     box.start()
     names = CoverNames(cat.path, cat)
+    names.after = Books(cat.path, cat).run_once
     import metron
     pictures = metron.CoverPictures(cat.path, metron.Metron(lambda: cat.settings_get(metron.SETTING, "") or ""))
     extra = ExtraCovers(cat, lib, filer or NoFiling(), books.reader, journal)

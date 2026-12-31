@@ -150,6 +150,7 @@ class CoverNames:
         self.db_path, self.cat, self.feed, self.wall, self.sleep = db_path, cat, feed, wall, sleep
         self.state = {"running": False, "done": 0, "total": 0, "error": None}
         self.wake = threading.Event()
+        self.after = None  # what else reads the copy, once the series are matched to it
         self.lock = threading.Lock()
 
     def _q(self, sql, args=()):
@@ -275,6 +276,8 @@ class CoverNames:
                 if n > 5 and self.feed is not None:
                     s = self.status()
                     self.feed.add("catalogue", "Grand Comics Database: %d cover names for %d series" % (s["names"], s["matched"]))
+                if self.after is not None:
+                    self.after()
             except Exception:  # noqa: BLE001 - never stop the thread
                 log.exception("reading cover names failed")
             self.wake.wait(IDLE)

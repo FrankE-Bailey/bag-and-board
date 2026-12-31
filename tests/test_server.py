@@ -1561,6 +1561,21 @@ class FakeNotifier:
         return {"ok": True}
 
 
+class TestConnections(unittest.TestCase):
+    def test_a_burst_of_connections_isnt_turned_away(self):
+        import socket
+        srv = server.Server(("127.0.0.1", 0), server.BaseHTTPRequestHandler)  # not taking any yet: they queue
+        socks = []
+        try:
+            for _ in range(60):  # a page asks for its files and covers all at once
+                socks.append(socket.create_connection(srv.server_address, timeout=3))
+        finally:
+            for s in socks:
+                s.close()
+            srv.server_close()
+        self.assertEqual(len(socks), 60)
+
+
 class TestReaderRoutes(unittest.TestCase):
     """The web reader's routes and the OPDS feed, over a real .cbz in the test's folder."""
     start_server, call, tearDown = TestServer.start, TestServer.call, TestServer.tearDown
@@ -1657,6 +1672,18 @@ class TestReaderRoutes(unittest.TestCase):
         self.assertEqual(self.call("/api/read/diary/remove", {"id": r["id"]})[0], 200)
         self.assertEqual(self.call("/api/read/diary/remove", {"id": r["id"]})[0], 404)
         self.assertEqual(self.call("/api/read/diary")[1]["reads"], [])
+
+    def test_collected_in(self):
+        self.start()
+        self.assertEqual(self.call("/api/series/A/collected"), (200, {"books": [], "collects": [], "credit": "Grand Comics Database"}))
+        c = sqlite3.connect(self.cat.path)
+        with c:
+            c.execute("insert into gcd_books values (7, 3, 'A Book', '1', '', 160, 2012, 'a book')")
+            c.execute("insert into gcd_inside values ('A', 'a1', 7)")
+        c.close()
+        [b] = self.call("/api/series/A/collected")[1]["books"]
+        self.assertEqual((b["name"], b["issues"], b["have"]), ("A Book", ["a1"], None))
+        self.assertEqual(self.call("/api/series/nope/collected")[1]["books"], [])
 
     def test_reading_home(self):
         self.start()

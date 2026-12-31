@@ -246,13 +246,14 @@ dialog.popover .field{display:grid;gap:2px}
 dialog.popover .field input,dialog.popover .field textarea{width:100%;box-sizing:border-box;background-color:var(--bg);color:var(--ink);
   border:1px solid var(--line);border-radius:6px;padding:6px 8px;font:inherit}
 /* trades: the format badge, and the Trades strip on a series page */
+.badge.have{color:var(--ok);border-color:var(--ok);text-decoration:none;white-space:normal}
 .badge.fmt{color:#2f9e8f;border-color:#2f9e8f;margin-left:6px}
 .trades-strip{border-bottom:1px solid var(--line);padding:6px 12px 10px}
 .trades-strip .trades{display:flex;flex-wrap:wrap;gap:8px}
 .trades-strip .trade{display:flex;flex-direction:column;gap:2px;max-width:260px;padding:6px 10px;border:1px solid var(--line);border-radius:6px;text-decoration:none;color:inherit}
 .trades-strip .trade.have{border-color:var(--ok)} .trades-strip .trade.wanted{border-color:var(--accent)}
 .trades-strip .trade.cv{border-style:dashed}
-.trades-strip .tname{overflow-wrap:anywhere}
+.trades-strip .tname{overflow-wrap:anywhere} .trades-strip a.tname{color:var(--accent)} .trades-strip .acts-inline{margin-top:2px}
 
 .vgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(var(--vcover,200px),100%),1fr));gap:16px;padding:16px}
 .vcard{display:flex;flex-direction:column;gap:4px;min-width:0}

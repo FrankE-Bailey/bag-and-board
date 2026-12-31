@@ -35,6 +35,7 @@ import catalogue as catalogue_mod
 import journal as journal_mod
 import trades
 import variant_collect
+import collected
 import gcd
 import metron
 from covers import TYPES as PICTURE_TYPES
@@ -176,6 +177,11 @@ AUTO_LIMITS = {"auto_search": (0, 0), "auto_every_hours": (1, 168), "auto_batch"
                "rss_digital_only": (0, 0), "stall_hours": (1, 720), "auto_upgrade": (0, 0),
                "auto_upgrade_batch": (1, 200), "auto_upgrade_daily": (0, 500)}
 AUTO_BOOLS = ("auto_search", "rss_digital_only", "auto_upgrade")
+
+
+class Server(ThreadingHTTPServer):
+    # how many connections may wait to be taken. Python's 5 is fewer than a page asks for at once, and Windows refuses the rest
+    request_queue_size = 128
 
 
 def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed=None, library=None,
@@ -1645,6 +1651,9 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
             if t is None:
                 raise ApiError(404, "No such series")
             return t
+        m = re.fullmatch(r"/api/series/([^/]+)/collected", path)
+        if method == "GET" and m:  # which books hold its issues, by the person's copy of the Grand Comics Database
+            return collected.Books(catalogue.path, catalogue).of(m.group(1))
         m = re.fullmatch(r"/api/series/([^/]+)/trades/hide", path)
         if method == "POST" and m:
             vid = body.get("volume_id") if isinstance(body, dict) else None
@@ -2012,7 +2021,7 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
         def log_message(self, *a):
             pass
 
-    return ThreadingHTTPServer((host, cfg.port if port is None else port), Handler)
+    return Server((host, cfg.port if port is None else port), Handler)
 
 
 def setup_logging(folder=os.path.join(HERE, "logs")):
@@ -2171,6 +2180,7 @@ def main():
     vcount = variant_collect.Count(cat, variants_waiting)
     vcount.start()
     names = gcd.CoverNames(cfg.app_db, cat, activity.FEED)
+    names.after = collected.Books(cfg.app_db, cat).run_once
     extra.cover_names = names
     names.start()
     metron_client = metron.Metron(lambda: cat.settings_get(metron.SETTING, "") or "")
