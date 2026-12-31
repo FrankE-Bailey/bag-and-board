@@ -58,3 +58,8 @@ test("needsYou lists variant covers to collect and possible bundles", () => {
   assert.deepEqual(needsYou({waiting: {variants: 0, bundles: 0, damaged: 0}}), []);
   assert.deepEqual(needsYou({waiting: {damaged: 2}}).map((c) => [c.text, c.view]), [["2 damaged comics", "damaged"]]);
 });
+
+test("needsYou says when a replacement can go ahead", () => {
+  assert.deepEqual(needsYou({waiting: {swaps: [{comic_id: "7", name: "Saga", way: "trades"}, {comic_id: "8", name: "Chew", way: "issues"}]}}).map((c) => [c.text, c.view, c.params]),
+    [["Saga can be replaced with trades", "series", {id: "7"}], ["Chew can be replaced with single issues", "series", {id: "8"}]]);
+});

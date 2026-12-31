@@ -140,6 +140,15 @@ def pair(held: list, known: list) -> dict:
     return out
 
 
+def mark(path: str) -> str:
+    """Which copy this is: gcd_series' dump. "" when it isn't there."""
+    try:
+        st = os.stat(path)
+    except (OSError, ValueError):
+        return ""
+    return "%d:%d" % (st.st_size, int(st.st_mtime))
+
+
 def _number(n) -> str:
     s = str(n if n is not None else "").strip().lower()
     return s.lstrip("0") or "0" if s.isdigit() else s
@@ -194,17 +203,16 @@ class CoverNames:
         try:
             if not os.path.isfile(path):  # moved or unplugged: what was read stays
                 return 0
-            st = os.stat(path)
-            mark = "%d:%d" % (st.st_size, int(st.st_mtime))
+            now = mark(path)
             todo = self._q("select s.comic_id, s.name, s.year, s.publisher, s.total, s.alt_names from series s left join gcd_series g "
-                           "on g.comic_id = s.comic_id and g.dump = ? where g.comic_id is null", (mark,))
+                           "on g.comic_id = s.comic_id and g.dump = ? where g.comic_id is null", (now,))
             if not todo:
                 return 0
             self.state.update(running=True, done=0, total=len(todo), error=None)
             check(path)
             g = _open(path)
             try:
-                self._read_all(g, todo, mark)
+                self._read_all(g, todo, now)
             finally:
                 g.close()
             return len(todo)
@@ -259,7 +267,8 @@ class CoverNames:
                 for cid, sid, found in ready:
                     if c.execute("select 1 from series where comic_id = ?", (cid,)).fetchone() is None:
                         continue  # taken out meanwhile
-                    c.execute("insert or replace into gcd_series (comic_id, gcd_id, dump, at) values (?, ?, ?, ?)", (cid, sid, mark, self.wall()))
+                    c.execute("insert or replace into gcd_series (comic_id, gcd_id, dump, at) values (?, coalesce(?, (select gcd_id from gcd_series "
+                              "where comic_id = ? and dump = '')), ?, ?)", (cid, sid, cid, mark, self.wall()))  # '': swap_get knew which it was
                     c.execute("delete from gcd_covers where comic_id = ?", (cid,))
                     c.executemany("insert or replace into gcd_covers (id, comic_id, number, name) values (?, ?, ?, ?)", found)
         finally:

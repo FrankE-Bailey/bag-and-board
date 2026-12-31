@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {canSwap, couldHold, goLine, picked, wantFrom} from "../../static/js/swap-model.js";
+import {canSwap, couldHold, getLine, goLine, picked, wantFrom} from "../../static/js/swap-model.js";
 
 const have = {comic_id: "T", issue_id: "t1", key: "k", name: "Saga", number: "1", format: "trade"};
 const B = (id, nums, o = {}) => ({id, name: "Saga", number: String(id), title: "", pages: 160, year: 2012, have: null, issues: nums.map((n) => "i" + n), ...o});
@@ -32,4 +32,14 @@ test("the missing issues, by series, and the ones whose series isn't here", () =
   const x = (name, number, comic_id, here = false) => ({name, number, comic_id, issue_id: comic_id && comic_id + number, annual: number === "2", here});
   assert.deepEqual(wantFrom([x("Saga", "1", "A"), x("Saga", "2", "A"), x("Saga", "3", "A", true), x("Special", "1", null), x("Special", "2", null)]),
     {want: [{comic_id: "A", name: "Saga", issues: [{issue_id: "A1", annual: false}, {issue_id: "A2", annual: true}], numbers: ["1", "2"]}], add: [{name: "Special", numbers: ["1", "2"]}]});
+});
+
+test("how a search for what's missing is going", () => {
+  const j = (state, ...x) => ({state, issues: x.map(([number, best]) => ({issue: {number}, results: best ? [{best: true}] : []}))});
+  assert.equal(getLine("Saga", ["3", "4"], j("queued")), "Saga #3–4: waiting its turn to be searched for");
+  assert.equal(getLine("Saga", ["3", "4"], j("running")), "Saga #3–4: searching…");
+  assert.equal(getLine("Saga", ["3", "4"], j("done", ["3", true], ["4", true])), "Saga #3–4: found, and sent to the queue");
+  assert.equal(getLine("Saga", ["3", "4"], j("done", ["3", true], ["4", false])), "Saga #3: found, and sent to the queue. #4: not found; still Wanted");
+  assert.equal(getLine("Saga", ["3"], j("done", ["3", false])), "Saga #3: not found; still Wanted");
+  assert.equal(getLine("Saga", ["3"], {state: "error", error: "no source", issues: []}), "Saga #3: no source");
 });

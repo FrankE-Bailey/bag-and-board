@@ -137,7 +137,7 @@ class Books:
                              "join gcd_books b on b.id = n.book where n.comic_id = ? order by b.id", (comic_id,)).fetchall()
             books = {}
             for r in rows:
-                b = books.setdefault(r[0], dict(id=r[0], name=r[2], number=r[3], title=r[4], pages=r[5], year=r[6], issues=[], have=None,
+                b = books.setdefault(r[0], dict(id=r[0], name=r[2], number=r[3], title=r[4], pages=r[5], year=r[6], issues=[], have=None, listed=None,
                                                 _in=r[1], _key=r[7]))
                 b["issues"].append(r[8])
             if books:
@@ -150,7 +150,8 @@ class Books:
 
     @staticmethod
     def _held(c, books, comic_id):
-        """Fill in `have`: by the database's own number for it, or else by its name and year."""
+        """Fill in `have` (or `listed`, the same without a file): what the person said it is, the database's own number for it, or
+        else its name and year."""
         me = key(*c.execute("select name from series where comic_id = ?", (comic_id,)).fetchone())
         def file(cid, iid):
             r = c.execute("select key from files where comic_id = ? and issue_id = ? and annual = 0 and variant is null "
@@ -165,14 +166,19 @@ class Books:
         named = collections.defaultdict(list)
         for r in _single(c):
             named[key(r[2])].append(r)
+        said = {b: r for b, *r in c.execute("select w.book, i.comic_id, i.issue_id, s.name, i.number, s.format from swaps w join issues i on "
+                                            "i.comic_id = w.got_comic and i.issue_id = w.got_issue and i.annual = 0 join series s on s.comic_id = i.comic_id")}
         for b in books.values():
-            got = [ours.get((b["_in"], gcd._number(b["number"])))] if b["number"] else []
+            got = [said.get(b["id"])] + [ours.get((b["_in"], gcd._number(b["number"])))] if b["number"] else []
             got += [r for r in (named.get(b["_key"], ()) if b["_key"] else ()) if _near(r[5], b["year"]) and not _itself(c, r, b["_key"], me)]
             for r in got:
                 k = r and file(r[0], r[1])
                 if k:
                     b["have"] = dict(comic_id=r[0], issue_id=r[1], key=k, name=r[2], number=r[3], format=r[4])
                     break
+            else:
+                r = next((r for r in got if r and (r[4] or "issues") in FORMATS), None)
+                b["listed"] = r and dict(comic_id=r[0], issue_id=r[1], name=r[2], number=r[3], format=r[4])
 
     def own(self, comic_id) -> dict:
         """For a collected edition: its own issue_id -> the database's numbers for that book."""
@@ -231,7 +237,7 @@ class Books:
         paths = [p for x in here for p, in c.execute(
             "select path from files where comic_id = ? and issue_id = ? and annual = ? and variant is null union select f.path from bundles b "
             "join files f on f.key = b.key and f.variant is null where b.comic_id = ? and b.issue_id = ? and b.annual = ?", (x[0], x[1], x[3]) * 2)]
-        return dict(name=name, year=r[3], number=str(r[1]), paths=paths, comic_id=here[0][0] if here else None, issue_id=here[0][1] if here else None,
+        return dict(name=name, year=r[3], number=str(r[1]), series=r[0], paths=paths, comic_id=here[0][0] if here else None, issue_id=here[0][1] if here else None,
                     annual=bool(here and here[0][3]))
 
     @staticmethod

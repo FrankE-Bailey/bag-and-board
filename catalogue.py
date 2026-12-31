@@ -401,7 +401,7 @@ class Catalogue:
         ids = [(cid,) for cid in comic_ids]
 
         def q(c):
-            for t in ("issues", "assignments", "searches", "series_trades", "hidden_trades", "gcd_series", "gcd_covers", "gcd_inside", "gcd_inside_done", "pile", "not_now",
+            for t in ("issues", "assignments", "searches", "series_trades", "hidden_trades", "gcd_series", "gcd_covers", "gcd_inside", "gcd_inside_done", "pile", "not_now", "swaps",
                       "metron_covers"):
                 c.executemany("delete from %s where comic_id = ?" % t, ids)
             c.executemany("update files set comic_id = null, issue_id = null, annual = null where comic_id = ?", ids)
@@ -420,7 +420,7 @@ class Catalogue:
         def q(c):
             if c.execute("select 1 from series where comic_id = ?", (comic_id,)).fetchone() is None:
                 raise CatalogueError("No such series")
-            for t in ("issues", "assignments", "searches", "series_trades", "hidden_trades", "gcd_series", "gcd_covers", "gcd_inside", "gcd_inside_done", "pile", "not_now",
+            for t in ("issues", "assignments", "searches", "series_trades", "hidden_trades", "gcd_series", "gcd_covers", "gcd_inside", "gcd_inside_done", "pile", "not_now", "swaps",
                       "metron_covers"):
                 c.execute("delete from %s where comic_id = ?" % t, (comic_id,))
             c.execute("update files set comic_id = null, issue_id = null, annual = null where comic_id = ?",

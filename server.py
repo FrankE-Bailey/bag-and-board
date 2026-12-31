@@ -187,7 +187,7 @@ class Server(ThreadingHTTPServer):
 def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed=None, library=None,
                 catalogue=None, refresh=None, covers=None, cv=None, open_file=None, sources=None,
                 filer=None, journal=None, editor=None, backup=None, details=None, explore=None, vpass=None,
-                releases=None, importer=None, remover=None, swapper=None, allowed_hosts=None, mylar=None, notifier=None,
+                releases=None, importer=None, remover=None, swapper=None, swap_getter=None, allowed_hosts=None, mylar=None, notifier=None,
                 lists=None, books=None, drop=None, auto=None, extra=None, connecting=None, bundle_finder=None, variant_count=None, cover_names=None, checker=None, metron_covers=None, page_counter=None,
                 access=None):
     if access is None and host not in LOCAL_NAMES:
@@ -828,6 +828,24 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                 raise ApiError(409, str(e))
             except CatalogueError as e:
                 raise ApiError(503, "Catalogue unreadable: %s" % e)
+        m = re.fullmatch(r"/api/series/([^/]+)/swap/get", path)
+        if m and method == "POST":  # search for the trade or the single issues a replacement is waiting for
+            if swap_getter is None:
+                raise ApiError(503, "Replacing isn't set up")
+            import swap as swap_mod
+            b = body if isinstance(body, dict) else {}
+            book, picked = b.get("book"), b.get("picked", {})
+            if type(book) is not int or not isinstance(picked, dict) or not all(isinstance(v, str) and re.fullmatch(r"\d{1,12}", v) for v in picked.values()):
+                raise ApiError(400, "Expected {book: <number>, picked: {...}}")
+            need_source()
+            try:
+                return swap_getter.get(m.group(1), book, picked)
+            except KeyError:
+                raise ApiError(404, "No such series")
+            except swap_mod.SwapRefused as e:
+                raise ApiError(409, str(e))
+            except CatalogueError as e:
+                raise ApiError(503, "Catalogue unreadable: %s" % e)
         m = re.fullmatch(r"/api/series/([^/]+)/swap", path)
         if m and method in ("GET", "POST"):  # single issues for the trade that holds them, or a trade for its issues
             if swapper is None:
@@ -1425,7 +1443,8 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
         if method == "GET" and path == "/api/dashboard/waiting":
             return dict(bundles=len(bundle_finder.waiting()) if bundle_finder is not None else 0,
                         variants=(variant_count.get() or {}).get("count", 0) if variant_count is not None else 0,
-                        damaged=checker.status()["damaged"] if checker is not None else 0)
+                        damaged=checker.status()["damaged"] if checker is not None else 0,
+                        swaps=swapper.ready() if swapper is not None else [])
         if path in ("/api/damaged", "/api/damaged/run", "/api/damaged/leave", "/api/damaged/check"):
             return route_damaged(method, path, body if isinstance(body, dict) else {})
         if path not in ("/api/bundles", "/api/bundles/dismiss"):
@@ -2268,17 +2287,19 @@ def main():
     rss_mod.RssWatch(cat, srcs, gate, annuals_on=cfg.annuals_on).start()
     from remover import SeriesRemover
     from swap import Swapper
+    from swap_get import Getter
     from mylar_import import MylarImport
     from notify import Notifier
     notifier = Notifier(cat, activity.FEED)
     activity.FEED.listen(notifier.on_entry)
     notifier.start()
+    swapper = Swapper(cat, lib, journal, lib.roots_now, downloading, collected.Books(cfg.app_db, cat), editor,
+                      damaged=checker.is_damaged, feed=activity.FEED)
     srv = make_server(cfg, airdc, runner, dl, library=lib, catalogue=cat, refresh=refresh, covers=cov, cv=cv,
                       sources=srcs, filer=filer, journal=journal, editor=editor, backup=backup,
                       details=details, explore=exp, vpass=vpass, releases=rel, importer=imp,
                       remover=SeriesRemover(cat, lib, journal, lib.roots_now, downloading, activity.FEED),
-                      swapper=Swapper(cat, lib, journal, lib.roots_now, downloading, collected.Books(cfg.app_db, cat), editor,
-                                      damaged=checker.is_damaged, feed=activity.FEED),
+                      swapper=swapper, swap_getter=Getter(cat, cv, editor, runner, swapper, lib.roots_now, activity.FEED, annuals_on=cfg.annuals_on),
                       mylar=MylarImport(cat, journal, sources=srcs, library=lib, cv=cv, feed=activity.FEED),
                       notifier=notifier, lists=lists, books=books, drop=box, auto=auto, extra=extra, connecting=Connecting(cat, lib, runner),
                       bundle_finder=finder, variant_count=vcount, cover_names=names, checker=checker, metron_covers=pictures, page_counter=counter,

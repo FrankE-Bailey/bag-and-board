@@ -303,7 +303,7 @@ class TestServer(unittest.TestCase):
               journal=None, editing=False, backup=None, details=None, explore=None, vpass=None, releases=None,
               importer=None, remover=None, allowed_hosts=None, mylar=None, notifier=None, lists=None, books=None,
               drop=None, auto=None, extra=None, connecting=None, checker=None, metron_covers=None,
-              page_counter=None, swapper=None):
+              page_counter=None, swapper=None, swap_getter=None):
         self.tmp = tempfile.TemporaryDirectory()
         db = os.path.join(self.tmp.name, "fixture.db")
         make_fixture_db(db)
@@ -332,7 +332,7 @@ class TestServer(unittest.TestCase):
                                       vpass=vpass(self) if vpass else None,
                                       releases=releases(self) if releases else None,
                                       importer=importer(self) if importer else None,
-                                      swapper=swapper, remover=remover(self) if remover else None, allowed_hosts=allowed_hosts,
+                                      swapper=swapper, swap_getter=swap_getter, remover=remover(self) if remover else None, allowed_hosts=allowed_hosts,
                                       mylar=mylar(self) if mylar else None,
                                       notifier=notifier(self) if notifier else None,
                                       lists=lists(self) if lists else None,
@@ -2621,6 +2621,9 @@ class FakeSwapper:
             raise KeyError(cid)
         return {"way": "trades", "busy": False, "books": [], "kept": []}
 
+    def ready(self):
+        return [{"comic_id": "A", "name": "Saga", "way": "trades"}]
+
     def run(self, cid, keys):
         import swap
         if keys == ["old"]:
@@ -2643,9 +2646,34 @@ class TestSwapRoutes(unittest.TestCase):
             self.assertEqual(self.call("/api/series/A/swap", bad)[0], 400)
         self.assertEqual(sw.calls, [("A", ["k1", "k2"])])
 
+    def test_get_what_its_waiting_for(self):
+        import swap
+
+        class Getter:
+            calls = []
+
+            def get(self, cid, book, picked):
+                if cid == "Z":
+                    raise KeyError(cid)
+                if book == 9:
+                    raise swap.SwapRefused("Something has changed since")
+                self.calls.append((cid, book, picked))
+                return {"searching": [], "added": [], "choose": [], "problems": []}
+        g = Getter()
+        self.start_server(swapper=FakeSwapper(), swap_getter=g)
+        self.assertEqual(self.call("/api/series/A/swap/get", {"book": 5, "picked": {"book": "77"}})[0], 200)
+        self.assertEqual(self.call("/api/series/A/swap/get", {"book": 5})[0], 200)
+        self.assertEqual(g.calls, [("A", 5, {"book": "77"}), ("A", 5, {})])
+        self.assertEqual(self.call("/api/series/Z/swap/get", {"book": 5})[0], 404)
+        self.assertEqual(self.call("/api/series/A/swap/get", {"book": 9})[0], 409)
+        for bad in ({}, {"book": "5"}, {"book": True}, {"book": 5, "picked": []}, {"book": 5, "picked": {"book": "x/1"}}):
+            self.assertEqual(self.call("/api/series/A/swap/get", bad)[0], 400, bad)
+        self.assertEqual(self.call("/api/dashboard/waiting")[1]["swaps"], [{"comic_id": "A", "name": "Saga", "way": "trades"}])
+
     def test_not_set_up(self):
         self.start_server()
         self.assertEqual(self.call("/api/series/A/swap")[0], 503)
+        self.assertEqual(self.call("/api/series/A/swap/get", {"book": 5})[0], 503)
 
 
 class TestNetworkNames(unittest.TestCase):

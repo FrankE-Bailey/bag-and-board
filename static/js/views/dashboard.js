@@ -47,7 +47,7 @@ export function render(root) {
     const chips = needsYou({queue: q, library: lib, deadEnds: dead, drop, waiting});
     needs(chips.length
       ? el("div", {class: "dash-needs"}, ...chips.map((c) => c.view
-          ? el("a", {class: "dash-chip" + (c.bad ? " bad" : ""), href: href(c.view), icon: VIEW_ICONS[c.view], text: c.text})
+          ? el("a", {class: "dash-chip" + (c.bad ? " bad" : ""), href: href(c.view, c.params), icon: VIEW_ICONS[c.view] || "library", text: c.text})
           : el("span", {class: "dash-chip" + (c.bad ? " bad" : ""), title: c.hint || null, icon: "held", text: c.text})))
       : el("div", {class: "empty", icon: "big-best", text: "Nothing needs you: no held filings, nothing to import or sort out."}));
   });

@@ -18,6 +18,7 @@ export function needsYou({queue, library, deadEnds, drop, waiting: more} = {}) {
   if (dead) out.push({text: plural(dead, "dead end", "dead ends"), view: "dead-ends"});
   const waiting = drop && drop.waiting ? drop.waiting.length : 0;
   if (waiting) out.push({text: waiting + " waiting in the drop folder", view: "unmatched"});
+  for (const s of (more && more.swaps) || []) out.push({text: s.name + " can be replaced with " + (s.way === "trades" ? "trades" : "single issues"), view: "series", params: {id: s.comic_id}});
   if (more && more.variants) out.push({text: plural(more.variants, "variant cover to collect", "variant covers to collect"), view: "variants"});
   if (more && more.damaged) out.push({text: plural(more.damaged, "damaged comic", "damaged comics"), view: "damaged",
     hint: "Comics with bad or missing pages"});

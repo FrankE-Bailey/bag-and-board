@@ -118,6 +118,16 @@ class Swapper:
         return [dict(key=f["key"], name=os.path.basename(f["path"]), number=f["number"], bytes=f["bytes"])
                 for f in sorted(files, key=lambda f: collected._order(f["number"]))]
 
+    def ready(self) -> list:
+        """The replacements asked for (swap_get) that can go ahead now."""
+        out = []
+        for cid, name in self._q("select distinct w.comic_id, s.name from swaps w join series s on s.comic_id = w.comic_id order by s.name"):
+            asked = {b for b, in self._q("select book from swaps where comic_id = ?", (cid,))}
+            p = self.plan(cid)
+            if not p["busy"] and any(b["id"] in asked and b["files"] and not b["problem"] for b in p["books"]):
+                out.append(dict(comic_id=cid, name=name, way=p["way"]))
+        return out
+
     # --- doing it
     def run(self, cid, keys) -> dict:
         """Send these files to the Recycle Bin and mark their issues Skipped. Worked out afresh, so only files that can

@@ -342,6 +342,12 @@ MIGRATIONS = [
                        primary key (comic_id, issue_id, annual));
     create table not_now (comic_id text primary key, at real not null);
     """,
+    # 44: swaps — replacements that are being fetched (swap_get.py): the series, the Grand Comics Database's number for the
+    # book, and for a trade that was picked, which issue here it is
+    """
+    create table swaps (comic_id text not null, book integer not null, got_comic text, got_issue text, at real not null,
+                        primary key (comic_id, book));
+    """,
 ]
 
 
