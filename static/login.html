@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bag &amp; Board: log in</title>
+<link rel="icon" href="/static/favicon.ico" sizes="any">
+<link rel="apple-touch-icon" href="/static/icon-192.png">
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body class="login-page">
+<main class="panel login-box">
+  <h1 class="brand"><img src="/static/brand-icon.png" alt="" width="32" height="44"><img src="/static/brand-word.png" alt="Bag &amp; Board" width="162" height="28"></h1>
+  <form id="form" hidden>
+    <input type="text" name="username" autocomplete="username" value="Bag &amp; Board" hidden>
+    <label for="password">Password</label>
+    <input id="password" type="password" autocomplete="current-password" required maxlength="200">
+    <label class="check"><input id="keep" type="checkbox" checked> Keep this device logged in</label>
+    <button type="submit" class="primary" id="go">Log in</button>
+  </form>
+  <p id="unset" hidden>No password has been set yet. On the computer Bag &amp; Board runs on, open <strong>Settings</strong>, then <strong>Login</strong>, and set one. Then reload this page.</p>
+  <p id="says" role="alert"></p>
+</main>
+<script type="module" src="/static/js/login.js"></script>
+</body>
+</html>

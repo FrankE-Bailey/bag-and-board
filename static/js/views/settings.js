@@ -1,11 +1,11 @@
-// Settings: a side menu of six groups, one shown at a time, each with one Save bar for everything changed in it.
+// Settings: a side menu of groups, one shown at a time, each with one Save bar for everything changed in it.
 // Logins and keys are typed here and kept by the server: it only ever says whether one is set.
 import {el, api, leave} from "../core.js";
 import {href} from "../route.js";
 import {GROUPS, groupOf, settingsPatch, folders} from "../settings-model.js";
 import * as G from "./settings-groups.js";
 
-const GROUP_PICS = {connections: "test", searching: "search", library: "library", comicvine: "explore", display: "display", notifications: "bell", backups: "backup"};
+const GROUP_PICS = {connections: "test", searching: "search", library: "library", comicvine: "explore", display: "display", notifications: "bell", login: "key", backups: "backup"};
 const clone = (x) => JSON.parse(JSON.stringify(x));
 
 export function render(root, params = {}) {

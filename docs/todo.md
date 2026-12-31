@@ -8,8 +8,8 @@ Nothing in this section: pick the next item from below.
 
 ## Specced, to plan
 
-5. **Remote access, part two** (extras spec, H; optional): a login and API keys (read or full). Only needed for
-   reaching the app from outside the home network.
+5. **Remote access, part three** (optional): https, for reaching the app from outside the home network. The login's
+   connection isn't encrypted, so it's for a home network only. API keys that can change things: when something needs them.
 
 ## Smaller follow-ups
 
@@ -69,6 +69,11 @@ None waiting.
   one goes to the Recycle Bin, after being read once more). Extra covers says when a comic is damaged instead of showing
   empty boxes. A sample of 648 comics found 2 damaged. Old scans whose archive has a fault outside its pages, such as
   Fantastic Four (1961) #348, are no longer taken for damaged, and open in the reader.
+- 2026-12-31, a login for other devices (`access.py`, Settings, Login). One password; each device that logs in gets a key in
+  a cookie that skips the login until it's gone 90 days unused, or by scanning a QR code (`qr.js`) that works once within
+  five minutes. Only fingerprints are kept. Everything but the login page is shut without a key; the computer itself needs
+  none at localhost, unless a proxy or tunnel passed the request on. Reader apps get their own passwords, for OPDS only.
+  Five wrong passwords make that address wait five minutes. A tunnel that hides itself would pass for this computer.
 - 2026-12-31, what to want when adding a series: Add series asks for every issue, only new ones (out from that day on; one
   with no date counts as old) or nothing yet, which also pauses the series, and says what each does. It keeps your last choice
   on that device. Adding used to want every issue without saying so.

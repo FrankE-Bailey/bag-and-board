@@ -7,11 +7,18 @@ export const GROUPS = [
   {id: "comicvine", title: "ComicVine", hint: "Details, credits, Releases and cover names", keys: ["fetch_details", "releases_talkhard", "releases_hidden_publishers", "gcd_dump"]},
   {id: "display", title: "Display", hint: "What cards and lists show", keys: ["start_dashboard", "display"]},
   {id: "notifications", title: "Notifications", hint: "Messages when things happen", keys: [], notify: true},
+  {id: "login", title: "Login", hint: "Other devices and reader apps", keys: []},
   {id: "backups", title: "Backups", hint: "Copies of the app database", keys: ["backup_dir"]},
 ];
 
 export function groupOf(id) {
   return GROUPS.find((g) => g.id === id) || GROUPS[0];
+}
+
+// what's wrong with a new password typed twice, or ""
+export function passwordProblem(a, b) {
+  if (a.length < 8) return "Use at least 8 characters.";
+  return a === b ? "" : "Those two aren't the same.";
 }
 
 export const sameJson = (a, b) => JSON.stringify(a) === JSON.stringify(b);

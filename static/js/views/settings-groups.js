@@ -8,8 +8,9 @@ import {TYPE_NAMES, SOURCE_NAMES, describe, checkRule, EXCLUDE, READY_MADE} from
 import {estimateText} from "../filing.js";
 import {statusLines} from "../explore.js";
 import {href} from "../route.js";
-import {lines} from "../settings-model.js";
+import {lines, passwordProblem} from "../settings-model.js";
 import {summaryLines} from "../mylar.js";
+import {qr} from "../qr.js";
 import {PROVIDERS as NOTIFY_PROVIDERS, EVENTS as NOTIFY_EVENTS, takeNotify, notifyBody} from "../notify-model.js";
 
 const clone = (x) => JSON.parse(JSON.stringify(x));
@@ -524,6 +525,113 @@ export function notifications(ctx) {
       checkbox(ctx, d.digest, (v) => { d.digest = v; }, "One daily digest at 08:00 instead (a source down still comes at once)")),
     ...NOTIFY_PROVIDERS.map((p) => notifyCard(ctx, p)),
   ];
+}
+
+/* ---------- the login: its buttons act at once ---------- */
+function drawQr(canvas, text) {
+  const rows = qr(text), quiet = 4, n = rows.length + quiet * 2, s = 8, g = canvas.getContext("2d");
+  canvas.width = canvas.height = n * s;
+  g.fillStyle = "#fff"; g.fillRect(0, 0, n * s, n * s);  // black on white in the dark theme too: cameras want it
+  g.fillStyle = "#000";
+  rows.forEach((r, y) => r.forEach((on, x) => { if (on) g.fillRect((x + quiet) * s, (y + quiet) * s, s, s); }));
+}
+
+export function login(ctx) {
+  const box = el("div", {class: "cards"}, el("div", {class: "muted", text: "Loading…"}));
+  const act = async (btn, path, body, said) => {
+    btn.disabled = true;
+    try { const a = await api(path, body); draw(a); ctx.say(said); return a; }
+    catch (e) { ctx.say(e.message); btn.disabled = false; return null; }
+  };
+  const when = (t) => new Date(t * 1000).toLocaleString();
+
+  function passwordCard(a) {
+    if (!a.here) return card("Password", "It can only be changed on the computer Bag & Board runs on.");
+    const one = el("input", {type: "password", autocomplete: "new-password", "aria-label": "New password", maxlength: "200"});
+    const two = el("input", {type: "password", autocomplete: "new-password", "aria-label": "New password again", maxlength: "200"});
+    const btn = el("button", {icon: "save", type: "button", class: "primary", text: a.ready ? "Change password" : "Set password"});
+    btn.onclick = () => {
+      const problem = passwordProblem(one.value, two.value);
+      if (problem) return ctx.say(problem);
+      if (a.ready && !confirm("Change the password? Every device has to log in again, and reader apps need new passwords.")) return;
+      act(btn, "/api/access/password", {password: one.value}, "password set");
+    };
+    return card("Password", a.ready
+      ? "Set. Other devices need it once, then stay logged in. This computer doesn't, at localhost."
+      : "Not set, so no other device can open the app. Use one you don't use anywhere else.",
+      field("New password", one), field("The same again", two), el("div", {class: "acts"}, btn));
+  }
+
+  // scan it with a tablet's or phone's camera and it's logged in: the code works once, for five minutes
+  function qrCard(a) {
+    if (!a.network.length) return card("Add a device", "Only this computer can open the app now. To let others in, add listen = network under [app] in config.ini and restart.");
+    if (!a.ready) return card("Add a device", "Set a password first.");
+    const out = el("div", {class: "qr-out"});
+    const where = el("select", {"aria-label": "Address"}, ...a.network.map((n) => el("option", {value: n, text: n + ":" + a.port})));
+    const btn = el("button", {icon: "add", type: "button", class: "primary", text: "Show a QR code"});
+    let shown = 0;  // which code is on show: an older one's timer leaves a newer one alone
+    btn.onclick = async () => {
+      btn.disabled = true;
+      const mine = ++shown, had = new Set(a.keys.map((k) => k.id));
+      try {
+        const {code, minutes} = await api("/api/access/pair", {});
+        const c = el("canvas", {class: "qr", role: "img", "aria-label": "QR code that logs a device in"});
+        drawQr(c, "http://" + where.value + ":" + a.port + "/#pair=" + code);
+        out.replaceChildren(c, el("div", {class: "small", text: "Scan it with the device's camera and open the link. It logs in one device, within " + minutes + " minutes. Don't share a picture of it."}));
+        relabel(btn, "Show a new one"); btn.disabled = false;
+        const end = Date.now() + minutes * 60000;
+        const look = async () => {
+          if (!out.isConnected || mine !== shown) return;
+          if (Date.now() > end) { out.replaceChildren(el("div", {class: "small muted", text: "That code has run out."})); return; }
+          const now = await api("/api/access").catch(() => null);
+          const fresh = now && now.keys.find((k) => k.kind === "device" && !had.has(k.id));
+          if (fresh && out.isConnected && mine === shown) { draw(now); ctx.say(fresh.name + " logged in"); return; }
+          setTimeout(look, 3000);
+        };
+        setTimeout(look, 3000);
+      } catch (e) { ctx.say(e.message); btn.disabled = false; }
+    };
+    where.onchange = () => { shown++; out.replaceChildren(); };
+    return card("Add a device", "Log a tablet or phone in without typing. It has to be on this network.",
+      a.network.length > 1 ? field("Address", where) : null, el("div", {class: "acts"}, btn), out);
+  }
+
+  function keyRow(k) {
+    const out = el("button", {icon: "close", type: "button", class: "small", text: k.kind === "app" ? "End" : "Log out",
+      "aria-label": (k.kind === "app" ? "End the password of " : "Log out ") + k.name});
+    out.onclick = () => (k.this ? leaveHere(out) : act(out, "/api/access/forget", {id: k.id}, k.name + (k.kind === "app" ? " ended" : " logged out")));
+    return el("div", {class: "key-row"}, el("div", {}, el("strong", {text: k.name}), k.this ? el("span", {class: "badge", text: "This device"}) : null,
+      el("div", {class: "muted small", text: "Last used " + when(k.used) + ", since " + when(k.created)})), out);
+  }
+  async function leaveHere(btn) {
+    btn.disabled = true;
+    try { await api("/api/logout", {}); location.reload(); } catch (e) { ctx.say(e.message); btn.disabled = false; }
+  }
+
+  function draw(a, made = null) {
+    const devices = a.keys.filter((k) => k.kind === "device"), apps = a.keys.filter((k) => k.kind === "app");
+    const all = el("button", {icon: "close", type: "button", text: "Log out all"});
+    all.onclick = () => { if (confirm("Log out every device?")) act(all, "/api/access/forget", {id: "all"}, "all logged out"); };
+    const name = el("input", {type: "text", "aria-label": "The app's name", placeholder: "Panels on the tablet", maxlength: "60"});
+    const add = el("button", {icon: "add", type: "button", text: "Make a password"});
+    add.onclick = async () => {
+      add.disabled = true;
+      try { const r = await api("/api/access/apps", {name: name.value}); draw(r, r.password); }
+      catch (e) { ctx.say(e.message); add.disabled = false; }
+    };
+    box.replaceChildren(passwordCard(a), qrCard(a),
+      card("Logged-in devices", "Each has its own key, which ends once it's gone 90 days unused.",
+        ...(devices.length ? devices.map(keyRow) : [el("div", {class: "small muted", text: "None."})]),
+        devices.length > 1 ? el("div", {class: "acts"}, all) : null),
+      card("Reader apps", "A password for an app that reads over OPDS. It can browse and read your comics, and change nothing. Any user name will do.",
+        ...apps.map(keyRow),
+        made ? el("div", {class: "app-password"}, el("div", {class: "small", text: "Type this into the app now. It isn't shown again:"}), el("code", {text: made})) : null,
+        field("The app's name", name), el("div", {class: "acts"}, add)),
+      a.network.length ? card("Address", "Other devices open the app here. Keep it to your own network: anyone listening in on that network could copy a password.",
+        ...a.network.map((n) => el("code", {text: "http://" + n + ":" + a.port}))) : null);
+  }
+  api("/api/access").then((a) => draw(a)).catch((e) => box.replaceChildren(el("div", {class: "bad", text: e.message})));
+  return [box];
 }
 
 export function backups(ctx) {

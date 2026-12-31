@@ -1343,6 +1343,33 @@ class Catalogue:
             "insert into meta (key, value) values (?, ?) on conflict(key) do update set value = excluded.value",
             ("setting:" + key, json.dumps(value))))
 
+    # ---------- the login (access.py): fingerprints only ----------
+
+    def access_password(self, key: str, kept: dict):
+        """Keep the new password's fingerprint and end every key, together."""
+        def q(c):
+            c.execute("insert into meta (key, value) values (?, ?) on conflict(key) do update set value = excluded.value",
+                      ("setting:" + key, json.dumps(kept)))
+            c.execute("delete from access_keys")
+        self._write(q)
+
+    def access_keys(self) -> list:
+        cols = ("id", "kind", "hash", "name", "created", "used", "ends")
+        return self._read(lambda c: [dict(zip(cols, r)) for r in
+                                     c.execute("select %s from access_keys order by id" % ", ".join(cols))])
+
+    def access_add(self, kind: str, fingerprint: str, name: str, now: float, ends):
+        self._read(lambda c: c.execute("insert into access_keys (kind, hash, name, created, used, ends) "
+                                       "values (?, ?, ?, ?, ?, ?)", (kind, fingerprint, name, now, now, ends)))
+
+    def access_used(self, kid: int, now: float):
+        self._read(lambda c: c.execute("update access_keys set used = ? where id = ?", (now, kid)))
+
+    def access_forget(self, kid):
+        """One key by its id, or every device's (None)."""
+        self._read(lambda c: c.execute("delete from access_keys where kind = 'device'") if kid is None else
+                   c.execute("delete from access_keys where id = ?", (kid,)))
+
 
 EDITED = "setting:catalogue_edited"  # set by the first edit made here
 SERIES_FIELDS = ("name", "year", "publisher", "location", "status", "skip_annuals", "format", "format_source", "trades",

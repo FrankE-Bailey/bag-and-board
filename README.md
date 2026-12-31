@@ -120,9 +120,11 @@ comics. Set up your system first, then follow the four steps below.
 3. Add your series from **Library**, or use **Settings → Library → Import from Mylar** to bring everything over.
 4. Mark what you want, and let the fun begin.
 
-**On your phone or tablet too?** Add `listen = network` under `[app]` in `config.ini` and open
-`http://<your computer's name or address>:8095` from any device at home. There's no login, so only do this on a
-network you trust.
+**On your phone or tablet too?** Add `listen = network` under `[app]` in `config.ini`, restart, and set a password in
+**Settings → Login** on that computer. Then press **Show a QR code** and scan it with the device's camera: it's logged in,
+and stays that way. Or open `http://<your computer's name or address>:8095` and type the password. Reader apps get a
+password of their own, which can only read. Keep it to your home network: the connection isn't encrypted, so don't open it
+to the internet. No screen on that computer? Run `python access.py` there to set the password.
 
 ### What you download is up to you
 

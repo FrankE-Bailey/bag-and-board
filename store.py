@@ -304,6 +304,12 @@ MIGRATIONS = [
     create table own_covers (comic_id text not null references series(comic_id) on delete cascade, issue_id text not null,
                              annual integer not null default 0, primary key (comic_id, issue_id, annual));
     """,
+    # 40: devices that have logged in and reader apps' passwords, by fingerprint only (access.py). ends: when a device's
+    # key ends whatever happens, for one not kept logged in
+    """
+    create table access_keys (id integer primary key autoincrement, kind text not null, hash text not null unique, name text not null,
+                              created real not null, used real not null, ends real);
+    """,
 ]
 
 

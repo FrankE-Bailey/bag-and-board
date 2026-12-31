@@ -24,6 +24,7 @@ import sys
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HERE)
 
+import access  # noqa: E402
 import activity  # noqa: E402
 import config  # noqa: E402
 import server  # noqa: E402
@@ -369,7 +370,9 @@ def main():
                              if journal is not None else None,
                              lists=lists, books=books, auto=auto, page_counter=counter,
                              extra=extra, bundle_finder=BundleFinder(cat.path), checker=checker, cover_names=names, metron_covers=pictures,
-                             connecting=Connecting(cat, lib, runner))
+                             connecting=Connecting(cat, lib, runner),
+                             # "bagbox" stands for another device: point a browser's name for it at 127.0.0.1
+                             access=access.Access(cat), allowed_hosts=["bagbox"])
     print("dev server on http://127.0.0.1:%d (catalogue copy %s)" % (port, copy), flush=True)
     srv.serve_forever()
 

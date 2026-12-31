@@ -1,7 +1,9 @@
 """Bag & Board: HTTP server (JSON API + static page)."""
+import access as access_mod
 import base64
 import binascii
 import datetime
+import ipaddress
 import issue_info
 import json
 import logging
@@ -97,6 +99,55 @@ def network_names():
     return sorted(n.lower() for n in names if n and n != "0.0.0.0")
 
 
+# all another device gets before it logs in
+LOGIN_FILES = ("login.html", "js/login.js", "app.css", "brand-icon.png", "brand-word.png", "favicon.ico", "icon-192.png")
+LOGIN_BODY = 4096  # bytes: a login is no bigger
+LOGIN_WAIT = 10    # seconds for all of it to arrive
+LOCAL_NAMES = ("127.0.0.1", "localhost", "[::1]", "::1")
+FORWARDED = ("X-Forwarded-For", "X-Forwarded-Host", "X-Real-IP", "Forwarded", "Via", "CF-Connecting-IP")
+
+
+def from_here(peer, host, headers) -> bool:
+    """Whether a request comes from this computer: over its own loopback, asking for it by a local name, and not
+    passed on by a proxy or tunnel for somebody else."""
+    host = (host or "").strip().lower()
+    try:
+        if not ipaddress.ip_address(peer).is_loopback:
+            return False
+    except ValueError:
+        return False
+    return (host in LOCAL_NAMES or host.rpartition(":")[0] in LOCAL_NAMES) and not any(headers.get(h) for h in FORWARDED)
+
+
+def cookie_value(header, name):
+    for part in (header or "").split(";"):
+        k, _, v = part.strip().partition("=")
+        if k == name:
+            return v
+    return None
+
+
+def basic_password(header):
+    """The password in an Authorization: Basic header, or None. Reader apps send any user name."""
+    kind, _, coded = (header or "").partition(" ")
+    if kind.lower() != "basic":
+        return None
+    try:
+        return base64.b64decode(coded.strip(), validate=True).decode("utf-8").partition(":")[2]
+    except (ValueError, UnicodeDecodeError):
+        return None
+
+
+def lan_address():
+    """The address this computer's own network knows it by, or None: with several, the one its traffic leaves from."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("192.0.2.1", 9))  # an address nobody has: nothing is sent, it only picks the way out
+            return s.getsockname()[0]
+    except OSError:
+        return None
+
+
 class FileOut:
     """A route's answer that is a file on disk rather than JSON."""
 
@@ -129,7 +180,10 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                 catalogue=None, refresh=None, covers=None, cv=None, open_file=None, sources=None,
                 filer=None, journal=None, editor=None, backup=None, details=None, explore=None, vpass=None,
                 releases=None, importer=None, remover=None, allowed_hosts=None, mylar=None, notifier=None,
-                lists=None, books=None, drop=None, auto=None, extra=None, connecting=None, bundle_finder=None, variant_count=None, cover_names=None, checker=None, metron_covers=None, page_counter=None):
+                lists=None, books=None, drop=None, auto=None, extra=None, connecting=None, bundle_finder=None, variant_count=None, cover_names=None, checker=None, metron_covers=None, page_counter=None,
+                access=None):
+    if access is None and host not in LOCAL_NAMES:
+        raise ValueError("open to the network without a login")
     feed = feed or activity.FEED
     run_id = secrets.token_hex(4)  # changes on every start, so an open page can tell the finder restarted
     health_cache = {"t": 0.0, "v": None}
@@ -1672,9 +1726,131 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
             return {"entries": feed.since(after)}
         raise ApiError(404, "Not found")
 
-    names = {"127.0.0.1", "localhost", "[::1]", "::1"} | {str(h).strip().lower() for h in (allowed_hosts or ())}
+    def access_route(method, path, body, here, key):
+        """The login's own requests, from this computer (here) or a device that has logged in (key)."""
+        if method == "POST" and not isinstance(body, dict):
+            raise ApiError(400, "Expected an object")
+        if method == "GET" and path == "/api/access":
+            lan = lan_address()
+            return {"ready": access.ready(), "here": here,
+                    "network": sorted(names - set(LOCAL_NAMES), key=lambda n: (n != lan, n)),
+                    "port": port or cfg.port, "keys": [dict(k, this=bool(key) and k["id"] == key["id"]) for k in access.keys()]}
+        if method == "POST" and path == "/api/access/password":
+            if not here:
+                raise ApiError(403, "The password can only be set on the computer Bag & Board runs on")
+            access.set_password(body.get("password"))
+            log.info("login: the password was set; every device has to log in again")
+            feed.add("access", "Password set. Every device has to log in again.")
+            return access_route("GET", "/api/access", None, here, key)
+        if method == "POST" and path == "/api/access/apps":
+            _, password = access.add_app(body.get("name"))
+            feed.add("access", "New password for a reader app")
+            return dict(access_route("GET", "/api/access", None, here, key), password=password)
+        if method == "POST" and path == "/api/access/pair":
+            return {"code": access.pair_code(), "minutes": access_mod.PAIR // 60}
+        if method == "POST" and path == "/api/access/forget":
+            kid = body.get("id")
+            if kid == "all":
+                access.forget_devices()
+            elif isinstance(kid, int) and not isinstance(kid, bool) and abs(kid) < 1 << 62:
+                access.forget(kid)
+            else:
+                raise ApiError(400, "Expected {id}")
+            return access_route("GET", "/api/access", None, here, key)
+        raise ApiError(404, "Not found")
+
+    names = set(LOCAL_NAMES) | {str(h).strip().lower() for h in (allowed_hosts or ())}
 
     class Handler(BaseHTTPRequestHandler):
+        cookie = None      # a Set-Cookie for this answer
+        unread = True      # the posted body is still to be read
+        challenge = False  # ask a reader app for its password
+
+        def end_headers(self):
+            if self.cookie:
+                self.send_header("Set-Cookie", self.cookie)
+            if self.challenge:
+                self.send_header("WWW-Authenticate", 'Basic realm="Bag & Board", charset="UTF-8"')
+            self.send_header("X-Frame-Options", "SAMEORIGIN")
+            super().end_headers()
+
+        def _give(self, token, keep):
+            """The cookie that skips the login. Scripts can't read it, and other sites' requests don't carry it."""
+            self.cookie = "%s=%s; Path=/; HttpOnly; SameSite=Lax%s" % (
+                access_mod.COOKIE, token, "; Max-Age=%d" % access_mod.KEPT if keep else "")
+
+        def _length(self, most=None):
+            """The body's length. ApiError when it isn't a number, or is more than `most`."""
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                n = -1
+            if n < 0:
+                raise ApiError(400, "Bad Content-Length")
+            if most is not None and n > most:
+                raise ApiError(413, "Too long")
+            return n
+
+        def _shut(self, status, data, ctype=None):
+            """Answer without reading what was posted. What has already arrived is thrown away first: closing on it
+            would make Windows drop the answer too."""
+            if self.command == "POST" and self.unread and self.headers.get("Content-Length") != "0":
+                try:
+                    self.connection.settimeout(1)
+                    self.rfile.read1(1 << 16)
+                except OSError:
+                    pass
+            return self._send(status, data, ctype) if ctype else self._send(status, data)
+
+        def _login(self, method):
+            if method == "GET":
+                return self._send(200, {"ready": access.ready()})
+            n = self._length(LOGIN_BODY)
+            try:
+                self.unread = False
+                self.connection.settimeout(LOGIN_WAIT)  # nobody holds a half-sent login open
+                body = json.loads(self.rfile.read(n) or b"null")
+            except ValueError:
+                raise ApiError(400, "Invalid JSON")
+            if not isinstance(body, dict):
+                raise ApiError(400, "Expected {password} or {code}")
+            keep, peer = body.get("keep") is not False, self.client_address[0]
+            name = access_mod.device_name(self.headers.get("User-Agent"))
+            try:
+                if "code" in body:
+                    keep, token = True, access.pair(body["code"], name)
+                else:
+                    token = access.login(peer, body.get("password"), keep, name)
+            except access_mod.AccessError as e:
+                log.warning("login: refused for %s: %s", peer, e)
+                if e.status == 429:
+                    feed.add("access", "Too many wrong passwords from %s: it has to wait" % peer, level="warning")
+                raise
+            log.info("login: %s at %s", name, peer)
+            feed.add("access", "Logged in: %s at %s" % (name, peer))
+            self._give(token, keep)
+            return self._send(200, {"ok": True})
+
+        def _gate(self, method, path):
+            """(let in, from this computer, its key). Whoever isn't let in has been answered."""
+            if access is None or from_here(self.client_address[0], self.headers.get("Host"), self.headers):
+                return True, True, None
+            key = access.device(cookie_value(self.headers.get("Cookie"), access_mod.COOKIE))
+            if key:
+                return True, False, key
+            opds = path == "/opds" or path.startswith("/opds/")
+            if opds and method == "GET" and access.app(basic_password(self.headers.get("Authorization"))):
+                return True, False, None
+            if method == "GET" and path in ("/", "/index.html"):
+                self._static("login.html")
+            elif method == "GET" and path.startswith("/static/") and path[len("/static/"):] in LOGIN_FILES:
+                self._static(path[len("/static/"):])
+            else:
+                if opds:
+                    self.challenge = True
+                self._shut(401, {"error": "Log in first"})
+            return False, False, None
+
         def _send(self, status, data, ctype="application/json; charset=utf-8", cache="no-store"):
             if not isinstance(data, bytes):
                 data = json.dumps(data, ensure_ascii=False).encode("utf-8")
@@ -1737,9 +1913,27 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
             why = self._foreign(method)
             if why:
                 log.warning("refused %s %s: %s", method, urllib.parse.urlsplit(self.path).path, why)
-                return self._send(403, {"error": why})
+                return self._shut(403, {"error": why})
             u = urllib.parse.urlsplit(self.path)
             path = urllib.parse.unquote(u.path)
+            here, key = True, None
+            try:
+                if access is not None and path == "/api/login":
+                    return self._login(method)
+                let_in, here, key = self._gate(method, path)
+                if not let_in:
+                    return
+                n = self._length() if method == "POST" else 0
+            except (ApiError, access_mod.AccessError) as e:
+                return self._shut(e.status, {"error": str(e)})
+            except (ConnectionError, TimeoutError):
+                self.close_connection = True
+                return
+            except Exception:  # the keys can't be read: nobody gets in
+                log.exception("login: %s %s couldn't be checked", method, path)
+                return self._shut(503, {"error": "The login couldn't be checked"})
+            if key and key["ends"] is None and method == "GET" and path in ("/", "/index.html"):
+                self._give(cookie_value(self.headers.get("Cookie"), access_mod.COOKIE), True)  # 90 days from now
             if method == "GET" and path in ("/", "/index.html"):
                 return self._static("index.html")
             if method == "GET" and path.startswith("/static/"):
@@ -1747,13 +1941,20 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
             q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
             body = None
             if method == "POST":
-                n = int(self.headers.get("Content-Length") or 0)
                 try:
                     body = json.loads(self.rfile.read(n) or b"null")
                 except ValueError:
                     return self._send(400, {"error": "Invalid JSON"})
             try:
-                out = route(method, path, q, body)
+                if access is not None and method == "POST" and path == "/api/logout":
+                    if key:
+                        access.forget(key["id"])
+                    self.cookie = "%s=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0" % access_mod.COOKIE
+                    out = {"ok": True}
+                elif access is not None and (path == "/api/access" or path.startswith("/api/access/")):
+                    out = access_route(method, path, body, here, key)
+                else:
+                    out = route(method, path, q, body)
                 if isinstance(out, FileOut):
                     self._file(out)
                 elif isinstance(out, BytesOut):
@@ -1769,7 +1970,7 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                     log.info("%s %s 200", method, path)
             except ConnectionError:  # the browser went away (a cancelled download, a page left): nothing to answer
                 self.close_connection = True
-            except ApiError as e:
+            except (ApiError, access_mod.AccessError) as e:
                 if not (e.status == 404 and path.startswith(("/api/cover/", "/api/cv-image", "/api/release-image"))):
                     log.info("%s %s %d %s", method, path, e.status, e)
                 self._send(e.status, {"error": str(e)})
@@ -1994,11 +2195,15 @@ def main():
                       mylar=MylarImport(cat, journal, sources=srcs, library=lib, cv=cv, feed=activity.FEED),
                       notifier=notifier, lists=lists, books=books, drop=box, auto=auto, extra=extra, connecting=Connecting(cat, lib, runner),
                       bundle_finder=finder, variant_count=vcount, cover_names=names, checker=checker, metron_covers=pictures, page_counter=counter,
+                      access=access_mod.Access(cat),
                       **({"host": "0.0.0.0", "allowed_hosts": network_names()} if cfg.listen_network else {}))
     log.info("Serving on http://localhost:%d", cfg.port)
     if cfg.listen_network:
         log.info("Also on the network (listen = network): %s",
                  ", ".join("http://%s:%d" % (n, cfg.port) for n in network_names()))
+        if not access_mod.Access(cat).ready():
+            log.warning("No password is set, so other devices are shut out: set one in Settings, Login")
+            activity.FEED.add("access", "Other devices are shut out until you set a password in Settings, Login", level="warning")
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

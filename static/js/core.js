@@ -67,6 +67,7 @@ export async function api(path, body) {
   const r = await fetch(path, body === undefined ? {} : {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
   let data = null;
   try { data = await r.json(); } catch (e) { data = {error: "Bad response from server"}; }
+  if (r.status === 401) location.reload();  // this device's key has ended: the login page comes in the app's place
   if (!r.ok) throw Object.assign(new Error((data && data.error) || ("HTTP " + r.status)), {status: r.status});
   return data;
 }

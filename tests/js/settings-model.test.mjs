@@ -1,9 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {GROUPS, groupOf, settingsPatch, lines, folders, sameJson} from "../../static/js/settings-model.js";
+import {passwordProblem, GROUPS, groupOf, settingsPatch, lines, folders, sameJson} from "../../static/js/settings-model.js";
 
-test("six groups, Connections first", () => {
-  assert.deepEqual(GROUPS.map((g) => g.id), ["connections", "searching", "library", "comicvine", "display", "notifications", "backups"]);
+test("a new password typed twice", () => {
+  assert.equal(passwordProblem("short", "short"), "Use at least 8 characters.");
+  assert.equal(passwordProblem("long enough", "long enoug"), "Those two aren't the same.");
+  assert.equal(passwordProblem("long enough", "long enough"), "");
+});
+
+test("the groups, Connections first", () => {
+  assert.deepEqual(GROUPS.map((g) => g.id), ["connections", "searching", "library", "comicvine", "display", "notifications", "login", "backups"]);
   assert.equal(groupOf("backups").title, "Backups");
   assert.equal(groupOf("nonsense").id, "connections");
   assert.equal(groupOf(undefined).id, "connections");
