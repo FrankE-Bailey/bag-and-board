@@ -28,6 +28,7 @@ import access  # noqa: E402
 import activity  # noqa: E402
 import config  # noqa: E402
 import filetypes  # noqa: E402
+import languages  # noqa: E402
 import server  # noqa: E402
 from catalogue import Catalogue  # noqa: E402
 from comicvine import ComicVine  # noqa: E402
@@ -364,6 +365,7 @@ def main():
     counter = PageCounter(copy, books.reader.count)
     counter.start()
     filetypes.use(lambda: cat.settings_get("file_types", None))
+    languages.use(lambda: cat.settings_get("languages", None))
     swapper = Swapper(cat, lib, journal, (lambda: (lib_root,)) if filing_mode else lib.roots_now, lambda cid: False,
                       Books(cat.path, cat), editor, damaged=checker.is_damaged, feed=activity.FEED) if journal is not None else None
     srv = server.make_server(cfg, Air(), runner, dl, port=port, library=lib, catalogue=cat, covers=cov,

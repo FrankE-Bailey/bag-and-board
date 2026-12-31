@@ -352,6 +352,24 @@ class TestFranchises(EditorCase):
         self.assertEqual(e.exception.status, 404)
 
 
+class TestLanguage(EditorCase):
+    def test_set_carried_to_searches_and_undone(self):
+        got = self.ed.set_series("A", {"language": "French"})
+        self.assertEqual(got["series"]["language"], "French")
+        self.assertEqual({i.get("language") for i in self.cat.missing_issues("A", "all", True, "2026-01-01")}, {"French"})
+        self.assertEqual(self.cat.filing_info("A", "a2", 0)["language"], "French")
+        self.assertIn("language", self.journal.batches()[0]["title"])
+        self.assertEqual({r[0]: r[4] for r in self.cat.index_inputs()[0]}["A"], "French")
+        self.journal.undo(got["batch"])
+        self.assertIsNone(self.cat.series_detail("A")["language"])
+
+    def test_back_to_the_settings_and_refused(self):
+        self.ed.set_series("A", {"language": "French"})
+        self.assertIsNone(self.ed.set_series("A", {"language": ""})["series"]["language"])
+        for bad in ("Klingon", 3, ["French"]):
+            self.refused(400, self.ed.set_series, "A", {"language": bad})
+
+
 class TestOtherNames(EditorCase):
     def names(self):
         return self.cat.series_detail("A")["alt_names"]

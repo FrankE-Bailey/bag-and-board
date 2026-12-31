@@ -1271,6 +1271,15 @@ class TestImportRoutes(unittest.TestCase):
         self.assertEqual((st, b["error"]), (400, "Leave at least one file type on"))
         self.assertEqual(self.call("/api/settings", {"file_types": "all"})[0], 400)
 
+    def test_languages(self):
+        got = self.call("/api/settings")[1]
+        self.assertEqual(got["languages"], ["English"])
+        self.assertIn("German", got["all_languages"])
+        self.assertEqual(self.call("/api/settings", {"languages": ["German", "English"]})[1]["languages"], ["English", "German"])
+        self.assertEqual(self.call("/api/settings")[1]["languages"], ["English", "German"])
+        st, b = self.call("/api/settings", {"languages": []})
+        self.assertEqual((st, b["error"]), (400, "Leave at least one language on"))
+
     def test_automatic_search_settings(self):
         got = self.call("/api/settings")[1]
         self.assertEqual({k: got[k] for k in ("auto_search", "auto_every_hours", "auto_batch", "auto_daily_downloads",

@@ -30,6 +30,7 @@ test("describeEdit says what a history entry changed", () => {
   assert.equal(describeEdit({kind: "series", label: "X", field: "status", old: "Active", new: "Paused"}), "paused");
   assert.equal(describeEdit({kind: "series", label: "X", field: "status", old: "Paused", new: "Active"}), "resumed");
   assert.equal(describeEdit({kind: "series", label: "X", field: "skip_annuals", old: 0, new: 1}), "skipping annuals");
+  assert.equal(describeEdit({kind: "series", label: "X", field: "language", old: null, new: "French"}), "language: same as Settings → French");
 });
 
 test("describeEdit for franchises", () => {

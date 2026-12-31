@@ -9,7 +9,7 @@ test("a new password typed twice", () => {
 });
 
 test("the groups, Connections first", () => {
-  assert.deepEqual(GROUPS.map((g) => g.id), ["connections", "searching", "library", "filetypes", "comicvine", "display", "notifications", "login", "backups"]);
+  assert.deepEqual(GROUPS.map((g) => g.id), ["connections", "searching", "library", "filetypes", "languages", "comicvine", "display", "notifications", "login", "backups"]);
   assert.equal(groupOf("backups").title, "Backups");
   assert.equal(groupOf("nonsense").id, "connections");
   assert.equal(groupOf(undefined).id, "connections");

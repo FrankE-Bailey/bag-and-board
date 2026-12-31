@@ -11,6 +11,7 @@ import threading
 import time
 
 import activity
+import languages
 import matcher
 import pdf
 import scoring
@@ -388,10 +389,10 @@ class JobRunner:
 
     @staticmethod
     def _rank(x):
-        """Best last: a year that fits before one that's two out, whatever its points; then points, the nearer year,
+        """Best last: the language wanted first (languages.second); a year that fits before one that's two out, whatever its points; then points, the nearer year,
         size and match score."""
         off = x.get("off", 0)
-        return off <= 1, x["pick"], -off, x["size"] or 0, x["score"]
+        return not x.get("second"), off <= 1, x["pick"], -off, x["size"] or 0, x["score"]
 
     @staticmethod
     def _mark_pick(rows):
@@ -447,7 +448,7 @@ class JobRunner:
             small = not pack and not bundle and variants.is_variant(name, h.size)
             out = scoring.excluded(rules, h.name, h.size, src.name, whole=not pack and not bundle and not small)
             rows[key] = dict(rid=h.rid, name=h.name, size=h.size, sources=h.sources, free_slots=h.free_slots,
-                             off=0 if pack or bundle else matcher.years_off(name, iss),
+                             off=0 if pack or bundle else matcher.years_off(name, iss), second=languages.second(name, iss),
                              score=s, source=src.name, label=label, pick=pick, why=why, trade_volume=tvol, how=how,
                              # a trade is never a single issue's pick; for a trade series it's what's wanted
                              trade=matcher.is_trade(h.name) and (iss.get("format") or "issues") == "issues"
@@ -456,6 +457,8 @@ class JobRunner:
                              variant=(variants.label(name) or "variant") if small else None,
                              pack=("#%d-%d" % pack) if pack else None, bundle=("#%d-%d" % bundle) if bundle else None,
                              excluded=out)
+            if matcher.foreign_edition(name):
+                rows[key]["why"] = why = why + ["in %s" % matcher.language_of(name)]
             if out:
                 rows[key]["why"] = why = why + ["excluded: %s" % out]
             failed = (self.bad_names(iss["issue_id"], bool(iss.get("annual"))) if self.bad_names else {}).get(h.name.lower())

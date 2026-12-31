@@ -238,6 +238,22 @@ class TestLibraryIndex(IndexCase):
         self.assertIn("Library: 4 files — 3 matched, 1 unmatched, 1 scans, 0 duplicates",
                       [e["msg"] for e in self.feed.since(0)])
 
+    def test_a_held_file_outlives_its_language(self):
+        import languages
+        want = ["English", "German"]
+        languages.use(lambda: want)
+        self.addCleanup(languages.use, None)
+        self.put(self.a, "Series A 002 (2020) (GER).cbz", 2500)
+        ix = self.index()
+        ix.run_once()
+        self.assertEqual([r["issue_id"] for r in self.cat.files()], ["a2"])
+        want.remove("German")
+        ix.run_once()
+        self.assertEqual([(r["issue_id"], r["how"]) for r in self.cat.files()], [("a2", "number")])
+        self.put(self.a, "Series A 001 (2020) (GER).cbz", 2500)  # one that comes later isn't the issue
+        ix.run_once()
+        self.assertEqual(sorted(r["issue_id"] or "" for r in self.cat.files()), ["", "a2"])
+
     def test_pass_listeners_run_after_a_pass(self):
         self.standard()
         ix = self.index()

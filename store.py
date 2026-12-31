@@ -375,6 +375,8 @@ MIGRATIONS = [
     """,
     # 48: metron_covers.facts: the issue's price, order cutoff and reprints from the same answer (json); null: from before this
     "alter table metron_covers add column facts text;",
+    # 49: series.language: the one its releases must be in, by its name in languages.py; null: whichever Settings says
+    "alter table series add column language text;",
 ]
 
 

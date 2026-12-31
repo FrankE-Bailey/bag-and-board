@@ -5,6 +5,7 @@ export const GROUPS = [
   {id: "searching", title: "Searching", hint: "How the best result is picked, and automatic search", keys: ["rules", "auto_search", "auto_every_hours", "auto_batch", "auto_daily_downloads", "auto_upgrade", "auto_upgrade_batch", "auto_upgrade_daily", "min_free_gb", "rss_every_minutes", "rss_digital_only", "stall_hours"]},
   {id: "library", title: "Library", hint: "Folders, file names and import", keys: ["naming", "import_auto", "dups_auto", "drop_folder", "variant_sources"]},
   {id: "filetypes", title: "File types", hint: "CBZ, CBR and PDF", keys: ["file_types"]},
+  {id: "languages", title: "Languages", hint: "Which ones to look for", keys: ["languages"]},
   {id: "comicvine", title: "ComicVine", hint: "Details, credits, Releases and cover names", keys: ["fetch_details", "releases_talkhard", "releases_hidden_publishers", "gcd_dump"]},
   {id: "display", title: "Display", hint: "What cards and lists show", keys: ["start_dashboard", "display"]},
   {id: "notifications", title: "Notifications", hint: "Messages when things happen", keys: [], notify: true},

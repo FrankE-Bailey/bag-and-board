@@ -26,6 +26,8 @@ None waiting.
 
 - 2026-12-31, the reader: zoom (pinch, double-click, Ctrl and the wheel, + - 0), a page slider, brightness, and a way of reading kept
   per series: left to right, right to left, or one long strip (`reader_ways` in the settings).
+- 2026-12-31, languages: Settings, Languages says which to look for (English until told otherwise), and Edit details gives one series its
+  own. Told by the file name, now with short codes like (GER) and (FR); with English on, another language is only taken when there's no English one.
 - 2026-12-31, trades added as a separate series: Add series no longer overrules what the issues' names say when its Format is left
   alone, a description that starts "Series of trade paperbacks" counts, and a trade run with its series' very name joins its Trades strip.
 - 2026-12-31, an issue's cover price, order cutoff and what it reprints, from Metron, asked when you stay on an issue; the library

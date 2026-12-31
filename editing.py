@@ -10,11 +10,12 @@ import threading
 
 from catalogue import FORMATS, PAUSED, TRADES_SETTINGS, CatalogueError
 from franchises import KINDS
+from languages import LANGUAGES
 from library_index import _key
 
 FLAGS = ("paused", "skip_annuals", "trades")
-DETAILS = ("name", "alt_names", "year", "publisher", "location", "format")
-LABELS = dict(name="name", alt_names="other names", year="start year", publisher="publisher", location="folder", format="format")
+DETAILS = ("name", "alt_names", "year", "publisher", "location", "format", "language")
+LABELS = dict(name="name", alt_names="other names", year="start year", publisher="publisher", location="folder", format="format", language="language")
 MAX_NAMES = 10  # other names a series can go by: each adds searches
 TRADES_WORDS = dict(off="off", show="shown", collect="collected")
 
@@ -74,8 +75,8 @@ class Editor:
                                                      journal=self._journal(batch, lambda ch: self._title(label, ch)))
             except CatalogueError as e:
                 raise EditError(400, str(e)) from e
-            if any(ch["field"] in ("location", "name") for ch in changes):
-                self.wake()  # the index re-matches files to the series' new folder or name
+            if any(ch["field"] in ("location", "name", "language") for ch in changes):
+                self.wake()  # the index re-matches files to the series' new folder, name or language
             return {"series": self.cat.series_detail(comic_id), "batch": batch[0] if batch else None}
 
     # --- franchises ------------------------------------------------------
@@ -151,7 +152,7 @@ class Editor:
         """Journal.undo's revert: puts a batch's changes back in one transaction, and re-matches the library after
         a folder or name went back. Returns a message per change left as it is."""
         results = self.cat.revert_edits(changes)
-        if any(m is None and ch.get("kind") == "series" and ch.get("field") in ("location", "name")
+        if any(m is None and ch.get("kind") == "series" and ch.get("field") in ("location", "name", "language")
                for ch, m in zip(changes, results)):
             self.wake()
         return [m for m in results if m]
@@ -177,6 +178,10 @@ class Editor:
                 if v not in FORMATS:
                     raise EditError(400, "Format must be one of %s" % ", ".join(FORMATS))
                 out[k] = v
+            elif k == "language":
+                if v not in (None, "") and v not in LANGUAGES:
+                    raise EditError(400, "Language must be one of %s, or empty for the ones in Settings" % ", ".join(LANGUAGES))
+                out[k] = v or None
             elif k == "alt_names":
                 if not isinstance(v, list) or len(v) > MAX_NAMES:
                     raise EditError(400, "Other names must be a list of up to %d" % MAX_NAMES)

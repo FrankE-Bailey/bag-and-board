@@ -276,14 +276,20 @@ export function render(root, params) {
     const fmt = el("select", {}, ...Object.entries(FORMATS).map(([v, t]) => el("option", {value: v, text: t})));
     fmt.value = d.format || "issues";
     const fmtRow = el("label", {class: "field"}, el("span", {class: "small muted", text: "Format"}), fmt);
+    const lang = el("select", {}, el("option", {value: "", text: "Same as Settings"}));
+    const langRow = el("label", {class: "field"}, el("span", {class: "small muted", text: "Language its releases must be in"}), lang);
+    const listed = api("/api/settings").then((S) => { lang.append(...S.all_languages.map((t) => el("option", {value: t, text: t}))); lang.value = d.language || ""; })
+      .catch(() => { langRow.hidden = true; });
     const err = el("div", {class: "small warn"});
     const dlg = el("dialog", {class: "panel popover", "aria-label": "Edit details"},
       el("div", {class: "bar"}, el("strong", {text: "Edit details"}),
         el("button", {icon: "close", type: "button", class: "right", text: "Cancel", onclick: () => dlg.close()})),
-      el("div", {class: "pad form"}, nameRow, altRow, yearRow, pubRow, locRow, fmtRow, err,
+      el("div", {class: "pad form"}, nameRow, altRow, yearRow, pubRow, locRow, fmtRow, langRow, err,
         el("div", {class: "acts-inline"}, el("button", {icon: "save", type: "button", class: "primary", text: "Save", onclick: save}))));
     async function save() {
+      await listed;
       const body = {};
+      if (!langRow.hidden && lang.value !== (d.language || "")) body.language = lang.value;
       if (name.value.trim() !== (d.name || "")) body.name = name.value;
       const names = alt.value.split(";").map((n) => n.trim()).filter(Boolean);
       if (names.join(";") !== (d.alt_names || []).join(";")) body.alt_names = names;

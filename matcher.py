@@ -234,33 +234,53 @@ def _key(text: str) -> str:
 
 # Foreign-language editions: Novaro's Mexican Batman is not DC's Batman, whatever its number. Publishers count only
 # inside a bracket tag ("Batman (Novaro) 0135"), so a title that merely contains the word isn't caught.
-_FOREIGN_PUBLISHERS = (("editorial novaro", "Novaro"), ("novaro", "Novaro"), ("televisa", "Televisa"),
-                       ("ecc ediciones", "ECC"), ("zinco", "Zinco"), ("ebal", "Ebal"), ("editora abril", "Abril"),
-                       ("editorial vid", "Vid"), ("planeta deagostini", "Planeta"), ("planeta de agostini", "Planeta"),
-                       ("urban comics", "Urban Comics"))
-_FOREIGN_LANGUAGES = {"español": "Spanish", "espanol": "Spanish", "spanish": "Spanish", "castellano": "Spanish",
-                      "es": "Spanish", "italiano": "Italian", "italian": "Italian", "ita": "Italian",
-                      "français": "French", "francais": "French", "french": "French",
-                      "deutsch": "German", "german": "German", "português": "Portuguese", "portugues": "Portuguese",
-                      "portuguese": "Portuguese", "pt-br": "Portuguese", "ptbr": "Portuguese"}
+_FOREIGN_PUBLISHERS = (("editorial novaro", "Novaro", "Spanish"), ("novaro", "Novaro", "Spanish"), ("televisa", "Televisa", "Spanish"),
+                       ("ecc ediciones", "ECC", "Spanish"), ("zinco", "Zinco", "Spanish"), ("ebal", "Ebal", "Portuguese"),
+                       ("editora abril", "Abril", "Portuguese"), ("editorial vid", "Vid", "Spanish"),
+                       ("planeta deagostini", "Planeta", "Spanish"), ("planeta de agostini", "Planeta", "Spanish"),
+                       ("urban comics", "Urban Comics", "French"), ("splitter", "Splitter", "German"), ("cross cult", "Cross Cult", "German"),
+                       ("ehapa", "Ehapa", "German"), ("norma editorial", "Norma", "Spanish"))
+LANGUAGES = ("English", "Danish", "Dutch", "French", "German", "Italian", "Japanese", "Polish", "Portuguese", "Russian", "Spanish", "Swedish")
+# Short codes that are also words, initials or shorthand (it, de, se, no) are left out: a missed one is a nuisance, an English
+# comic refused is worse.
+_TAGS = {t: lang for lang, tags in dict(
+    English="english eng", Danish="danish dansk", Dutch="dutch nederlands nl nld", French="french français francais fr fre fra vf",
+    German="german deutsch ger deu", Italian="italian italiano ita", Japanese="japanese jpn", Polish="polish polski pol",
+    Portuguese="portuguese português portugues por pt-br ptbr", Russian="russian rus",
+    Spanish="spanish español espanol castellano es esp spa", Swedish="swedish svenska swe").items() for t in tags.split()}
+
+
+def _told(name: str):
+    """(what a file's name says of its language: a publisher or the language, the language), or (None, None)."""
+    raw = name or ""
+    if re.search(r"_es_", raw, re.I) or re.search(r"\ben espa[ñn]ol\b", raw.replace("_", " "), re.I):
+        return "Spanish", "Spanish"
+    for tag in re.findall(r"[\(\[]([^\)\]]*)[\)\]]", raw):
+        t = " ".join(tag.lower().split())
+        for marker, label, lang in _FOREIGN_PUBLISHERS:
+            if re.search(r"(?:^|\s)%s(?:\s|$)" % re.escape(marker), t):
+                return label, lang
+        for word in (t, *(w for w in t.split() if len(w) > 3)):
+            if word in _TAGS:
+                return _TAGS[word], _TAGS[word]
+    return None, None
+
+
+def language_of(name: str):
+    """The language a file's name says it is in, by itself or by its publisher; None when it says nothing."""
+    return _told(name)[1]
 
 
 def foreign_edition(name: str):
     """The publisher or language that marks a name as a foreign-language edition ("Novaro", "Spanish"), or None."""
-    raw = name or ""
-    if re.search(r"_es_", raw, re.I) or re.search(r"\ben espa[ñn]ol\b", raw.replace("_", " "), re.I):
-        return "Spanish"
-    for tag in re.findall(r"[\(\[]([^\)\]]*)[\)\]]", raw):
-        t = " ".join(tag.lower().split())
-        for marker, label in _FOREIGN_PUBLISHERS:
-            if re.search(r"(?:^|\s)%s(?:\s|$)" % re.escape(marker), t):
-                return label
-        if t in _FOREIGN_LANGUAGES:
-            return _FOREIGN_LANGUAGES[t]
-        for word in t.split():
-            if len(word) > 3 and word in _FOREIGN_LANGUAGES:
-                return _FOREIGN_LANGUAGES[word]
-    return None
+    label, lang = _told(name)
+    return None if lang == "English" else label
+
+
+def _other_language(name: str, issue: dict) -> bool:
+    """A release in a language that isn't wanted for this issue (languages.py) is never it."""
+    import languages
+    return languages.refused(name, issue.get("language")) and not foreign_edition(issue.get("series") or "")
 
 
 _LETTERS = r"[a-h](?:\s*(?:,|&|\+|and)\s*[a-h])*"
@@ -320,8 +340,8 @@ def _judge(name: str, issue: dict, sources: int, free_slots: int):
     """(score or None, trade volume or None) for a file name against a wanted issue, read the way the issue's
     series format needs: single issues as score() reads them; trades, graphic novels, hardcovers and one-shots by
     their volume marker and name. The trade volume is a one-book trade's own number ("Vol. 05 - Lost In The Plot")."""
-    if foreign_edition(name) and not foreign_edition(issue.get("series") or ""):
-        return None, None  # a foreign-language edition is never the English issue
+    if _other_language(name, issue):
+        return None, None
     if one_story(name):
         return None, None  # one story from an issue is never the issue
     fmt = issue.get("format") or "issues"
@@ -473,7 +493,7 @@ def pack_covers(name: str, issue: dict):
     if (issue.get("format") or "issues") != "issues":
         return None
     p = parse_pack(name)
-    if p is None or one_story(name) or not re.fullmatch(r"\d+", str(issue.get("number") or "")):
+    if p is None or one_story(name) or _other_language(name, issue) or not re.fullmatch(r"\d+", str(issue.get("number") or "")):
         return None
     if not ({normalise_series(p.series), normalise_series(p.series, False)}
             & {normalise_series(n, turn) for n in series_names(issue) for turn in (True, False)}):
@@ -495,8 +515,6 @@ def bundle_covers(name: str, issue: dict):
     ("Saga 001-004 (2012).cbz"), holding the wanted single issue; else (None, None). A name with no comic extension
     (a Usenet title) could be several files, so it's never read as one."""
     if issue.get("annual") or name.rpartition(".")[2].lower() not in EXTENSIONS or is_trade(name):
-        return None, None
-    if foreign_edition(name) and not foreign_edition(issue.get("series") or ""):
         return None, None
     pts = pack_covers(name, issue)
     if pts is None:

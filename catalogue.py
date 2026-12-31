@@ -17,6 +17,7 @@ import comicvine
 import credits
 import cvdb
 import franchises
+import languages
 import matcher
 import store
 
@@ -533,13 +534,13 @@ class Catalogue:
     def series_detail(self, comic_id: str):
         """What the edit controls show: the series' details and its pause and skip-annuals flags."""
         def q(c):
-            r = c.execute("select comic_id, name, year, publisher, location, status, skip_annuals, format, trades, alt_names "
+            r = c.execute("select comic_id, name, year, publisher, location, status, skip_annuals, format, trades, alt_names, language "
                           "from series where comic_id = ?", (comic_id,)).fetchone()
             if r is None:
                 return None
             return dict(comic_id=r[0], name=r[1], year=r[2], publisher=r[3], location=r[4],
                         paused=r[5] == PAUSED, skip_annuals=bool(r[6]), format=r[7], trades=r[8],
-                        alt_names=json.loads(r[9]))
+                        alt_names=json.loads(r[9]), language=r[10])
         return self._read(q)
 
     def series_label(self, comic_id: str) -> str:
@@ -968,7 +969,7 @@ class Catalogue:
     def index_inputs(self):
         """(series rows, issue rows, assignments) as library_index.SeriesIndex.build takes them."""
         def q(c):
-            series = c.execute("select comic_id, name, location, format from series").fetchall()
+            series = c.execute("select comic_id, name, location, format, language from series").fetchall()
             issues = c.execute("select comic_id, issue_id, annual, number, issue_date, release_date, location "
                                "from issues").fetchall()
             assigned = {k: (cid, iid, a) for k, cid, iid, a in
@@ -979,8 +980,8 @@ class Catalogue:
     def match_signature(self) -> str:
         """Changes whenever a series or issue a file name could match is added, removed or renumbered."""
         def q(c):
-            h = hashlib.sha1()
-            for r in c.execute("select comic_id, name, year, format from series order by comic_id"):
+            h = hashlib.sha1(repr(languages.wanted()).encode("utf-8"))
+            for r in c.execute("select comic_id, name, year, format, language from series order by comic_id"):
                 h.update(repr(tuple(r)).encode("utf-8"))
             h.update(repr(tuple(c.execute(
                 "select count(*), max(rowid), total(int_number), count(issue_date), count(release_date) from issues"
@@ -1382,10 +1383,10 @@ class Catalogue:
 
 EDITED = "setting:catalogue_edited"  # set by the first edit made here
 SERIES_FIELDS = ("name", "year", "publisher", "location", "status", "skip_annuals", "format", "format_source", "trades",
-                 "alt_names")
+                 "alt_names", "language")
 FIELD_NAMES = dict(name="name", year="start year", publisher="publisher", location="folder", status="pause",
                    skip_annuals="skip annuals setting", format="format", format_source="format source",
-                   trades="trades setting", alt_names="other names")
+                   trades="trades setting", alt_names="other names", language="language")
 
 
 def _write_credits(c, issue_id, details):
@@ -1725,12 +1726,13 @@ def _rivals(c, comic_id, names=None):
 
 def _shape(c, comic_id, names=None) -> dict:
     """names: _all_names(c), when many series are read in one go."""
-    r = c.execute("select format, name, publisher, alt_names from series where comic_id = ?", (comic_id,)).fetchone()
+    r = c.execute("select format, name, publisher, alt_names, language from series where comic_id = ?", (comic_id,)).fetchone()
     dates = [rd if _valid(rd) else idate for rd, idate in c.execute(
         "select release_date, issue_date from issues where comic_id = ? and annual = 0", (comic_id,))]
     fmt = r[0] if r else "issues"
     both = _rivals(c, comic_id, names) if fmt == "issues" else None  # books are told apart by more than the year
     return dict(({"rivals": both} if both else {}), format=fmt, count=len(dates), name=r[1] if r else None, aliases=json.loads(r[3]) if r else [],
+                language=r[4] if r else None,
                 volumes=fmt == "issues" and manga_publisher(r[2] if r else None) and by_volume(dates))
 
 
@@ -1740,6 +1742,8 @@ def _with_shape(i: dict, shape: dict) -> dict:
     annual = i.get("annual")
     i["format"] = "issues" if annual else shape["format"]
     i["count"] = shape["count"]
+    if shape.get("language"):
+        i["language"] = shape["language"]
     i["volumes"] = not annual and shape.get("volumes", False)
     if shape.get("aliases"):
         i["aliases"] = [n + " Annual" if annual else n for n in shape["aliases"]]

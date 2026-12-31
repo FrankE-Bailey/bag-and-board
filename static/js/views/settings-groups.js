@@ -376,6 +376,16 @@ export function filetypes(ctx) {
   ];
 }
 
+/* ---------- languages ---------- */
+export function languages(ctx) {
+  const D = ctx.D, all = ctx.S.all_languages;
+  return [
+    card("Languages to look for", "A release is judged by the language in its file name, like (German) or (FR); one that names none counts as English. Where English is on, a release in another language is only taken when there's no English one. Comics you already have stay as they are.",
+      ...all.map((name) => checkbox(ctx, D.languages.includes(name), (v) => { D.languages = all.filter((x) => x === name ? v : D.languages.includes(x)); }, name))),
+    el("div", {class: "muted small", text: "For one series only, choose its language under Edit details on its page."}),
+  ];
+}
+
 /* ---------- 4. ComicVine ---------- */
 function detailsCard(ctx) {
   const D = ctx.D;

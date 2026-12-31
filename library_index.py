@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 
 import activity
 import config
+import languages
 import matcher
 import variants
 from catalogue import CatalogueError
@@ -22,6 +23,9 @@ from library import is_scan, page_height
 
 log = logging.getLogger(__name__)
 UPGRADE_STATUSES = ("Downloaded", "Archived")
+
+
+_FOREIGN = "foreign-language edition"
 
 
 def _num_key(number):
@@ -97,6 +101,8 @@ class SeriesIndex:
     collected: dict = field(default_factory=dict)      # comic_id of a trade, GN or HC series -> its main issue ids
     assignments: dict = field(default_factory=dict)    # _key(path) -> (comic_id, issue_id, annual)
     names: dict = field(default_factory=dict)          # comic_id -> series name
+    languages: dict = field(default_factory=dict)      # comic_id -> the one its files must be in, where it has its own
+    known: set = field(default_factory=set)            # (comic_id, issue_id, annual) of every issue
 
     @classmethod
     def build(cls, rows_series, rows_issues, assignments):
@@ -104,13 +110,14 @@ class SeriesIndex:
         for row in rows_series:
             cid, name, location = row[:3]
             idx.names[cid] = name or ""
+            idx.languages[cid] = row[4] if len(row) > 4 else None
             if len(row) > 3 and row[3] in ("trade", "gn", "hc"):
                 idx.collected[cid] = []
             if location:
                 idx.by_folder[_key(location)] = cid
             if name and _ANNUAL.search(name):
                 idx.annual_series.add(cid)
-        known = set()
+        known = idx.known
         for cid, iid, annual, number, issue_date, release_date, location in rows_issues:
             annual = 1 if annual else 0
             known.add((cid, iid, annual))
@@ -162,8 +169,8 @@ def match_in_series(name: str, cid: str, idx: SeriesIndex):
     """(comic_id, issue_id, annual, how, reason) for a file of this name in series cid: its recorded name, a
     one-book trade, then its issue number (and year, between issues sharing a number)."""
     foreign = matcher.foreign_edition(name)
-    if foreign and not matcher.foreign_edition(idx.names.get(cid, "")):
-        return None, None, None, None, "foreign-language edition (%s), not this series" % foreign
+    if foreign and languages.refused(name, idx.languages.get(cid)) and not matcher.foreign_edition(idx.names.get(cid, "")):
+        return None, None, None, None, _FOREIGN + " (%s), not this series" % foreign
     story = matcher.one_story(name)
     if story:
         return None, None, None, None, "only one story from the issue (%s), not the whole comic" % story
@@ -382,7 +389,11 @@ class LibraryIndex:
             h = heights.get(key)
             if h is _GONE:
                 continue
-            rows[key] = self._row(p, key, size, mtime, h, match_file(p, idx), now)
+            match, r = match_file(p, idx), old.get(key)
+            if (match[4] or "").startswith(_FOREIGN) and r and (r["comic_id"], r["issue_id"], r["annual"]) in idx.known:
+                # already here as that issue: a language no longer wanted isn't searched for, but what's held stays
+                match = r["comic_id"], r["issue_id"], r["annual"], r["how"], None
+            rows[key] = self._row(p, key, size, mtime, h, match, now)
         if skipped:
             locked = tuple(_key(f) + os.sep for f in skipped)
             for k, r in old.items():

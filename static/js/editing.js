@@ -29,5 +29,6 @@ export function describeEdit(c) {
   if (c.field === "words") return "title words: " + (JSON.parse(c.old).join(", ") || "none") + " → " + (JSON.parse(c.new).join(", ") || "none");
   if (c.field === "status") return c.new === "Paused" ? "paused" : "resumed";
   if (c.field === "skip_annuals") return c.new ? "skipping annuals" : "wanting annuals";
+  if (c.field === "language") return "language: " + (c.old || "same as Settings") + " → " + (c.new || "same as Settings");
   return (FIELD[c.field] || c.field) + ": " + (c.old || "none") + " → " + (c.new || "none");
 }

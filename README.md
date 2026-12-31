@@ -201,7 +201,8 @@ so keep that folder private.
 Bag & Board is plain Python with no extra packages to install. (With [Pillow](https://pypi.org/project/pillow/)
 installed, it makes small cover thumbnails so pages load faster. To read comics that are PDFs, add
 [pypdfium2](https://pypi.org/project/pypdfium2/): `python -m pip install pypdfium2`.) Settings, File types says which kinds
-are looked for: CBZ, CBR and PDF. Run the tests with:
+are looked for: CBZ, CBR and PDF. Settings, Languages does the same for languages (English to begin with), and a single series can
+have its own. Run the tests with:
 
 ```
 python tools/run_tests.py
