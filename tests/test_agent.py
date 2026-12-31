@@ -61,7 +61,7 @@ class TestOneName(unittest.TestCase):
     def test_no_request_is_made_without_it(self):
         for path in glob.glob(os.path.join(HERE, "*.py")):
             with open(path, encoding="utf-8") as f:
-                text = f.read()
+                text = f.read().replace('self.headers.get("User-Agent")', "")  # the server reading what a visiting device calls itself
             if os.path.basename(path) != "agent.py":
                 for bad in ("urllib.request.Request(", "Mozilla/", "User-Agent"):
                     self.assertNotIn(bad, text, os.path.basename(path))
