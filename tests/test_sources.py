@@ -2,6 +2,7 @@ import os
 import unittest
 
 from activity import Activity
+import filetypes
 from airdcpp import AirDCError, Bundle, Result
 from sources import DCSource, Hit, Progress, SourceError
 from tests.test_search_job import Clock, FakeAirDC
@@ -26,11 +27,15 @@ class TestDCSource(unittest.TestCase):
         self.assertEqual(air.searches[1][0] - air.searches[0][0], 10)  # gap 10 (collect 5 is inside it)
 
     def test_only_what_can_be_opened_is_asked_for(self):
-        import matcher
-        import sources
-        self.assertEqual((sources.EXTENSIONS, matcher.OPENS), (("cbr", "cbz"), ("cbr", "cbz")))
-        self.assertEqual([matcher.cant_open(n) for n in ("a.pdf", "a.CB7", "a.cbz", "a.cbr", "a.zip", "A title", "pdf")],
-                         ["a PDF", "a .cb7", None, None, None, None, None])
+        clock = Clock()
+        air = FakeAirDC(clock)
+        asked = []
+        real = air.hub_search
+        air.hub_search = lambda inst, pattern, exts: asked.append(exts) or real(inst, pattern, exts)
+        filetypes.use(lambda: {"cbr": False, "pdf": False})
+        self.addCleanup(filetypes.use, None)
+        make(air, clock).search("A 001", 200, lambda: False)
+        self.assertEqual(asked, [["cbz"]])
 
     def test_dc_queue_time_adds_to_gap(self):
         clock = Clock()

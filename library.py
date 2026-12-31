@@ -19,6 +19,8 @@ import subprocess
 import threading
 import zipfile
 
+import pdf
+
 log = logging.getLogger(__name__)
 DIGITAL_HEIGHT = 2000  # pages at least this tall count as digital
 IMAGE = re.compile(r"\.(jpe?g|png|webp|gif|bmp)$", re.I)
@@ -363,7 +365,12 @@ def _unrar_names(path):
 
 
 def cover_image(path: str, unrar=None):
-    """The first page, in name order, of a .cbz or .cbr, as its bytes, or None if it can't be read."""
+    """The first page, in name order, of a .cbz or .cbr, or of a PDF, as its bytes, or None if it can't be read."""
+    if pdf.is_pdf(path):
+        try:
+            return pdf.page(path, 0)[0]
+        except (pdf.PdfError, OSError, IndexError, ValueError):
+            return None
     if path.rpartition(".")[2].lower() not in ("cbz", "cbr", "zip", "rar"):
         return None
     try:
@@ -406,10 +413,16 @@ def cover_image(path: str, unrar=None):
 
 
 def page_height(path: str, read_rar=None, unrar_page=None, unrar_slice=None):
-    """Height in pixels of the second page of a .cbz/.cbr, or None if it can't be read. When that page is
+    """Height in pixels of the second page of a .cbz/.cbr/.pdf, or None if it can't be read. When that page is
     scan-sized the third is measured too and the larger counts: some digital releases have a small title page."""
-    if path.rpartition(".")[2].lower() not in ("cbz", "cbr", "zip", "rar"):
+    if path.rpartition(".")[2].lower() not in ("cbz", "cbr", "zip", "rar", "pdf"):
         return None
+    if pdf.is_pdf(path):
+        try:
+            h = pdf.height(path, 1)
+            return max(h, pdf.height(path, 2) or 0) if is_scan(h) else h
+        except (pdf.PdfError, OSError, ValueError):
+            return None
     h = _height_at(path, 1, read_rar, unrar_page, unrar_slice)
     if is_scan(h):
         third = _height_at(path, 2, read_rar, unrar_page, unrar_slice)

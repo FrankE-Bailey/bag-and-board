@@ -183,7 +183,9 @@ so keep that folder private.
 ## For tinkerers
 
 Bag & Board is plain Python with no extra packages to install. (With [Pillow](https://pypi.org/project/pillow/)
-installed, it makes small cover thumbnails so pages load faster.) Run the tests with:
+installed, it makes small cover thumbnails so pages load faster. To read comics that are PDFs, add
+[pypdfium2](https://pypi.org/project/pypdfium2/): `python -m pip install pypdfium2`.) Settings, File types says which kinds
+are looked for: CBZ, CBR and PDF. Run the tests with:
 
 ```
 python tools/run_tests.py
@@ -200,6 +202,8 @@ The list of franchises and hero families was researched with the
 
 About half of the icons were drawn for this app; the others are recoloured from [Phosphor Icons](https://phosphoricons.com/)
 (MIT licence, kept in `static/icons.svg`).
+
+PDFs are opened by [PDFium](https://pdfium.googlesource.com/pdfium/), Chrome's PDF engine, through pypdfium2.
 
 Pictures of missing variant covers come from [Metron](https://metron.cloud/), run by volunteers. Covers of comics
 ComicVine doesn't list yet come from [Image Comics](https://imagecomics.com/), [Penguin Random House](https://prhcomics.com/)

@@ -7,7 +7,7 @@ import threading
 import zlib
 
 import slsk_wire as w
-from sources import EXTENSIONS
+from filetypes import SHARED
 
 MAX_FILES = 500_000
 
@@ -60,7 +60,7 @@ class Shares:
                                 continue
                             if e.is_dir():
                                 todo.append((e.path, vpath + "\\" + e.name))
-                            elif e.name.rpartition(".")[2].lower() in EXTENSIONS and "." in e.name:
+                            elif e.name.rpartition(".")[2].lower() in SHARED and "." in e.name:
                                 files.append((e.name, e.stat().st_size))
                         except OSError:
                             continue

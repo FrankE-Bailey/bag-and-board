@@ -27,6 +27,7 @@ sys.path.insert(0, HERE)
 import access  # noqa: E402
 import activity  # noqa: E402
 import config  # noqa: E402
+import filetypes  # noqa: E402
 import server  # noqa: E402
 from catalogue import Catalogue  # noqa: E402
 from comicvine import ComicVine  # noqa: E402
@@ -357,6 +358,7 @@ def main():
     from pagecounts import PageCounter
     counter = PageCounter(copy, books.reader.count)
     counter.start()
+    filetypes.use(lambda: cat.settings_get("file_types", None))
     srv = server.make_server(cfg, Air(), runner, dl, port=port, library=lib, catalogue=cat, covers=cov,
                              cv=cv, open_file=lambda p: activity.FEED.add("library", "dev server: would open %s" % p),
                              sources=srcs, filer=filer, journal=journal, editor=editor, backup=backup, details=details,

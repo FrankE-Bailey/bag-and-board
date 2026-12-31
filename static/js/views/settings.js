@@ -5,7 +5,7 @@ import {href} from "../route.js";
 import {GROUPS, groupOf, settingsPatch, folders} from "../settings-model.js";
 import * as G from "./settings-groups.js";
 
-const GROUP_PICS = {connections: "test", searching: "search", library: "library", comicvine: "explore", display: "display", notifications: "bell", login: "key", backups: "backup"};
+const GROUP_PICS = {connections: "test", searching: "search", library: "library", filetypes: "pages", comicvine: "explore", display: "display", notifications: "bell", login: "key", backups: "backup"};
 const clone = (x) => JSON.parse(JSON.stringify(x));
 
 export function render(root, params = {}) {

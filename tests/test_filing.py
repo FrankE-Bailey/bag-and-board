@@ -6,6 +6,7 @@ import unittest
 from unittest import mock
 import zipfile
 
+import filetypes
 import filing
 import library_index
 from filing import Checked, FilingError, check, staged, unpack, wrong_with
@@ -133,7 +134,7 @@ class TestCheck(unittest.TestCase):
             with open(p, "wb") as f:
                 f.write(head)
             for judge in (check, wrong_with):  # wrong_with: the library check, which mustn't call it damaged
-                with self.assertRaises(FilingError) as e:
+                with mock.patch.object(filing.pdf, "engine", None), self.assertRaises(FilingError) as e:
                     judge(p)
                 self.assertEqual((str(e.exception), e.exception.kind),
                                  ("%s is %s, which Bag & Board can't open" % (name, said), "unreadable"))
@@ -465,6 +466,16 @@ class TestFiler(FilerCase):
         self.assertEqual(self.binned, ["X 001 (old).cbz"])
         self.assertFalse(os.path.exists(old))
         self.assertTrue(os.path.isfile(out.paths[0]))
+
+    def test_a_kind_switched_off_is_held(self):
+        filetypes.use(lambda: {"cbz": False})
+        self.addCleanup(filetypes.use, None)
+        p = self.stage("X 001 (2011) (digital).cbz")
+        out = self.file()
+        self.assertEqual((out.state, out.message),
+                         ("held", "X 001 (2011) (digital).cbz is a .cbz, which is switched off in Settings, File types"))
+        self.assertIsNone(filing.wrong_with(p))  # one in the library is still a sound comic
+        self.assertEqual(self.filer.file_loose(p, "X", "i1", False).state, "filed")  # and one you add yourself is filed
 
     def test_a_replacement_with_the_same_name(self):
         self.stage("X 001 (2011) (digital).cbz")

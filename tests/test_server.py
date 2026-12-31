@@ -20,6 +20,7 @@ import cvdb
 import explore as explore_mod
 import franchises
 import lookalike
+import pdf
 import scoring
 from activity import Activity
 from downloads import CancelError
@@ -1249,6 +1250,16 @@ class TestImportRoutes(unittest.TestCase):
         self.assertIs(self.call("/api/settings")[1]["start_dashboard"], True)
         self.assertEqual(self.call("/api/settings", {"start_dashboard": False})[1]["start_dashboard"], False)
         self.assertIs(self.call("/api/settings")[1]["start_dashboard"], False)
+
+    def test_file_types(self):
+        got = self.call("/api/settings")[1]
+        self.assertEqual((got["file_types"], got["pdf_ready"]), ({"cbr": True, "cbz": True, "pdf": True}, pdf.available()))
+        st, b = self.call("/api/settings", {"file_types": {"cbr": True, "cbz": True, "pdf": False}})
+        self.assertEqual((st, b["file_types"]["pdf"]), (200, False))
+        self.assertIs(self.call("/api/settings")[1]["file_types"]["pdf"], False)
+        st, b = self.call("/api/settings", {"file_types": {"cbr": False, "cbz": False, "pdf": False}})
+        self.assertEqual((st, b["error"]), (400, "Leave at least one file type on"))
+        self.assertEqual(self.call("/api/settings", {"file_types": "all"})[0], 400)
 
     def test_automatic_search_settings(self):
         got = self.call("/api/settings")[1]

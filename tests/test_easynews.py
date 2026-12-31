@@ -4,6 +4,7 @@ import unittest
 import urllib.parse
 
 from activity import Activity
+import filetypes
 from sources import SourceError
 from tests.test_search_job import Clock
 
@@ -47,6 +48,8 @@ def make(answers, user="frank", password="s3cret-pw", **kw):
 class TestEasynewsSearch(unittest.TestCase):
     def test_query_parameters(self):
         src, http, _, _ = make([(200, {}, reply([]))])
+        filetypes.use(lambda: {"pdf": False})
+        self.addCleanup(filetypes.use, None)
         src.search("Batman 402", 200, lambda: False)
         url, headers = http.calls[0]
         self.assertTrue(url.startswith(easynews.SEARCH_URL + "?"))
@@ -74,6 +77,8 @@ class TestEasynewsSearch(unittest.TestCase):
                                  + urllib.parse.quote("Batman 402 (1986) (digital).cbz"))
 
     def test_what_cant_be_opened_is_left_out(self):
+        filetypes.use(lambda: {"pdf": False})
+        self.addCleanup(filetypes.use, None)
         rows = [dict(item("h%d" % n, "Batman 402"), **{"2": ext}) for n, ext in enumerate((".cbz", ".pdf", ".CB7", ".cbr"))]
         src, _, _, _ = make([(200, {}, reply(rows))])
         self.assertEqual([h.name for h in src.search("Batman 402", 200, lambda: False).hits], ["Batman 402.cbz", "Batman 402.cbr"])

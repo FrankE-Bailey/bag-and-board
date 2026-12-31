@@ -362,6 +362,20 @@ export function library(ctx) {
   ];
 }
 
+/* ---------- file types ---------- */
+export function filetypes(ctx) {
+  const T = ctx.D.file_types, ready = ctx.S.pdf_ready;
+  const box = (kind, text) => checkbox(ctx, T[kind], (v) => { T[kind] = v; }, text);
+  const pdf = box("pdf", "PDF: taken by itself only when there's no CBZ or CBR");
+  if (!ready) { const c = pdf.querySelector("input"); c.checked = false; c.disabled = true; }
+  return [
+    card("What to look for", "A kind that's switched off isn't searched for or downloaded. Comics you already have, and any you add yourself, still show and open.",
+      box("cbz", "CBZ"), box("cbr", "CBR"), pdf,
+      ready ? null : el("div", {class: "muted small"}, "PDF needs a free add-on. Install it with ", el("code", {text: "python -m pip install pypdfium2"}), ", then restart Bag & Board.")),
+    el("div", {class: "muted small", text: "PDFs are never shared on Soulseek, whatever is on here: they could be private papers."}),
+  ];
+}
+
 /* ---------- 4. ComicVine ---------- */
 function detailsCard(ctx) {
   const D = ctx.D;

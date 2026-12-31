@@ -1,4 +1,4 @@
-"""The reader: a comic's pages, one at a time, from its .cbz or .cbr, and where each issue was left.
+"""The reader: a comic's pages, one at a time, from its .cbz, .cbr or .pdf, and where each issue was left.
 
 Archives are only ever read (the repack rule: a downloaded file is never changed). A zip page is read straight from
 the archive; a RAR page stored as-is is read from its place in the file; a packed RAR is unpacked once, whole, into
@@ -17,6 +17,7 @@ import zlib
 import hashlib
 
 import library
+import pdf
 import store
 
 IMAGE = library.IMAGE
@@ -92,6 +93,11 @@ class Reader:
         return b
 
     def _open(self, path) -> dict:
+        if pdf.is_pdf(path):
+            try:
+                return {"kind": "pdf", "pages": pdf.names(path)}
+            except (pdf.PdfError, OSError) as e:
+                raise ReadError(415, str(e)[:1].upper() + str(e)[1:]) from None
         try:
             with zipfile.ZipFile(path) as z:
                 names = page_names(z.namelist())
@@ -139,6 +145,11 @@ class Reader:
         if not isinstance(n, int) or not 0 <= n < len(b["pages"]):
             raise ReadError(404, "There's no page %s" % n)
         name = b["pages"][n]
+        if b["kind"] == "pdf":
+            try:
+                return pdf.page(path, n)
+            except (pdf.PdfError, OSError, ValueError) as e:
+                raise ReadError(415, "Couldn't read the page: %s" % e) from None
         if b["kind"] == "zip":
             try:
                 with zipfile.ZipFile(path) as z:
@@ -162,6 +173,9 @@ class Reader:
     def _sizes(self, path):
         """Each page's (width, height), None where it can't be read; from the pages' first bytes where those tell."""
         b = self._book(path)
+        if b["kind"] == "pdf":
+            yield from pdf.sizes(path)
+            return
 
         def of(f):
             head = f.read(library.HEAD)
@@ -194,7 +208,7 @@ class Reader:
         if "wide" not in b:
             try:
                 b["wide"] = [n for n, s in enumerate(self._sizes(path)) if s and s[0] > s[1]]
-            except (OSError, RuntimeError, ValueError, EOFError, KeyError, struct.error, zipfile.BadZipFile, zlib.error) as e:
+            except (pdf.PdfError, OSError, RuntimeError, ValueError, EOFError, KeyError, struct.error, zipfile.BadZipFile, zlib.error) as e:
                 raise ReadError(415, "Couldn't read the pages' sizes: %s" % e) from None
         return list(b["wide"])
 

@@ -87,6 +87,11 @@ class TestRss(unittest.TestCase):
         self.w.run_once()
         self.assertEqual(sorted(q[2] for q in self.gate.queued), ["b5", "s1"])
 
+    def test_a_pdf_waits_for_the_scheduled_search(self):  # which takes one only when there's nothing better
+        self.src.hits = [nzb("g9", "Batman 005 (2026) (Digital).pdf")]
+        self.w.run_once()
+        self.assertEqual(self.gate.queued, [])
+
     def test_each_item_looked_at_once(self):
         self.w.run_once()
         self.gate.queued.clear()

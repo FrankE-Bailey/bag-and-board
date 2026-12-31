@@ -15,9 +15,10 @@ import struct
 import threading
 import time
 
+import filetypes
 import slsk_wire as w
 from slsk_shares import Shares
-from sources import EXTENSIONS, Progress, SourceError, folder_key
+from sources import Progress, SourceError, folder_key
 
 log = logging.getLogger(__name__)
 
@@ -753,10 +754,11 @@ class Client:
         for path, _ in files:
             if self._block(user, path, "a file name"):
                 return
+        kinds = filetypes.wanted()
         with self.lock:
             for path, size in files:
                 name = w.shown(path).replace("/", "\\").rpartition("\\")[2]
-                if not size or "." not in name or name.rpartition(".")[2].lower() not in EXTENSIONS:
+                if not size or "." not in name or name.rpartition(".")[2].lower() not in kinds:
                     continue
                 row = found.setdefault((name.lower(), size), (name, size, {}))
                 row[2].setdefault(user, (path, free, queue, speed))

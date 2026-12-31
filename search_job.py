@@ -12,6 +12,7 @@ import time
 
 import activity
 import matcher
+import pdf
 import scoring
 import variants
 from sources import LABELS, DCSource, OneSource, SourceError
@@ -226,7 +227,7 @@ class JobRunner:
                     and getattr(self.sources.get(x["hits"][r["rid"]][0]), "auto_ok", True)]
             if not rows:
                 return None
-            best = max(rows, key=lambda r: (not (r.get("pack") or r.get("bundle")), *self._rank(r)))
+            best = max(rows, key=lambda r: (not pdf.is_pdf(r["name"]), not (r.get("pack") or r.get("bundle")), *self._rank(r)))
             name, hit = x["hits"][best["rid"]]
             return name, hit, dict(x["issue"])
 
@@ -395,9 +396,11 @@ class JobRunner:
     @staticmethod
     def _mark_pick(rows):
         """The best non-trade, non-variant result (_rank) is the one auto-download takes.
-        Trades/TPBs and excluded results are never the pick; a pack or a bundle is, only when no single file matched."""
+        Trades/TPBs and excluded results are never the pick; a pack or a bundle is, only when no single file matched; and a PDF
+        only when nothing else did."""
         rows = list(rows)
         ok = [x for x in rows if not x.get("bad") and not x.get("excluded")]  # one that failed before is never the pick
+        ok = [x for x in ok if not pdf.is_pdf(x["name"])] or ok
         singles = [x for x in ok if not x["trade"] and not x["variant"] and not x.get("pack") and not x.get("bundle")] or \
             [x for x in ok if (x.get("pack") or x.get("bundle")) and not x["variant"]]
         for x in rows:
@@ -420,7 +423,7 @@ class JobRunner:
                 s, tvol = matcher.judge(name, iss, h.sources, h.free_slots)
                 if s is None and not digital_only and not variants_only:
                     s, bundle = matcher.bundle_covers(h.name, iss)  # one book of several issues
-            if digital_only and not matcher.is_digital(name):
+            if digital_only and (not matcher.is_digital(name) or pdf.is_pdf(name)):  # a PDF never takes a scan's place
                 s = None
             label = LABELS.get(src.name, src.name)
             lines.append((float("-inf"), "✗ %s  [%s]" % (h.name, label)) if s is None

@@ -16,7 +16,8 @@ COUNT_BUDGET = 8.0  # seconds a feed may spend counting pages it hasn't seen; th
 NAV = "application/atom+xml;profile=opds-catalog;kind=navigation"
 ACQ = "application/atom+xml;profile=opds-catalog;kind=acquisition"
 TYPES = {"cbz": "application/vnd.comicbook+zip", "zip": "application/vnd.comicbook+zip",
-         "cbr": "application/vnd.comicbook-rar", "rar": "application/vnd.comicbook-rar"}
+         "cbr": "application/vnd.comicbook-rar", "rar": "application/vnd.comicbook-rar",
+         "pdf": "application/pdf"}
 ROOT = [("recent", "Recently added", "The newest files in the library"),
         ("series", "Series A–Z", "Every series you have files for"),
         ("publishers", "Publishers", "Series by publisher"),

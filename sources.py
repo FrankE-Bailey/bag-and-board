@@ -9,13 +9,12 @@ import time
 from dataclasses import dataclass, field
 
 import activity
-import matcher
+import filetypes
 
 log = logging.getLogger(__name__)
 
 LABELS = {"dc": "DC", "easynews": "Easynews", "usenet": "Usenet", "getcomics": "GetComics", "torrents": "Torrents",
           "soulseek": "Soulseek"}
-EXTENSIONS = matcher.OPENS
 
 
 class SourceError(Exception):
@@ -192,7 +191,7 @@ class DCSource:
         if cancelled():
             return None
         inst = self.airdc.create_instance(120)
-        qt = self.airdc.hub_search(inst, pattern, list(EXTENSIONS))
+        qt = self.airdc.hub_search(inst, pattern, list(filetypes.wanted()))
         # AirDC++ holds a search back by queue_time to avoid flooding hubs: collect only once it has gone out
         self.next_allowed = self.clock() + qt + self.gap
         if qt:

@@ -7,6 +7,7 @@ import urllib.parse
 import packs
 import torrents
 from activity import Activity
+import filetypes
 from newznab import Indexer
 from sources import Hit, SourceError, folder_key
 from tests.test_newznab import FakeHttp
@@ -41,6 +42,8 @@ class TestTorznab(unittest.TestCase):
             self.assertEqual(urllib.parse.urlsplit(http.calls[0]).path, "/1/api")
 
     def test_results(self):
+        filetypes.use(lambda: {"pdf": False})
+        self.addCleanup(filetypes.use, None)
         s, _, _ = searcher(item("Saga 001 (2012) (digital).cbz", infohash=H1.upper()), item("Saga 002", guid="dead", seeders=0),
                            item("Saga 003", guid="m", link="", magneturl="magnet:?xt=urn:btih:%s&amp;dn=x" % H2),
                            item("Saga 001-006 (2012)", guid="p" + KEY), item("Saga 001-006 (2012).cbz", guid="b"),

@@ -25,6 +25,8 @@ import autosearch
 import backups
 import explore as explore_mod
 import issue_details
+import filetypes
+import pdf
 import config
 import naming
 import scoring
@@ -484,6 +486,7 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                     "releases_talkhard": bool(cat_call("settings_get", "releases_talkhard", False)),
                     "metron": bool(cat_call("settings_get", metron.SETTING, "")),
                     "drop_folder": cat_call("settings_get", "drop_folder", "") or "",
+                    "file_types": filetypes.switches(cat_call("settings_get", "file_types", None)), "pdf_ready": pdf.available(),
                     "franchises_error": getattr(catalogue, "franchise_error", None),
                     **{k: cat_call("settings_get", k, d) for k, d in autosearch.DEFAULTS.items()}}
         if method == "POST" and path == "/api/naming/preview":
@@ -501,6 +504,12 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                     raise ApiError(400, str(e))
                 cat_call("settings_set", "naming", body["naming"])
                 out["naming"] = body["naming"]
+            if isinstance(body, dict) and "file_types" in body:
+                try:
+                    out["file_types"] = filetypes.checked(body["file_types"])
+                except ValueError as e:
+                    raise ApiError(400, str(e))
+                cat_call("settings_set", "file_types", out["file_types"])
             for key in ("fetch_details", "import_auto", "dups_auto", "start_dashboard", "releases_talkhard"):
                 if isinstance(body, dict) and key in body:
                     if not isinstance(body[key], bool):
@@ -2101,6 +2110,7 @@ def main():
     auto = autosearch.AutoSearch(cat, runner, annuals_on=cfg.annuals_on, can_search=can_search, scans=lib.scans)
     # a download that fails through the release's fault, or stalls, is set aside and the next result tried
     runner.bad_names = cat.bad_releases
+    filetypes.use(lambda: cat.settings_get("file_types", None))
     retrier = autosearch.Retrier(cat, dl, runner, gate, search_again=auto.search_these)
     dl.on_failed, dl.on_slow = retrier.failed, retrier.slow
     dl.stall_for = lambda: float(autosearch.setting(cat, "stall_hours")) * 3600

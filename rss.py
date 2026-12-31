@@ -8,6 +8,7 @@ import time
 
 import activity
 import matcher
+import pdf
 import scoring
 from autosearch import setting
 from sources import SourceError
@@ -81,6 +82,9 @@ class RssWatch:
             if iss is None:
                 continue
             label = "%s #%s" % (iss["series"], ("Annual " if iss["annual"] else "") + iss["number"])
+            if pdf.is_pdf(h.name):
+                lines.append("· %s: %s — a PDF, left for the scheduled search, which takes one only when there's nothing else" % (label, h.name))
+                continue
             if digital_only and not matcher.is_digital(matcher.as_comic(h.name)):
                 lines.append("· %s: %s — a scan, left for the scheduled search" % (label, h.name))
                 continue

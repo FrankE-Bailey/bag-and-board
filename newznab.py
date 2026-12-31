@@ -16,6 +16,7 @@ from dataclasses import dataclass
 
 import activity
 import agent
+import filetypes
 import matcher
 from sources import Batch, Hit, Progress, SourceError, folder_key
 
@@ -171,7 +172,7 @@ class NewznabSearch:
         guid = (item.findtext("guid") or "").strip()
         enc = item.find("enclosure")
         link = enc.get("url", "") if enc is not None else ""
-        if not title or not guid or not link.startswith(("http://", "https://")) or matcher.cant_open(title):
+        if not title or not guid or not link.startswith(("http://", "https://")) or filetypes.refused(title):
             return None
         size = 0
         try:

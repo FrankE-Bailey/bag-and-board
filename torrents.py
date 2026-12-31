@@ -18,6 +18,7 @@ import urllib.request
 
 import activity
 import agent
+import filetypes
 import matcher
 import packs
 from newznab import NewznabSearch, redact
@@ -57,7 +58,7 @@ class TorznabSearch(NewznabSearch):
         links = [enc.get("url", "") if enc is not None else "", (item.findtext("link") or "").strip(), attrs.get("magneturl", "")]
         link = next((u for u in links if u.startswith(("http://", "https://", "magnet:"))), "")
         guid = (item.findtext("guid") or "").strip() or attrs.get("infohash", "")
-        if not title or not guid or not link or matcher.cant_open(title):
+        if not title or not guid or not link or filetypes.refused(title):
             return None
         if attrs.get("seeders") == "0":
             return None

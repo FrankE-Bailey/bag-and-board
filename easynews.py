@@ -17,7 +17,7 @@ import urllib.request
 
 import activity
 import agent
-import matcher
+import filetypes
 from sources import Batch, Hit, Progress, SourceError, WebDownloads
 
 log = logging.getLogger(__name__)
@@ -31,7 +31,6 @@ TIMEOUT = 30
 UNREACHABLE_PAUSE = 300  # after Easynews fails to answer, searches skip it this long instead of waiting out timeouts
 RETRIES = 5  # tries per download before it fails
 CHUNK = 1 << 20
-EXTENSIONS = tuple("." + e for e in matcher.OPENS)
 _UNSAFE = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
 _RESERVED = {"CON", "PRN", "AUX", "NUL"} | {"COM%d" % n for n in range(1, 10)} | {"LPT%d" % n for n in range(1, 10)}
 
@@ -118,12 +117,12 @@ class EasynewsSource(WebDownloads):
     def _hits(self, reply):
         farm, port = str(reply.get("dlFarm") or ""), str(reply.get("dlPort") or "")
         sid = str(reply.get("sid") or "")
-        out = []
+        out, kinds = [], filetypes.wanted()
         for n, d in enumerate(reply.get("data") or []):
             if not isinstance(d, dict) or d.get("passwd") or d.get("virus"):
                 continue
             h, ext, name = str(d.get("0") or ""), str(d.get("2") or "").lower(), str(d.get("10") or "")
-            if not re.fullmatch(r"[0-9A-Za-z]+", h) or not name or ext not in EXTENSIONS:
+            if not re.fullmatch(r"[0-9A-Za-z]+", h) or not name or ext.lstrip(".") not in kinds:
                 continue
             try:
                 size = int(d.get("rawSize") or 0)
@@ -149,7 +148,7 @@ class EasynewsSource(WebDownloads):
             self._wait(cancelled)
             if cancelled():
                 return None
-            q = urllib.parse.urlencode({"gps": pattern, "fex": ",".join(matcher.OPENS), "pby": PER_PAGE, "pno": page,
+            q = urllib.parse.urlencode({"gps": pattern, "fex": ",".join(filetypes.wanted()), "pby": PER_PAGE, "pno": page,
                                         "s1": "dsize", "s1d": "-", "spamf": 1, "st": "adv", "sb": 1})
             t0 = self.clock()
             reply = self._get(SEARCH_URL + "?" + q)

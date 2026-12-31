@@ -69,9 +69,15 @@ None waiting.
   one goes to the Recycle Bin, after being read once more). Extra covers says when a comic is damaged instead of showing
   empty boxes. A sample of 648 comics found 2 damaged. Old scans whose archive has a fault outside its pages, such as
   Fantastic Four (1961) #348, are no longer taken for damaged, and open in the reader.
-- 2026-12-31, only comics the app can open: searches ask for .cbz and .cbr alone, a Usenet or torrent result named .pdf or
-  .cb7 is left out, and one that comes down inside a download is held ("... is a PDF, which Bag & Board can't open") and
-  another release tried. Neither kind is shared on Soulseek any more. Ones already in a library stay listed.
+- 2026-12-31, PDFs and file types (`pdf.py`, `filetypes.py`, Settings, File types). With the pypdfium2 add-on a PDF has a
+  cover, page count, damage check and pages in the reader, each drawn as tall as the picture on it; the file is never
+  changed. CBZ, CBR and PDF can each be switched off: not searched for, and held when one comes down anyway. Comics already
+  there, and ones added by hand or through the drop folder, are taken and opened whatever is off. Automatic search takes a
+  PDF only when nothing else matched, never in place of a scan, and the Usenet RSS watch leaves them to it. PDFs are never
+  shared on Soulseek. A picture damaged inside a PDF's page can't be noticed: PDFs carry no checksums.
+- 2026-12-31, only comics the app can open: a .cb7 (and a PDF without its add-on) isn't searched for or shared, and one that
+  comes down inside a download is held ("... is a .cb7, which Bag & Board can't open") and another release tried. Ones
+  already in a library stay listed.
 - 2026-12-31, a login for other devices (`access.py`, Settings, Login). One password; each device that logs in gets a key in
   a cookie that skips the login until it's gone 90 days unused, or by scanning a QR code (`qr.js`) that works once within
   five minutes. Only fingerprints are kept. Everything but the login page is shut without a key; the computer itself needs

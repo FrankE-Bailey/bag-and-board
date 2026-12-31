@@ -1,4 +1,5 @@
 import unittest
+from unittest import mock
 
 from activity import Activity
 from airdcpp import AirDCError, Result
@@ -317,6 +318,25 @@ class TestSearchJob(unittest.TestCase):
         rows = r.get(jid)["issues"][0]["results"]
         self.assertEqual([x["name"] for x in rows if x["best"]], ["Terra Obscura 003 (2003).cbr"])
         self.assertEqual(r.next_result(jid, "i3", {})[1].name, "Terra Obscura 003 (2003).cbr")
+
+    def test_a_pdf_is_the_last_resort(self):
+        pdf = R("pdf", "Terra Obscura 003 (2003) (digital-Empire).pdf", size=90000)
+        scan = R("scan", "Terra Obscura 003 (2003) (c2c).cbr", size=10)
+        book = R("book", "Terra Obscura 001-006 (2003).cbz", size=100)
+        for others, best in (([scan], scan), ([book], book), ([], pdf)):
+            r = self.make(answers={"Terra Obscura 003": [pdf] + others})
+            jid = r.submit("C1", "Terra Obscura", [issue(3)])
+            r.run_pending()
+            self.assertEqual([x["name"] for x in r.get(jid)["issues"][0]["results"] if x["best"]], [best.name])
+            self.assertEqual(r.next_result(jid, "i3", {})[1].name, best.name)
+
+    def test_a_pdf_never_takes_a_scans_place(self):
+        from sources import Hit
+        dc = mock.Mock()
+        dc.name = "dc"
+        rows = self.make()._match([(dc, Hit("dc", x, "Terra Obscura 003 (2003) (digital)." + x, 10, key=x)) for x in ("pdf", "cbz")],
+                                  issue(3), digital_only=True)[0]
+        self.assertEqual([x["name"] for x in rows], ["Terra Obscura 003 (2003) (digital).cbz"])
 
     def test_between_equals_the_nearer_year_is_picked(self):
         r = self.make(answers={"Terra Obscura 003": [

@@ -21,8 +21,10 @@ import sniff
 import journal as journal_mod
 import library
 import library_index
+import filetypes
 import matcher
 import naming
+import pdf
 import trades
 import variants
 
@@ -44,7 +46,7 @@ _OLD_STYLE = re.compile(r"^(?P<stem>.+)\.(?:rar|r\d{2,3})$", re.I)
 
 class FilingError(Exception):
     """Why a download can't be filed, said for Frank. kind: "damaged" (the file itself), "duplicate" (you have it),
-    "unreadable" (a kind of comic the app can't open), "mismatch" (its name isn't the issue's) or "problem" (anything
+    "unreadable" (a kind of comic the app can't open, or that is switched off), "mismatch" (its name isn't the issue's) or "problem" (anything
     that may pass)."""
     def __init__(self, msg, kind="problem"):
         super().__init__(msg)
@@ -215,9 +217,9 @@ def _info(data):
 def check(path: str, measure=library.page_height, unrar=library.UNRAR, run=subprocess.run) -> Checked:
     """The archive must open and hold pages; its page height and ComicInfo.xml are read. Raises FilingError."""
     name = os.path.basename(path)
-    kind = matcher.cant_open(name)
-    if kind:
-        raise FilingError("%s is %s, which Bag & Board can't open" % (name, kind), "unreadable")
+    no = filetypes.cant_open(name)
+    if no:
+        raise FilingError("%s is %s" % (name, no), "unreadable")
     try:
         size = os.path.getsize(path)
     except OSError as e:
@@ -260,7 +262,14 @@ def check(path: str, measure=library.page_height, unrar=library.UNRAR, run=subpr
         ci = [n for n in names if os.path.basename(n.replace("\\", "/")).lower() == "comicinfo.xml"]
         if ci:
             info = _info(library._unrar_whole(path, ci[0]))
-    height = measure(path) if ext in (".cbz", ".cbr") else None
+    elif ext == ".pdf":
+        try:
+            wrong = pdf.wrong_with(path)
+        except (OSError, pdf.PdfError) as e:
+            raise FilingError("%s can't be opened: %s" % (name, e)) from None
+        if wrong:
+            raise FilingError("%s is damaged: %s" % (name, wrong), "damaged")
+    height = measure(path)
     kind = library_index.describe(path, size, height)["kind"]
     return Checked(height, kind, info)
 
@@ -293,6 +302,8 @@ def wrong_with(path: str, unrar=library.UNRAR, run=subprocess.run):
             raise
     if os.path.getsize(path) == 0:
         return "it's empty"
+    if pdf.is_pdf(path):
+        return pdf.wrong_with(path)
     if sniff.EXT.get(sniff.sniff(path), os.path.splitext(path)[1].lower()) == ".cbz":
         try:
             with zipfile.ZipFile(path) as z:
@@ -612,6 +623,9 @@ class Filer:
         """keep: a file that isn't wanted (not better, or already filed) is left where it is, not binned.
         trust: matched by hand, so the name isn't checked against the issue."""
         name = os.path.basename(path)
+        no = None if keep or trust else filetypes.refused(name)  # switched off: only what a search brought
+        if no:
+            raise FilingError("%s is %s" % (name, no), "unreadable")
         chk = check(path, measure=self.measure)
         why = None if trust else confirm(name, chk.info, info)
         if why:
