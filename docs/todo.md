@@ -69,6 +69,9 @@ None waiting.
   one goes to the Recycle Bin, after being read once more). Extra covers says when a comic is damaged instead of showing
   empty boxes. A sample of 648 comics found 2 damaged. Old scans whose archive has a fault outside its pages, such as
   Fantastic Four (1961) #348, are no longer taken for damaged, and open in the reader.
+- 2026-12-31, what to want when adding a series: Add series asks for every issue, only new ones (out from that day on; one
+  with no date counts as old) or nothing yet, which also pauses the series, and says what each does. It keeps your last choice
+  on that device. Adding used to want every issue without saying so.
 - 2026-12-31, the comic's own cover: a button on each issue you have shows its file's first page instead of ComicVine's picture,
   and back (`own_covers`). The series' picture follows when it's that issue's. A bundle's file isn't offered. The cover's
   address holds the file's size, so a replaced comic's new cover shows at once; another device can keep an old picture on

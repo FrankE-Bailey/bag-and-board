@@ -1,7 +1,7 @@
 // Add series: search ComicVine by name and add the chosen volume, with its format (added from ComicVine).
 import {pictureUrl} from "./images.js";
-import {FORMATS} from "./trades.js";
-import {el, api, seriesButton, relabel} from "./core.js";
+import {FORMATS, WANTS, wantSays} from "./trades.js";
+import {el, api, store, seriesButton, relabel} from "./core.js";
 
 // volume: {volume_id, name} opens on that one series (Format + Add) without asking ComicVine; the box keeps prefill for a manual search
 // onAdded: called after each series added, so the page underneath can say so
@@ -9,6 +9,13 @@ export function openAddSeries(prefill = "", volume = null, onAdded = null) {
   const box = el("input", {type: "search", placeholder: "Series name", "aria-label": "Series name", value: prefill});
   const list = el("div", {class: "cv-results"});
   const status = el("div", {class: "muted small"});
+  const says = el("span", {class: "muted small"});
+  const want = el("select", {"aria-label": "Which issues to want", class: "small", onchange: () => {
+    store.set("mad.addwant", want.value);
+    says.textContent = wantSays(want.value);
+  }}, ...Object.entries(WANTS).map(([k, t]) => el("option", {value: k, text: t})));
+  want.value = store.get("mad.addwant", "all") in WANTS ? store.get("mad.addwant", "all") : "all";
+  says.textContent = wantSays(want.value);
   const dlg = el("dialog", {class: "panel addseries", "aria-label": "Add series"});
   async function search() {
     const q = box.value.trim();
@@ -25,7 +32,7 @@ export function openAddSeries(prefill = "", volume = null, onAdded = null) {
       : el("button", {icon: "add", type: "button", class: "primary", text: "Add", onclick: async (e) => {
           const b = e.target; b.disabled = true; relabel(b, "Adding…");
           try {
-            const done = await api("/api/series/add", {volume_id: v.volume_id, format: fmt.value});
+            const done = await api("/api/series/add", {volume_id: v.volume_id, format: fmt.value, want: want.value});
             b.replaceWith(el("span", {class: "st-finished small"}, el("span", {text: ((done && done.message) || "Added") + " "}),
               seriesButton(done && done.comic_id)));
             if (onAdded) onAdded();
@@ -46,7 +53,7 @@ export function openAddSeries(prefill = "", volume = null, onAdded = null) {
     el("div", {class: "bar"}, el("strong", {text: "Add series"}), box,
       el("button", {icon: "search", type: "button", class: "primary", text: "Search", onclick: search}),
       el("button", {icon: "close", type: "button", class: "right", text: "Close", onclick: () => dlg.close()})),
-    el("div", {class: "pad"}, status, list));
+    el("div", {class: "pad"}, el("div", {class: "add-want"}, el("label", {class: "small"}, "Want ", want), says), status, list));
   dlg.addEventListener("close", () => dlg.remove());
   document.body.append(dlg);
   dlg.showModal();

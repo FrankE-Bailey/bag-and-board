@@ -1087,6 +1087,14 @@ class TestServer(unittest.TestCase):
         self.assertEqual(self.cat.series_detail("17993")["format"], "trade")
         self.assertEqual(self.call("/api/series/add", {"volume_id": "1", "format": "comic"})[0], 400)
 
+    def test_add_series_takes_what_you_want(self):
+        self.start(cv=FakeCV(), library=FakeLibrary())
+        self.assertEqual(self.call("/api/series/add", {"volume_id": "17993", "want": "some"})[0], 400)
+        st, b = self.call("/api/series/add", {"volume_id": "17993", "want": "new"})
+        self.assertEqual(st, 200)
+        self.assertIn("none wanted", b["message"])  # both came out in 2003
+        self.assertEqual(self.cat.missing_issues("17993", "wanted", False, "2026-12-23"), [])
+
     def test_trades_routes(self):
         self.start()
         st, b = self.call("/api/series/A/trades")

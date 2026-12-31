@@ -394,8 +394,11 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
             fmt = body.get("format")
             if fmt is not None and fmt not in catalogue_mod.FORMATS:
                 raise ApiError(400, "format is one of %s" % ", ".join(catalogue_mod.FORMATS))
+            want = body.get("want")
+            if want is not None and want not in trades.WANTS:
+                raise ApiError(400, "want is one of %s" % ", ".join(trades.WANTS))
             try:
-                message = trades.add_from_cv(cv, catalogue, roots(), vid, fmt, feed)
+                message = trades.add_from_cv(cv, catalogue, roots(), vid, fmt, feed, want=want, today=today())
                 if library is not None:
                     library.wake()
                 return {"ok": True, "message": message, "comic_id": vid}

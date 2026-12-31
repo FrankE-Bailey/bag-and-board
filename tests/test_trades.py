@@ -1,4 +1,5 @@
 import os
+import sqlite3
 import tempfile
 import unittest
 
@@ -113,6 +114,39 @@ class TestAddFromCv(unittest.TestCase):
         msg = trades.add_from_cv(StubCV(), self.cat, (P(r"q:\L"),), "64988", folder=given)
         self.assertEqual(self.cat.series_detail("64988")["location"], given)
         self.assertIn(os.path.join("Avatar Press", "Providence", "V2015"), msg)
+
+    def wants(self, want):
+        class Running(StubCV):
+            def volume_issues(self, vid, priority="user"):
+                return [{"issue_id": "i%d" % n, "number": str(n), "cover_date": cover, "store_date": store, "cover_url": None,
+                         "name": None} for n, cover, store in ((1, "2026-10-01", None), (2, "2027-02-01", "2026-12-30"),
+                                                               (3, "2027-03-01", "2026-12-31"), (4, "2027-04-01", None), (5, None, None))]
+        msg = trades.add_from_cv(Running(), self.cat, (P(r"q:\L"),), "64988", want=want, today="2026-12-31")
+        c = sqlite3.connect(self.cat.path)
+        try:
+            got = "".join(r[0][0] for r in c.execute("select status from issues order by issue_id"))
+        finally:
+            c.close()
+        return got, self.cat.series_detail("64988")["paused"], msg
+
+    def test_want_every_issue(self):
+        got, paused, msg = self.wants("all")
+        self.assertEqual((got, paused), ("WWWWW", False))
+        self.assertIn("with 5 issues, all wanted; new files", msg)
+
+    def test_want_only_new_issues(self):
+        got, paused, msg = self.wants("new")  # out from today on, by its day in the shops; one with no date is taken as old
+        self.assertEqual((got, paused), ("SSWWS", False))
+        self.assertIn("with 5 issues, 2 wanted; new files", msg)
+        self.cat.add_cv_issues("64988", [{"issue_id": "i9", "number": "9", "cover_date": None, "store_date": None}], 1.0)
+        self.assertEqual([i["issue_id"] for i in self.cat.missing_issues("64988", "wanted", True, "2027-12-31")], ["i3", "i4", "i9"])
+
+    def test_want_nothing_pauses_the_series(self):
+        got, paused, msg = self.wants("none")
+        self.assertEqual((got, paused), ("SSSSS", True))
+        self.assertIn("with 5 issues, none wanted, and it's paused; new files", msg)
+        self.cat.add_cv_issues("64988", [{"issue_id": "i9", "number": "9", "cover_date": None, "store_date": None}], 1.0)
+        self.assertEqual(self.cat.missing_issues("64988", "wanted", True, "2027-12-31"), [])
 
     def folders(self, *fmts, ids=("1", "2", "3")):
         """Where series of one name, publisher and year go, added in this order."""

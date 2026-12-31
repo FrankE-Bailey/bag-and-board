@@ -1425,6 +1425,9 @@ def _effective_date(release, issue):
     return issue if _valid(issue) else None
 
 
+effective_date = _effective_date  # for trades.add_from_cv
+
+
 def _recorded_have(status, location) -> bool:
     """Have by the catalogue's own record (status and filename), used until the library index has run."""
     return status == "Archived" or (status == "Downloaded" and bool(location))

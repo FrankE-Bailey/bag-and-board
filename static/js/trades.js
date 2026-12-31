@@ -1,6 +1,12 @@
 // Pure: series formats, their badges and issue labels, and the Trades strip's summary line. No DOM.
 
 export const FORMATS = {issues: "Issues", trade: "Trade", oneshot: "One-shot", gn: "Graphic novel", hc: "Hardcover"};
+// what to want of a series being added
+export const WANTS = {all: "Every issue", new: "Only new issues", none: "Nothing yet"};
+const WANT_SAYS = {all: "Every issue is wanted. Automatic search, when it's on, downloads the ones it finds.",
+  new: "Issues out from today on are wanted. The older ones are skipped until you want them.",
+  none: "Nothing is wanted, and the series is paused: no searching until you resume it."};
+export const wantSays = (w) => WANT_SAYS[w] || WANT_SAYS.all;
 const BADGES = {trade: "TPB", oneshot: "One-shot", gn: "GN", hc: "HC"};
 
 export const collected = (fmt) => fmt === "trade" || fmt === "gn" || fmt === "hc";

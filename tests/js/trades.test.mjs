@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {FORMATS, collected, badge, issueLabel, tradesSummary} from "../../static/js/trades.js";
+import {FORMATS, WANTS, wantSays, collected, badge, issueLabel, tradesSummary} from "../../static/js/trades.js";
 
 test("formats and their labels", () => {
   assert.deepEqual(Object.keys(FORMATS), ["issues", "trade", "oneshot", "gn", "hc"]);
@@ -27,4 +27,12 @@ test("trades strip summary", () => {
   assert.equal(tradesSummary({in_catalogue: [], on_comicvine: [], hidden: 0}), "No trades found yet");
   assert.equal(tradesSummary({in_catalogue: [{}], on_comicvine: [{}, {}], hidden: 1}),
                "1 in the catalogue · 2 more on ComicVine · 1 hidden");
+});
+
+test("what to want of a series being added", () => {
+  assert.deepEqual(Object.keys(WANTS), ["all", "new", "none"]);
+  assert.equal(wantSays("all"), "Every issue is wanted. Automatic search, when it's on, downloads the ones it finds.");
+  assert.equal(wantSays("new"), "Issues out from today on are wanted. The older ones are skipped until you want them.");
+  assert.equal(wantSays("none"), "Nothing is wanted, and the series is paused: no searching until you resume it.");
+  assert.equal(wantSays("odd"), wantSays("all"));
 });

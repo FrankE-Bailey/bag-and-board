@@ -1,4 +1,5 @@
 """Trade paperbacks and other collected editions: which series a trade belongs to. Pure functions."""
+import datetime
 import re
 import time
 
@@ -111,6 +112,9 @@ def lookup_filter(parent: dict, volumes: list) -> list:
     return out
 
 
+WANTS = ("all", "new", "none")
+
+
 class AddError(Exception):
     """Adding a series from ComicVine failed; status is the HTTP status the route answers with."""
     def __init__(self, status: int, msg: str):
@@ -141,13 +145,14 @@ def new_folder(cat, root: str, vol: dict, volume_id: str, fmt: str) -> str:
 
 
 def add_from_cv(cv, cat, roots, volume_id: str, fmt=None, feed=None, priority: str = "user", folder=None,
-                issue_status=None) -> str:
+                issue_status=None, want=None, today=None) -> str:
     """Add a ComicVine volume as a series with its issues, its folder made from the naming rules under the first
     library folder (or the given folder, unchanged); its format is the guess (source cv) unless fmt says otherwise
     (source you). issue_status ("Wanted" or "Skipped") is the new issues' status: an import adds them Skipped.
-    The message."""
+    want: what a person adding it chose. "all"; "new", the issues out from today (YYYY-MM-DD) on, the rest Skipped; or
+    "none", all Skipped and the series paused, so that later issues aren't wanted either. The message."""
     import comicvine
-    from catalogue import CatalogueError
+    from catalogue import PAUSED, CatalogueError, effective_date
     if not comicvine.ready(cv):
         raise AddError(503, "Adding a series needs a ComicVine key (Settings → Library)")
     if volume_id in cat.comics_info():
@@ -170,11 +175,24 @@ def add_from_cv(cv, cat, roots, volume_id: str, fmt=None, feed=None, priority: s
         cat.add_series(volume_id, name, vol.get("start_year"), vol.get("publisher"), folder, vol.get("cover_url"))
     except CatalogueError as e:
         raise AddError(409, str(e))
-    n = cat.add_cv_issues(volume_id, issues, time.time(), status=issue_status)
+    says, held, fresh = "", 0, issues
+    if want == "none":  # before its issues: a paused series' come in Skipped
+        cat.set_series_fields(volume_id, {"status": PAUSED})
+        says = ", none wanted, and it's paused"
+    elif want == "new":
+        day = today or datetime.date.today().isoformat()
+        fresh = [i for i in issues if (effective_date(i.get("store_date"), i.get("cover_date")) or "") >= day]
+        old = [i for i in issues if i not in fresh]
+        says = ", %s wanted" % (len(fresh) or "none")
+        # the older ones first, and not marked refreshed: cut short here, the series is looked at again
+        held = cat.add_cv_issues(volume_id, old, time.time(), mark_refreshed=False, status="Skipped")
+    elif want == "all":
+        says = ", all wanted"
+    n = held + cat.add_cv_issues(volume_id, fresh, time.time(), status=issue_status)
     cat.set_series_format(volume_id, chosen, "you" if chosen != guess else "cv")
     label = {"trade": "trade", "gn": "graphic novel", "hc": "hardcover", "oneshot": "one-shot"}.get(chosen)
-    msg = "Added %s (%s)%s with %d issue%s; new files go in %s" % (
-        name, vol.get("start_year") or "?", " as a %s" % label if label else "", n, "" if n == 1 else "s", folder)
+    msg = "Added %s (%s)%s with %d issue%s%s; new files go in %s" % (
+        name, vol.get("start_year") or "?", " as a %s" % label if label else "", n, "" if n == 1 else "s", says, folder)
     if feed is not None:
         feed.add("catalogue", msg)
     return msg
