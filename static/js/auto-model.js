@@ -30,3 +30,28 @@ export function autoLine(st, nowMs) {
 const line = (p) => p.series + ": " + p.numbers.map((n) => "#" + n).join(", ");
 export const previewLines = (st) => [...((st && st.preview) || []).map(line),
   ...((st && st.upgrades) || []).map((p) => "Digital copies of scans, " + line(p))];
+
+/* ---------- the download log, from GET /api/auto/log ---------- */
+// "Thursday 31 December 2026, 07:24"
+export function sessionTitle(s) {
+  const d = new Date(s.at * 1000), say = (o) => d.toLocaleString("en", o);
+  return say({weekday: "long"}) + " " + d.getDate() + " " + say({month: "long"}) + " " + d.getFullYear() + ", " + hm(d) +
+    (s.kind === "rss" ? ", from the RSS watch" : "");
+}
+
+// "issues #1-3, #7, Annual #1"; only how many, when nobody noted which
+export function issuesText(x) {
+  const many = (t) => /[,-]/.test(t.slice(2));
+  const parts = [];
+  if (x.numbers) parts.push((many(x.numbers) ? "issues " : "issue ") + x.numbers);
+  if (x.annuals) parts.push((many(x.annuals) ? "Annuals " : "Annual ") + x.annuals);
+  if (!parts.length) parts.push(plural(x.count, "issue"));
+  return parts.join(", ") + (x.how === "upgrade" ? (x.count === 1 ? " (digital copy of a scan)" : " (digital copies of scans)") : "");
+}
+
+// what the series still wants, telling apart what's downloading already
+export function wantedText(x) {
+  if (!x.wanted) return "";
+  if (x.coming >= x.wanted) return x.wanted + " on the way";
+  return x.wanted + " still wanted" + (x.coming ? ", " + x.coming + " on the way" : "");
+}

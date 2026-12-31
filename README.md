@@ -32,6 +32,7 @@ runs fill up.
 - **Automatic search.** Every few hours it quietly looks for the issues you want most, new releases first, and
   downloads the best copies it finds. You set a daily limit, and it keeps an eye on your disk space. It can swap your
   old scans for digital copies too, and tells you after each run what it got and what it couldn't find.
+  A download log lists every run by date, with links to each series and to whatever it still wants.
 - **Whole runs in one go.** When one place has a complete run, Bag & Board can fetch the lot with a single search.
 - **Smart picks.** It prefers clean digital releases and the best-quality files, skips trades when you want
   single issues, and never tries a broken download twice. Tell it words or sizes to leave out, and it does.

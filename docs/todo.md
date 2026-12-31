@@ -69,6 +69,9 @@ None waiting.
   one goes to the Recycle Bin, after being read once more). Extra covers says when a comic is damaged instead of showing
   empty boxes. A sample of 648 comics found 2 damaged. Old scans whose archive has a fault outside its pages, such as
   Fantastic Four (1961) #348, are no longer taken for damaged, and open in the reader.
+- 2026-12-31, download log (Download log on Wanted, `autolog.py`): what each automatic search queued, by series, newest first,
+  with links to the series and to what it still wants. That link (`#/wanted?series=…&look=1`) lists the issues and searches only
+  when told to. Each download now keeps its run's start and its series' name, so a series removed later is still named.
 - 2026-12-30, page counts on issue cards ("24pp", `pagecounts.py`): counted in the background, an opened series first. Pages is
   also a field in Settings, for cards and the list.
 - 2026-12-30, single stories: a release of one story from an issue ("(B Story)", "(A story only)") never counts as the

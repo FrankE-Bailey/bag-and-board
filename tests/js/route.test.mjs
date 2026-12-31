@@ -6,7 +6,7 @@ test("every route round-trips", () => {
   const cases = [
     ["home", {}], ["library", {}], ["library", {add: "Saga"}], ["series", {id: "796"}], ["wanted", {}], ["all", {}], ["upgrade", {}], ["dead-ends", {}],
     ["unmatched", {}], ["duplicates", {}], ["variants", {}], ["extra-covers", {}], ["connecting", {}], ["bundles", {}], ["damaged", {}], ["better-copies", {series: "796", issues: "a2"}], ["connecting", {comic: "796", issue: "a2"}], ["rename", {}], ["rename", {comic_id: "796"}],
-    ["history", {}], ["settings", {}],
+    ["history", {}], ["auto-log", {}], ["wanted", {series: "796", look: "1"}], ["settings", {}],
     ["releases", {}], ["releases", {week: "2026-12-21"}],
     ["explore", {}], ["explore", {tab: "arcs"}], ["explore", {kind: "person", id: "1234"}], ["explore", {kind: "franchise", id: "star-trek"}],
     ["wanted", {series: "796", issues: "1,2"}], ["series", {id: "a b/c"}], ["find-variants", {series: "796", issues: "9"}],

@@ -18,6 +18,7 @@ const VIEWS = {
   connecting: () => import("./views/connecting.js"),
   wanted: finder, all: finder, upgrade: finder, "find-variants": finder, "better-copies": finder,
   "dead-ends": work, unmatched: work, duplicates: work, variants: work, rename: work, history: work,
+  "auto-log": () => import("./views/autolog.js"),
   settings: () => import("./views/settings.js"),
   explore: () => import("./views/explore.js"),
   releases: () => import("./views/releases.js"),
@@ -39,7 +40,7 @@ async function show() {
   const {view, params} = parse(location.hash);
   const mine = ++seq;
   if (cleanup) { try { cleanup(); } catch (e) { console.error(e); } cleanup = null; }
-  const active = view === "all" || view === "find-variants" ? "wanted" : view === "series" || view === "variants-of" ? "library" : view === "extra-covers" || view === "connecting" ? "variants" : view === "better-copies" ? "damaged" : view;
+  const active = view === "all" || view === "find-variants" || view === "auto-log" ? "wanted" : view === "series" || view === "variants-of" ? "library" : view === "extra-covers" || view === "connecting" ? "variants" : view === "better-copies" ? "damaged" : view;
   document.querySelectorAll("#nav a").forEach(a => a.classList.toggle("on", a.dataset.view === active));
   const root = $("#view");
   root.replaceChildren(el("div", {class: "empty", text: "Loading…"}));

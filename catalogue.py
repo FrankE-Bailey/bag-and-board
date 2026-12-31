@@ -873,11 +873,33 @@ class Catalogue:
         r = self._read(lambda c: c.execute("select spec from bundle_specs where key = ?", (key,)).fetchone())
         return r[0] if r else None
 
-    def record_auto_download(self, at: float, issue_id: str, source: str, how: str):
+    def record_auto_download(self, at: float, issue_id: str, source: str, how: str, issue: dict = None, session: float = None):
         """One download automatic search ("auto", or "upgrade" for a scan's digital copy), the RSS watch ("rss") or a
-        retry ("retry") queued."""
-        self._read(lambda c: c.execute("insert into auto_downloads (at, issue_id, source, how) values (?, ?, ?, ?)",
-                                       (at, issue_id, source, how)))
+        retry ("retry") queued. issue is kept for the log; session is when the automatic run it belongs to started."""
+        i = issue or {}
+        self._read(lambda c: c.execute(
+            "insert into auto_downloads (at, issue_id, source, how, session, comic_id, series, year, number, annual) "
+            "values (?, ?, ?, ?, ?, ?, ?, (select year from series where comic_id = ?), ?, ?)",
+            (at, issue_id, source, how, session, i.get("comic_id"), i.get("series"), i.get("comic_id"), i.get("number"),
+             1 if i.get("annual") else 0)))
+
+    def auto_log(self, annuals_on: bool, today: str):
+        """(every automatic download, oldest first; comic_id -> the ids of the issues it still wants, as the Wanted page
+        counts them, for each series in the catalogue)."""
+        cols = ("at", "issue_id", "how", "session", "comic_id", "series", "year", "number", "annual")
+
+        def q(c):
+            rows = [dict(zip(cols, r)) for r in c.execute("select %s from auto_downloads order by at, rowid" % ", ".join(cols))]
+            for r in rows:
+                r["annual"] = bool(r["annual"])
+            wanted = {cid: [] for cid, in c.execute(
+                "select comic_id from series where comic_id in (select comic_id from auto_downloads)")}
+            if wanted:
+                for i in _missing(c, None, "wanted", annuals_on, today):
+                    if i["comic_id"] in wanted:
+                        wanted[i["comic_id"]].append(i["issue_id"])
+            return rows, wanted
+        return self._read(q)
 
     def auto_queued_since(self, t: float, how: str = None) -> int:
         """Downloads queued automatically since t (all kinds, or one: auto, rss, retry)."""

@@ -73,6 +73,14 @@ class TestGate(GateCase):
         self.assertEqual(self.dm.queued, ["r1", "r2"])
         self.assertEqual(self.gate.today_count(), 2)
 
+    def test_the_log_knows_the_run_and_the_issue(self):
+        self.cat.settings_set("auto_session", 500.0)
+        self.gate.queue("j1", ["r1"], "auto")
+        self.gate.queue_hit("dc", Hit("dc", "x", "Series A 2.cbz", 1), iss("i2"), "rss")
+        rows = self.cat.auto_log(True, "2026-12-31")[0]
+        self.assertEqual([(r["issue_id"], r["how"], r["session"], r["comic_id"], r["series"], r["number"]) for r in rows],
+                         [("i1", "auto", 500.0, "A", "Series A", "i1"), ("i2", "rss", None, "A", "Series A", "i2")])
+
     def test_pipeline_issues_skipped(self):
         self.dm.busy = {"i2"}
         out = self.gate.queue("j1", ["r1", "r2"], "auto")
@@ -232,6 +240,7 @@ class TestAutoSearch(GateCase):
         self.assertEqual([(p["series"], p["numbers"]) for p in a.status()["preview"]],
                          [("Series A", ["1", "2"]), ("Series B", ["Annual 1"])])
         a.run_once()
+        self.assertEqual(self.cat.settings_get("auto_session", None), self.now)
         self.cat.record_auto_download(self.now + 5, "A1", "dc", "auto")
         self.assertEqual(a.status()["last"]["queued"], 1)
 

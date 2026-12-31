@@ -49,6 +49,7 @@ export function render(root, params) {
       runNow.disabled = false;
     }});
   const autoBox = S.mode === "wanted" ? el("div", {class: "auto-line muted small", hidden: true}, autoText, " ", runNow,
+    " ", el("a", {class: "button small", icon: "history", href: href("auto-log"), text: "Download log"}),
     el("details", {}, el("summary", {text: "What the next run searches"}), autoList)) : null;
   function showAuto(st) {
     autoBox.hidden = false;
@@ -144,7 +145,8 @@ export function render(root, params) {
   /* ---------- detail / search ---------- */
   function detail(...kids) { detailBox.replaceChildren(...kids); }
   // only: issue ids asked for by name (the gallery's Search button): searched even if they're dead ends
-  async function openSeries(s, only) {
+  // look: say what's wanted and wait to be told to search
+  async function openSeries(s, only, look) {
     S.current = s; S.picks.clear(); S.expanded.clear(); stopJob(); renderSeries();
     const head = el("div", {class: "bar"}, el("strong", {text: s.name}), el("span", {class: "muted small", text: s.year ? "(" + s.year + ")" : ""}));
     detail(head, el("div", {class: "empty", text: "Loading " + what() + "…"}));
@@ -156,6 +158,12 @@ export function render(root, params) {
       issues = issues.filter(i => only.includes(i.issue_id));
       if (!issues.length) return detail(head, el("div", {class: "empty", text: V ? "That issue isn't in the library." : D ? "That comic isn't damaged any more." : "That issue isn't missing in this mode."}));
       return issues.length > 40 && !V ? askRange(head, issues) : startSearch(head, issues.map(i => i.issue_id), issues.length);
+    }
+    if (look && issues.length) {
+      return detail(head, el("div", {class: "prompt"},
+        el("span", {text: issues.length + " " + (issues.length === 1 ? "issue" : "issues") + " wanted: " + issues.map((i) => (i.annual ? "Annual #" : "#") + i.number).join(", ")}),
+        el("button", {icon: "search", type: "button", class: "primary", "data-needs-airdc": true, disabled: !app.airdcOk, text: "Search",
+                      onclick: () => openSeries(s)})));
     }
     if (!issues.length) return detail(head, el("div", {class: "empty", text: S.mode === "upgrade" ? "No scans in this series." : D ? "No damaged comics in this series." : V ? "None of this series is in the library." : "Nothing missing in this mode."}));
     // dead ends (the last two searches found nothing) sit out until their retry date, unless asked for
@@ -338,7 +346,8 @@ export function render(root, params) {
   }
 
   /* ---------- start ---------- */
-  // #/wanted?series=<id>&issues=<id,id>: open that series and search those issues straight away
+  // #/wanted?series=<id>&issues=<id,id>: open that series and search those issues straight away; with &look=1 it's
+  // opened without searching
   async function start() {
     await loadSeries();
     if (!params.series || S.gone) return;
@@ -349,7 +358,7 @@ export function render(root, params) {
       try { s = (await api("/api/series/" + encodeURIComponent(params.series) + "/gallery")).series; }
       catch (e) { return detail(el("div", {class: "empty", text: e.message})); }
     }
-    if (!S.gone) openSeries(s, only.length ? only : null);
+    if (!S.gone) openSeries(s, only.length ? only : null, !!params.look);
   }
   start();
   libStatus();

@@ -18,6 +18,7 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import activity
+import autolog
 import autosearch
 import backups
 import explore as explore_mod
@@ -1611,6 +1612,20 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
             if j is None:
                 raise ApiError(404, "No such search")
             return j
+        if method == "GET" and path == "/api/auto/log":
+            try:
+                limit = min(max(int(q.get("limit") or 30), 1), 200)
+                before = float(q["before"]) if q.get("before") else None
+            except ValueError:
+                raise ApiError(400, "limit and before must be numbers")
+            rows, wanted = cat_call("auto_log", cfg.annuals_on, today())
+            coming = {i["issue_id"] for i in downloads.items() if i["state"] != "failed"}
+            found = [s for s in autolog.sessions(rows) if before is None or s["at"] < before]
+            for s in found[:limit]:
+                for x in s["series"]:
+                    left = wanted.get(x["comic_id"], ())
+                    x.update(here=x["comic_id"] in wanted, wanted=len(left), coming=sum(i in coming for i in left))
+            return {"sessions": found[:limit], "more": len(found) > limit}
         if path in ("/api/auto", "/api/auto/run"):
             if auto is None:
                 raise ApiError(503, "Automatic search isn't running")

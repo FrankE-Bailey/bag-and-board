@@ -84,11 +84,12 @@ class Gate:
             return "the staging drive has less than %g GB free" % need
         return None
 
-    def _record(self, res, issue_id, source, how):
+    def _record(self, res, issue_id, source, how, iss):
         if res.get("ok") and issue_id in self._again:
             self._again.discard(issue_id)
         elif res.get("ok"):
-            self.cat.record_auto_download(self.wall(), issue_id, source, how)
+            run = self.cat.settings_get("auto_session", None) if how in ("auto", "upgrade") else None
+            self.cat.record_auto_download(self.wall(), issue_id, source, how, iss, run)
         return res
 
     def queue(self, job_id, rids, how="auto") -> list:
@@ -108,7 +109,7 @@ class Gate:
                 out.append(dict(rid=rid, issue_id=iss["issue_id"], ok=False, error=why))
                 continue
             out.append(self._record(self.dm.queue(job_id, [rid])[0], iss["issue_id"], name,
-                                    "upgrade" if iss.get("upgrade_from") else how))
+                                    "upgrade" if iss.get("upgrade_from") else how, iss))
         return out
 
     def queue_hit(self, name, hit, iss, how) -> dict:
@@ -117,7 +118,7 @@ class Gate:
         why = self.check(iss["issue_id"], up)
         if why:
             return dict(rid=hit.rid, issue_id=iss["issue_id"], ok=False, error=why)
-        return self._record(self.dm.queue_hit(name, hit, iss), iss["issue_id"], name, "upgrade" if up else how)
+        return self._record(self.dm.queue_hit(name, hit, iss), iss["issue_id"], name, "upgrade" if up else how, iss)
 
 
 FIRST_RUN_AFTER = 600  # seconds after startup before the first run
@@ -253,6 +254,7 @@ class AutoSearch:
         ups = self.pick_upgrades()
         groups = self.pick() if setting(self.cat, "auto_search") or not ups else []
         jobs = []
+        self.cat.settings_set("auto_session", now)  # before the searches start: their downloads are logged under it
         for cid, issues in groups:
             main = [i for i in issues if not i["annual"]] or issues
             jobs.append(self.runner.submit(cid, main[0]["series"], issues, auto=True, smart=True, scheduled=True))

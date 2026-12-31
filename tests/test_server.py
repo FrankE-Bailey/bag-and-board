@@ -2542,6 +2542,23 @@ class TestNetworkNames(unittest.TestCase):
 class TestAutoRoutes(unittest.TestCase):
     start_server, call, tearDown = TestServer.start, TestServer.call, TestServer.tearDown
 
+    def test_the_log(self):
+        self.start_server()
+        self.assertEqual(self.call("/api/auto/log"), (200, {"sessions": [], "more": False}))
+        for n in range(3):
+            self.cat.record_auto_download(1000.0 * n + 1, "a2", "dc", "auto", dict(comic_id="A", series="Series A", number="2",
+                                                                               annual=False), 1000.0 * n)
+        self.cat.record_auto_download(2002.0, "z1", "dc", "auto", dict(comic_id="Z", series="Gone", number="1", annual=False), 2000.0)
+        self.dl.items = lambda: [dict(issue_id="a2", state="queued"), dict(issue_id="aa1", state="failed")]
+        st, b = self.call("/api/auto/log?limit=2")
+        self.assertEqual((st, [s["at"] for s in b["sessions"]], b["more"]), (200, [2000.0, 1000.0], True))
+        gone, a = b["sessions"][0]["series"]
+        self.assertEqual((gone["series"], gone["here"], gone["wanted"], gone["coming"]), ("Gone", False, 0, 0))
+        self.assertEqual((a["here"], a["wanted"], a["coming"]), (True, 2, 1))  # the annual is wanted too
+        st, b = self.call("/api/auto/log?limit=2&before=1000")
+        self.assertEqual(([s["at"] for s in b["sessions"]], b["more"]), ([0.0], False))
+        self.assertEqual(self.call("/api/auto/log?before=x")[0], 400)
+
     def make_auto(self, t):
         import autosearch
 

@@ -283,6 +283,22 @@ MIGRATIONS = [
     """
     delete from file_checks where wrong like 'it''s cut short:%';
     """,
+    # 38: the log of automatic downloads (autolog.py): the run each belongs to (when it started; null for the RSS watch
+    # and older ones), and its series and issue as they were, so a series removed since keeps its name there
+    """
+    alter table auto_downloads add column session real;
+    alter table auto_downloads add column comic_id text;
+    alter table auto_downloads add column series text;
+    alter table auto_downloads add column year text;
+    alter table auto_downloads add column number text;
+    alter table auto_downloads add column annual integer not null default 0;
+    update auto_downloads set
+      comic_id = (select i.comic_id from issues i where i.issue_id = auto_downloads.issue_id order by i.annual, i.rowid limit 1),
+      number = (select i.number from issues i where i.issue_id = auto_downloads.issue_id order by i.annual, i.rowid limit 1),
+      annual = coalesce((select i.annual from issues i where i.issue_id = auto_downloads.issue_id order by i.annual, i.rowid limit 1), 0);
+    update auto_downloads set series = (select name from series s where s.comic_id = auto_downloads.comic_id),
+      year = (select year from series s where s.comic_id = auto_downloads.comic_id);
+    """,
 ]
 
 
