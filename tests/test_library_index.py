@@ -676,23 +676,37 @@ class TestLibraryIndex(IndexCase):
         self.assertEqual(ix.status()["state"], "done")
         self.assertEqual(sorted(r["key"] for r in self.cat.files()), before)  # b1 kept, not "vanished"
 
-    def test_upgrade_list_keeps_the_old_rules(self):
+    def test_upgrade_list_leaves_out_deleted_annuals_and_annuals_when_off(self):
         m = sqlite3.connect(self.mylar)
         m.execute("update annuals set Status = 'Downloaded'")
         m.commit()
         m.close()
         seed(self.cat, self.mylar)
-        self.put(self.a, "Series A 003.cbz", 1400)                # a3 is Skipped
+        self.put(self.a, "Series A 003.cbz", 1400)                # a3 is Skipped, but here
         self.put(self.a, "Series A Annual 001 (2020).cbz", 1400)  # aa1 Downloaded
         self.put(self.a, "Series A Annual 002 (2020).cbz", 1400)  # aa2 Downloaded, but deleted
         self.put(self.a, "Series A 001.cbz", 1400)
         ix = self.index()
         ix.run_once()
-        self.assertEqual([i["issue_id"] for i in ix.scans()], ["a1", "aa1"])
-        self.assertEqual(ix.status()["upgradable"], 2)
+        self.assertEqual([i["issue_id"] for i in ix.scans()], ["a1", "a3", "aa1"])
+        self.assertEqual(ix.status()["upgradable"], 3)
         off = self.index(annuals_on=False)
-        self.assertEqual([i["issue_id"] for i in off.scans()], ["a1"])
-        self.assertEqual(off.status()["upgradable"], 1)
+        self.assertEqual([i["issue_id"] for i in off.scans()], ["a1", "a3"])
+        self.assertEqual(off.status()["upgradable"], 2)
+
+    def test_upgrade_list_goes_by_the_files_not_the_recorded_status(self):
+        self.put(self.a, "Series A 001.cbz", 1400)
+        for status, listed in (("Skipped", True), ("Wanted", True), ("Snatched", True), ("Archived", True),
+                               ("Downloaded", True), ("Ignored", False)):  # the app files a comic and leaves its status
+            with self.subTest(status=status):
+                c = sqlite3.connect(self.cat.path)
+                c.execute("update issues set status = ? where issue_id = 'a1'", (status,))
+                c.commit()
+                c.close()
+                ix = self.index()
+                ix.run_once()
+                self.assertEqual([i["issue_id"] for i in ix.scans("A")], ["a1"] if listed else [])
+                self.assertEqual(ix.status()["upgradable"], int(listed))
 
     def test_note_uses_the_upgraded_series(self):
         c = sqlite3.connect(self.cat.path)  # one IssueID held twice, as Mylar can: here in series B as an issue

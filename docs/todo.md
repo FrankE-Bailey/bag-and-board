@@ -24,6 +24,8 @@ None waiting.
 
 ## Done
 
+- 2026-12-31, Upgrade to digital lists every issue here only as a scan, by the files, as the series page does. It went by the status
+  Mylar recorded, so comics the app had filed itself were left out.
 - 2026-12-31, `docs/technical.md`: how the app works, for anyone who wants to work on it. The README has this month's features, and no longer
   says everything can be undone: a file in the Recycle Bin has to be restored by hand.
 - 2026-12-31, the reader: zoom (pinch, double-click, Ctrl and the wheel, + - 0), a page slider, brightness, and a way of reading kept

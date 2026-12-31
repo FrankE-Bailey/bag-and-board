@@ -22,7 +22,6 @@ from catalogue import CatalogueError
 from library import is_scan, page_height
 
 log = logging.getLogger(__name__)
-UPGRADE_STATUSES = ("Downloaded", "Archived")
 
 
 _FOREIGN = "foreign-language edition"
@@ -625,8 +624,8 @@ class LibraryIndex:
 
     def scans(self, comic_id=None) -> list:
         """Issues whose every copy is a scan: Upgrade mode's list. path/height are the tallest copy's.
-        As the old check: only issues recorded as had (Downloaded or Archived), annuals only with annuals on,
-        never a deleted annual."""
+        The files say what's here, not the recorded status: a comic the app filed keeps its Wanted or Skipped. Never
+        an Ignored issue or a deleted annual, and annuals only with annuals on."""
         info = self.cat.issue_info()
         out = []
         for (cid, iid, annual), files in self._by_issue().items():
@@ -635,7 +634,7 @@ class LibraryIndex:
             if not all(f["kind"] == "scan" for f in files) or (cid, iid, annual) not in info:
                 continue
             i = info[(cid, iid, annual)]
-            if i["status"] not in UPGRADE_STATUSES or i["deleted"] or (annual and not self.annuals_on):
+            if i["status"] == "Ignored" or i["deleted"] or (annual and not self.annuals_on):
                 continue
             best = max(files, key=lambda f: (f["height"] or 0, f["size"] or 0))
             i = info[(cid, iid, annual)]
