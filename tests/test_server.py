@@ -1705,6 +1705,16 @@ class TestReaderRoutes(unittest.TestCase):
         for path, bad in (("/api/read/pile", {"issues": [{"comic_id": 1}]}), ("/api/read/not-now", {}), ("/api/read/surprise", {"series": "A"})):
             self.assertEqual(self.call(path, bad)[0], 400)
 
+    def test_which_way_a_series_is_read(self):
+        self.start()
+        self.assertEqual(self.call("/api/read/book?key=k1")[1]["way"], "ltr")
+        self.assertEqual(self.call("/api/read/way", {"comic_id": "A", "way": "rtl"})[0], 200)
+        self.assertEqual([self.call("/api/read/book?key=" + k)[1]["way"] for k in ("k1", "k2")], ["rtl", "rtl"])
+        self.call("/api/read/way", {"comic_id": "A", "way": "ltr"})
+        self.assertEqual(self.cat.settings_get("reader_ways", None), {})  # the ordinary way isn't kept
+        for bad in ({}, {"comic_id": "A"}, {"comic_id": "A", "way": "up"}, {"comic_id": 1, "way": "rtl"}):
+            self.assertEqual(self.call("/api/read/way", bad)[0], 400)
+
     def test_reading_home(self):
         self.start()
         self.assertEqual(self.call("/api/read/home")[1]["continue"], [])

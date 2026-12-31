@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {visible, step, pansFirst, progressText, nextFit, swipe, FITS, readLabel, continueIssue, resetAsk, resetSaid, pairs, barTime, nextBarTime, barName} from "../../static/js/reader-model.js";
+import {visible, step, pansFirst, progressText, nextFit, swipe, FITS, readLabel, continueIssue, resetAsk, resetSaid, pairs, barTime, nextBarTime, barName, WAYS, wayOf, onward, zoomBy, pageAt, bright} from "../../static/js/reader-model.js";
 
 test("one page at a time", () => {
   assert.deepEqual(visible(0, 10, false), [0]);
@@ -112,4 +112,26 @@ test("two pages side by side only while the screen is wider than tall", () => {
   assert.equal(pairs(true, 820, 1180), false);  // a tablet turned upright
   assert.equal(pairs(true, 900, 900), false);
   assert.equal(pairs(false, 1180, 820), false);  // one page was picked
+});
+
+test("which way a comic is read", () => {
+  assert.deepEqual(Object.keys(WAYS), ["ltr", "rtl", "scroll"]);
+  assert.deepEqual([wayOf("rtl"), wayOf(null), wayOf("sideways")], ["rtl", "ltr", "ltr"]);
+  assert.deepEqual([onward("ltr", 1), onward("ltr", -1), onward("rtl", 1), onward("rtl", -1)], [1, -1, -1, 1]);  // the right side goes back in a manga
+});
+
+test("zoom keeps to its limits", () => {
+  assert.equal(zoomBy(1, 1.5), 1.5);
+  assert.equal(zoomBy(1, 0.5), 1);
+  assert.equal(zoomBy(1.1, 0.95), 1);  // as good as none
+  assert.equal(zoomBy(4, 3), 5);
+});
+
+test("the page you're looking at in a long strip", () => {
+  const tops = [0, 100, 250, 400];
+  assert.deepEqual([pageAt(tops, -5), pageAt(tops, 0), pageAt(tops, 249), pageAt(tops, 250), pageAt(tops, 9999)], [0, 0, 1, 2, 3]);
+});
+
+test("brightness", () => {
+  assert.deepEqual([bright(""), bright("60"), bright("5"), bright("junk"), bright(null)], [100, 60, 30, 100, 100]);
 });

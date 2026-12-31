@@ -44,6 +44,28 @@ export const barTime = (saved) => (saved && BAR_TIMES.includes(Number(saved)) ? 
 export const nextBarTime = (s) => BAR_TIMES[(BAR_TIMES.indexOf(s) + 1) % BAR_TIMES.length];
 export const barName = (s) => "Bar: " + (s ? (s === 0.5 ? "½" : s) + " s" : "on click");
 
+// which way a series is read: pages to the right, pages to the left (manga), or one long strip going down
+export const WAYS = {ltr: "Left to right", rtl: "Right to left (manga)", scroll: "Scroll down (webtoon)"};
+export const wayOf = (w) => (Object.hasOwn(WAYS, w || "") ? w : "ltr");
+// what the right (1) or left (-1) side of the screen does: 1 for the next page, -1 for the one before
+export const onward = (way, side) => (way === "rtl" ? -side : side);
+
+const MOST = 5;
+export function zoomBy(z, factor) {
+  const to = Math.min(MOST, z * factor);
+  return to < 1.08 ? 1 : to;
+}
+
+// of pages one below the other, the one at the top of the screen; tops: where each starts
+export function pageAt(tops, y) {
+  let i = tops.length - 1;
+  while (i > 0 && tops[i] > y) i--;
+  return i;
+}
+
+// the reader's own brightness, in per cent
+export const bright = (saved) => (Number(saved) ? Math.max(30, Math.min(100, Number(saved))) : 100);
+
 // a finished touch: 1 for the next page (finger moved left), -1 for the previous, 0 for neither
 export function swipe(dx, dy) {
   if (Math.abs(dx) < 50 || Math.abs(dy) > Math.abs(dx)) return 0;

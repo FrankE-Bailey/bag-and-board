@@ -24,6 +24,8 @@ None waiting.
 
 ## Done
 
+- 2026-12-31, the reader: zoom (pinch, double-click, Ctrl and the wheel, + - 0), a page slider, brightness, and a way of reading kept
+  per series: left to right, right to left, or one long strip (`reader_ways` in the settings).
 - 2026-12-31, reading: Unread / Started / All read in the Library and Unread only on a series page, the Read next pile
   (`pile.py`, `#/pile`), Not now on Continue reading (until the series is opened again), and Surprise me.
 - 2026-12-31, Replace gets what it's waiting for (`swap_get.py`): the missing trade, or the missing single issues, found on ComicVine,

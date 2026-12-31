@@ -1307,8 +1307,17 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
             if method == "GET" and path == "/api/read/book":
                 got = books.book(q.get("key"), q.get("issue"))
                 mine = (got["comic_id"], got["issue_id"], bool(got["annual"]))
+                got["way"] = (cat_call("settings_get", "reader_ways", None) or {}).get(got["comic_id"], "ltr")
                 got["next_pile"] = next((x for x in pile().items(books.shelf) if (x["comic_id"], x["issue_id"], x["annual"]) != mine), None)
                 return got
+            if method == "POST" and path == "/api/read/way":  # which way a series is read: only the unusual ones are kept
+                if not isinstance(b.get("comic_id"), str) or b.get("way") not in ("ltr", "rtl", "scroll"):
+                    raise ApiError(400, "Expected {comic_id, way: ltr|rtl|scroll}")
+                ways = {k: v for k, v in (cat_call("settings_get", "reader_ways", None) or {}).items() if k != b["comic_id"]}
+                if b["way"] != "ltr":
+                    ways[b["comic_id"]] = b["way"]
+                cat_call("settings_set", "reader_ways", ways)
+                return {"ok": True}
             if path == "/api/read/pile":  # what the person put aside to read next
                 if method == "POST":
                     if not isinstance(b.get("issues"), list):

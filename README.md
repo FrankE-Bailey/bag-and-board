@@ -43,6 +43,8 @@ runs fill up.
   which trades would fill the gaps, once you give it a copy of the Grand Comics Database (**Settings → ComicVine**).
 - **Issues or trades, your call.** Got both? Replace the single issues with the trade, or the trade with its issues. Nothing
   goes until what replaces it is on your shelf, and what goes lands in the Recycle Bin.
+- **A reader that bends to the comic.** Zoom, two pages, right to left for manga, one long strip for webtoons, a page slider and its
+  own brightness.
 - **Never stuck for something to read.** Show only what you haven't read, keep a Read next pile, tell a series "Not now", or press
   **Surprise me**.
 - **Upgrades.** Swap scans for digital editions when they turn up.
