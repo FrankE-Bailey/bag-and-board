@@ -136,10 +136,10 @@ dialog::backdrop{background:rgba(0,0,0,.45)}
 a.button{display:inline-block;font:inherit;border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:6px;
   padding:5px 10px;text-decoration:none;cursor:pointer}
 a.button.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
-.gallery-head{align-items:center;gap:12px}
+.gallery-head{align-items:flex-start;gap:12px}
 .head-cover{width:56px;height:84px;object-fit:cover;border-radius:4px;aspect-ratio:auto;font-size:16px}
 .head-text{display:flex;flex-direction:column;gap:2px}
-.head-tools{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.head-tools{display:flex;gap:12px;align-items:center;flex-wrap:wrap} .head-tools label{display:inline-flex;gap:6px;align-items:center}
 .big{font-size:18px}
 .igrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(var(--cover,180px),1fr));gap:14px;padding:14px}
 .icard{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--bg);cursor:pointer}
@@ -192,7 +192,7 @@ dialog.lightbox[open]{display:grid;grid-template-columns:64px 1fr 64px;align-ite
 .lb-nav{background:none;border:0;color:#e6e9ef;height:100%;padding:0}
 .lb-nav:hover{background:rgba(255,255,255,.06)}
 .lb-close{position:absolute;z-index:2;top:10px;right:14px;background:none;border:0;color:#e6e9ef}
-.head-main{display:flex;gap:12px;align-items:center;flex:1;flex-wrap:wrap}
+.head-main{display:flex;gap:12px;align-items:flex-start;flex:1;flex-wrap:wrap}
 /* work pages */
 .work{max-height:calc(100vh - 170px);overflow:auto}
 .group{border-bottom:1px solid var(--line);padding:8px 12px}
