@@ -1685,6 +1685,16 @@ class TestReaderRoutes(unittest.TestCase):
         self.assertEqual((b["name"], b["issues"], b["have"]), ("A Book", ["a1"], None))
         self.assertEqual(self.call("/api/series/nope/collected")[1]["books"], [])
 
+    def test_key_issues(self):
+        self.start()
+        self.assertEqual(self.call("/api/keys"), (200, {"keys": [], "credit": "Grand Comics Database"}))
+        c = sqlite3.connect(self.cat.path)
+        with c:
+            c.execute("insert into gcd_keys values ('A', 'a1', 'Mystique', '', 200)")
+        c.close()
+        self.assertEqual([(k["issue_id"], k["who"]) for k in self.call("/api/keys")[1]["keys"]], [("a1", ["Mystique"])])
+        self.assertEqual(self.call("/api/series/A/keys"), (200, {"keys": {"a1": ["Mystique"]}}))
+
     def test_read_next_not_now_and_surprise_me(self):
         self.start()
         one = {"comic_id": "A", "issue_id": "a1", "annual": False}

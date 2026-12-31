@@ -356,6 +356,13 @@ MIGRATIONS = [
     alter table list_items add column role text;
     alter table list_items add column known text;
     """,
+    # 46: gcd_keys — who first appears in which issue, by the person's copy of the Grand Comics Database (keys.py): the name,
+    # what the note says beyond that, and how many stories they are in; gcd_keys_done: which series were read, and from what
+    """
+    create table gcd_keys (comic_id text not null, issue_id text not null, who text not null, said text not null, stories integer not null);
+    create index gcd_keys_by_series on gcd_keys(comic_id);
+    create table gcd_keys_done (comic_id text primary key, mark text not null);
+    """,
 ]
 
 

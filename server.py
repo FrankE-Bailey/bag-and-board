@@ -36,6 +36,7 @@ import journal as journal_mod
 import trades
 import variant_collect
 import collected
+import keys as keys_mod
 import gcd
 import metron
 from covers import TYPES as PICTURE_TYPES
@@ -1778,6 +1779,11 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
         m = re.fullmatch(r"/api/series/([^/]+)/collected", path)
         if method == "GET" and m:  # which books hold its issues, by the person's copy of the Grand Comics Database
             return collected.Books(catalogue.path, catalogue).of(m.group(1))
+        if method == "GET" and path == "/api/keys":  # key issues: somebody well known first appears there
+            return {"keys": keys_mod.Keys(catalogue.path, catalogue).all(), "credit": "Grand Comics Database"}
+        m = re.fullmatch(r"/api/series/([^/]+)/keys", path)
+        if method == "GET" and m:
+            return {"keys": keys_mod.Keys(catalogue.path, catalogue).of(m.group(1))}
         m = re.fullmatch(r"/api/series/([^/]+)/trades/hide", path)
         if method == "POST" and m:
             vid = body.get("volume_id") if isinstance(body, dict) else None
@@ -2304,7 +2310,7 @@ def main():
     vcount = variant_collect.Count(cat, variants_waiting)
     vcount.start()
     names = gcd.CoverNames(cfg.app_db, cat, activity.FEED)
-    names.after = collected.Books(cfg.app_db, cat).run_once
+    names.after = [collected.Books(cfg.app_db, cat).run_once, keys_mod.Keys(cfg.app_db, cat).run_once]
     extra.cover_names = names
     names.start()
     metron_client = metron.Metron(lambda: cat.settings_get(metron.SETTING, "") or "")

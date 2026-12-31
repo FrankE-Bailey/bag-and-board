@@ -11,6 +11,7 @@ import {openAddSeries} from "../addseries.js";
 import {openSwap} from "../swap.js";
 import {addToPile} from "../pile.js";
 import {canSwap} from "../swap-model.js";
+import {keyText} from "../keys-model.js";
 import {bookName, ranges, held, fill, collectsLine} from "../collected-model.js";
 import {tagRows} from "../explore.js";
 import {filesLine, keptLine, doneText} from "../removing.js";
@@ -371,7 +372,7 @@ export function render(root, params) {
     V.series = g.series; V.issues = g.issues; V.library = g.library; V.detail = g.detail;
     V.picked.clear(); V.last = null;
     document.querySelectorAll("dialog.lightbox").forEach(d => d.close());
-    drawHead(); draw(); drawPicks(); loadTrades(); loadCollected(); loadCredits();
+    drawHead(); draw(); drawPicks(); loadTrades(); loadCollected(); loadKeys(); loadCredits();
   }
 
   /* ---------- the tag bar: creators, characters, teams, arcs and first appearances (ComicVine's data kept in the app) ---------- */
@@ -500,6 +501,11 @@ export function render(root, params) {
       el("span", {class: "muted small", text: [v.start_year, "on ComicVine"].filter(Boolean).join(" · ")}),
       el("span", {class: "acts-inline"}, hidden ? null : add, hide));
   }
+  // who first appears in which issue, for the Key badges
+  async function loadKeys() {
+    try { V.keys = (await api("/api/series/" + encodeURIComponent(id) + "/keys")).keys; } catch (e) { return; }
+    if (!V.gone && Object.keys(V.keys).length) draw();
+  }
   /* ---------- Collected in: the books that hold the missing issues, by the Grand Comics Database ---------- */
   async function loadCollected() {
     let c;
@@ -549,6 +555,8 @@ export function render(root, params) {
     const book = V.inside && V.inside.get(i.issue_id);
     if (book && !isHad(i)) row.append(el("a", {class: "badge have", icon: "trade", text: "In " + book.text, title: "You have this issue inside " + book.text,
       href: href("series", {id: book.comic_id}), onclick: (e) => e.stopPropagation()}));
+    const who = !i.annual && V.keys && V.keys[i.issue_id];
+    if (who) row.append(el("span", {class: "badge key", icon: "key", text: "Key", title: keyText(who)}));
     const st = (V.reading || {})[readKey(i)];
     if (st && st.finished) row.append(el("span", {class: "badge read", icon: "check", text: st.times > 1 ? "Read " + st.times + " times" : "Read"}));
     if (i.best && i.best.bundle) row.append(el("span", {class: "badge", icon: "bundle", text: "In bundle", title: "Held in a file with other issues: " + i.best.path}));
@@ -736,7 +744,7 @@ export function render(root, params) {
     if (V.gone) return;
     V.series = g.series; V.issues = g.issues; V.library = g.library; V.detail = g.detail;
     document.title = g.series.name + " — Bag & Board";
-    drawHead(); draw(); loadTrades(); loadCollected(); loadCredits();
+    drawHead(); draw(); loadTrades(); loadCollected(); loadKeys(); loadCredits();
   })();
   return () => { V.gone = true; document.title = "Bag & Board"; document.querySelectorAll("dialog.lightbox, dialog.popover").forEach(d => d.close()); };
 }

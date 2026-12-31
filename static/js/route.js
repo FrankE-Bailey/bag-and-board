@@ -1,7 +1,7 @@
 // Pure: the page's routes, as URL hashes. #/ is the dashboard; #/library the library.
 
 export const VIEWS = ["home", "library", "series", "wanted", "all", "upgrade", "find-variants", "dead-ends", "unmatched", "duplicates",
-                      "variants", "extra-covers", "connecting", "bundles", "damaged", "better-copies", "rename", "history", "auto-log", "settings", "explore", "releases", "lists", "pile", "diary", "read"];
+                      "variants", "extra-covers", "connecting", "bundles", "damaged", "better-copies", "rename", "history", "auto-log", "settings", "explore", "releases", "lists", "pile", "keys", "diary", "read"];
 const HOME = () => ({view: "home", params: {}});
 
 export function parse(hash) {

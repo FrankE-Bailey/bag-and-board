@@ -3,7 +3,7 @@
 // text, the page it opens (view), its icon; tabs: [page, text]; also: pages that belong under a tab without one of their own
 export const MENU = [
   {text: "Dashboard", view: "home", icon: "dashboard"},
-  {text: "Library", view: "library", icon: "library", tabs: [["library", "Series"], ["variants", "Variants"]]},
+  {text: "Library", view: "library", icon: "library", tabs: [["library", "Series"], ["variants", "Variants"], ["keys", "Key issues"]]},
   {text: "Reading", view: "lists", icon: "read", tabs: [["lists", "Lists"], ["pile", "Read next"], ["diary", "Diary"]]},
   {text: "Releases", view: "releases", icon: "releases"},
   {text: "Explore", view: "explore", icon: "explore"},

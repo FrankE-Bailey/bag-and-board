@@ -328,6 +328,7 @@ def main():
     if filer is not None:
         filer.damaged = checker.is_damaged
     from collected import Books
+    from keys import Keys
     from swap import Swapper
     from swap_get import Getter
     from gcd import CoverNames
@@ -351,7 +352,7 @@ def main():
                               activity.FEED)
     box.start()
     names = CoverNames(cat.path, cat)
-    names.after = Books(cat.path, cat).run_once
+    names.after = [Books(cat.path, cat).run_once, Keys(cat.path, cat).run_once]
     import metron
     pictures = metron.CoverPictures(cat.path, metron.Metron(lambda: cat.settings_get(metron.SETTING, "") or ""))
     extra = ExtraCovers(cat, lib, filer or NoFiling(), books.reader, journal)

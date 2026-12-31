@@ -68,6 +68,8 @@ runs fill up.
 ### Discover and read
 - **Explore.** Follow a writer, an artist, a character or a team across your whole collection, and see what
   you're missing.
+- **The keys you own.** Issues where somebody well known first appears get a Key badge and a page of their own (needs a copy of the
+  Grand Comics Database, free).
 - **Story arcs and reading lists.** Build a reading order, find one among Metron's (core issues and tie-ins marked), or open a
   `.cbl` file made for another comic app. See at a glance which parts you have, and ask for the rest with one button.
 - **Read right in your browser,** on your computer, tablet or phone. Pick up where you left off, even when one

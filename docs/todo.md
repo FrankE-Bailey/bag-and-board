@@ -26,6 +26,9 @@ None waiting.
 
 - 2026-12-31, the reader: zoom (pinch, double-click, Ctrl and the wheel, + - 0), a page slider, brightness, and a way of reading kept
   per series: left to right, right to left, or one long strip (`reader_ways` in the settings).
+- 2026-12-31, key issues (`keys.py`, `#/keys`, a Key badge on the covers): where somebody first appears who is in 30 or more
+  stories, by your copy of the Grand Comics Database. A plain "introduction" long after their first year is a slip or a reprint
+  and is left out. Tried on the library: 385 keys among 1,361 matched series, 318 of them here.
 - 2026-12-31, reading orders: Metron's reading lists by name (core, tie-in, prologue, epilogue) and `.cbl` files you pick, kept
   as lists of your own (`orders.py`, `reading_lists.bring_in`). Issues are matched by ComicVine number, else by series, first year
   and number, also when they're added later. Want missing works on any list. Not tried against Metron itself yet, only its
