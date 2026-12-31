@@ -58,7 +58,7 @@ None waiting.
 - 2026-12-29, Cancel on the queue: stops a download under way on any source (Easynews and GetComics can now be stopped
   half way too), empties its staging folder into the Recycle Bin and leaves the issue's status alone. A pack goes as a
   whole, after asking. A torrent stays in qBittorrent. "Has missing" in the Library: series with an issue out that you
-  don't have, wanted or not. The app is under the MIT licence.
+  don't have, wanted or not. The app is under the MIT licence (GPL-3.0 or later since 2026-12-31).
 - 2026-12-29, a second source for Releases: ComicVine lists most comics only around the day they come out, so TalkHard (the
   weekly list Mylar moved to when Walksoftly died) can fill in this week and next. Off until it's switched on in Settings >
   ComicVine: its volunteers haven't been asked about other apps using it. Its cover pictures come from League of Comic

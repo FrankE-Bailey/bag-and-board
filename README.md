@@ -207,5 +207,8 @@ and Metron.
 
 ## Licence
 
-Bag & Board is free to use, change and share under the [MIT licence](LICENSE). The one exception is the franchise list,
-`franchises.json`, which stays under CC BY-SA 4.0 like the database it was researched with.
+Copyright (C) 2026 FrankE-Bailey. Bag & Board is free software: you can use, change and share it under the
+[GNU General Public License](LICENSE), version 3 or, if you prefer, any later version. If you pass on your own version, share
+its source the same way. It comes with no warranty. Two parts keep their own terms: the franchise list, `franchises.json`,
+stays under CC BY-SA 4.0 like the database it was researched with, and the Phosphor icons stay under MIT. Versions up to
+31 December 2026 were released under the MIT licence.
