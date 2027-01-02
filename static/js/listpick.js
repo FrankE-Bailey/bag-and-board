@@ -53,7 +53,7 @@ export async function addToList(button, issueIds) {
   };
   let lists, holding = [];
   try {
-    const [all, on] = await Promise.all([api("/api/lists"),
+    const [all, on] = await Promise.all([api("/api/lists/names"),
       issueIds.length === 1 ? api("/api/lists/holding/" + encodeURIComponent(issueIds[0])) : {lists: []}]);
     lists = all.lists.filter((l) => !followed(l));
     holding = on.lists.map((l) => l.list_id);

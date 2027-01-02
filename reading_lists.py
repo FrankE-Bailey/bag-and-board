@@ -96,12 +96,16 @@ class ReadingLists:
 
     def lists(self) -> list:
         """Every list, by name: its size and how many of its issues the library has."""
-        rows = self._read(lambda c: [_as_list(r) for r in c.execute(_LIST + "order by lower(name), list_id")])
+        rows = self.names()
         for r in rows:
             items = self._items(r)
             r["count"] = len(items)
             r["have"] = sum(1 for i in items if i["group"] == "have")
         return rows
+
+    def names(self) -> list:
+        """Every list, by name, with nothing counted: counting reads all their issues, which can take seconds."""
+        return self._read(lambda c: [_as_list(r) for r in c.execute(_LIST + "order by lower(name), list_id")])
 
     def holding(self, issue_id) -> list:
         """The hand lists an issue is on."""

@@ -29,7 +29,7 @@ const {addToList} = await import("../../static/js/listpick.js");
 let waiting = [], sent = [];
 globalThis.fetch = (path, o) => new Promise((ok) => {
   sent.push([path, o && o.body]);
-  const answer = path === "/api/lists" ? {lists: [{list_id: 7, name: "Later"}]} : path.includes("holding") ? {lists: []} : {added: 1};
+  const answer = path === "/api/lists/names" ? {lists: [{list_id: 7, name: "Later"}]} : path.includes("holding") ? {lists: []} : {added: 1};
   waiting.push(() => ok({ok: true, status: 200, json: async () => answer}));
 });
 const settle = async () => { for (let n = 0; n < 6; n++) { waiting.splice(0).forEach((f) => f()); await new Promise((r) => setTimeout(r, 2)); } };

@@ -2418,6 +2418,9 @@ class TestExploreRoutes(unittest.TestCase):
         v = self.call("/api/lists/%d" % lid)[1]
         self.assertEqual([(i["issue_id"], i["group"]) for i in v["items"]], [("a2", "wanted")])
         self.assertEqual(self.call("/api/lists/holding/a2")[1], {"lists": [{"list_id": lid, "name": "Mine"}]})
+        named = next(x for x in self.call("/api/lists/names")[1]["lists"] if x["list_id"] == lid)
+        self.assertEqual(named["name"], "Mine")
+        self.assertNotIn("count", named)  # the + List menu doesn't wait for every list to be counted
         rules = {"rules": [{"f": "have", "v": "wanted"}]}
         self.assertEqual(self.call("/api/lists/look", {"smart": {"rules": []}})[0], 400)
         n = self.call("/api/lists/look", {"smart": rules})[1]["count"]

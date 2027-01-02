@@ -1306,6 +1306,8 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                 if explore is None:
                     raise ApiError(503, "Exploring ComicVine isn't set up")
                 return {"job": explore.want_list(lid, lambda: lists.view(lid)["items"], *wanting())}
+            if method == "GET" and path == "/api/lists/names":  # for the + List menu
+                return {"lists": lists.names()}
             m = re.fullmatch(r"/api/lists/(holding|next)/([0-9A-Za-z_-]{1,40})", path)
             if m and method == "GET":
                 return {"lists": lists.holding(m.group(2))} if m.group(1) == "holding" else \
