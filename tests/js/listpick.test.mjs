@@ -75,3 +75,15 @@ test("choosing a list adds the issue and says so where the click was", async () 
   assert.deepEqual(sent.at(-1), ["/api/lists/7/items", '{"issue_ids":["i1"]}']);
   assert.match(menus(dialog)[0].textContent, /Added to Later/);
 });
+
+test("a whole series: its issues are asked for only once a list is picked", async () => {
+  const [host, b] = setup(false);
+  let asked = 0;
+  addToList(b, {title: "Add the 2 issues you have to:", ids: async () => { asked++; return ["i1", "i2"]; }}); await settle();
+  assert.equal(asked, 0);
+  assert.match(menus(host)[0].textContent, /^Add the 2 issues you have to:/);
+  const row = menus(host)[0].kids.find((k) => /Later/.test(k.textContent));
+  row.on.click({stopPropagation() {}}); await settle();
+  assert.equal(asked, 1);
+  assert.deepEqual(sent.at(-1), ["/api/lists/7/items", '{"issue_ids":["i1","i2"]}']);
+});

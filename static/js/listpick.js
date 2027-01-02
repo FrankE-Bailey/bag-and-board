@@ -26,13 +26,15 @@ function place(menu, button) {
   menu.style.top = Math.round(y + (host ? host.scrollTop : window.scrollY)) + "px";
 }
 
-export async function addToList(button, issueIds) {
+// what: the issue ids, or for a whole series {title: what the menu says above the lists, ids: () => a promise of the ids}
+export async function addToList(button, what) {
+  const many = Array.isArray(what) ? null : what, issueIds = many ? [] : what;
   const again = open && open.isConnected && from === button;
   close();
   if (again) return;
   const menu = open = el("div", {class: "rl-menu", role: "menu", onclick: (e) => e.stopPropagation()});
   from = button;
-  const show = (...what) => { if (open === menu) { menu.replaceChildren(...what); place(menu, button); } };
+  const show = (...rows) => { if (open === menu) { menu.replaceChildren(...rows); place(menu, button); } };
   const say = (text) => el("span", {class: "rl-said", role: "status", text});
   (button.closest("dialog") || document.body).append(menu);
   document.addEventListener("click", outside, true);
@@ -41,8 +43,8 @@ export async function addToList(button, issueIds) {
   const put = async (lid, name) => {
     show(say("Adding to " + name + "…"));
     try {
-      const r = await api("/api/lists/" + lid + "/items", {issue_ids: issueIds});
-      show(say(r.added ? "Added to " + name + "." : "Already on " + name + "."));
+      const r = await api("/api/lists/" + lid + "/items", {issue_ids: many ? await many.ids() : issueIds});
+      show(say(r.added ? (many ? "Added " + r.added : "Added") + " to " + name + "." : "Already on " + name + "."));
       setTimeout(() => { if (open === menu) close(); }, SAID);
     } catch (e) { show(say(e.message)); }
   };
@@ -58,7 +60,7 @@ export async function addToList(button, issueIds) {
     lists = all.lists.filter((l) => !followed(l));
     holding = on.lists.map((l) => l.list_id);
   } catch (e) { return show(say(e.message)); }
-  show(...lists.map((l) => el("button", {type: "button", role: "menuitem", class: holding.includes(l.list_id) ? "on" : "",
+  show(...(many ? [say(many.title)] : []), ...lists.map((l) => el("button", {type: "button", role: "menuitem", class: holding.includes(l.list_id) ? "on" : "",
       icon: holding.includes(l.list_id) ? "check" : "lists", text: l.name, onclick: (e) => { e.stopPropagation(); put(l.list_id, l.name); }})),
     el("button", {icon: "add", type: "button", role: "menuitem", text: "New list…", onclick: (e) => { e.stopPropagation(); fresh(); }}));
 }

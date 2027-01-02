@@ -6,6 +6,8 @@ import {filterSeries, sortSeries, dirFor, countLine, indexNote, toGoText} from "
 import {openAddSeries} from "../addseries.js";
 import {surprise} from "../pile.js";
 import {badge} from "../trades.js";
+import {addToList} from "../listpick.js";
+import {isHad} from "../fields.js";
 import {menuGroups, keepChoice, groupByFranchise} from "../franchises.js";
 
 const KEY = "mad.shelf";
@@ -21,7 +23,15 @@ export function placeholder(text, cls) {
   return el("div", {class: "noimg " + (cls || ""), "aria-hidden": "true"}, el("span", {text}));
 }
 
-// a series as a card: cover, name and counts
+// every issue here of a series, onto a reading list
+function listButton(r) {
+  const n = r.have, ids = async () => (await api("/api/series/" + encodeURIComponent(r.comic_id) + "/gallery")).issues.filter(isHad).map((i) => i.issue_id);
+  return el("button", {type: "button", class: "to-list", icon: "add", text: "List", title: "Add the issues you have to a reading list",
+    "aria-label": "Add " + r.name + " to a reading list",
+    onclick: (e) => { e.stopPropagation(); addToList(e.currentTarget, {title: n === 1 ? "Add the issue you have to:" : "Add the " + n + " issues you have to:", ids}); }});
+}
+
+// a series as a card: cover, name and counts, and + List when there's something of it here
 export function seriesCard(r) {
   const img = el("img", {src: "/api/cover/series/" + encodeURIComponent(r.comic_id) + "?size=thumb" + (r.own_cover ? "&own=" + r.own_cover : ""), alt: "", loading: "lazy", decoding: "async"});
   img.addEventListener("error", () => img.replaceWith(placeholder(initials(r.name))));
@@ -30,11 +40,12 @@ export function seriesCard(r) {
   if (r.wanted) badges.append(el("span", {class: "badge wanted", icon: "wanted", text: r.wanted + " wanted"}));
   if (toGoText(r)) badges.append(el("span", {class: "badge togo", text: toGoText(r), title: "You have " + r.have + " of the " + r.total + " out so far"}));
   if (r.scans) badges.append(el("span", {class: "badge scan", icon: "scan", text: r.scans + " scans"}));
-  return el("a", {class: "card", href: href("series", {id: r.comic_id}), title: r.name + (r.publisher ? " — " + r.publisher : "")},
+  const card = el("a", {class: "card", href: href("series", {id: r.comic_id}), title: r.name + (r.publisher ? " — " + r.publisher : "")},
     el("div", {class: "cover"}, img),
     el("div", {class: "cap"},
       el("div", {class: "title"}, el("span", {text: r.name}), " ", el("span", {class: "muted", text: r.year ? "(" + r.year + ")" : ""})),
       el("div", {class: "muted small", text: countLine(r)}), badges));
+  return el("div", {class: "card-at"}, card, r.have ? listButton(r) : null);
 }
 
 export function render(root, params = {}) {
