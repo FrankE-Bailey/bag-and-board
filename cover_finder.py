@@ -24,7 +24,7 @@ class CoverFinder(BundleFinder):
 
     def found(self) -> dict:
         """{file key: how many of its pages are named as another cover}, for those with any."""
-        return dict(self._q("select g.key, g.covers " + self._FILES + "and g.covers > 0"))
+        return dict(self._kept("select g.key, g.covers " + self._FILES + "and g.covers > 0"))
 
     def _said(self, n):
         log.info("extra covers: looked inside %d comics, %d hold more covers", n, len(self.found()))

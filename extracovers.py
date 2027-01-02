@@ -4,6 +4,7 @@ named as another cover ("cover-b"); any other comic can be opened by hand.
 
 The comic itself is only read, never changed. Which pages are covers is a guess (an ad can sit among them), so nothing
 is saved until the pages are picked by hand."""
+import functools
 import os
 import re
 import shutil
@@ -25,6 +26,7 @@ _PAGE_COVER = re.compile(r"\b(?:variant|virgin|incentive|alt(?:ernate)?[\s-]+cov
 _PAGE_NOT = re.compile(r"inside|inner|incover|back|\bbk|rear|\br[\s-]*cover|\bi[fb]c\b", re.I)
 
 
+@functools.lru_cache(maxsize=100000)  # asked of every file's name each time the page opens
 def count_in(name: str):
     """How many covers a file's name says it holds: 0 for "all covers" and the like (more than one, no number), None
     when it says nothing of the kind or is a pack of covers rather than a comic."""

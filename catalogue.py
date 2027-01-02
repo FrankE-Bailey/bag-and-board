@@ -2,6 +2,7 @@
 
 Issue statuses keep the values the catalogue started with (Wanted, Skipped, Downloaded, Archived, Snatched...), read
 as the app's two: Wanted or Skipped."""
+import functools
 import hashlib
 import datetime
 import json
@@ -84,6 +85,10 @@ class Catalogue:
             raise CatalogueError(str(e)) from e
         finally:
             c.close()
+
+    def _kept(self, key, fn, lasts=None):
+        """_read, remembered until the database changes (store.remembered). The answer is shared: copy it to change it."""
+        return store.remembered(self.path, key, lambda: self._read(fn), lasts)
 
     # ---------- edits (editing.Editor is the only caller) ----------
 
@@ -193,7 +198,7 @@ class Catalogue:
             self.franchise_error = str(e)
 
     def franchise_list(self) -> list:
-        return self._read(franchises.listing)
+        return [dict(f) for f in self._kept("franchise_list", franchises.listing)]
 
     def set_franchises(self, comic_id: str, add: list, remove: list, create, journal=None) -> list:
         """Correct which franchises a series is in, by hand (franchises.correct). Returns one change per row written."""
@@ -568,7 +573,7 @@ class Catalogue:
                     out.append(dict(comic_id=cid, name=name, year=year, publisher=pub,
                                     have=have, total=total, missing=missing, wanted=wanted))
             return out
-        return self._read(q)
+        return [dict(r) for r in self._kept(("list_series", mode, annuals_on, today), q)]
 
     def missing_issues(self, comic_id: str, mode: str, annuals_on: bool, today: str, now=None) -> list:
         """Not-have issues; an issue searched twice in a row with nothing found shows "Dead end" with
@@ -803,14 +808,15 @@ class Catalogue:
         return self._read(lambda c: _shape(c, comic_id))
 
     def comics_info(self) -> dict:
-        return self._read(lambda c: {
+        got = self._kept("comics_info", lambda c: {
             cid: dict(comic_id=cid, name=name, year=year, publisher=pub, have=have, total=total)
             for cid, name, year, pub, have, total in
             c.execute("select comic_id, name, year, publisher, have, total from series order by rowid")})
+        return {cid: dict(i) for cid, i in got.items()}
 
     def held_counts(self, today: str, annuals_on: bool) -> dict:
         """comic_id -> (issues had, issues out) as the library home counts them; {} before the library index has run."""
-        return self._read(lambda c: _held_counts(c, annuals_on, today))
+        return dict(self._kept(("held_counts", today, annuals_on), lambda c: _held_counts(c, annuals_on, today)))
 
     def series_volume(self, comic_id: str):
         return self._read(lambda c: _volume(c, comic_id))
@@ -911,7 +917,8 @@ class Catalogue:
                     if i["comic_id"] in wanted:
                         wanted[i["comic_id"]].append(i["issue_id"])
             return rows, wanted
-        return self._read(q)
+        rows, wanted = self._kept(("auto_log", annuals_on, today), q)
+        return [dict(r) for r in rows], wanted
 
     def auto_queued_since(self, t: float, how: str = None) -> int:
         """Downloads queued automatically since t (all kinds, or one: auto, rss, retry)."""
@@ -1129,7 +1136,8 @@ class Catalogue:
             (comic_id, issue_id, 1 if annual else 0)).fetchone() is not None)
 
     def issue_info(self) -> dict:
-        """(comic_id, issue_id, annual) -> series, number, year, status: for listing files by issue."""
+        """(comic_id, issue_id, annual) -> series, number, year, status: for listing files by issue. Shared: not to be
+        changed."""
         def q(c):
             out = {}
             for cid, iid, a, name, num, status, idate, rdate, deleted in c.execute(
@@ -1139,23 +1147,24 @@ class Catalogue:
                 out[(cid, iid, a)] = dict(series=name, number=str(num), year=int(d[:4]) if d else None, status=status,
                                           deleted=bool(deleted))
             return out
-        return self._read(q)
+        return self._kept("issue_info", q)
 
     # ---------- read models for the interface ----------
 
-    def shelf(self, today: str, annuals_on: bool) -> list:
+    def shelf(self, today: str, annuals_on: bool, comic_id: str = None) -> list:
         """One row per series for the library home: total out, have, digital, wanted, scans, ongoing, read, begun, and when
-        the newest of its issues here came in (added)."""
+        the newest of its issues here came in (added). Or one series' row alone (comic_id)."""
         def q(c):
             from_disk = _indexed(c)
-            files = _files_by_issue(c, None)
+            files = _copies_by_issue(c, comic_id)
+            one, args = ("", ()) if comic_id is None else (" and a.comic_id = ?", (comic_id,))
             wanted = {}
-            for i in _missing(c, None, "wanted", annuals_on, today):
+            for i in _missing(c, comic_id, "wanted", annuals_on, today):
                 wanted[i["comic_id"]] = wanted.get(i["comic_id"], 0) + 1
             opened = {(r[0], r[1], r[2]): r[3] for r in c.execute("select comic_id, issue_id, annual, finished from reading")}
             lo, hi = _window(today)
             counts = {}
-            for cid, iid, a, status, loc, idate, rdate in _issue_rows(c, None, annuals_on):
+            for cid, iid, a, status, loc, idate, rdate in _issue_rows(c, comic_id, annuals_on):
                 n = counts.setdefault(cid, dict(total=0, have=0, digital=0, scans=0, ongoing=False, read=0, begun=0))
                 d = _effective_date(rdate, idate)
                 if d is not None and lo <= d <= hi:
@@ -1163,7 +1172,7 @@ class Catalogue:
                 if d is not None and d > today:
                     continue
                 n["total"] += 1
-                mine = files.get((cid, iid, a), ([], 0))[0]
+                mine = files.get((cid, iid, a))
                 if (mine or not from_disk) and (cid, iid, a) in opened:  # of the ones here
                     n["begun"] += 1
                     n["read"] += bool(opened[(cid, iid, a)])
@@ -1178,18 +1187,28 @@ class Catalogue:
             out, grouped = [], franchises.by_series(c)
             added = dict(c.execute("select a.comic_id, max(a.at) from added a where exists (select 1 from files f where "
                                    "f.comic_id = a.comic_id and f.issue_id = a.issue_id and f.annual = a.annual and "
-                                   "f.variant is null) group by a.comic_id"))
-            own = {cid: (_best(files.get((cid, iid, a), ([], 0))[0]) or {}).get("size") for cid, (iid, a) in _own_series(c).items()}
+                                   "f.variant is null)" + one + " group by a.comic_id", args))
+            own = {cid: (_best(files.get((cid, iid, a))) or {}).get("size") for cid, (iid, a) in _own_series(c).items()}
             for cid, name, year, pub, status, skip, fmt, trades in c.execute(
-                    "select comic_id, name, year, publisher, status, skip_annuals, format, trades from series "
-                    "order by rowid"):
+                    "select comic_id, name, year, publisher, status, skip_annuals, format, trades from series a where 1" + one +
+                    " order by rowid", args):
                 n = counts.get(cid, dict(total=0, have=0, digital=0, scans=0, ongoing=False, read=0, begun=0))
                 out.append(dict(comic_id=cid, name=name, year=year, publisher=pub, status=status,
                                 paused=status == PAUSED, skip_annuals=bool(skip), format=fmt, trades=trades,
                                 own_cover=own.get(cid), wanted=wanted.get(cid, 0), added=added.get(cid),
                                 franchises=grouped.get(cid, []), **n))
             return out
-        return self._read(q)
+        return [dict(r) for r in self._kept(("shelf", today, annuals_on, comic_id), q)]
+
+    def shelf_page(self, today: str, annuals_on: bool) -> str:
+        """What the library page shows, as JSON that lacks its closing bracket: making it takes longer than sending it."""
+        def work():
+            rows = self.shelf(today, annuals_on)
+            return json.dumps({
+                "series": rows, "publishers": sorted({r["publisher"] for r in rows if r["publisher"]}, key=str.lower),
+                "franchises": [{k: f[k] for k in ("id", "name", "kind", "count")} for f in self.franchise_list()
+                               if f["count"] and not f["hidden"]]}, ensure_ascii=False)[:-1]
+        return store.remembered(self.path, ("shelf_page", today, annuals_on), work)
 
     def week_issues(self, mon: str, sun: str, today: str, annuals_on: bool) -> list:
         """The catalogue's issues whose effective date (store date, else cover date) falls in [mon, sun], with the
@@ -1217,7 +1236,7 @@ class Catalogue:
             for i in out:
                 del i["_n"]
             return out
-        return self._read(q)
+        return [dict(i) for i in self._kept(("week_issues", mon, sun, today, annuals_on), q)]
 
     def gallery(self, comic_id: str, today: str, annuals_on: bool, now=None) -> list:
         """Every issue of a series, issues then annuals, with its status, files, best file and variant count."""
@@ -1259,7 +1278,7 @@ class Catalogue:
 
     def dead_ends(self, today: str, annuals_on: bool, now=None) -> list:
         """Every dead end in every series, with how many times it has been searched."""
-        now = time.time() if now is None else now
+        timed, now = now is not None, time.time() if now is None else now
 
         def q(c):
             items = _missing(c, None, "all", annuals_on, today)
@@ -1271,7 +1290,7 @@ class Catalogue:
                          annual=i["annual"], number=i["number"], year=i["year"], retry_after=i["retry_after"],
                          searched=searched.get((i["comic_id"], i["issue_id"], 1 if i["annual"] else 0), 0))
                     for i in items if i["status"] == DEAD_END]
-        return self._read(q)
+        return self._read(q) if timed else [dict(i) for i in self._kept(("dead_ends", today, annuals_on), q, lasts=60)]
 
     def issue_cover_url(self, comic_id: str, issue_id: str, annual) -> str:
         def q(c):
@@ -1318,10 +1337,10 @@ class Catalogue:
         return self._read(q)
 
     def settings_get(self, key: str, default):
-        def q(c):
-            r = c.execute("select value from meta where key = ?", ("setting:" + key,)).fetchone()
-            return json.loads(r[0]) if r else default
-        return self._read(q)
+        # all of them at once: a page asks for dozens
+        kept = self._kept("settings", lambda c: dict(c.execute("select key, value from meta where key like 'setting:%'")))
+        r = kept.get("setting:" + key)
+        return default if r is None else json.loads(r)
 
     def cv_issue_cached(self, issue_id: str):
         r = self._read(lambda c: c.execute("select json from cv_issue_details where issue_id = ?",
@@ -1478,6 +1497,7 @@ def _window(today):
             (t + datetime.timedelta(days=ONGOING_WINDOW)).isoformat())
 
 
+@functools.lru_cache(maxsize=50000)  # every count asks it of every issue, and most dates come up many times
 def _valid(d) -> bool:
     return bool(d) and bool(_DATE.match(d)) and d != "0000-00-00"
 
@@ -1538,6 +1558,19 @@ def _files_by_issue(c, comic_id):
         e = out.setdefault((cid, iid, a), ([], 0))
         e[0].append(dict(path=path, kind=kind, height=height, grp=grp, tags=json.loads(tags) if tags else [],
                          size=size, key=key, pages=pages, bundle=True))
+    return out
+
+
+def _copies_by_issue(c, comic_id):
+    """(comic_id, issue_id, annual) -> its files' kind, height and size: all that counting needs of them."""
+    out = {}
+    where, args = ("", ()) if comic_id is None else (" and f.comic_id = ?", (comic_id,))
+    rows = c.execute("select f.comic_id, f.issue_id, f.annual, f.kind, f.height, f.size from files f "
+                     "where f.issue_id is not null and f.variant is null" + where, args).fetchall()
+    rows += c.execute("select b.comic_id, b.issue_id, b.annual, f.kind, f.height, f.size from bundles b "
+                      "join files f on f.key = b.key and f.variant is null where 1" + where.replace("f.", "b."), args).fetchall()
+    for cid, iid, a, kind, height, size in rows:
+        out.setdefault((cid, iid, a), []).append(dict(kind=kind, height=height, size=size))
     return out
 
 

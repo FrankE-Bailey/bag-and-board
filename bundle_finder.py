@@ -81,11 +81,13 @@ class BundleFinder:
         """The files to ask about, by series: {key, name, path, comic_id, issue_id, series, year, number, spec, holds (issue
         numbers), new (those with no file of their own)}. A range without the file's own issue, or one that adds no
         issue you're missing, isn't worth asking about; nor is a manga volume's, whose chapters aren't issues."""
-        c = store.open_db(self.db_path)
-        try:
-            return self._waiting(c)
-        finally:
-            c.close()
+        def work():
+            c = store.open_db(self.db_path)
+            try:
+                return self._waiting(c)
+            finally:
+                c.close()
+        return [dict(f) for f in store.remembered(self.db_path, "bundles_waiting", work)]
 
     def _waiting(self, c) -> list:
         out = []
@@ -107,9 +109,13 @@ class BundleFinder:
                             number=next(str(n) for i, n, _ in held if i == iid), spec=spec, holds=[str(n) for _, n, _ in held], new=new))
         return out
 
+    def _kept(self, sql):
+        """_q, its answer remembered until the database changes."""
+        return store.remembered(self.db_path, ("finder", sql), lambda: self._q(sql))
+
     def progress(self) -> dict:
-        total = self._q("select count(*) " + self._FILES)[0][0]
-        left = self._q("select count(*) " + self._FILES + self._STALE)[0][0]
+        total = self._kept("select count(*) " + self._FILES)[0][0]
+        left = self._kept("select count(*) " + self._FILES + self._STALE)[0][0]
         return dict(checked=total - left, total=total)
 
     def dismiss(self, key) -> bool:

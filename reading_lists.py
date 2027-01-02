@@ -64,13 +64,9 @@ class ReadingLists:
         return _as_list(r)
 
     def _items(self, row) -> list:
-        if row["arc_id"]:
-            v = self.cvdb.arc_view(row["arc_id"])
-            return v["members"] if v else []
-        if row["franchise_id"]:
-            return self.cvdb.list_members(_FRANCHISE, (row["franchise_id"],))
-        if row["smart"]:
-            return self._pick(row["smart"])
+        if row["arc_id"] or row["franchise_id"] or row["smart"]:  # worked out from the whole library
+            key = ("list", row["arc_id"], row["franchise_id"], json.dumps(row["smart"], sort_keys=True))
+            return [dict(x) for x in store.remembered(self.db_path, key, lambda: self._worked_out(row))]
         self._look_again(row["list_id"])
         items = self.cvdb.list_members("select issue_id, position from list_items where list_id = ?", (row["list_id"],))
         said = {i: (role, json.loads(known) if known else None) for i, role, known in self._read(lambda c: c.execute(
@@ -82,6 +78,14 @@ class ReadingLists:
                     if x.get(mine) is None:
                         x[mine] = known.get(theirs)
         return items
+
+    def _worked_out(self, row) -> list:
+        if row["arc_id"]:
+            v = self.cvdb.arc_view(row["arc_id"])
+            return v["members"] if v else []
+        if row["franchise_id"]:
+            return self.cvdb.list_members(_FRANCHISE, (row["franchise_id"],))
+        return self._pick(row["smart"])
 
     def view(self, list_id) -> dict:
         """A list and its items. A franchise's list also says whether the franchise is on, off or gone (franchise)."""

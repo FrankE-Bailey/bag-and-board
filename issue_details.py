@@ -10,6 +10,7 @@ import threading
 import time
 
 import comicvine
+import store
 
 log = logging.getLogger("mylar-airdcpp")
 BACKGROUND_EVERY = 900  # seconds between background passes
@@ -185,14 +186,21 @@ class Fetcher:
                 break
         return n
 
-    def status(self) -> dict:
+    def _counts(self) -> tuple:
+        """(how many are to fetch, how many issues are here, how many are fetched, how many of those lack newer fields)."""
         todo, total = self._todo()
         have = self.cat.cv_issue_versions()
         ids = {r["issue_id"] for r in (self.lib.rows_for(None) if self.lib else []) if r.get("issue_id")}
+        return (len(todo), total, len(ids & set(have)),
+                sum(1 for i in ids if have.get(i, comicvine.FIELDS_VERSION) < comicvine.FIELDS_VERSION))
+
+    def status(self) -> dict:
+        # a page asks every few seconds while it's open: counted again when something changed, or after a minute
+        todo, total, fetched, old = store.remembered(getattr(self.cat, "path", None), ("details", getattr(self.lib, "_version", None)),
+                                                     self._counts, lasts=60)
         per_hour = max(1, getattr(self.cv, "per_hour", 180) - comicvine.FLOORS["bulk"])
-        return {"fetched": len(ids & set(have)), "total": total, "enabled": bool(self.enabled()),
-                "comicvine": comicvine.ready(self.cv), "estimate_hours": len(todo) / per_hour,
-                "old_fields": sum(1 for i in ids if have.get(i, comicvine.FIELDS_VERSION) < comicvine.FIELDS_VERSION)}
+        return {"fetched": fetched, "total": total, "enabled": bool(self.enabled()),
+                "comicvine": comicvine.ready(self.cv), "estimate_hours": todo / per_hour, "old_fields": old}
 
     def start_background(self, sleep=time.sleep):
         def loop():

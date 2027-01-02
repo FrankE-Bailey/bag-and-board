@@ -11,6 +11,7 @@ import unicodedata
 
 import comicvine
 import matcher
+import store
 import trades
 from editing import EditError
 from library_index import SeriesIndex, _folder_of, _key, _parse, match_in_series
@@ -233,6 +234,9 @@ class UnmatchedFolders:
 
     def folders(self) -> dict:
         """One plan for every folder with unmatched files, surest first; each with its import guess, if any."""
+        return store.remembered(getattr(self.cat, "path", None), ("folders", getattr(self.library, "_version", None)), self._folders)
+
+    def _folders(self) -> dict:
         idx, series = self._series()
         guesses = self.cat.import_guesses()
         plans = []

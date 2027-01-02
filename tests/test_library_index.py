@@ -819,7 +819,7 @@ class TestDateAdded(IndexCase):
         c.close()
         self.at(5e9)
         st = os.stat(b1)
-        self.assertEqual(self.added(), {"A": 1234.0, "B": getattr(st, "st_birthtime", st.st_mtime)})
+        self.assertEqual(self.added(), {"A": 1234.0, "B": li._made(st)})
 
     def test_an_empty_library_doesnt_use_up_the_first_dates(self):
         self.at(5e9)

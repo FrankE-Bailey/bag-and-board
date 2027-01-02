@@ -7,6 +7,7 @@ import time
 
 import activity
 import library_index
+import store
 from catalogue import CatalogueError, _with_shape
 
 log = logging.getLogger(__name__)
@@ -319,15 +320,17 @@ class AutoSearch:
 
     def status(self) -> dict:
         last = self._last()
+        # what's next moves with the time too: a minute old is near enough to show
+        kept = lambda what, work: store.remembered(getattr(self.cat, "path", None), ("auto", what, self.today()), work, lasts=60)  # noqa: E731
         if last:
             last = dict(last, queued=self.cat.auto_queued_since(last["at"], "auto"),
                         upgraded=self.cat.auto_queued_since(last["at"], "upgrade"))
         return dict(on=self.on(), every_hours=setting(self.cat, "auto_every_hours"),
                     next_at=self.next_at(), busy=self.busy(), last=last,
                     preview=[dict(comic_id=cid, series=issues[0]["series"], numbers=[_label(i) for i in issues])
-                             for cid, issues in (self.pick() if setting(self.cat, "auto_search") or not self.upgrading() else [])],
+                             for cid, issues in (kept("pick", self.pick) if setting(self.cat, "auto_search") or not self.upgrading() else [])],
                     upgrades=[dict(comic_id=cid, series=issues[0]["series"], numbers=[_label(i) for i in issues])
-                              for cid, issues in self.pick_upgrades()])
+                              for cid, issues in kept("upgrades", self.pick_upgrades)])
 
     # --- the thread ------------------------------------------------------
     def start(self):

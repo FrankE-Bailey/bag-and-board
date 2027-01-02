@@ -33,6 +33,10 @@ None waiting.
 
 ## Done
 
+- 2027-01-02, much faster with a big library: counts are remembered until the database changes, one connection carries many requests, page files
+  aren't fetched twice, answers to other devices are packed, and the library draws only the cards near the screen.
+- 2027-01-02, the reading list button: its menu opens at once and in front of the big cover; an icon on library and issue cards, coloured by what's
+  on a list.
 - 2027-01-02, the library sorts by date added, newest first. Each issue keeps the date it came in, so Recently added is right after a library
   check too. Issues from before this are dated by when the app filed them, else by when the file was made.
 - 2026-12-31, reading lists show their issues by cover, under a heading for each series, with a size slider and a Read button on each. The reader then offers the list's next issue, and

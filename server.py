@@ -26,12 +26,14 @@ import backups
 import explore as explore_mod
 import issue_details
 import filetypes
+import gzip
 import languages
 import pdf
 import config
 import naming
 import scoring
 import source_set
+import store
 import catalogue as catalogue_mod
 import journal as journal_mod
 import trades
@@ -109,6 +111,9 @@ def network_names():
 # all another device gets before it logs in
 LOGIN_FILES = ("login.html", "js/login.js", "app.css", "brand-icon.png", "brand-word.png", "favicon.ico", "icon-192.png")
 LOGIN_BODY = 4096  # bytes: a login is no bigger
+IDLE = 60          # seconds a connection is kept open for the next request
+PACK_FROM = 1400   # bytes: a smaller answer fits in one packet as it is
+PACKED = ("text/", "application/json", "application/javascript", "image/svg", "application/atom")
 LOGIN_WAIT = 10    # seconds for all of it to arrive
 LOCAL_NAMES = ("127.0.0.1", "localhost", "[::1]", "::1")
 FORWARDED = ("X-Forwarded-For", "X-Forwarded-Host", "X-Real-IP", "Forwarded", "Via", "CF-Connecting-IP")
@@ -124,6 +129,13 @@ def from_here(peer, host, headers) -> bool:
     except ValueError:
         return False
     return (host in LOCAL_NAMES or host.rpartition(":")[0] in LOCAL_NAMES) and not any(headers.get(h) for h in FORWARDED)
+
+
+def same_computer(peer) -> bool:
+    try:
+        return ipaddress.ip_address(peer).is_loopback
+    except ValueError:
+        return False
 
 
 def cookie_value(header, name):
@@ -211,7 +223,7 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
             if not force and health_cache["v"] and time.monotonic() - health_cache["t"] < 15:
                 return health_cache["v"]
         try:
-            cat_call("list_series", "wanted", cfg.annuals_on, today())
+            cat_call("counts")
             cat = "ok"
         except ApiError as e:
             cat = str(e)
@@ -362,14 +374,12 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
     def route_interface(method, path, q, body):
         """The collection pages: library home, gallery, covers, files, ComicVine search and settings."""
         if method == "GET" and path == "/api/shelf":
-            rows = cat_call("shelf", today(), cfg.annuals_on)
-            return {"series": rows, "publishers": sorted({r["publisher"] for r in rows if r["publisher"]}, key=str.lower),
-                    "franchises": [{k: f[k] for k in ("id", "name", "kind", "count")} for f in cat_call("franchise_list")
-                                   if f["count"] and not f["hidden"]],
-                    "index": library.status()["state"] if library is not None else None, "library": index_state()}
+            page = cat_call("shelf_page", today(), cfg.annuals_on)
+            now = json.dumps({"index": library.status()["state"] if library is not None else None, "library": index_state()})
+            return BytesOut((page + ", " + now[1:]).encode("utf-8"), "application/json; charset=utf-8")
         m = re.fullmatch(r"/api/series/([^/]+)/gallery", path)
         if method == "GET" and m:
-            row = next((r for r in cat_call("shelf", today(), cfg.annuals_on) if r["comic_id"] == m.group(1)), None)
+            row = next(iter(cat_call("shelf", today(), cfg.annuals_on, m.group(1))), None)
             if row is None:
                 raise ApiError(404, "No such series")
             if page_counter is not None:
@@ -1992,11 +2002,27 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
     names = set(LOCAL_NAMES) | {str(h).strip().lower() for h in (allowed_hosts or ())}
 
     class Handler(BaseHTTPRequestHandler):
+        # one connection carries many requests: a page full of covers would otherwise open hundreds
+        protocol_version = "HTTP/1.1"
+        timeout = IDLE
+        disable_nagle_algorithm = True  # or a small answer waits for the last one to be acknowledged
         cookie = None      # a Set-Cookie for this answer
         unread = True      # the posted body is still to be read
         challenge = False  # ask a reader app for its password
 
+        def _leftover(self):
+            """Whether some of this request hasn't been read: left there, it would be taken for the next one."""
+            h = getattr(self, "headers", None)
+            if h is None or "Transfer-Encoding" in h:
+                return True
+            sizes = h.get_all("Content-Length") or ["0"]
+            return len(sizes) > 1 or (sizes[0].strip() != "0" and self.unread)
+
         def end_headers(self):
+            if self._leftover():
+                self.close_connection = True
+            if self.close_connection:
+                self.send_header("Connection", "close")
             if self.cookie:
                 self.send_header("Set-Cookie", self.cookie)
             if self.challenge:
@@ -2081,13 +2107,20 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                 self._shut(401, {"error": "Log in first"})
             return False, False, None
 
-        def _send(self, status, data, ctype="application/json; charset=utf-8", cache="no-store"):
+        def _send(self, status, data, ctype="application/json; charset=utf-8", cache="no-store", etag=None):
             if not isinstance(data, bytes):
                 data = json.dumps(data, ensure_ascii=False).encode("utf-8")
             self.send_response(status)
+            if len(data) >= PACK_FROM and ctype.startswith(PACKED) and not same_computer(self.client_address[0]):
+                self.send_header("Vary", "Accept-Encoding")
+                if "gzip" in (self.headers.get("Accept-Encoding") or "").lower():
+                    data = gzip.compress(data, 1)
+                    self.send_header("Content-Encoding", "gzip")
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Cache-Control", cache)
+            if etag:
+                self.send_header("ETag", etag)
             self.end_headers()
             self.wfile.write(data)
 
@@ -2106,15 +2139,18 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                     self.send_header("Content-Disposition", "attachment; filename*=UTF-8''%s"
                                      % urllib.parse.quote(os.path.basename(out.path)))
                 self.end_headers()
-                while True:
+                left = size
+                while left:
                     try:
-                        chunk = f.read(CHUNK)
+                        chunk = f.read(min(CHUNK, left))
                     except OSError as e:  # headers are sent: an error body would corrupt the download, so hang up
                         log.warning("reading %s failed midway: %s", out.path, e)
                         self.close_connection = True
                         return
-                    if not chunk:
-                        break
+                    if not chunk:  # shorter than it was: the other end is still waiting for the rest
+                        self.close_connection = True
+                        return
+                    left -= len(chunk)
                     self.wfile.write(chunk)
 
         def _static(self, rel):
@@ -2122,7 +2158,17 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
             if not full.startswith(os.path.realpath(STATIC) + os.sep) or not os.path.isfile(full):
                 return self._send(404, {"error": "Not found"})
             with open(full, "rb") as f:
-                self._send(200, f.read(), content_type(full), ICON_CACHE if rel == "icons.svg" else "no-store")
+                if rel.endswith(".html"):  # the page and the login page share an address: never kept
+                    return self._send(200, f.read(), content_type(full))
+                st = os.fstat(f.fileno())
+                etag = 'W/"%x-%x"' % (st.st_mtime_ns, st.st_size)
+                cache = ICON_CACHE if rel == "icons.svg" else "no-cache"  # kept, and asked about every time
+                if self.headers.get("If-None-Match") != etag:
+                    return self._send(200, f.read(), content_type(full), cache, etag)
+            self.send_response(304)
+            self.send_header("Cache-Control", cache)
+            self.send_header("ETag", etag)
+            self.end_headers()
 
         def _foreign(self, method):
             """Why a request may come from another web site (cross-site POST, DNS rebinding), or None. Only this
@@ -2172,7 +2218,9 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
             body = None
             if method == "POST":
                 try:
-                    body = json.loads(self.rfile.read(n) or b"null")
+                    raw = self.rfile.read(n)
+                    self.unread = False
+                    body = json.loads(raw or b"null")
                 except ValueError:
                     return self._send(400, {"error": "Invalid JSON"})
             try:
@@ -2206,16 +2254,26 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
                 self._send(e.status, {"error": str(e)})
             except Exception:
                 log.exception("%s %s failed", method, path)
+                self.close_connection = True  # part of an answer may have gone already
                 try:
                     self._send(500, {"error": "Internal error — see the server window"})
                 except OSError:
                     self.close_connection = True
 
+        def _next(self, method):
+            """One request. What was noted for the connection's last one is forgotten, and only waiting for the next
+            one has a time limit."""
+            self.cookie, self.unread, self.challenge = None, True, False
+            self.connection.settimeout(None)
+            self._handle(method)
+            if not self.close_connection:
+                self.connection.settimeout(IDLE)
+
         def do_GET(self):
-            self._handle("GET")
+            self._next("GET")
 
         def do_POST(self):
-            self._handle("POST")
+            self._next("POST")
 
         def log_message(self, *a):
             pass
@@ -2291,6 +2349,7 @@ def main():
     os.makedirs(cfg.staging_dir, exist_ok=True)
     # The app's own catalogue, topped up from ComicVine
     cat = Catalogue(cfg.app_db)
+    store.watch(cfg.app_db)  # what's counted from it is remembered until it changes
     cat.start_franchises()
     # one client, always: a key typed in Settings later is set on it, and comicvine.ready() says whether there is one
     cv = ComicVine(cat.settings_get("comicvine_key", "") or cfg.comicvine_key)
@@ -2435,6 +2494,13 @@ def main():
                       bundle_finder=finder, variant_count=vcount, cover_names=names, checker=checker, metron_covers=pictures, page_counter=counter,
                       access=access_mod.Access(cat),
                       **({"host": "0.0.0.0", "allowed_hosts": network_names()} if cfg.listen_network else {}))
+    import warm
+
+    def day():
+        return datetime.date.today().isoformat()
+    warm.Warm(lambda: store.version(cfg.app_db), [lambda: cat.shelf_page(day(), cfg.annuals_on), lib.status, lists.lists,
+                                                  lambda: cat.list_series("wanted", cfg.annuals_on, day()),
+                                                  lambda: cat.dead_ends(day(), cfg.annuals_on)]).start()
     log.info("Serving on http://localhost:%d", cfg.port)
     if cfg.listen_network:
         log.info("Also on the network (listen = network): %s",

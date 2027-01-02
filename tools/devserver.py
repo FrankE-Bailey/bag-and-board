@@ -30,6 +30,7 @@ import config  # noqa: E402
 import filetypes  # noqa: E402
 import languages  # noqa: E402
 import server  # noqa: E402
+import store  # noqa: E402
 from catalogue import Catalogue  # noqa: E402
 from comicvine import ComicVine  # noqa: E402
 from covers import Covers  # noqa: E402
@@ -238,6 +239,7 @@ def main():
     dst.close()
     src.close()
     cat = Catalogue(copy)
+    store.watch(copy)
     filer = journal = editor = backup = None
     import issue_details
     details = issue_details.Fetcher(cat, None)  # no ComicVine in the dev server: Settings says it needs a key

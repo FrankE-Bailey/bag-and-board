@@ -10,6 +10,7 @@ import threading
 import time
 
 import comicvine
+import store
 
 log = logging.getLogger("mylar-airdcpp")
 MAX_WAITS = 6  # a job waits for a busy ComicVine at most this many times, then fails
@@ -321,7 +322,7 @@ class Explore:
         return self.jobs.submit("first appearances", self._guard(work), reuse=True)
 
     def firsts_status(self) -> dict:
-        return {"todo": self.cvdb.firsts_todo_count()}
+        return {"todo": store.remembered(getattr(self.cvdb, "db_path", None), "firsts_todo", self.cvdb.firsts_todo_count)}
 
     def search_cv(self, q: str, kind: "str | None" = None) -> list:
         """Search ComicVine (1 request), keeping the names found: story arcs by name when kind is "arc" (ComicVine's

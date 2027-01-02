@@ -195,6 +195,12 @@ Two things to know before you touch this:
 `store.open_db(path)` opens the file, sets it up (WAL mode, foreign keys on) and brings the tables up to date. Every connection to it in the
 running app comes from there.
 
+**Remembered answers.** Counting a library of tens of thousands of comics takes seconds, so what's counted from the database is worked
+out once and kept until something is written to it: `store.remembered(path, key, work)`. `store.watch(path)` turns it on, in `main()` and the
+dev server only, so the tests always count afresh. Three rules: the key names everything the answer depends on besides the database (the day,
+the annuals setting, the library index's `_version`); `lasts=` is for what also depends on the time; and the answer is shared, so copy it before
+changing it. `warm.py` makes the biggest ones ready at start-up and after changes settle.
+
 **Migrations** are the `MIGRATIONS` list in `store.py`. Each entry takes the database one version up, and SQLite's `user_version`
 remembers how far it got. **Only ever add to the end.** Never edit or reorder one that has shipped: somebody's database has already run it. The comments in that
 list are the best description of each table.
@@ -401,7 +407,7 @@ the README says so if people should know. Keep one change to a pull request, and
 
 Each file starts with a few lines on what it's for. This is the short version.
 
-**Core:** `server.py` the server and start-up · `config.py` · `store.py` tables and migrations · `catalogue.py` series and issues · `editing.py` changes
+**Core:** `server.py` the server and start-up · `config.py` · `store.py` tables, migrations and remembered answers · `warm.py` · `catalogue.py` series and issues · `editing.py` changes
 to them · `journal.py` undo · `activity.py` the Activity pane · `backups.py` · `desktop.py` Recycle Bin, open a file · `access.py` logins · `notify.py`
 messages · `agent.py` our name
 

@@ -1,6 +1,8 @@
 """The app's own database, data/app.db: opened in WAL mode with its schema brought up to date."""
 import os
 import sqlite3
+import threading
+import time
 
 # MIGRATIONS[i] takes the schema from user_version i to i + 1. Append only; never edit a shipped one.
 MIGRATIONS = [
@@ -409,3 +411,86 @@ def open_db(path: str) -> sqlite3.Connection:
         if c is not None:
             c.close()  # Windows keeps an open file from being replaced by a good one
         raise StoreError(str(e)) from e
+
+
+# ---------- remembered answers ----------
+# Counting a whole library takes seconds, and nothing changes between most requests. While a database is watched, an
+# answer worked out from it is kept until something is written to it. Unwatched (as in the tests), it's always worked
+# out again.
+
+KEPT = 64  # answers kept for one database
+
+
+class _Watch:
+    def __init__(self, path):
+        self.lock = threading.Lock()
+        self.conn = open_db(path)  # only ever asked whether another connection has written
+        self.answers = {}          # key -> (the database's version before it was worked out, when, the answer)
+        self.working = {}          # key -> held by whoever is working its answer out
+
+    def version(self):
+        return self.conn.execute("pragma data_version").fetchone()[0]
+
+
+_watches = {}
+
+
+def _name(path):
+    return os.path.normcase(os.path.abspath(path))
+
+
+def watch(path: str) -> None:
+    """Remember answers about this database from now on. One connection stays open for it."""
+    if _name(path) not in _watches:
+        _watches[_name(path)] = _Watch(path)
+
+
+def unwatch(path: str) -> None:
+    w = _watches.pop(_name(path), None)
+    if w is not None:
+        with w.lock:
+            w.conn.close()
+
+
+def version(path: str):
+    """A number that moves with every change to a watched database; None when it isn't watched."""
+    w = _watches.get(_name(path))
+    if w is None:
+        return None
+    with w.lock:
+        return w.version()
+
+
+def remembered(path: str, key, work, lasts: float = None, clock=time.monotonic):
+    """work()'s answer, kept until the database changes, or for `lasts` seconds when it also depends on the time. key
+    says everything else it depends on. The answer is shared: whoever changes it must copy it first."""
+    w = _watches.get(_name(path)) if _watches and path else None
+    if w is None:
+        return work()
+
+    def kept():
+        now = w.version()
+        got = w.answers.get(key)
+        return now, got if got and got[0] == now and (lasts is None or clock() - got[1] < lasts) else None
+    try:
+        with w.lock:
+            got = kept()[1]
+            turn = w.working.setdefault(key, threading.Lock())
+        if got:
+            return got[2]
+        with turn:  # many asking at once: one works it out, the rest wait for it
+            with w.lock:
+                now, got = kept()
+            if got:
+                return got[2]
+            at = clock()
+            out = work()
+            with w.lock:
+                w.answers[key] = (now, at, out)  # now is from before: a write meanwhile makes this one stale
+                at_most = list(w.answers)[:-KEPT]
+                for k in [k for k, a in w.answers.items() if a[0] != now or k in at_most]:  # the stale ones go, as does the oldest
+                    del w.answers[k]
+                    w.working.pop(k, None)
+            return out
+    except sqlite3.ProgrammingError:  # unwatched a moment ago
+        return work()

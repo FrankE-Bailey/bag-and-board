@@ -50,6 +50,10 @@ class Shelf:
     def __init__(self, db_path: str, count_pages=None):
         self.db_path, self.count_pages = db_path, count_pages
 
+    def _kept_q(self, sql):
+        """A question about the whole library, its answer remembered until the database changes."""
+        return store.remembered(self.db_path, ("shelf", sql), lambda: self._q(sql))
+
     def _q(self, sql, args=()):
         c = store.open_db(self.db_path)
         try:
@@ -152,11 +156,13 @@ class Shelf:
         return items[at + 1] if at is not None and at + 1 < len(items) else None
 
     def recent(self, limit: int = 200) -> list:
-        rows = self._q(self._SELECT + " order by added desc limit ?", (limit * 3,))
-        return sorted(self._best(rows), key=lambda f: -(f["added"] or 0))[:limit]
+        def work():
+            rows = self._q(self._SELECT + " order by added desc limit ?", (limit * 3,))
+            return sorted(self._best(rows), key=lambda f: -(f["added"] or 0))[:limit]
+        return [dict(f) for f in store.remembered(self.db_path, ("recent", limit), work)]
 
     def series_with_files(self) -> list:
-        return [{"comic_id": r[0], "name": r[1], "year": r[2], "publisher": r[3], "count": r[4]} for r in self._q(
+        return [{"comic_id": r[0], "name": r[1], "year": r[2], "publisher": r[3], "count": r[4]} for r in self._kept_q(
             "select s.comic_id, s.name, s.year, s.publisher, count(distinct f.issue_id || ':' || f.annual) "
             "from series s join files f on f.comic_id = s.comic_id where f.variant is null "
             "group by s.comic_id order by lower(s.name), s.year")]
@@ -165,7 +171,7 @@ class Shelf:
 
     def series_unread(self) -> list:
         """series_with_files, only those with issues not finished, count: how many."""
-        return [{"comic_id": r[0], "name": r[1], "year": r[2], "publisher": r[3], "count": r[4]} for r in self._q(
+        return [{"comic_id": r[0], "name": r[1], "year": r[2], "publisher": r[3], "count": r[4]} for r in self._kept_q(
             "select s.comic_id, s.name, s.year, s.publisher, count(distinct f.issue_id || ':' || f.annual) "
             "from series s join files f on f.comic_id = s.comic_id where f.variant is null and not " + self._DONE +
             " group by s.comic_id order by lower(s.name), s.year")]

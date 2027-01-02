@@ -17,6 +17,7 @@ import activity
 import config
 import languages
 import matcher
+import store
 import variants
 from catalogue import CatalogueError
 from library import is_scan, page_height
@@ -259,7 +260,7 @@ class LibraryIndex:
         self.state, self.done, self.total, self.finished_at, self.error = "idle", 0, 0, None, None
         self._edits = None  # while a pass runs: changes made meanwhile, applied again to its result
         self._listeners = []  # on_pass(fn): called after each finished pass
-        self._stats = None
+        self._stats, self._issues, self._version = None, None, 0  # _version goes up with every change of self.rows
         self._cache = None
         try:
             self.rows = {r["key"]: r for r in cat.files()}  # the last pass, so answers are right from the start
@@ -287,7 +288,7 @@ class LibraryIndex:
     def roots_now(self) -> tuple:
         """config.ini's roots (else the deepest folder holding every series folder), plus folders saved in the
         app (Import from Mylar adds Mylar's library folder there) that aren't inside one of those already."""
-        out = list(self.roots or self.default_roots())
+        out = list(self.roots or store.remembered(getattr(self.cat, "path", None), "default_roots", self.default_roots))
         try:
             saved = self.cat.settings_get("library_roots", []) or []
         except CatalogueError:
@@ -426,7 +427,8 @@ class LibraryIndex:
             except CatalogueError as e:
                 return self._fail("couldn't save the library index: %s" % e)
             with self.lock:
-                self.rows, self._stats = rows, None
+                self.rows = rows
+                self._changed()
                 self.state, self.finished_at = "done", now
         for fn in list(self._listeners):
             try:
@@ -500,6 +502,11 @@ class LibraryIndex:
             self._wake.wait(self.every)
 
     # --- changes between passes ----------------------------------------------
+    def _changed(self):
+        """Under lock: self.rows isn't what it was, so nothing counted from it holds."""
+        self._stats = self._issues = None
+        self._version += 1
+
     def _put(self, row, drop=(), replaced=False):
         """Under edit_lock: one file's row saved now, and again over the running pass's result."""
         self.cat.upsert_file(row)
@@ -509,7 +516,7 @@ class LibraryIndex:
             self.rows[row["key"]] = row
             for k in drop:
                 self.rows.pop(k, None)
-            self._stats = None
+            self._changed()
             if self._edits is not None:
                 self._edits.append(("put", row))
                 self._edits.extend(("drop", k) for k in drop)
@@ -526,7 +533,7 @@ class LibraryIndex:
             with self.lock:
                 for k in keys:
                     self.rows.pop(k, None)
-                self._stats = None
+                self._changed()
                 if self._edits is not None:
                     self._edits.extend(("drop", k) for k in keys)
 
@@ -591,6 +598,13 @@ class LibraryIndex:
             r = self.rows.get(key)
             return dict(r) if r else None
 
+    def _kept(self, key, work):
+        """work()'s list, remembered until a file or the database changes (store.remembered)."""
+        with self.lock:
+            key = ("library", self._version, self.annuals_on) + key
+        path = getattr(self.cat, "path", None)
+        return store.remembered(path, key, work) if path else work()
+
     def rows_for(self, comic_id=None) -> list:
         """Every indexed file's row, or one series' (comic_id)."""
         with self.lock:
@@ -605,20 +619,20 @@ class LibraryIndex:
 
     def files_for(self, comic_id: str, issue_id: str, annual) -> list:
         """An issue's files that aren't variants, as {path, kind, height}: what filing compares a download with."""
-        annual = 1 if annual else 0
-        with self.lock:
-            return [dict(path=r["path"], kind=r["kind"], height=r["height"]) for r in self.rows.values()
-                    if r["comic_id"] == comic_id and r["issue_id"] == issue_id and r["annual"] == annual
-                    and not r["variant"]]
+        return [dict(path=r["path"], kind=r["kind"], height=r["height"])
+                for r in self._by_issue().get((comic_id, issue_id, 1 if annual else 0), ())]
 
     def _by_issue(self):
-        """(comic_id, issue_id, annual) -> its matched files that aren't variants."""
-        out = collections.defaultdict(list)
+        """(comic_id, issue_id, annual) -> its matched files that aren't variants. Kept until a file changes: not to be
+        changed."""
         with self.lock:
-            for r in self.rows.values():
-                if r["issue_id"] and not r["variant"]:
-                    out[(r["comic_id"], r["issue_id"], r["annual"])].append(r)
-        return out
+            if self._issues is None:
+                out = {}
+                for r in self.rows.values():
+                    if r["issue_id"] and not r["variant"]:
+                        out.setdefault((r["comic_id"], r["issue_id"], r["annual"]), []).append(r)
+                self._issues = out
+            return self._issues
 
     def status(self) -> dict:
         with self.lock:
@@ -645,6 +659,9 @@ class LibraryIndex:
         """Issues whose every copy is a scan: Upgrade mode's list. path/height are the tallest copy's.
         The files say what's here, not the recorded status: a comic the app filed keeps its Wanted or Skipped. Never
         an Ignored issue or a deleted annual, and annuals only with annuals on."""
+        return [dict(i) for i in self._kept(('scans', comic_id), lambda: self._scans(comic_id))]
+
+    def _scans(self, comic_id):
         info = self.cat.issue_info()
         out = []
         for (cid, iid, annual), files in self._by_issue().items():
@@ -664,6 +681,9 @@ class LibraryIndex:
     def held(self, comic_id=None) -> list:
         """Issues with at least one copy that isn't a variant: what a variant search looks for covers of.
         Annuals only with annuals on, never a deleted issue."""
+        return [dict(i) for i in self._kept(('held', comic_id), lambda: self._held(comic_id))]
+
+    def _held(self, comic_id):
         info = self.cat.issue_info()
         out = []
         for (cid, iid, annual) in self._by_issue():
@@ -678,6 +698,9 @@ class LibraryIndex:
 
     def duplicates(self) -> list:
         """Issues with more than one copy, and variant covers held twice (variant: the cover's label)."""
+        return [dict(i) for i in self._kept(('duplicates',), lambda: self._duplicates())]
+
+    def _duplicates(self):
         info = self.cat.issue_info()
         out = []
         with self.lock:

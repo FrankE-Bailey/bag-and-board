@@ -9,6 +9,7 @@ import {badge} from "../trades.js";
 import {addToList, onLists} from "../listpick.js";
 import {listState} from "../lists-model.js";
 import {isHad} from "../fields.js";
+import {fillGrid} from "../cards.js";
 import {menuGroups, keepChoice, groupByFranchise} from "../franchises.js";
 
 const KEY = "mad.shelf";
@@ -76,7 +77,7 @@ export function render(root, params = {}) {
     history.replaceState(null, "", "#/library");
     Object.assign(f, ALL, {franchise: params.franchise});
   }
-  let rows = [], timer = null, gone = false;
+  let rows = [], timer = null, gone = false, stop = () => {};  // stop: no more cards for the last filter's grid
   const save = () => store.set(KEY, JSON.stringify(f));
 
   const q = el("input", {type: "search", placeholder: "Find a series, publisher or franchise", "aria-label": "Find a series", value: f.q,
@@ -121,8 +122,9 @@ export function render(root, params = {}) {
     dir.setAttribute("aria-label", f.dir > 0 ? "Sorted upwards: reverse" : "Sorted downwards: reverse");
     const shown = sortSeries(filterSeries(rows, f), f.sort, f.dir);
     count.textContent = shown.length === rows.length ? rows.length + " series" : shown.length + " of " + rows.length + " series";
-    grid.replaceChildren(...(f.group ? groupByFranchise(shown, f.franchise).flatMap((g) => [heading(g), ...g.rows.map(seriesCard)])
-      : shown.map(seriesCard)));
+    stop();
+    stop = fillGrid(grid, f.group ? groupByFranchise(shown, f.franchise).flatMap((g) => [() => heading(g), ...g.rows.map((r) => () => seriesCard(r))])
+      : shown.map((r) => () => seriesCard(r)));
     if (!shown.length) grid.append(rows.length ? el("div", {class: "empty", icon: "big-search", text: "No series match these filters."})
       : el("div", {class: "empty", icon: "big-library"}, "No series yet. Coming from Mylar? ",
           el("a", {href: href("settings", {group: "library"}), text: "Import your collection"}), " in one go, or add a series."));
@@ -145,5 +147,5 @@ export function render(root, params = {}) {
   })();
   const colour = () => colourLists(grid), off = on("listed", colour);
   colour();
-  return () => { gone = true; clearTimeout(timer); off(); };
+  return () => { gone = true; clearTimeout(timer); off(); stop(); };
 }

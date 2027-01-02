@@ -9,6 +9,7 @@ import time
 from datetime import date
 
 import comicvine
+import store
 
 log = logging.getLogger("mylar-airdcpp")
 
@@ -96,13 +97,16 @@ class VolumePass:
         return done
 
     def status(self) -> dict:
+        return dict(store.remembered(getattr(self.cat, "path", None), ("volumes", self.today()), self._counts, lasts=60),
+                    running=self.running())
+
+    def _counts(self) -> dict:
         now = self.clock()
         fetched = self.cvdb.volume_fetches()
         mine = [i for i, _ in self._split()]
         due = len(self.due(now))
         spare = max(1, getattr(self.cv, "per_hour", 0) - comicvine.FLOORS["bulk"])  # no client: no key yet
-        return {"running": self.running(),
-                "done": sum(1 for i in mine if fetched.get(i, (None, None))[0] is not None
+        return {"done": sum(1 for i in mine if fetched.get(i, (None, None))[0] is not None
                             and not fetched[i][1]),
                 "total": len(mine), "due": due,
                 "failed": sum(1 for i in mine if fetched.get(i, (None, None))[1]),

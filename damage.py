@@ -47,6 +47,10 @@ class LibraryCheck:
         finally:
             c.close()
 
+    def _kept(self, sql, args=()):
+        """_q, its answer remembered until the database changes."""
+        return store.remembered(self.db_path, ("damage", sql, args), lambda: self._q(sql, args))
+
     # a check counts for the file as it was then: another size or date is another file
     _CHECKED = ("from files f join file_checks k on k.key = f.key and k.size = coalesce(f.size, 0) "
                 "and k.mtime = coalesce(f.mtime, 0) ")
@@ -117,7 +121,7 @@ class LibraryCheck:
 
     def damaged(self, comic_id=None) -> list:
         """The damaged comics still there, by series."""
-        rows = self._q(
+        rows = self._kept(
             "select f.key, f.path, f.comic_id, f.issue_id, f.annual, f.variant, s.name, s.year, i.number, k.wrong, k.left_alone "
             + self._CHECKED + "left join series s on s.comic_id = f.comic_id left join issues i on i.comic_id = f.comic_id "
             "and i.issue_id = f.issue_id and i.annual = f.annual where k.wrong is not null and (? is null or f.comic_id = ?) "
@@ -130,8 +134,8 @@ class LibraryCheck:
         return self._q("update file_checks set left_alone = ? where key = ?", (1 if left else 0, key), write=True).rowcount > 0
 
     def status(self) -> dict:
-        total, size = self._q("select count(*), coalesce(sum(size), 0) from files")[0]
-        checked, done = self._q("select count(*), coalesce(sum(f.size), 0) " + self._CHECKED)[0]
+        total, size = self._kept("select count(*), coalesce(sum(size), 0) from files")[0]
+        checked, done = self._kept("select count(*), coalesce(sum(f.size), 0) " + self._CHECKED)[0]
         untested = sum(1 for r in self._q("select key, coalesce(size, 0), coalesce(mtime, 0) from files") if tuple(r) in self._trouble) \
             if self._trouble else 0
         return dict(running=self.running(), checked=checked, untested=untested, total=total, bytes_left=max(0, size - done), now=self.now,

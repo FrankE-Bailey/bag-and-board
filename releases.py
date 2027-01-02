@@ -15,6 +15,7 @@ import time
 
 import comicvine
 import coming
+import store
 import talkhard
 import trades
 from catalogue import CatalogueError
@@ -299,6 +300,9 @@ class Releases:
     def coming(self) -> dict:
         """Coming up: the next issue of each of your series, on its listed day or a guessed one. Asks nobody anything."""
         today = self.today()
+        return store.remembered(getattr(self.cat, "path", None), ("coming", today), lambda: self._coming(today))
+
+    def _coming(self, today: str) -> dict:
         this = week_of(today)
         mine = self.cat.catalogue_volume_ids()
         announced = []
