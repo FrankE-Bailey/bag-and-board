@@ -1,6 +1,7 @@
 import os
 import tempfile
 import unittest
+import unittest.mock
 
 import catalogue
 import credits
@@ -171,6 +172,25 @@ class CatalogueCreditsTest(unittest.TestCase):
         self.cat.cache_cv_issue("11", {"first_appearance_teams": None, "first_appearance_objects": "junk"}, 1.0)
         self.assertEqual(len(self.sql("select 1 from cv_issue_details where issue_id = '11'")), 1)
         self.assertEqual(self.firsts(), [("concept", "7", "10", "issue")])
+
+    def test_start_up_rebuilds_only_when_the_rules_changed(self):
+        self.cat.cache_cv_issue("10", {"person_credits": [MOORE]}, 1.0)
+        self.assertEqual(self.cat.refresh_cv_credits(), 1)  # never done with these rules
+        writes = []
+        real = self.cat._write
+        self.cat._write = lambda fn: (writes.append(1), real(fn))[1]
+        self.assertEqual(self.cat.refresh_cv_credits(), 0)
+        self.assertEqual(writes, [])
+        with unittest.mock.patch.object(catalogue, "_credit_rules", lambda: "other rules"):
+            self.assertEqual(self.cat.refresh_cv_credits(), 1)
+            self.assertEqual(self.cat.refresh_cv_credits(), 0)
+
+    def test_a_rebuild_cut_short_is_done_again(self):
+        self.cat.cache_cv_issue("10", {"person_credits": [MOORE]}, 1.0)
+        with unittest.mock.patch.object(self.cat, "rebuild_cv_credits", side_effect=catalogue.CatalogueError("busy")):
+            with self.assertRaises(catalogue.CatalogueError):
+                self.cat.refresh_cv_credits()
+        self.assertEqual(self.cat.refresh_cv_credits(), 1)
 
     def test_rebuild_rewrites_first_appearances(self):
         self.cat.cache_cv_issue("10", {"first_appearance_characters": [{"id": 1}]}, 1.0)

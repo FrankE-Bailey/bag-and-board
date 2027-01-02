@@ -4,6 +4,7 @@ Issue statuses keep the values the catalogue started with (Wanted, Skipped, Down
 as the app's two: Wanted or Skipped."""
 import functools
 import hashlib
+import inspect
 import datetime
 import json
 import logging
@@ -24,6 +25,7 @@ import store
 
 log = logging.getLogger(__name__)
 CREDIT_BATCH = 200
+CREDITS_BY = "cv_credits_made_by"  # the meta row naming the rules the credits were last rebuilt with
 ONGOING_WINDOW = 365  # days: a series with an issue dated this close to today is ongoing
 ONGOING_EVERY = 7 * 86400.0  # how often ongoing series are checked on ComicVine
 ENDED_EVERY = 90 * 86400.0
@@ -1382,6 +1384,18 @@ class Catalogue:
             done += len(parsed)
         return done
 
+    def refresh_cv_credits(self) -> int:
+        """Rebuild the credits only when the rules for reading them have changed since they were last rebuilt: every
+        save keeps them right, and rewriting them all keeps the drive busy for minutes. How many issues were done."""
+        rules = _credit_rules()
+        kept = self._read(lambda c: c.execute("select value from meta where key = ?", (CREDITS_BY,)).fetchone())
+        if kept and kept[0] == rules:
+            return 0
+        n = self.rebuild_cv_credits()
+        self._write(lambda c: c.execute("insert into meta (key, value) values (?, ?) on conflict(key) do update set "
+                                        "value = excluded.value", (CREDITS_BY, rules)))
+        return n
+
     def cv_issue_versions(self) -> dict:
         """issue id -> fields_version of every stored details row."""
         return self._read(lambda c: {r[0]: r[1] for r in c.execute("select issue_id, fields_version from cv_issue_details")})
@@ -1433,6 +1447,11 @@ SERIES_FIELDS = ("name", "year", "publisher", "location", "status", "skip_annual
 FIELD_NAMES = dict(name="name", year="start year", publisher="publisher", location="folder", status="pause",
                    skip_annuals="skip annuals setting", format="format", format_source="format source",
                    trades="trades setting", alt_names="other names", language="language")
+
+
+def _credit_rules() -> str:
+    """A fingerprint of the code that turns an issue's details into credits: a new one means they need rebuilding."""
+    return hashlib.sha1((inspect.getsource(credits) + inspect.getsource(_write_credits)).encode("utf-8")).hexdigest()
 
 
 def _write_credits(c, issue_id, details):
