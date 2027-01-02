@@ -2,7 +2,7 @@
 import {el, api, store} from "../core.js";
 import {icon} from "../icons.js";
 import {href} from "../route.js";
-import {filterSeries, sortSeries, countLine, indexNote, toGoText} from "../shelf.js";
+import {filterSeries, sortSeries, dirFor, countLine, indexNote, toGoText} from "../shelf.js";
 import {openAddSeries} from "../addseries.js";
 import {surprise} from "../pile.js";
 import {badge} from "../trades.js";
@@ -10,7 +10,8 @@ import {menuGroups, keepChoice, groupByFranchise} from "../franchises.js";
 
 const KEY = "mad.shelf";
 const SORT_NAMES = {name: "Name", year: "Year", publisher: "Publisher", total: "Issues", have: "Share had",
-                    wanted: "Wanted", scans: "Scans", digital: "Share digital", unread: "Unread", togo: "Nearly complete"};
+                    wanted: "Wanted", scans: "Scans", digital: "Share digital", unread: "Unread", togo: "Nearly complete",
+                    added: "Date added"};
 
 export function initials(name) {
   return String(name || "?").split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]).join("").toUpperCase();
@@ -70,7 +71,7 @@ export function render(root, params = {}) {
     c.checked = !!f[key];
     return el("label", {class: "small"}, c, " " + text);
   };
-  const sort = el("select", {"aria-label": "Sort by", onchange: (e) => { f.sort = e.target.value; draw(); }},
+  const sort = el("select", {"aria-label": "Sort by", onchange: (e) => { f.dir = dirFor(e.target.value, f.sort, f.dir); f.sort = e.target.value; draw(); }},
     ...Object.entries(SORT_NAMES).map(([v, t]) => el("option", {value: v, text: t})));
   sort.value = f.sort;
   const dir = el("button", {type: "button", title: "Reverse the order", onclick: () => { f.dir = -f.dir; draw(); }});

@@ -1,6 +1,6 @@
 # Bag & Board: to do
 
-Kept up to date as things are built. Last updated 2026-12-31.
+Kept up to date as things are built. Last updated 2027-01-02.
 
 ## Next, in this order
 
@@ -10,6 +10,15 @@ Nothing in this section: pick the next item from below.
 
 5. **Remote access, part three** (optional): https, for reaching the app from outside the home network. The login's
    connection isn't encrypted, so it's for a home network only. API keys that can change things: when something needs them.
+6. **Image size tiers:** each comic graded S, A, B, C, D or F (no E) by page height, which `files.height` already holds.
+   - S 2,900 pixels or more, A 2,400, B 1,900, C 1,600, D 1,300, F below that. S means as good as it normally gets
+     (most digital releases are 3,056 tall), so it's common on purpose: about 42% of the library on 2027-01-01.
+   - A heavily squashed file drops a tier. To start with, S needs 600 KB a page (file size over `page_counts.pages`). The
+     other tiers need limits of their own, as black-and-white pages are smaller.
+   - A damaged or incomplete copy gets a warning and no grade. The grade is for image size, not the scan's quality: a
+     small scan that was blown up can't be told.
+   - Ideas for where it shows: a badge on covers with a filter and sort, a series' average, the Upgrade page with F and D
+     first, and a setting to replace a copy only when the new one goes up a tier.
 
 ## Smaller follow-ups
 
@@ -24,6 +33,12 @@ None waiting.
 
 ## Done
 
+- 2027-01-02, the library sorts by date added, newest first. Each issue keeps the date it came in, so Recently added is right after a library
+  check too. Issues from before this are dated by when the app filed them, else by when the file was made.
+- 2026-12-31, reading lists show their issues by cover, under a heading for each series, with a size slider and a Read button on each. The reader then offers the list's next issue, and
+  goes back to the list. List has the plain list, with Move and Remove.
+- 2026-12-31, Reading lists: New list and the other buttons show at once, not only once the lists have loaded. A page opened while the app
+  is restarting says so and tries again until it answers.
 - 2026-12-31, Upgrade to digital lists every issue here only as a scan, by the files, as the series page does. It went by the status
   Mylar recorded, so comics the app had filed itself were left out.
 - 2026-12-31, `docs/technical.md`: how the app works, for anyone who wants to work on it. The README has this month's features, and no longer

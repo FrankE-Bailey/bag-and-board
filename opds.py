@@ -57,12 +57,15 @@ class Shelf:
         finally:
             c.close()
 
-    _COLS = ("key", "path", "size", "mtime", "height", "kind", "comic_id", "issue_id", "annual", "seen_at", "number",
+    _COLS = ("key", "path", "size", "mtime", "height", "kind", "comic_id", "issue_id", "annual", "added", "number",
              "int_number", "series", "year", "publisher")
-    _SELECT = ("select f.key, f.path, f.size, f.mtime, f.height, f.kind, f.comic_id, f.issue_id, f.annual, f.seen_at, "
+    _SELECT = ("select f.key, f.path, f.size, f.mtime, f.height, f.kind, f.comic_id, f.issue_id, f.annual, "
+               "coalesce(a.at, f.seen_at) as added, "
                "i.number, i.int_number, s.name, s.year, s.publisher from files f "
                "join issues i on i.comic_id = f.comic_id and i.issue_id = f.issue_id and i.annual = f.annual "
-               "join series s on s.comic_id = f.comic_id where f.variant is null")
+               "join series s on s.comic_id = f.comic_id "
+               "left join added a on a.comic_id = f.comic_id and a.issue_id = f.issue_id and a.annual = f.annual "
+               "where f.variant is null")
 
     def _best(self, rows) -> list:
         best = {}
@@ -149,8 +152,8 @@ class Shelf:
         return items[at + 1] if at is not None and at + 1 < len(items) else None
 
     def recent(self, limit: int = 200) -> list:
-        rows = self._q(self._SELECT + " order by f.seen_at desc limit ?", (limit * 3,))
-        return sorted(self._best(rows), key=lambda f: -(f["seen_at"] or 0))[:limit]
+        rows = self._q(self._SELECT + " order by added desc limit ?", (limit * 3,))
+        return sorted(self._best(rows), key=lambda f: -(f["added"] or 0))[:limit]
 
     def series_with_files(self) -> list:
         return [{"comic_id": r[0], "name": r[1], "year": r[2], "publisher": r[3], "count": r[4]} for r in self._q(
@@ -212,6 +215,24 @@ class Shelf:
         got = {f["issue_id"]: f for f in self._best(self._q(
             self._SELECT + " and f.issue_id in (%s)" % ",".join("?" * len(ids)), ids)) if not f["annual"]}
         return [got[i] for i in ids if i in got]
+
+    def to_read(self, items) -> list:
+        """A reading list's items, each one the library has with its best copy's key (a bundle's, for an issue held only in one)
+        and where the reader left it (reading, or None)."""
+        have = [i for i in items if i["group"] == "have"]
+        if not have:
+            return items
+        ids = [i["issue_id"] for i in have]
+        marks = ",".join("?" * len(ids))
+        keys = {(f["comic_id"], f["issue_id"], bool(f["annual"])): f["key"]
+                for f in self._best(self._q(self._SELECT + " and f.issue_id in (%s)" % marks, ids))}
+        left = {(r[0], r[1], bool(r[2])): {"page": r[3], "pages": r[4], "finished": bool(r[5])} for r in self._q(
+            "select comic_id, issue_id, annual, page, pages, finished from reading where issue_id in (%s)" % marks, ids)}
+        for i in have:
+            k = (i["comic_id"], i["issue_id"], bool(i["annual"]))
+            i["key"] = keys.get(k) or (self.issue_copy(*k) or {}).get("key")
+            i["reading"] = left.get(k)
+        return items
 
     def page_count(self, f, count: bool = True):
         """The file's page count from the cache, or (count) counted now and kept; None if it isn't known."""

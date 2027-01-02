@@ -1,6 +1,7 @@
 // Pure: the reader's page stepping. Page numbers count from 0; `pages` past the last is the end panel. In a
 // spread the cover stands alone, then pages go in pairs (1–2, 3–4, ...). A double page (wide: their numbers) stands
 // alone too, and the pages before it pair up to meet it, as in print: an odd one out comes first, not beside it.
+import {itemLabel} from "./lists-model.js";
 export const FITS = ["screen", "width", "height"];
 
 export function visible(n, pages, spread, wide = []) {
@@ -102,4 +103,15 @@ export function continueIssue(issues, reading) {
     .sort((a, b) => (reading[readKey(b)].updated || 0) - (reading[readKey(a)].updated || 0));
   if (going.length) return going[0];
   return had.find((i) => !(reading[readKey(i)] && reading[readKey(i)].finished)) || null;
+}
+
+// a reading list as the reader keeps it: its order when it was opened, since one that fills itself drops what you've read
+export const listToRead = (id, name, items) => ({id: String(id), name, items: items.map((i) => ({issue: i.issue_id, key: i.key || null, label: itemLabel(i)}))});
+
+// the next issue with a file after this one, when list is the one being read; else null
+export function nextOnList(list, id, issue) {
+  if (!list || list.id !== String(id)) return null;
+  const at = list.items.findIndex((i) => i.issue === issue);
+  const next = at < 0 ? null : list.items.slice(at + 1).find((i) => i.key);
+  return next ? {key: next.key, issue: next.issue, label: next.label, name: list.name} : null;
 }

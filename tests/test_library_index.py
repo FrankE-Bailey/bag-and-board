@@ -156,6 +156,7 @@ class TestDescribe(unittest.TestCase):
         self.assertIsNone(li.describe(n, 40 * 2**20, None)["variant"])
 
 
+import contextlib
 import json
 import os
 import shutil
@@ -757,6 +758,83 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class TestDateAdded(IndexCase):
+    """Each issue keeps the date it came in, whatever later passes, renames and upgrades do to its file."""
+
+    def setUp(self):
+        super().setUp()
+        self.now = 5e9  # later than any file made here
+        self.ix = self.index(clock=lambda: self.now)
+
+    def added(self):
+        return {r["comic_id"]: r["added"] for r in self.cat.shelf("2026-07-12", True)}
+
+    def at(self, t):
+        self.now = t
+        self.ix.run_once()
+
+    def test_a_later_pass_keeps_it_and_a_new_issue_gets_its_own(self):
+        self.put(self.a, "Series A 001.cbz", 1400)
+        self.at(5e9)
+        first = self.added()["A"]
+        self.at(6e9)
+        self.assertEqual(self.added(), {"A": first, "B": None})
+        self.put(self.b, "b1.cbz", 3000)
+        self.at(7e9)
+        self.assertEqual(self.added(), {"A": first, "B": 7e9})
+        self.put(self.a, "Series A 002 (2020).cbz", 3000)
+        self.at(8e9)
+        self.assertEqual(self.added()["A"], 8e9)  # a series goes by its newest issue
+
+    def test_a_rename_and_an_upgrade_keep_it(self):
+        p = self.put(self.a, "Series A 002 (2020).cbz", 1400)
+        self.at(5e9)
+        first = self.added()["A"]
+        new = os.path.join(self.a, "Series A 002 (2020) (digital).cbz")
+        os.rename(p, new)
+        self.at(6e9)
+        self.assertEqual(self.added()["A"], first)
+        os.remove(new)
+        self.now = 7e9
+        self.ix.note("a2", self.put(self.a, "Series A #2 (digital).cbz", 3000), 3000, "A", 0)
+        self.assertEqual(self.added()["A"], first)
+        self.at(8e9)
+        self.assertEqual(self.added()["A"], first)
+
+    def test_a_download_filed_between_passes_gets_it_at_once(self):
+        self.put(self.a, "Series A 001.cbz", 1400)
+        self.at(5e9)
+        self.now = 6e9
+        self.ix.note("a2", self.put(self.a, "Series A 002 (2020).cbz", 3000), 3000, "A", 0)
+        self.assertEqual(self.added()["A"], 6e9)
+
+    def test_what_was_here_already_goes_by_its_filing_else_by_when_its_file_was_made(self):
+        import journal
+        import store
+        a1, b1 = self.put(self.a, "Series A 001.cbz", 1400), self.put(self.b, "b1.cbz", 3000)
+        c = store.open_db(os.path.join(self.tmp.name, "app.db"))
+        with c:
+            c.execute("insert into journal_batches (id, kind, title, at) values ('x', 'file', 't', 1234.0)")
+            c.execute("insert into journal (batch, op, src, dst) values ('x', 'move', 'q', ?)", (a1.replace(os.sep, "/"),))
+        c.close()
+        self.at(5e9)
+        st = os.stat(b1)
+        self.assertEqual(self.added(), {"A": 1234.0, "B": getattr(st, "st_birthtime", st.st_mtime)})
+
+    def test_an_empty_library_doesnt_use_up_the_first_dates(self):
+        self.at(5e9)
+        b1 = self.put(self.b, "b1.cbz", 3000)
+        self.at(6e9)
+        self.assertLess(self.added()["B"], 5e9)
+
+    def test_a_removed_series_takes_its_dates_with_it(self):
+        self.put(self.b, "b1.cbz", 3000)
+        self.at(5e9)
+        self.cat.remove_series("B")
+        with contextlib.closing(sqlite3.connect(os.path.join(self.tmp.name, "app.db"))) as c:
+            self.assertEqual(c.execute("select count(*) from added where comic_id = 'B'").fetchone()[0], 0)
+
+
 class TestWake(IndexCase):
     def test_wake_starts_a_pass_at_once(self):
         import threading
@@ -797,6 +875,15 @@ class TestTradesInIndex(unittest.TestCase):
 
     def test_three_column_series_rows_still_build(self):
         self.assertEqual(li.match_file(P(r"q:\L\A\Series A 002 (2020).cbz"), index()), ("A", "a2", 0, "number", None))
+
+
+class TestEpisodeInIndex(unittest.TestCase):
+    def test_a_file_numbered_by_episode_is_its_issue(self):
+        idx = li.SeriesIndex.build([("R", "Return to Aldebaran", P(r"q:\L\R"))],
+                                   [("R", "r1", 0, "1", "2019-09-01", None, None), ("R", "r2", 0, "2", "2020-08-01", None, None)], {})
+        for name, iid in (("Return to Aldebaran - Episode 02 (2020) (digital) (Mr Norrell-Empire).cbr", "r2"),
+                          ("Return to Aldebaran, Episode 1 (2019) (digital) (widget-DCP).cbr", "r1")):
+            self.assertEqual(li.match_file(P("q:\\L\\R\\" + name), idx), ("R", iid, 0, "number", None))
 
 
 class TestRunVolumeInIndex(unittest.TestCase):

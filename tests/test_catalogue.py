@@ -112,6 +112,14 @@ class TestHaveFromDisk(CatalogueCase):
         self.assertEqual(got, {"A": (3, 1), "B": (1, 1)})
         self.assertEqual([s["comic_id"] for s in self.cat.list_series("wanted", True, TODAY)], ["A", "B"])
 
+    def test_have_and_total_are_counted_from_disk(self):
+        self.index(("A", "a1", 0), ("A", "a2", 0), ("B", "b1", 0), variant=[("A", "a3", 0)])
+        for annuals in (True, False):
+            shelf = {s["comic_id"]: (s["have"], s["total"]) for s in self.cat.shelf(TODAY, annuals)}
+            self.assertEqual({s["comic_id"]: (s["have"], s["total"]) for s in self.cat.list_series("all", annuals, TODAY)}, shelf)
+            self.assertEqual(self.cat.held_counts(TODAY, annuals), shelf)
+        self.assertEqual(self.cat.held_counts(TODAY, False)["A"][0], 2)
+
 
 class TestSameNamedSeries(CatalogueCase):
     def setUp(self):

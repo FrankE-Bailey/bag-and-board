@@ -15,6 +15,7 @@ _VOLSUFFIX = re.compile(r"\s+(v|vol|volume)\s*\d+$")
 # A file dated further than this from the issue's cover date is the same number in another run of the
 # series (Batman 026 (2014) is Batman (2011) #26, not Batman (1940) #26), however good its tags.
 YEAR_TOLERANCE = 2
+TOME_LEAD = 15  # "Namibia T04 - Episode 4 [2013]" is dated by the French album, which comes out years before the English
 _MONTH = (r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?"
           r"|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?\s+")
 
@@ -28,6 +29,8 @@ class Parsed:
     tags: list = field(default_factory=list)
     raw: str = ""
     volume: int | None = None  # "Superman v2 206" -> 2; "Superman V1939 206" names a start year, not a volume
+    other: str | None = None  # the series' other reading, where "Episode" or "Ep." stands before the number
+    tome: bool = False  # the number is given twice, the French way: "T04 - Episode 4"
 
 
 def _volume(series: str):
@@ -90,6 +93,22 @@ def normalise_issue(num: str) -> str:
 _ISSUE_TOKEN = re.compile(r"(?:(?<=\s)|^)(#?-?\d+(?:\.\w+)?|½|#?\d+(?:%s))(?=\s|$)" % _EVENT, re.I)
 
 
+_EPISODE = re.compile(r"(\s*[,:\u2013\u2014]\s*|\s+-\s*|\s+)(?:episode|ep)$", re.I)
+
+
+_TOME = re.compile(r"[\s,:\u2013\u2014-]+T(\d{1,3})$", re.I)
+
+
+def _episode(series: str):
+    """(the series, its other reading or None) for the text before an issue number: in "Return to Aldebaran - Episode
+    02" the word belongs to the number. Without a dash or comma ("The Lost Episode 2") it could be the name's own."""
+    m = _EPISODE.search(series)
+    if not m or not m.start():
+        return series, None
+    bare = series[:m.start()]
+    return (bare, series) if m.group(1).strip() else (series, bare)
+
+
 def parse_filename(filename: str):
     base, dot, ext = filename.rpartition(".")
     if not dot or ext.lower() not in EXTENSIONS:
@@ -116,17 +135,26 @@ def parse_filename(filename: str):
         before = text[: m.start()].rstrip()
         if re.search(r"(?:^|\s)(v|vol\.?|volume)$", before, re.I):
             continue
-        cands.append((m.group(1), before))
+        cands.append((m.group(1), before, m.end()))
     # "Batman.001.2016" / "Screw 003 - 200611": a bare trailing year, or YYYYMM(DD) date, after an issue number
     # is the release date, not the issue
     if len(cands) >= 2:
         m = re.fullmatch(r"(19[3-9]\d|20[0-3]\d)(?:(?:0[1-9]|1[0-2])(?:[0-3]\d)?)?", cands[-1][0])
         if m and (year is None or len(cands[-1][0]) > 4):
-            cands.pop()
+            text = cands.pop()[1]
             year = year or int(m.group(1))
     issue, series = (normalise_issue(cands[-1][0]), cands[-1][1]) if cands else (None, text)
-    return Parsed(series=series.strip(" -#"), issue=issue, year=year, ext=ext.lower(), tags=tags, raw=filename,
-                  volume=_volume(series))
+    series, other, tome = series.strip(" -#"), None, False
+    if cands and not text[cands[-1][2]:].strip(" -"):  # "Star Wars - Episode 1 - The Phantom Menace" is a title, not Star Wars #1
+        series, other = _episode(series)
+        t = _TOME.search(min(series, other, key=len)) if other else None
+        if t and normalise_issue(t.group(1)) == issue:
+            series, other, tome = t.string[:t.start()], None, True
+    volume = _volume(series)
+    if volume is None and other:
+        volume = _volume(other)
+    return Parsed(series=series, issue=issue, year=year, ext=ext.lower(), tags=tags, raw=filename,
+                  volume=volume, other=other, tome=tome)
 
 
 def score(parsed, want_series: str, want_issue: str, want_year, sources: int, free_slots: int, want_volume=None,
@@ -138,7 +166,7 @@ def score(parsed, want_series: str, want_issue: str, want_year, sources: int, fr
         return None
     # both spellings: "Gwenpool, The Unbelievable" is "The Unbelievable Gwenpool", but "Sabrina, the Teenage
     # Witch" is also plain "Sabrina the Teenage Witch"
-    if not ({normalise_series(parsed.series), normalise_series(parsed.series, False)}
+    if not ({normalise_series(n, turn) for n in (parsed.series, parsed.other) if n for turn in (True, False)}
             & {normalise_series(want_series), normalise_series(want_series, False)}):
         return None
     if parsed.issue != normalise_issue(want_issue):
@@ -152,7 +180,7 @@ def score(parsed, want_series: str, want_issue: str, want_year, sources: int, fr
     off = None
     if parsed.year is not None and want_year is not None:
         off = abs(parsed.year - want_year)
-        if off > YEAR_TOLERANCE:
+        if off > YEAR_TOLERANCE and not (parsed.tome and 0 < want_year - parsed.year <= TOME_LEAD):
             return None
     pts = _points(parsed.tags, off, sources, free_slots)
     if is_trade(parsed.raw):

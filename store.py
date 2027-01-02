@@ -377,6 +377,12 @@ MIGRATIONS = [
     "alter table metron_covers add column facts text;",
     # 49: series.language: the one its releases must be in, by its name in languages.py; null: whichever Settings says
     "alter table series add column language text;",
+    # 50: added — when each issue's first file came in. Kept by issue, so a pass, a rename or an upgrade leaves it alone; what
+    # was here before this gets its date at the next pass (LibraryIndex._first_dates)
+    """
+    create table added (comic_id text not null, issue_id text not null, annual integer not null, at real not null,
+                        primary key (comic_id, issue_id, annual)) without rowid;
+    """,
 ]
 
 

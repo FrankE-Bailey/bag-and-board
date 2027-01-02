@@ -88,6 +88,20 @@ class TestRecentlyAdded(OpdsCase):
         self.assertEqual(set(out[0]), {"key", "label", "series", "comic_id", "issue_id", "annual", "added", "count"})
 
 
+class TestRecentlyAddedAfterAPass(OpdsCase):
+    def test_goes_by_the_date_added_not_the_last_pass(self):
+        import store
+        c = store.open_db(self.path)
+        with c:
+            c.execute("update files set seen_at = 500.0")  # what a pass leaves: one time for all of them
+            c.executemany("insert into added (comic_id, issue_id, annual, at) values (?, ?, ?, ?)",
+                          [("10", "101", 0, 1.0), ("10", "102", 0, 2.0), ("10", "110", 0, 3.0), ("10", "199", 1, 4.0),
+                           ("20", "201", 0, 9.0), ("30", "301", 0, 20.0)])
+        c.close()
+        out = dashboard.recently_added(self.shelf)
+        self.assertEqual([(x["key"], x["added"]) for x in out], [("k301", 20.0), ("k201", 9.0), ("k199", 4.0)])
+
+
 class TestContinueInABundle(TestContinueReading):
     def setUp(self):
         super().setUp()

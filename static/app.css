@@ -347,7 +347,15 @@ button.danger:hover:not(:disabled){background:#e5534b;color:#fff}
 .rl-lists { list-style: none; padding: 0; margin: .6em 0 0; }
 .rl-lists li { padding: .35em .5em; border-radius: 6px; }
 .rl-lists li.on { background: var(--sel); }
+.rl-main { min-width: 0; }
 .rl-main h2 { margin: 0 0 .2em; }
+.rl-covers { padding: .8em 0 0; }
+.rl-series { grid-column: 1 / -1; margin: 1em 0 0; padding-bottom: .3em; border-bottom: 1px solid var(--line); font-size: 17px; display: flex; flex-wrap: wrap; align-items: baseline; gap: .2em .7em; }
+.rl-series:first-child { margin-top: 0; }
+.rl-covers .icard { cursor: default; }
+.rl-covers a.cover, .rl-covers a.title { display: block; color: inherit; text-decoration: none; }
+.rl-covers a.title:hover { text-decoration: underline; }
+@media (max-width:600px) { .rl-covers { grid-template-columns: repeat(auto-fill, minmax(min(var(--cover), calc(50% - 7px)), 1fr)); } }
 .rl-items .rl-move { margin-left: .6em; white-space: nowrap; }
 .rl-items .rl-move button { padding: 0 .45em; }
 .rl-menu { position: absolute; z-index: 50; display: flex; flex-direction: column; min-width: 180px; padding: .3em;

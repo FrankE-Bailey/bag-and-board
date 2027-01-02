@@ -8,6 +8,10 @@ export function itemLabel(i) {
   return (i.series || "?") + " #" + (i.number == null ? "?" : i.number);
 }
 
+// an issue's cover as a thumbnail; null for one the catalogue doesn't have
+export const coverUrl = (i) => (i.comic_id ? "/api/cover/issue/" + encodeURIComponent(i.comic_id) + "/" + encodeURIComponent(i.issue_id) +
+  "?annual=" + (i.annual ? 1 : 0) + "&size=thumb" : null);
+
 export function countsText(items) {
   const c = {};
   for (const i of items) c[i.group] = (c[i.group] || 0) + 1;
@@ -42,6 +46,28 @@ export function orderText(l) {
 
 // ComicVine writes an unknown date as 0000-00-00
 export const dateText = (d) => (d && !d.startsWith("0000") ? d : "");
+
+export function yearsText(items) {
+  const years = items.map((i) => dateText(i.cover_date).slice(0, 4)).filter(Boolean).sort();
+  const first = years[0], last = years[years.length - 1];
+  return !first ? "" : first === last ? first : first + "–" + last;
+}
+
+// a list's issues by series, in its order; null when it jumps between them or has only one of each, so headings wouldn't help
+export function seriesRuns(items) {
+  const key = (i) => i.comic_id || i.volume_id || "name:" + i.series;
+  const runs = [], seen = new Set();
+  let last = null;
+  for (const i of items) {
+    const k = key(i);
+    if (k === last) { runs[runs.length - 1].push(i); continue; }
+    if (seen.has(k)) return null;
+    seen.add(k);
+    runs.push([i]);
+    last = k;
+  }
+  return runs.length < items.length ? runs : null;
+}
 
 export function summaryText(l) {
   return (l.arc_id ? "Story arc · " : l.franchise_id ? "Franchise · " : l.smart ? "Fills itself · " : "") + plural(l.count, "issue") + " · " + l.have + " in the library";

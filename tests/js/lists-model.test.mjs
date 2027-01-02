@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {roleText, broughtText, foundText, rolesIn, itemLabel, countsText, summaryText, wantResult, followed, dateText, orderText} from "../../static/js/lists-model.js";
+import {coverUrl, seriesRuns, yearsText, roleText, broughtText, foundText, rolesIn, itemLabel, countsText, summaryText, wantResult, followed, dateText, orderText} from "../../static/js/lists-model.js";
 
 test("an item's label", () => {
   assert.equal(itemLabel({series: "Saga", number: "3"}), "Saga #3");
@@ -57,4 +57,34 @@ test("one of Metron's lists, in a line", () => {
 test("the roles a list uses, in reading order", () => {
   const items = [{role: "core"}, {role: "tie-in"}, {role: null}];
   assert.deepEqual(rolesIn(items), ["core", "tie-in"]);
+});
+
+const of = (comic_id, series, number) => ({comic_id, series, number});
+
+test("a list that goes series by series is split into them, in its order", () => {
+  const a = of("1", "Saga", "1"), b = of("1", "Saga", "2"), c = of("2", "Saga", "1"), d = of("3", "Beta", "1");
+  assert.deepEqual(seriesRuns([a, b, c, d]), [[a, b], [c], [d]]);  // two series can share a name
+});
+
+test("one that jumps between series, or has one issue of each, isn't split", () => {
+  assert.equal(seriesRuns([of("1", "Saga", "1"), of("1", "Saga", "2"), of("2", "Beta", "1"), of("1", "Saga", "3")]), null);
+  assert.equal(seriesRuns([of("1", "Saga", "1"), of("2", "Beta", "1")]), null);
+  assert.equal(seriesRuns([]), null);
+});
+
+test("series that aren't in the catalogue are told apart by their ComicVine id, then their name", () => {
+  const a = {comic_id: null, volume_id: "9", series: "Saga"}, b = {comic_id: null, volume_id: "8", series: "Saga"}, c = {comic_id: null, series: "Saga"};
+  assert.deepEqual(seriesRuns([a, a, b, c]), [[a, a], [b], [c]]);
+});
+
+test("the years some issues span", () => {
+  assert.equal(yearsText([{cover_date: "1990-09-01"}, {cover_date: "0000-00-00"}, {cover_date: "1996-01-01"}]), "1990–1996");
+  assert.equal(yearsText([{cover_date: "1990-09-01"}, {cover_date: "1990-12-01"}]), "1990");
+  assert.equal(yearsText([{cover_date: null}]), "");
+});
+
+test("an issue's cover, when the catalogue has the issue", () => {
+  assert.equal(coverUrl({comic_id: "3976", issue_id: "33148", annual: false}), "/api/cover/issue/3976/33148?annual=0&size=thumb");
+  assert.equal(coverUrl({comic_id: "a/b", issue_id: "1", annual: true}), "/api/cover/issue/a%2Fb/1?annual=1&size=thumb");
+  assert.equal(coverUrl({comic_id: null, issue_id: "1", annual: false}), null);
 });

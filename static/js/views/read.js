@@ -4,7 +4,7 @@
 // or as one long strip going down. Pinch, double-click or Ctrl and the wheel zoom.
 import {el, api, store, relabel} from "../core.js";
 import {href} from "../route.js";
-import {visible, step, progressText, nextFit, swipe, pansFirst, pairs, barTime, nextBarTime, barName, WAYS, wayOf, onward, zoomBy, pageAt, bright} from "../reader-model.js";
+import {visible, step, progressText, nextFit, swipe, pansFirst, pairs, barTime, nextBarTime, barName, WAYS, wayOf, onward, zoomBy, pageAt, bright, listToRead, nextOnList} from "../reader-model.js";
 
 const FIT_KEY = "mad.reader.fit", SPREAD_KEY = "mad.reader.spread", BAR_KEY = "mad.reader.bar", BRIGHT_KEY = "mad.reader.bright";
 const ASKED = 3;  // seconds the bar stays when it was asked for: a click in the middle, or one of its own buttons
@@ -20,6 +20,16 @@ export function render(root, params) {
   let way = "ltr", zoom = 1, natural = [];  // natural: the pages' sizes before zooming
   const paired = () => way !== "scroll" && pairs(two, window.innerWidth, window.innerHeight);
   let spread = paired();  // whether pages go in pairs right now
+  // opened from a reading list: its order, as it was then
+  let list = null;
+  if (params.list) {
+    try { list = JSON.parse(sessionStorage.getItem("mad.readlist")); } catch (e) { list = null; }
+    if (!list || list.id !== params.list) {
+      list = null;
+      api("/api/lists/" + encodeURIComponent(params.list)).then((v) => { list = listToRead(params.list, v.list.name, v.items); }).catch(() => {});
+    }
+  }
+  const back = (comicId) => (params.list ? href("lists", {id: params.list}) : href("series", {id: comicId}));
   const pageUrl = (i) => "/api/read/page?key=" + encodeURIComponent(key) + "&n=" + i + (issue ? "&issue=" + encodeURIComponent(issue) : "");
 
   const title = el("a", {class: "rd-title", text: "…"});
@@ -106,16 +116,18 @@ export function render(root, params) {
   }
 
   function endPanel() {
-    const next = [];
-    if (book.next_series) next.push(el("a", {class: "button primary", href: href("read", {key: book.next_series.key, issue: book.next_series.issue}),
+    const next = [], after = nextOnList(list, params.list, issue);
+    if (after) next.push(el("a", {class: "button primary", href: href("read", {key: after.key, issue: after.issue, list: params.list}),
+      icon: "lists", text: "Next in " + after.name + ": " + after.label}));
+    if (book.next_series && !(after && after.key === book.next_series.key && (!book.next_series.issue || book.next_series.issue === after.issue))) next.push(el("a", {class: "button" + (after ? "" : " primary"), href: href("read", {key: book.next_series.key, issue: book.next_series.issue}),
       icon: "read", text: "Next: " + book.next_series.label}));
-    for (const l of book.next_lists) next.push(el("a", {class: "button", href: href("read", {key: l.key}),
+    for (const l of book.next_lists) if (!after || String(l.list_id) !== params.list) next.push(el("a", {class: "button", href: href("read", {key: l.key}),
       icon: "lists", text: "Next in " + l.name + ": " + l.label}));
     if (book.next_pile && !next.some((a) => a.getAttribute("href") === href("read", {key: book.next_pile.key, issue: book.next_pile.issue_id}))) {
       next.push(el("a", {class: "button", href: href("read", {key: book.next_pile.key, issue: book.next_pile.issue_id}), icon: "pages", text: "On your pile: " + book.next_pile.label}));
     }
     return el("div", {class: "rd-end"}, el("h2", {text: "Finished " + book.label}),
-      el("div", {class: "acts"}, ...next, el("a", {icon: "left", class: "button", href: href("series", {id: book.comic_id}), text: "Back to the series"}),
+      el("div", {class: "acts"}, ...next, params.list ? el("a", {icon: "left", class: "button", href: back(), text: "Back to the list"}) : null, el("a", {icon: "left", class: "button", href: href("series", {id: book.comic_id}), text: "Back to the series"}),
         el("button", {icon: "undo", type: "button", text: "Start again", onclick: () => go(0)})));
   }
 
@@ -323,7 +335,7 @@ export function render(root, params) {
     showTools();
     title.textContent = b.label;
     title.href = href("series", {id: b.comic_id});
-    close.setAttribute("href", href("series", {id: b.comic_id}));
+    close.setAttribute("href", back(b.comic_id));
     document.title = b.label + " — Bag & Board";
     const s = b.state;
     n = s && !(s.finished && s.page >= b.pages - 1) && s.page < b.pages ? s.page : 0;  // a finished one starts over

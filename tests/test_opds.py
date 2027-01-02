@@ -45,6 +45,23 @@ class OpdsCase(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
+    def test_a_lists_issues_know_their_file_and_where_reading_got_to(self):
+        c = store.open_db(self.path)
+        with c:
+            c.execute("insert into issues (issue_id, comic_id, series_name, number, int_number, status, annual, deleted, source) "
+                      "values ('302', '30', 'Batman', '2', 2, 'Skipped', 0, 0, 'app')")
+            c.execute("insert into bundles (key, comic_id, issue_id, annual) values ('k301', '30', '302', 0)")
+            c.execute("insert into reading (comic_id, issue_id, annual, page, pages, finished, updated) values ('10', '101', 0, 4, 20, 0, 5)")
+        c.close()
+        items = [dict(comic_id=cid, issue_id=iid, annual=a, group=g) for cid, iid, a, g in (
+            ("10", "101", False, "have"), ("10", "199", True, "have"), ("30", "302", False, "have"),
+            ("40", "400", False, "wanted"), (None, "9", False, "missing"))]
+        got = self.shelf.to_read(items)
+        self.assertEqual([i.get("key") for i in got], ["k101", "k199", "k301", None, None])  # the best copy; an annual; one in a bundle
+        self.assertEqual(got[0]["reading"], {"page": 4, "pages": 20, "finished": False})
+        self.assertIsNone(got[1]["reading"])
+        self.assertEqual(self.shelf.to_read([]), [])
+
     def count(self, path):
         self.counted.append(path)
         return 20

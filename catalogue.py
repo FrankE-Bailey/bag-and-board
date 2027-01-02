@@ -403,7 +403,7 @@ class Catalogue:
 
         def q(c):
             for t in ("issues", "assignments", "searches", "series_trades", "hidden_trades", "gcd_series", "gcd_covers", "gcd_inside", "gcd_inside_done", "gcd_keys", "gcd_keys_done", "pile", "not_now", "swaps",
-                      "metron_covers"):
+                      "metron_covers", "added"):
                 c.executemany("delete from %s where comic_id = ?" % t, ids)
             c.executemany("update files set comic_id = null, issue_id = null, annual = null where comic_id = ?", ids)
             franchises.forget_series(c, [i for (i,) in ids])
@@ -422,7 +422,7 @@ class Catalogue:
             if c.execute("select 1 from series where comic_id = ?", (comic_id,)).fetchone() is None:
                 raise CatalogueError("No such series")
             for t in ("issues", "assignments", "searches", "series_trades", "hidden_trades", "gcd_series", "gcd_covers", "gcd_inside", "gcd_inside_done", "gcd_keys", "gcd_keys_done", "pile", "not_now", "swaps",
-                      "metron_covers"):
+                      "metron_covers", "added"):
                 c.execute("delete from %s where comic_id = ?" % t, (comic_id,))
             c.execute("update files set comic_id = null, issue_id = null, annual = null where comic_id = ?",
                       (comic_id,))
@@ -558,10 +558,12 @@ class Catalogue:
                 counts.setdefault(i["comic_id"], [0, 0])[0] += 1
             for i in _missing(c, None, "wanted", annuals_on, today):  # leaves out paused series, skipped annuals
                 counts[i["comic_id"]][1] += 1
+            held = _held_counts(c, annuals_on, today)
             out = []
             for cid, name, year, pub, have, total in c.execute(
                     "select comic_id, name, year, publisher, have, total from series order by rowid"):
                 missing, wanted = counts.get(cid, (0, 0))
+                have, total = held.get(cid, (have, total))
                 if (wanted if mode == "wanted" else missing) > 0:
                     out.append(dict(comic_id=cid, name=name, year=year, publisher=pub,
                                     have=have, total=total, missing=missing, wanted=wanted))
@@ -806,6 +808,10 @@ class Catalogue:
             for cid, name, year, pub, have, total in
             c.execute("select comic_id, name, year, publisher, have, total from series order by rowid")})
 
+    def held_counts(self, today: str, annuals_on: bool) -> dict:
+        """comic_id -> (issues had, issues out) as the library home counts them; {} before the library index has run."""
+        return self._read(lambda c: _held_counts(c, annuals_on, today))
+
     def series_volume(self, comic_id: str):
         return self._read(lambda c: _volume(c, comic_id))
 
@@ -1034,14 +1040,19 @@ class Catalogue:
     def connecting_forget(self, pid: int) -> bool:
         return self._write(lambda c: c.execute("delete from connecting_pictures where id = ?", (pid,)).rowcount) > 0
 
-    def replace_files(self, rows: list, finished_at: float):
-        """The whole index, swapped in at once: readers see the old one or the new one, never half."""
+    def replace_files(self, rows: list, finished_at: float, first_dates=None):
+        """The whole index, swapped in at once: readers see the old one or the new one, never half. An issue not here
+        before is dated now, or by first_dates (file key -> time) when this pass dates what was here already."""
         def q(c):
             c.execute("begin immediate")
             try:
                 c.execute("delete from files")
                 c.executemany("insert into files (%s) values (%s)" % (", ".join(FILE_COLS), ", ".join("?" * len(FILE_COLS))),
                               [_file_values(r) for r in rows])
+                dates = first_dates or {}
+                _date_added(c, sorted(((r, dates.get(r["key"], finished_at)) for r in rows), key=lambda x: x[1]))
+                if first_dates:
+                    c.execute("insert or ignore into meta (key, value) values ('added_dated', '1')")
                 c.execute("insert into meta (key, value) values ('library_indexed_at', ?) "
                           "on conflict(key) do update set value = excluded.value", (str(finished_at),))
                 c.execute("commit")
@@ -1054,7 +1065,18 @@ class Catalogue:
         def q(c):
             c.execute("insert or replace into files (%s) values (%s)" % (", ".join(FILE_COLS), ", ".join("?" * len(FILE_COLS))),
                       _file_values(row))
+            _date_added(c, [(row, row.get("seen_at") or time.time())])
         self._read(q)
+
+    def filed_times(self):
+        """[(path, when)] of every file the app filed and didn't take back, oldest first; None once the issues that were
+        here before dates were kept have theirs."""
+        def q(c):
+            if c.execute("select 1 from meta where key = 'added_dated'").fetchone():
+                return None
+            return c.execute("select j.dst, b.at from journal j join journal_batches b on b.id = j.batch where b.kind = 'file' "
+                             "and b.undone_at is null and j.op = 'move' and j.dst is not null order by b.at").fetchall()
+        return self._read(q)
 
     def set_issue_file_name(self, comic_id: str, issue_id: str, annual, name: str):
         """The file name the catalogue records for an issue (what the library index matches by name), after a
@@ -1122,7 +1144,8 @@ class Catalogue:
     # ---------- read models for the interface ----------
 
     def shelf(self, today: str, annuals_on: bool) -> list:
-        """One row per series for the library home: total out, have, digital, wanted, scans, ongoing, read, begun."""
+        """One row per series for the library home: total out, have, digital, wanted, scans, ongoing, read, begun, and when
+        the newest of its issues here came in (added)."""
         def q(c):
             from_disk = _indexed(c)
             files = _files_by_issue(c, None)
@@ -1153,6 +1176,9 @@ class Catalogue:
                 elif _recorded_have(status, loc):
                     n["have"] += 1
             out, grouped = [], franchises.by_series(c)
+            added = dict(c.execute("select a.comic_id, max(a.at) from added a where exists (select 1 from files f where "
+                                   "f.comic_id = a.comic_id and f.issue_id = a.issue_id and f.annual = a.annual and "
+                                   "f.variant is null) group by a.comic_id"))
             own = {cid: (_best(files.get((cid, iid, a), ([], 0))[0]) or {}).get("size") for cid, (iid, a) in _own_series(c).items()}
             for cid, name, year, pub, status, skip, fmt, trades in c.execute(
                     "select comic_id, name, year, publisher, status, skip_annuals, format, trades from series "
@@ -1160,7 +1186,8 @@ class Catalogue:
                 n = counts.get(cid, dict(total=0, have=0, digital=0, scans=0, ongoing=False, read=0, begun=0))
                 out.append(dict(comic_id=cid, name=name, year=year, publisher=pub, status=status,
                                 paused=status == PAUSED, skip_annuals=bool(skip), format=fmt, trades=trades,
-                                own_cover=own.get(cid), wanted=wanted.get(cid, 0), franchises=grouped.get(cid, []), **n))
+                                own_cover=own.get(cid), wanted=wanted.get(cid, 0), added=added.get(cid),
+                                franchises=grouped.get(cid, []), **n))
             return out
         return self._read(q)
 
@@ -1654,6 +1681,27 @@ def _missing(c, comic_id, mode, annuals_on, today, dated=False):
         if dated:
             res[-1]["date"] = d
     return res
+
+
+def _date_added(c, dated):
+    """Give each (file row, time)'s issue that time as its date added, unless it has one. Variant covers don't count."""
+    c.executemany("insert or ignore into added (comic_id, issue_id, annual, at) values (?, ?, ?, ?)",
+                  [(r["comic_id"], r["issue_id"], 1 if r.get("annual") else 0, at) for r, at in dated
+                   if r.get("issue_id") and not r.get("variant")])
+
+
+def _held_counts(c, annuals_on, today):
+    """comic_id -> (issues on disk, issues out); the counts kept with a series are only what Mylar last recorded."""
+    out = {}
+    if _indexed(c):
+        for cid, annual, idate, rdate, had in c.execute(
+                "select comic_id, annual, issue_date, release_date, " + _ON_DISK + " from issues where annual = 0 or deleted = 0"):
+            d = _effective_date(rdate, idate)
+            if annual and not annuals_on or d is not None and d > today:
+                continue
+            have, total = out.get(cid, (0, 0))
+            out[cid] = (have + had, total + 1)
+    return out
 
 
 def _mark_dead_ends(c, comic_id, items, now):

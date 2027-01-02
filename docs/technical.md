@@ -206,6 +206,7 @@ The main tables:
 | `series`, `issues` | The catalogue: what exists, and what's wanted |
 | `files`, `assignments`, `bundles` | What's on the shelf, matches made by hand, files that hold several issues |
 | `journal_batches`, `journal` | What was done to files and series, for undo |
+| `added` | When each issue's first file came in; kept by issue, so passes, renames and upgrades leave it alone |
 | `searches`, `bad_releases`, `auto_downloads` | Searches that found nothing, releases not to try again, the download log |
 | `reading`, `reads`, `pile`, `not_now` | Where you are, every read with its dates, the Read next pile, series set aside |
 | `mine`, `mine_tags` | Stars, tags and notes |

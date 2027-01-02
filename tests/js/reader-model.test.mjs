@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {visible, step, pansFirst, progressText, nextFit, swipe, FITS, readLabel, continueIssue, resetAsk, resetSaid, pairs, barTime, nextBarTime, barName, WAYS, wayOf, onward, zoomBy, pageAt, bright} from "../../static/js/reader-model.js";
+import {listToRead, nextOnList, visible, step, pansFirst, progressText, nextFit, swipe, FITS, readLabel, continueIssue, resetAsk, resetSaid, pairs, barTime, nextBarTime, barName, WAYS, wayOf, onward, zoomBy, pageAt, bright} from "../../static/js/reader-model.js";
 
 test("one page at a time", () => {
   assert.deepEqual(visible(0, 10, false), [0]);
@@ -134,4 +134,15 @@ test("the page you're looking at in a long strip", () => {
 
 test("brightness", () => {
   assert.deepEqual([bright(""), bright("60"), bright("5"), bright("junk"), bright(null)], [100, 60, 30, 100, 100]);
+});
+
+test("what comes next on the list you're reading", () => {
+  const list = listToRead(7, "Mine", [
+    {issue_id: "1", series: "Saga", number: "1", key: "k1"}, {issue_id: "2", series: "Saga", number: "2"},
+    {issue_id: "3", series: "Beta", number: "5", key: "k3"}]);
+  assert.deepEqual(nextOnList(list, "7", "1"), {key: "k3", issue: "3", label: "Beta #5", name: "Mine"});  // one without a file is passed over
+  assert.equal(nextOnList(list, "7", "3"), null);
+  assert.equal(nextOnList(list, "7", "9"), null);  // not on it
+  assert.equal(nextOnList(list, "8", "1"), null);  // another list's
+  assert.equal(nextOnList(null, "7", "1"), null);
 });

@@ -59,6 +59,6 @@ def recently_added(shelf, limit: int = 12) -> list:
         if len(out) >= limit:
             continue
         at[f["comic_id"]] = {"key": f["key"], "label": f["label"], "series": f["series"], "comic_id": f["comic_id"], "issue_id": f["issue_id"],
-                             "annual": bool(f["annual"]), "added": f["seen_at"], "count": 1}
+                             "annual": bool(f["annual"]), "added": f["added"], "count": 1}
         out.append(at[f["comic_id"]])
     return out

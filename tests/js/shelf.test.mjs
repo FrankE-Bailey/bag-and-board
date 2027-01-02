@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {filterSeries, sortSeries, countLine, SORTS, fold, toGo, toGoText} from "../../static/js/shelf.js";
+import {filterSeries, sortSeries, countLine, SORTS, dirFor, fold, toGo, toGoText} from "../../static/js/shelf.js";
 
 const rows = [
   {comic_id: "1", name: "Batman", year: "1940", publisher: "DC Comics", total: 744, have: 545, digital: 224, wanted: 172, scans: 310, ongoing: false},
@@ -63,7 +63,7 @@ test("every sort key", () => {
   assert.deepEqual(by("wanted", -1), ["4", "1", "3", "2"]);
   assert.deepEqual(by("scans", -1), ["1", "4", "3", "2"]);  // ties by name
   assert.deepEqual(by("digital", -1), ["3", "2", "1", "4"]);  // 100% twice (by name), 41%, 0%
-  assert.deepEqual(new Set(SORTS), new Set(["name", "year", "publisher", "total", "have", "wanted", "scans", "digital", "unread", "togo"]));
+  assert.deepEqual(new Set(SORTS), new Set(["name", "year", "publisher", "total", "have", "wanted", "scans", "digital", "unread", "togo", "added"]));
   assert.deepEqual(ids(rows), ["1", "2", "3", "4"]);  // sorting doesn't change its input
 });
 
@@ -124,4 +124,17 @@ test("one to go: nearest complete first, the longest run first of equals; comple
   assert.deepEqual(sortSeries(rows, "togo").map((x) => x.name), ["Long", "Short", "Two", "Done", "None"]);
   assert.deepEqual(rows.map(toGo), [0, 1, 1, 0, 2]);
   assert.deepEqual([toGoText(r("a", 1, 2)), toGoText(r("b", 1, 6)), toGoText(r("c", 5, 5)), toGoText(r("d", 1, 7))], ["1 to go", "5 to go", "", ""]);
+});
+
+test("date added: newest first, and series with nothing here last either way", () => {
+  const r = [{comic_id: "old", name: "B", added: 10}, {comic_id: "none", name: "A", added: null}, {comic_id: "new", name: "C", added: 20}];
+  assert.deepEqual(ids(sortSeries(r, "added", -1)), ["new", "old", "none"]);
+  assert.deepEqual(ids(sortSeries(r, "added", 1)), ["old", "new", "none"]);
+  assert.ok(SORTS.includes("added"));
+});
+
+test("picking date added starts newest first, and leaving it goes back to upwards", () => {
+  assert.equal(dirFor("added", "name", 1), -1);
+  assert.equal(dirFor("name", "added", -1), 1);
+  assert.equal(dirFor("year", "name", -1), -1);  // between the others the order stays as it was
 });

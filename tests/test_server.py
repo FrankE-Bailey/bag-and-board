@@ -407,6 +407,16 @@ class TestServer(unittest.TestCase):
         st, b = self.call("/api/series/A/search", {"mode": "variants"})
         self.assertEqual((st, b["error"]), (400, "No issues of this series in the library"))
 
+    def test_every_mode_counts_what_is_had_from_disk(self):
+        self.start(library=FakeLibrary())
+        self.cat.replace_files([dict(key="b1", path="q:\\B\\b1.cbz", comic_id="B", issue_id="b1", annual=0, how="number",
+                                     kind="scan")], 1000.0)
+        shelf = {s["comic_id"]: (s["have"], s["total"]) for s in self.call("/api/shelf")[1]["series"]}
+        self.assertEqual(shelf["B"][0], 1)
+        for mode in ("upgrade", "variants", "all"):
+            for s in self.call("/api/series?mode=" + mode)[1]["series"]:
+                self.assertEqual((s["have"], s["total"]), shelf[s["comic_id"]], mode)
+
     def test_upgrade_mode_needs_the_library_check(self):
         self.start()
         self.assertEqual(self.call("/api/series?mode=upgrade")[0], 503)
@@ -1599,7 +1609,7 @@ class TestReaderRoutes(unittest.TestCase):
     """The web reader's routes and the OPDS feed, over a real .cbz in the test's folder."""
     start_server, call, tearDown = TestServer.start, TestServer.call, TestServer.tearDown
 
-    def start(self, library=None):
+    def start(self, library=None, lists=None):
         import zipfile
         import reader
         import opds
@@ -1621,7 +1631,7 @@ class TestReaderRoutes(unittest.TestCase):
             c.close()
             rdr = reader.Reader(os.path.join(t.tmp.name, "cache"))
             return reader.Books(rdr, reader.ReadState(t.cat.path), opds.Shelf(t.cat.path, count_pages=lambda p: len(rdr.pages(p))))
-        self.start_server(books=build, covers=True, library=library)
+        self.start_server(books=build, covers=True, library=library, lists=lists)
 
     def raw(self, path):
         with urllib.request.urlopen(self.base + path, timeout=10) as r:
@@ -1647,6 +1657,21 @@ class TestReaderRoutes(unittest.TestCase):
             self.assertEqual(self.raw("/api/cover/file?key=" + q)[0], 200)
         self.assertEqual(self.asked, [("v1", 1, JPEG), ("v1", 9, None), ("v1", 0, None)])
         self.assertEqual(self.call("/api/cover/file?key=v1&n=x")[0], 400)
+
+    def test_a_list_says_which_file_each_issue_is(self):
+        import cvdb
+        from reading_lists import ReadingLists
+        self.start(lists=lambda t: ReadingLists(t.cat.path, cvdb.CvStore(t.cat.path)))
+        c = sqlite3.connect(self.cat.path)
+        with c:  # the library has been scanned
+            c.execute("insert or replace into meta (key, value) values ('library_indexed_at', '1')")
+        c.close()
+        lid = self.call("/api/lists", {"name": "Mine"})[1]["list_id"]
+        self.call("/api/lists/%d/items" % lid, {"issue_ids": ["a2", "a1"]})
+        self.call("/api/read/position", {"key": "k1", "page": 1})
+        items = self.call("/api/lists/%d" % lid)[1]["items"]
+        self.assertEqual([(i["issue_id"], i["key"]) for i in items], [("a2", "k2"), ("a1", "k1")])
+        self.assertEqual([i["reading"] and i["reading"]["page"] for i in items], [None, 1])
 
     def test_read_a_book(self):
         from tests.test_library import jpeg

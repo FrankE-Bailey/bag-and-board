@@ -235,6 +235,11 @@ def describe(path: str, size, height) -> dict:
     return dict(tags=tags, grp=_group(tags), kind=kind, variant=variant)
 
 
+def _made(st):
+    """When a file was made on this drive; where the system doesn't say, when it was last changed."""
+    return getattr(st, "st_birthtime", st.st_ctime if os.name == "nt" else st.st_mtime)
+
+
 class LibraryIndex:
     """Walks the library roots, keeps one row per comic file in app.db, and answers from those rows.
 
@@ -344,7 +349,7 @@ class LibraryIndex:
                 break
         if errors:
             return self._fail("couldn't read the library: %s" % errors[0])
-        entries = []
+        entries, made = [], {}
         for key, p in paths.items():
             try:
                 st = os.stat(p)
@@ -353,6 +358,7 @@ class LibraryIndex:
                     return self._fail("%s stopped answering during the pass; kept the last index" % os.path.dirname(p))
                 continue
             entries.append((key, p, st.st_size, int(st.st_mtime)))
+            made[key] = _made(st)
         with self.lock:
             self.total = len(entries)
             old = dict(self.rows)
@@ -411,7 +417,7 @@ class LibraryIndex:
                         rows = {k: r for k, r in rows.items() if k == x[2] or (r["comic_id"], r["issue_id"]) != x[:2]
                                 or os.path.exists(r["path"])}
             try:
-                self.cat.replace_files(list(rows.values()), now)
+                self.cat.replace_files(list(rows.values()), now, self._first_dates(made, now))
                 vols = [(r["comic_id"], r["issue_id"], v) for r in rows.values()
                         if r.get("how") == "trade" and not r.get("variant")
                         for v in [_trade_volume(r["path"])] if v]
@@ -430,6 +436,19 @@ class LibraryIndex:
         st = self.status()
         self.feed.add("library", "Library: {:,} files — {:,} matched, {:,} unmatched, {:,} scans, {:,} duplicates".format(
             st["files"], st["matched"], st["unmatched"], st["scans"], st["duplicates"]))
+
+    def _first_dates(self, made, now):
+        """The dates for issues that were here before dates were kept: when the app filed it, else when its file was made.
+        None once that's done: from then on an issue is dated when it comes in."""
+        filed = self.cat.filed_times()
+        if filed is None:
+            return None
+        out = {k: min(t, now) for k, t in made.items()}
+        for path, at in filed:
+            k = _key(path)
+            if k in out:
+                out[k] = at
+        return out
 
     def _row(self, p, key, size, mtime, h, match, now):
         cid, iid, annual, how, reason = match

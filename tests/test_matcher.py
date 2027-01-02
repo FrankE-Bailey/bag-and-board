@@ -260,6 +260,74 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class TestEpisodeNumbers(unittest.TestCase):
+    """A number introduced by "Episode" or "Ep." is the issue number, and the word isn't part of the series' name."""
+
+    def j(self, name, series="Return to Aldebaran", number="2", year=2020):
+        return judge(name, dict(series=series, number=number, year=year, format="issues", count=3), 1, 0)[0]
+
+    def test_the_aldebaran_files_match(self):
+        two = "Return to Aldebaran - Episode 02 (2020) (digital) (Mr Norrell-Empire).cbr"
+        one = "Return to Aldebaran, Episode 1 (2019) (digital) (widget-DCP).cbr"
+        self.assertIsNotNone(self.j(two))
+        self.assertIsNotNone(self.j(one, number="1", year=2019))
+        self.assertIsNone(self.j(two, number="1", year=2019))
+        self.assertEqual(self.j(two), self.j(two.replace(" - Episode", "")))
+
+    def test_other_spellings_match(self):
+        for how in ("Episode 2", "episode 02", "- Episode #2", "Ep. 2", "Ep 2", "- Ep.02", "- Episode 2 of 3", "v1 - Episode 2"):
+            self.assertIsNotNone(self.j("Return to Aldebaran %s (2020).cbr" % how), how)
+        self.assertIsNotNone(self.j("Return.to.Aldebaran.-.Episode.02.2020.cbr"))
+
+    def test_a_series_really_called_episode_still_matches(self):
+        for name in ("The Lost Episode 002 (2020).cbr", "The Lost - Episode 002 (2020).cbr"):
+            self.assertIsNotNone(self.j(name, series="The Lost Episode"), name)
+
+    def test_star_wars_episode_one_keeps_its_name_and_number(self):
+        for name in ("Star Wars Episode I - The Phantom Menace 001 (1999).cbr", "Star Wars - Episode I 001 (1999).cbr",
+                     "Star Wars - Episode 1 - The Phantom Menace (1999).cbr", "Star Wars Episode 1 The Phantom Menace (1999).cbr",
+                     "Star.Wars.-.Episode.1.-.The.Phantom.Menace.1999.cbr"):
+            self.assertIsNone(self.j(name, series="Star Wars", number="1", year=1998), name)
+        self.assertIsNotNone(self.j("Star Wars Episode I - The Phantom Menace 001 (1999).cbr",
+                                    series="Star Wars: Episode I - The Phantom Menace", number="1", year=1999))
+        for series, name in (("Star Wars: Episode I", "Star Wars - Episode I 002 (1999).cbr"),
+                             ("Star Wars: Episode 1", "Star Wars - Episode 1 002 (1999).cbr")):
+            self.assertIsNotNone(self.j(name, series=series, year=1999), name)
+            self.assertIsNone(self.j(name, series=series, number="1", year=1999), name)
+
+    def test_a_run_volume_is_still_read(self):
+        for name, volume in (("Series v2 - Episode 3.cbr", 2), ("Series v2 Episode 3.cbr", 2), ("Series v0 003.cbr", 0)):
+            self.assertEqual(parse_filename(name).volume, volume, name)
+
+    def test_a_french_volume_number_agreeing_with_the_episode(self):
+        # "T04" (tome 4) is the same number again, and the year is the French album's, years before the English one
+        for name in ("Namibia T04 - Episode 4 [2013] [L169-A].cbr", "Namibia - T04 - Episode 4 (2013).cbr",
+                     "Namibia T04 Episode 04 (2017).cbr", "Namibia T04 - Episode 4.cbr"):
+            self.assertEqual(parse_filename(name).series, "Namibia", name)
+            self.assertIsNotNone(self.j(name, series="Namibia", number="4", year=2017), name)
+            self.assertIsNone(self.j(name, series="Namibia", number="5", year=2017), name)
+        self.assertIsNotNone(self.j("Namibia T01 - Episode 1 [2010] [L169-A].cbr", series="Namibia", number="1", year=2015))
+
+    def test_the_year_still_counts_for_every_other_name(self):
+        for name in ("Namibia - Episode 4 (2013).cbr", "Namibia 004 (2013).cbr",
+                     "Namibia T03 - Episode 4 (2017).cbr",  # the two numbers disagree
+                     "Namibia T04 - Episode 4 (2021).cbr",  # the French album never comes years later
+                     "Namibia T04 - Episode 4 (1985).cbr"):
+            self.assertIsNone(self.j(name, series="Namibia", number="4", year=2017), name)
+
+    def test_only_the_whole_word_counts(self):
+        self.assertIsNone(self.j("Return to Aldebaran Step 2 (2020).cbr"))
+        self.assertIsNone(self.j("Return to Aldebaran - Part 2 (2020).cbr"))
+        self.assertEqual(parse_filename("Episode 2 (2020).cbr").series, "Episode")
+
+    def test_the_series_read_from_a_name(self):
+        # set off by a dash or comma the word is never the name's own; without one it may be, so it's kept
+        for name, series in (("Return to Aldebaran - Episode 02 (2020).cbr", "Return to Aldebaran"),
+                             ("Return to Aldebaran, Episode 1 (2019).cbr", "Return to Aldebaran"),
+                             ("The Lost Episode 002 (2020).cbr", "The Lost Episode")):
+            self.assertEqual(parse_filename(name).series, series)
+
+
 class TestTrades(unittest.TestCase):
     """Collected editions, one-shots and inverted names (matcher.judge)."""
     LOST = dict(series="The Unbelievable Gwenpool: Lost In The Plot", number="1", year=2018, format="trade", count=1)

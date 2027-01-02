@@ -1,7 +1,10 @@
 // Pure: the library home's filters, sorts and count line. No DOM.
 import {collected} from "./trades.js";
 
-export const SORTS = ["name", "year", "publisher", "total", "have", "wanted", "scans", "digital", "unread", "togo"];
+export const SORTS = ["name", "year", "publisher", "total", "have", "wanted", "scans", "digital", "unread", "togo", "added"];
+
+// the direction to start in when the sort changes: date added newest first, and back upwards after it
+export const dirFor = (key, was, dir) => (key === "added" ? -1 : was === "added" ? 1 : dir);
 
 // lower case with accents dropped, so "elek" finds "Élektra"
 export function fold(s) {
@@ -51,6 +54,7 @@ const KEYS = {
   name: (r) => fold(r.name), year: (r) => Number(r.year) || 0, publisher: (r) => fold(r.publisher),
   total: (r) => r.total, have: (r) => share(r.have, r.total), wanted: (r) => r.wanted, scans: (r) => r.scans,
   digital: (r) => share(r.digital, r.have), unread: (r) => Math.max(0, r.have - (r.read || 0)),
+  added: (r) => r.added || 0,
 };
 
 // dir 1 ascending, -1 descending; ties always by name, A to Z; a missing publisher sorts last either way
@@ -63,6 +67,7 @@ export function sortSeries(rows, key, dir = 1) {
       const d = toGo(a) - toGo(b) || (toGo(a) ? b.total - a.total : 0);
       return d * dir || fold(a.name).localeCompare(fold(b.name));
     }
+    if (key === "added" && !a.added !== !b.added) return a.added ? -1 : 1;  // nothing here yet: last either way
     const x = k(a), y = k(b);
     const c = typeof x === "number" ? x - y : x.localeCompare(y);
     return c * dir || fold(a.name).localeCompare(fold(b.name));

@@ -230,8 +230,16 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
             raise ApiError(503, "The library check isn't running")
         return m
 
-    def upgrade_series():
+    def counted_series():
+        """Every series, with what's had and what's out counted from the files on disk."""
         info = cat_call("comics_info")
+        for cid, (have, total) in cat_call("held_counts", today(), cfg.annuals_on).items():
+            if cid in info:
+                info[cid].update(have=have, total=total)
+        return info
+
+    def upgrade_series():
+        info = counted_series()
         counts = {}
         for i in library.scans():
             counts[i["comic_id"]] = counts.get(i["comic_id"], 0) + 1
@@ -259,7 +267,7 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
             return []
 
     def variant_series():
-        info = cat_call("comics_info")
+        info = counted_series()
         counts = {}
         for i in library.held():
             counts[i["comic_id"]] = counts.get(i["comic_id"], 0) + 1
@@ -286,7 +294,7 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
         return files
 
     def damaged_series():
-        info = cat_call("comics_info")
+        info = counted_series()
         counts = {}
         for f in damaged_files():
             if f["findable"] and not f["left"]:
@@ -1306,7 +1314,10 @@ def make_server(cfg, airdc, runner, downloads, host="127.0.0.1", port=None, feed
             if m:
                 lid, action = int(m.group(1)), m.group(2)
                 if method == "GET" and not action:
-                    return lists.view(lid)
+                    v = lists.view(lid)
+                    if books is not None:  # for its Read buttons
+                        books.shelf.to_read(v["items"])
+                    return v
                 if method != "POST":
                     return None
                 if not action:
