@@ -358,10 +358,11 @@ button.danger:hover:not(:disabled){background:#e5534b;color:#fff}
 @media (max-width:600px) { .rl-covers { grid-template-columns: repeat(auto-fill, minmax(min(var(--cover), calc(50% - 7px)), 1fr)); } }
 .rl-items .rl-move { margin-left: .6em; white-space: nowrap; }
 .rl-items .rl-move button { padding: 0 .45em; }
-.rl-menu { position: absolute; z-index: 50; display: flex; flex-direction: column; min-width: 180px; padding: .3em;
+.rl-menu { position: absolute; z-index: 50; display: flex; flex-direction: column; box-sizing: border-box; width: max-content; min-width: 180px; max-width: min(340px, calc(100vw - 16px)); max-height: 60vh; overflow-y: auto; padding: .3em;
   background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 20px #0004; }
 .rl-menu button { text-align: left; border: 0; background: none; color: inherit; padding: .35em .6em; }
 .rl-menu button:hover, .rl-menu button:focus { background: var(--sel); }
+.rl-said { padding: .35em .6em; }
 
 /* Reader */
 body.reading { overflow: hidden; }

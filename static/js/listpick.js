@@ -1,40 +1,64 @@
 // "Add to list": a small menu under the button, with your reading lists (ticked when the issue is on one already)
 // and a new list. Story arcs aren't offered: they follow ComicVine's order.
 import {followed} from "./lists-model.js";
-import {el, api, notice} from "./core.js";
+import {el, api} from "./core.js";
 
-let open = null;
+const SAID = 2500;  // how long "Added to …" stays
+let open = null, from = null;  // the menu, and the button it belongs to
 function close() {
-  if (open) { open.remove(); open = null; document.removeEventListener("click", outside, true); }
+  if (open) open.remove();
+  open = from = null;
+  document.removeEventListener("click", outside, true);
 }
-function outside(e) { if (open && !open.contains(e.target)) close(); }
+// a click on the menu's own button is the button's to answer: it closes the menu
+function outside(e) { if (open && !open.contains(e.target) && !from.contains(e.target)) close(); }
+
+// under the button, or above it where there's no room below, and never past an edge. The big cover view is a dialog over
+// the page: a menu for a button in it has to be in it too, or it opens behind
+function place(menu, button) {
+  const host = button.closest("dialog"), r = button.getBoundingClientRect();
+  const at = host ? host.getBoundingClientRect() : {left: 0, top: 0};
+  const wide = host ? host.clientWidth : document.documentElement.clientWidth, high = host ? host.clientHeight : window.innerHeight;
+  const x = Math.max(8, Math.min(r.left - at.left, wide - menu.offsetWidth - 8));
+  const below = r.bottom - at.top + 2, above = r.top - at.top - menu.offsetHeight - 2;
+  const y = below + menu.offsetHeight > high && above >= 0 ? above : below;
+  menu.style.left = Math.round(x + (host ? host.scrollLeft : window.scrollX)) + "px";
+  menu.style.top = Math.round(y + (host ? host.scrollTop : window.scrollY)) + "px";
+}
 
 export async function addToList(button, issueIds) {
-  if (open) return close();
-  let lists, holding = [];
-  try {
-    lists = (await api("/api/lists")).lists.filter((l) => !followed(l));
-    if (issueIds.length === 1) holding = (await api("/api/lists/holding/" + encodeURIComponent(issueIds[0]))).lists.map((l) => l.list_id);
-  } catch (e) { return notice(e.message); }
+  const again = open && open.isConnected && from === button;
+  close();
+  if (again) return;
+  const menu = open = el("div", {class: "rl-menu", role: "menu", onclick: (e) => e.stopPropagation()});
+  from = button;
+  const show = (...what) => { if (open === menu) { menu.replaceChildren(...what); place(menu, button); } };
+  const say = (text) => el("span", {class: "rl-said", role: "status", text});
+  (button.closest("dialog") || document.body).append(menu);
+  document.addEventListener("click", outside, true);
+  show(say("Loading your lists…"));  // at once: behind a page full of covers, the answer can take a while
+
   const put = async (lid, name) => {
-    close();
+    show(say("Adding to " + name + "…"));
     try {
       const r = await api("/api/lists/" + lid + "/items", {issue_ids: issueIds});
-      notice(r.added ? "Added to " + name + "." : "Already on " + name + ".");
-    } catch (e) { notice(e.message); }
+      show(say(r.added ? "Added to " + name + "." : "Already on " + name + "."));
+      setTimeout(() => { if (open === menu) close(); }, SAID);
+    } catch (e) { show(say(e.message)); }
   };
   const fresh = async () => {
     const name = prompt("Name of the new reading list");
     if (!name || !name.trim()) return close();
-    try { await put((await api("/api/lists", {name})).list_id, name.trim()); } catch (e) { notice(e.message); }
+    try { await put((await api("/api/lists", {name})).list_id, name.trim()); } catch (e) { show(say(e.message)); }
   };
-  open = el("div", {class: "rl-menu", role: "menu"},
-    ...lists.map((l) => el("button", {type: "button", role: "menuitem", class: holding.includes(l.list_id) ? "on" : "",
+  let lists, holding = [];
+  try {
+    const [all, on] = await Promise.all([api("/api/lists"),
+      issueIds.length === 1 ? api("/api/lists/holding/" + encodeURIComponent(issueIds[0])) : {lists: []}]);
+    lists = all.lists.filter((l) => !followed(l));
+    holding = on.lists.map((l) => l.list_id);
+  } catch (e) { return show(say(e.message)); }
+  show(...lists.map((l) => el("button", {type: "button", role: "menuitem", class: holding.includes(l.list_id) ? "on" : "",
       icon: holding.includes(l.list_id) ? "check" : "lists", text: l.name, onclick: (e) => { e.stopPropagation(); put(l.list_id, l.name); }})),
     el("button", {icon: "add", type: "button", role: "menuitem", text: "New list…", onclick: (e) => { e.stopPropagation(); fresh(); }}));
-  const r = button.getBoundingClientRect();
-  open.style.left = Math.round(r.left + window.scrollX) + "px";
-  open.style.top = Math.round(r.bottom + window.scrollY + 2) + "px";
-  document.body.append(open);
-  setTimeout(() => document.addEventListener("click", outside, true));
 }
