@@ -80,3 +80,22 @@ export function wantResult(r) {
   if (r.failed.length) out.push("couldn't add " + r.failed.join("; "));
   return out.join("; ");
 }
+
+// what's on the lists filled by hand, as comic_id -> the ids of its issues on one that are here (have) and of all (any)
+export function listedBy(lists) {
+  const on = new Map();
+  for (const i of lists.flat()) {
+    if (!i.comic_id) continue;
+    if (!on.has(i.comic_id)) on.set(i.comic_id, {have: new Set(), any: new Set()});
+    on.get(i.comic_id).any.add(i.issue_id);
+    if (i.group === "have") on.get(i.comic_id).have.add(i.issue_id);
+  }
+  return on;
+}
+// how much of a series (have: issues here) is on a list: {on, state: none, some or all, says}
+export function listState(on, comicId, have) {
+  const n = on.has(comicId) ? on.get(comicId).have.size : 0;
+  if (!n) return {on: 0, state: "none", says: "Not on a reading list"};
+  if (n >= have) return {on: n, state: "all", says: have > 1 ? "All " + have + " of your issues are on a reading list" : "On a reading list"};
+  return {on: n, state: "some", says: n + " of your " + have + " issues " + (n === 1 ? "is" : "are") + " on a reading list"};
+}

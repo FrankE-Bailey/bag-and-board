@@ -1,10 +1,10 @@
 // Explore's franchises: the list of them, and a page for each with its series, where it can be renamed, switched on or
 // off, given more series and (one made by hand) title words.
-import {el, api, notice} from "../core.js";
+import {el, api, notice, on} from "../core.js";
 import {href} from "../route.js";
 import {fold} from "../shelf.js";
 import {KINDS, explorerGroups, franchiseSummary, byYear, parseWords} from "../franchises.js";
-import {seriesCard} from "./library.js";
+import {seriesCard, colourLists} from "./library.js";
 
 const plural = (n, w) => n + " " + w + (n === 1 ? "" : "s");
 const seriesCount = (n) => n + " series";
@@ -30,6 +30,7 @@ export async function franchiseList(body, gone) {
 }
 
 export async function franchisePage(body, id, gone) {
+  const off = on("listed", () => { if (gone()) off(); else colourLists(body); });
   let f, rows, error, seq = 0, typed = "";  // typed: what the Add box holds, kept when the page is redrawn
   async function load() {
     const mine = ++seq;
@@ -82,6 +83,7 @@ export async function franchisePage(body, id, gone) {
     ];
     const typing = !!typed;  // adding one after another: back to the box
     body.replaceChildren(...parts.filter((x) => x != null));
+    colourLists(body);
     if (typing) body.querySelector(".fr-add input")?.focus();
   }
   function adder(mine) {

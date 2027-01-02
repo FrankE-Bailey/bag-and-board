@@ -1,7 +1,13 @@
 // "Add to list": a small menu under the button, with your reading lists (ticked when the issue is on one already)
 // and a new list. Story arcs aren't offered: they follow ComicVine's order.
-import {followed} from "./lists-model.js";
-import {el, api} from "./core.js";
+import {followed, listedBy} from "./lists-model.js";
+import {el, api, emit} from "./core.js";
+
+// what's on the lists filled by hand (lists-model.js's listedBy). "listed" is emitted when something is put on one
+export async function onLists() {
+  const lists = (await api("/api/lists/names")).lists.filter((l) => !followed(l));
+  return listedBy(await Promise.all(lists.map(async (l) => (await api("/api/lists/" + l.list_id)).items)));
+}
 
 const SAID = 2500;  // how long "Added to …" stays
 let open = null, from = null;  // the menu, and the button it belongs to
@@ -45,6 +51,7 @@ export async function addToList(button, what) {
     try {
       const r = await api("/api/lists/" + lid + "/items", {issue_ids: many ? await many.ids() : issueIds});
       show(say(r.added ? (many ? "Added " + r.added : "Added") + " to " + name + "." : "Already on " + name + "."));
+      emit("listed");
       setTimeout(() => { if (open === menu) close(); }, SAID);
     } catch (e) { show(say(e.message)); }
   };

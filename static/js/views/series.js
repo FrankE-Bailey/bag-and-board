@@ -1,5 +1,5 @@
 // A series: every issue as a cover (or as a list row), with badges, Open / Download / Search, and a lightbox.
-import {el, api, store, notice, relabel} from "../core.js";
+import {el, api, store, notice, relabel, on} from "../core.js";
 import {icon, stateIcon, BADGE_ICONS} from "../icons.js";
 import {href} from "../route.js";
 import {countLine, indexNote} from "../shelf.js";
@@ -17,7 +17,7 @@ import {keyText} from "../keys-model.js";
 import {bookName, ranges, held, fill, collectsLine} from "../collected-model.js";
 import {tagRows} from "../explore.js";
 import {filesLine, keptLine, doneText} from "../removing.js";
-import {addToList} from "../listpick.js";
+import {addToList, onLists} from "../listpick.js";
 import {openFranchises} from "../franchise-edit.js";
 import {readLabel, continueIssue, readKey, resetAsk, resetSaid} from "../reader-model.js";
 import {fileRows, moreRows, dateLine, detailsUrl, EXPLORE_KINDS, seriesAbout} from "../issue-panel.js";
@@ -137,6 +137,11 @@ export function render(root, params) {
 
   /* ---------- buttons shared by cards, rows and the lightbox ---------- */
   // compact (a cover card): Read, Download and + List; rows and the big view add Open, Mark read and Reset reading
+  let listed = null;  // what's on a reading list (lists-model.js's listedBy), once heard
+  async function colourLists() {
+    try { listed = await onLists(); } catch (e) { return; }
+    document.querySelectorAll(".to-list").forEach((b) => b.recolour && b.recolour());
+  }
   function actions(i, compact) {
     const out = [];
     const st = (V.reading || {})[readKey(i)];
@@ -176,8 +181,16 @@ export function render(root, params) {
         title: "Forget that you read this issue, and the page you were on",
         onclick: (e) => { e.stopPropagation(); markRead(i, false); }}));
     }
-    out.push(el("button", {type: "button", icon: "add", text: "List", title: "Add to a reading list", "aria-label": "Add #" + (i.number ?? "?") + " to a reading list",
-      onclick: (e) => { e.stopPropagation(); addToList(e.currentTarget, [i.issue_id]); }}));
+    const listBtn = el("button", {type: "button", class: "to-list", icon: "lists", text: compact ? null : "List",
+      onclick: (e) => { e.stopPropagation(); addToList(e.currentTarget, [i.issue_id]); }});
+    listBtn.recolour = () => {  // green once it's on a list
+      const yes = !!listed && listed.has(id) && listed.get(id).any.has(i.issue_id), says = yes ? "On a reading list" : "Not on a reading list";
+      listBtn.dataset.listed = yes ? "all" : "none";
+      listBtn.title = says + ". Add to a reading list";
+      listBtn.setAttribute("aria-label", "#" + (i.number ?? "?") + ": " + says.toLowerCase() + ". Add to a reading list");
+    };
+    listBtn.recolour();
+    out.push(listBtn);
     if (isHad(i) && typeof i.own_cover === "number") {
       const on = i.own_cover > 0, says = on ? "Use ComicVine's cover" : "Use the comic's own cover";
       out.push(el("button", {type: "button", icon: "page", class: "own-cover", "aria-pressed": on ? "true" : "false",
@@ -785,5 +798,7 @@ export function render(root, params) {
     document.title = g.series.name + " — Bag & Board";
     drawHead(); draw(); loadTrades(); loadCollected(); loadKeys(); loadMine(); loadCredits();
   })();
-  return () => { V.gone = true; document.title = "Bag & Board"; document.querySelectorAll("dialog.lightbox, dialog.popover").forEach(d => d.close()); };
+  const off = on("listed", colourLists);
+  colourLists();
+  return () => { V.gone = true; off(); document.title = "Bag & Board"; document.querySelectorAll("dialog.lightbox, dialog.popover").forEach(d => d.close()); };
 }

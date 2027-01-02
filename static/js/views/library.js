@@ -1,12 +1,13 @@
 // The library home: a card per series with its cover and counts, filters, and Add series.
-import {el, api, store} from "../core.js";
+import {el, api, store, on} from "../core.js";
 import {icon} from "../icons.js";
 import {href} from "../route.js";
 import {filterSeries, sortSeries, dirFor, countLine, indexNote, toGoText} from "../shelf.js";
 import {openAddSeries} from "../addseries.js";
 import {surprise} from "../pile.js";
 import {badge} from "../trades.js";
-import {addToList} from "../listpick.js";
+import {addToList, onLists} from "../listpick.js";
+import {listState} from "../lists-model.js";
 import {isHad} from "../fields.js";
 import {menuGroups, keepChoice, groupByFranchise} from "../franchises.js";
 
@@ -23,12 +24,26 @@ export function placeholder(text, cls) {
   return el("div", {class: "noimg " + (cls || ""), "aria-hidden": "true"}, el("span", {text}));
 }
 
+let listed = new Map();  // what's on a reading list, as last heard
+function showListed(b, r) {
+  const s = listState(listed, r.comic_id, r.have);
+  b.dataset.listed = s.state;
+  b.title = s.says + ". Add the issues you have";
+  b.setAttribute("aria-label", r.name + ": " + s.says.toLowerCase() + ". Add to a reading list");
+}
+// the cards on the page now, coloured by what's on a list
+export async function colourLists(root) {
+  try { listed = await onLists(); } catch (e) { return; }  // grey until it's known
+  root.querySelectorAll(".to-list").forEach((b) => b.recolour());
+}
 // every issue here of a series, onto a reading list
 function listButton(r) {
   const n = r.have, ids = async () => (await api("/api/series/" + encodeURIComponent(r.comic_id) + "/gallery")).issues.filter(isHad).map((i) => i.issue_id);
-  return el("button", {type: "button", class: "to-list", icon: "add", text: "List", title: "Add the issues you have to a reading list",
-    "aria-label": "Add " + r.name + " to a reading list",
+  const b = el("button", {type: "button", class: "to-list", icon: "lists",
     onclick: (e) => { e.stopPropagation(); addToList(e.currentTarget, {title: n === 1 ? "Add the issue you have to:" : "Add the " + n + " issues you have to:", ids}); }});
+  b.recolour = () => showListed(b, r);
+  b.recolour();
+  return b;
 }
 
 // a series as a card: cover, name and counts, and + List when there's something of it here
@@ -128,5 +143,7 @@ export function render(root, params = {}) {
     note.textContent = indexNote(d.library);
     draw();
   })();
-  return () => { gone = true; clearTimeout(timer); };
+  const colour = () => colourLists(grid), off = on("listed", colour);
+  colour();
+  return () => { gone = true; clearTimeout(timer); off(); };
 }
